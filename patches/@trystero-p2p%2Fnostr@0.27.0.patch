@@ -1,0 +1,14 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 2511e7d943c1429afc2e20486f3e849fc6fb0c42..46bb0611aedd2a0eca6e64289596e57fc3201c38 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -179,6 +179,9 @@ const flushBatch = (client) => {
+ 			{
+ 				kinds: [...new Set(chunk.map(topicToKind))],
+ 				since,
++				// NIP-01: subscribe to live signaling only. A late joiner must
++				// not answer an offer from a room that has already closed.
++				limit: 0,
+ 				["#" + "x"]: chunk
+ 			}
+ 		]));

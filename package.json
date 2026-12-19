@@ -51,5 +51,8 @@
     "@playwright/test": "^1.59.1",
     "@types/selenium-webdriver": "^4.35.5",
     "selenium-webdriver": "^4.41.0"
+  },
+  "patchedDependencies": {
+    "@trystero-p2p/nostr@0.27.0": "patches/@trystero-p2p%2Fnostr@0.27.0.patch"
   }
 }

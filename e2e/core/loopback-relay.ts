@@ -5,6 +5,7 @@ import type { BrowserContext, WebSocketRoute } from '@playwright/test';
 export function relay(drop?: (content: string) => boolean) {
     const clients = new Map<WebSocketRoute, Map<string, { kinds: number[]; '#x': string[] }>>();
     const addresses = new Set<string>();
+    const subscriptions = { total: 0, liveOnly: 0 };
     const install = (context: BrowserContext) => context.routeWebSocket('**/*', socket => {
         addresses.add(socket.url());
         const filters = new Map();
@@ -13,6 +14,8 @@ export function relay(drop?: (content: string) => boolean) {
         socket.onMessage(raw => {
             const [type, id, filter] = JSON.parse(String(raw));
             if (type === 'REQ') {
+                subscriptions.total++;
+                if (filter.limit === 0) subscriptions.liveOnly++;
                 filters.set(id, filter);
                 socket.send(JSON.stringify(['EOSE', id]));
             } else if (type === 'CLOSE') filters.delete(id);
@@ -27,5 +30,5 @@ export function relay(drop?: (content: string) => boolean) {
             }
         });
     });
-    return { install, clients, addresses };
+    return { install, clients, addresses, subscriptions };
 }

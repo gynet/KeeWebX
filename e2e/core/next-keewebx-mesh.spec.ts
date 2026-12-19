@@ -678,8 +678,13 @@ test('one pairing, explicit vault consent, interruption, conflict review and loc
         await a.context().setOffline(true);
         await expect(a.getByText('This browser is offline', { exact: true })).toBeVisible();
         await expect(copies).toHaveCount(2);
+        const previous = server.subscriptions.total;
         await a.context().setOffline(false);
         await expect(a.getByText('1 of 1 online', { exact: true })).toBeVisible({ timeout: 25000 });
+        // The loopback service only forwards live events. Check that the
+        // actual client also opts out of replay on every new subscription.
+        expect(server.subscriptions.total).toBeGreaterThan(previous);
+        expect(server.subscriptions.liveOnly).toBe(server.subscriptions.total);
         await expect(copies).toHaveCount(2);
         await expect(a.getByRole('region', { name: 'Work', exact: true }).getByText(/Conflict copies/)).toHaveCount(0);
         await back();
