@@ -22,14 +22,28 @@ export function deadlineClock() {
         return id;
     }
     function cancel(id: unknown) { pending.delete(Number(id)); }
-    const start = spyOn(globalThis, 'setTimeout').mockImplementation(schedule as typeof setTimeout);
+    // Browser handles are numbers and Bun handles are objects. The code under
+    // test only passes them back to the corresponding cancellation function.
+    const timers: {
+        setTimeout(run: () => void, delay?: number): unknown;
+        setInterval(run: () => void, delay: number): unknown;
+    } = globalThis;
+    const start = spyOn(timers, 'setTimeout').mockImplementation(schedule);
     const stop = spyOn(globalThis, 'clearTimeout').mockImplementation(cancel);
-    const interval = spyOn(globalThis, 'setInterval').mockImplementation(repeat as typeof setInterval);
+    const interval = spyOn(timers, 'setInterval').mockImplementation(repeat);
     const clear = spyOn(globalThis, 'clearInterval').mockImplementation(cancel);
 
-    function advance(ms: number) {
+    function target(ms: number) {
         const end = now + ms;
         if (!Number.isFinite(end) || end < now) throw Error('invalid time step');
+        return end;
+    }
+    // On wake, queued messages can arrive before an overdue timer is dispatched.
+    function sleep(ms: number) {
+        now = target(ms);
+    }
+    function advance(ms: number) {
+        const end = target(ms);
         // Equal deadlines fire in registration order. A callback can cancel
         // or replace another timer, so reconsider the queue after each one.
         for (;;) {
@@ -37,7 +51,7 @@ export function deadlineClock() {
             if (!next || next[1].at > end) break;
             const [id, { at, run }] = next;
             pending.delete(id);
-            now = at;
+            now = Math.max(now, at);
             run();
         }
         now = end;
@@ -51,5 +65,5 @@ export function deadlineClock() {
         date.mockRestore();
         pending.clear();
     }
-    return { advance, [Symbol.dispose]: restore };
+    return { advance, sleep, get pendingCount() { return pending.size; }, [Symbol.dispose]: restore };
 }

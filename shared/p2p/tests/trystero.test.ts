@@ -67,9 +67,9 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
             receive: (ctx: Partial<ActionReceiveContext>) => admit({ peerId: 'a', ...ctx })
         };
     }
-    const live = capability(), names = capability();
+    const live = capability(), picker = capability(), names = capability();
     return {
-        peer, ice, sent, action, connection, live, names,
+        peer, ice, sent, action, connection, live, picker, names,
         ping: mock(async (_target: string) => 23),
         feature: live.message, admitFeature: live.receive,
         receive: (ctx: Partial<ActionReceiveContext>) => receive({ peerId: 'a', ...ctx }),
@@ -79,7 +79,14 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
         onPeerJoin(handler: typeof joined) { joined = handler; },
         onPeerLeave() {}, leave: mock(async () => {}),
         getPeers: () => ({ a: peer }),
-        makeAction: (name: string) => name === 'kwxLive' ? live : name === 'kwxName' ? names : action
+        makeAction: (name: string) => {
+            switch (name) {
+                case 'kwxLive': return live;
+                case 'kwxPicker': return picker;
+                case 'kwxName': return names;
+                default: return action;
+            }
+        }
     };
 }
 let latest: ReturnType<typeof room>;
@@ -283,6 +290,7 @@ test('live catalogs advertise once before hello and accept only the current peer
         latest.join();
         await Bun.sleep(0);
         expect(order).toEqual(['1', 'connected']);
+        expect(latest.picker.send).not.toHaveBeenCalled();
         expect(latest.live.send.mock.calls[0][1].target).toBe('a');
         expect(latest.sent).toHaveLength(1);
         expect(channel.liveCatalog).toBe(false);
@@ -300,9 +308,29 @@ test('live catalogs advertise once before hello and accept only the current peer
         await Bun.sleep(0);
         expect(received).toEqual([false, true]);
         expect(channel.liveCatalog).toBe(true);
+        expect(channel.interactiveCatalog).toBe(false);
         expect(latest.admitFeature({ byteLength: 1 })).toBe(false);
     } finally { await channel.close(); }
     expect(channel.liveCatalog).toBe(false);
+});
+
+test('interactive catalogs advertise independently of Headless receipts', async () => {
+    const channel = await joined(stats(), { interactiveCatalog: true });
+    try {
+        expect(latest.picker.send).toHaveBeenCalledTimes(1);
+        expect(latest.picker.send.mock.calls[0][0]).toBe('1');
+        expect(latest.picker.send.mock.calls[0][1].target).toBe('a');
+        expect(latest.live.send).not.toHaveBeenCalled();
+        latest.picker.message('1', 'b');
+        latest.picker.message('2');
+        await Bun.sleep(0);
+        expect(channel.interactiveCatalog).toBe(false);
+        latest.picker.message('1');
+        await Bun.sleep(0);
+        expect(channel.interactiveCatalog).toBe(true);
+        expect(channel.liveCatalog).toBe(false);
+    } finally { await channel.close(); }
+    expect(channel.interactiveCatalog).toBe(false);
 });
 
 test('an unverified catalog path cannot announce support or begin its handshake', async () => {

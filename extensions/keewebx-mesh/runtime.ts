@@ -466,6 +466,7 @@ class Runtime {
             check(!record.peers.length && !record.copyGrants?.length && !record.storageGrants?.length, 'existing selection');
             seedBase(enablePeer(record, store, grant), bytes, head);
         }, bytes, undefined, current);
+        this.peerSessions.accepted(device.key, source.id);
         this.detachVault(file);
         this.tick();
         this.notify();

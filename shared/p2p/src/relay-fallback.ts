@@ -71,6 +71,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         const current = () => active === channel && !signal.aborted;
         const channel: Channel = transport.open(address, {
             liveCatalog: events.liveCatalog,
+            interactiveCatalog: events.interactiveCatalog,
             deviceNames: events.deviceNames,
             negotiating() {
                 if (!current() || relayed || matched || connected) return;
@@ -113,6 +114,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     open(direct, false);
     return {
         get liveCatalog() { return connected && active?.liveCatalog === true; },
+        get interactiveCatalog() { return connected && active?.interactiveCatalog === true; },
         get deviceNames() { return connected && active?.deviceNames === true; },
         get ping() { return active?.ping && ping; },
         async send(frame, bytes, beforeDispatch) {

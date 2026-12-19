@@ -71,7 +71,10 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const notify = (declined = false) => events.changed({
         available: [...remote.values()], requested, declined, ready: lifecycle.ready
     });
-    const live = () => lifecycle.ready && session.liveCatalog === true;
+    // The selected device type can change locally. Only use streaming when
+    // both peers agree on the same protocol, otherwise keep single-use offers.
+    const live = () => lifecycle.ready &&
+        (interactive ? session.interactiveCatalog : session.liveCatalog) === true;
     function finish(reason: 'closed' | 'interrupted' | 'stopped') {
         if (!active) return;
         active = false;
@@ -102,7 +105,8 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         check: guard,
         deviceName: events.deviceName,
         named: events.named,
-        liveCatalog: interactive || !!(backup?.offered || backup?.stored),
+        liveCatalog: !!(backup?.offered || backup?.stored),
+        interactiveCatalog: interactive,
         negotiating: lifecycle.negotiating,
         unreachable: events.unreachable,
         connected: lifecycle.negotiating,

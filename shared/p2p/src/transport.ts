@@ -31,8 +31,10 @@ export interface Route extends Network {
 export class ChannelInterrupted extends Error {}
 
 export interface ChannelEvents {
-    /** Advertise live catalog support on this channel only. */
+    /** Existing live backup protocol, also used for Headless detection during pairing. */
     liveCatalog?: boolean;
+    /** Interactive offers have no automatic download or storage receipts. */
+    interactiveCatalog?: boolean;
     /** Advertise the protocol version only, never a name. */
     deviceNames?: boolean;
     negotiating?(): void;
@@ -46,6 +48,7 @@ export interface Channel {
     readonly retireOffers?: () => void;
     /** True only after the current peer advertises live catalog support. */
     readonly liveCatalog?: boolean;
+    readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
     /** Transport round-trip time in milliseconds. Does not acknowledge application messages. */
     ping?(): Promise<number>;

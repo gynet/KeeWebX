@@ -11,7 +11,7 @@ const password = 'disposable fixture';
 const deviceName = 'Headless';
 const browserName = 'Test browser';
 const deliveryEvents = new Set([
-    'discovery.started', 'webrtc.direct', 'webrtc.relay', 'peer.offline',
+    'discovery.started', 'webrtc.direct', 'webrtc.relay', 'peer.online', 'peer.offline',
     'snapshot.saved', 'snapshot.unchanged', 'snapshot.confirmed'
 ]);
 
@@ -137,12 +137,18 @@ function nodeFixture(executable: string, root: string) {
                 throw Error('The store should be empty before sharing');
             }
         },
-        async directSession(catalog: 'empty' | 'restored') {
+        async directSession(catalog: 'empty' | 'restored', after?: number) {
+            if (after !== undefined) {
+                // The CLI may still report the previous browser as online during reload.
+                await expect.poll(() => deliveryHistory(profile).slice(after), {
+                    timeout: 90_000, message: 'Waiting for the unlocked browser to reconnect with Mesh closed'
+                }).toContain('peer.online');
+            }
             const history = deliveryHistory(profile);
             const start = history.lastIndexOf('discovery.started');
-            expect(start).toBeGreaterThanOrEqual(0);
+            expect(start).toBeGreaterThanOrEqual(after ?? 0);
             expect(history).not.toContain('webrtc.relay');
-            const expected = ['discovery.started', 'webrtc.direct'];
+            const expected = ['discovery.started', 'webrtc.direct', 'peer.online'];
             if (catalog === 'restored') expected.push('snapshot.unchanged', 'snapshot.confirmed');
             await expect.poll(() => deliveryHistory(profile).slice(start), { timeout: 10_000 }).toEqual(expected);
             return start + expected.length;
@@ -237,16 +243,23 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(kind).toHaveValue('headless');
     await expect(devices.locator('.vault-sharing, .vault-offers')).toHaveCount(0);
 
+    const beforeReload = await cli.directSession('empty');
     await page.reload();
     await page.locator('#password').fill(password);
     await page.locator('#unlock').click();
+    await expect(page.locator('.vault')).toBeAttached({ timeout: 30_000 });
+    // Reconnect without a grant or a mounted Mesh panel. Opening it and sharing
+    // the first vault must reuse this same session.
+    const beforeShare = await cli.directSession('empty', beforeReload);
+    await expect(page.locator('.device-sync')).toHaveCount(0);
+    await expect(homeBackup).toHaveCount(0);
+    cli.checkEmpty();
     await openSyncPanel(page);
     await member.waitFor({ timeout: 15_000 });
     await expect(member).toHaveText(deviceName);
     await expect(page.locator('.device-sync__self strong')).toHaveText(browserName);
     await expect(kind).toHaveValue('headless');
     await expect(page.getByRole('group', { name: 'Storage destinations' })).toHaveCount(0);
-    // Opening Mesh reconnects a saved node even before the first share.
     await online(first);
     await expect(sharing).toHaveJSProperty('open', false);
     await manageSharing();
@@ -254,7 +267,6 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(share).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
     cli.checkEmpty();
-    const beforeShare = await cli.directSession('empty');
     await share.click();
     await expect(share).toBeChecked();
     await first.snapshot('saved');
@@ -285,7 +297,8 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     if (process.env.KEEWEBX_TEST_SUSPEND === '1') {
         await second.suspend(async () => {
             const started = Date.now();
-            await expect(homeBackup).toHaveAttribute('data-presence', 'disconnected', { timeout: 36_000 });
+            // One browser heartbeat interval (25s), a missing reply (12s) and 8s scheduling slack.
+            await expect(homeBackup).toHaveAttribute('data-presence', 'disconnected', { timeout: 45_000 });
             console.log('Detected suspended peer in ms', Date.now() - started);
             await expect(homeBackup).toHaveAttribute('data-backup', 'confirmed');
             // Keep the process paused beyond the node's 45-second sleep threshold.

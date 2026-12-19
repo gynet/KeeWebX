@@ -4,7 +4,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from 'ui-kit/mark';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { offerId, ownerTag, validName, type Offer } from '@keewebx/sync/catalog';
+import { ownerTag, validName, type Offer } from '@keewebx/sync/catalog';
+import { matchOpenVaults } from './discovery';
 import type { CatalogSession } from './peer-catalogs';
 import { getSessionAccess } from 'comp/app/session-access';
 import { t } from 'app/i18n';
@@ -16,7 +17,7 @@ import { deviceName, shareMode, type ShareMode } from './vault-status';
 
 interface DeviceListing {
     device: Device;
-    view?: CatalogSession;
+    view?: CatalogSession & { matches: ReadonlyMap<string, FileModel | null> };
     shared?: Map<string, ShareMode>;
     busy: boolean;
     error: boolean;
@@ -53,13 +54,15 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
 }) {
     const sync = runtime(model);
     const [view, setView] = useState<CatalogSession>();
-    const [shared, setShared] = useState<Map<string, ShareMode>>();
+    const [local, setLocal] = useState<{
+        fileKey: string; shared: Map<string, ShareMode>; matches: ReadonlyMap<string, FileModel | null>;
+    }>();
     const [error, setError] = useState(false);
     const [busy, setBusy] = useState(false);
     const [revision, refresh] = useState(0);
     const opened = model.files.filter(file => eligible(model, file));
-    const owned = opened.filter(file => ownsVault(model, file));
     const fileKey = JSON.stringify(opened.map(f => [f.id, f.name, vaultRoot(f), ownsVault(model, f), clean(model, f)]));
+    const matches = local?.fileKey === fileKey ? local.matches : undefined;
     const config = sync.config;
     const version = sync.catalogVersion();
     const access = getSessionAccess(model);
@@ -75,8 +78,10 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
             firstImport: firstImport ? current : undefined,
             changed: setView,
             received({ id, name }, bytes) {
-                void ownerTag(device, id).then(owner => {
-                    if (current()) receiver.current({ source: { id, owner }, name, bytes });
+                void Promise.all([ownerTag(device, id), matchOpenVaults(model, device)]).then(([owner, opened]) => {
+                    if (!current()) return;
+                    if (opened.matches.has(id) || model.fileInfos.some(info => info.shareSource?.id === id)) return;
+                    receiver.current({ source: { id, owner }, name, bytes });
                 }).catch(() => { if (current()) setError(true); });
             }
         });
@@ -90,12 +95,13 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
         let active = true;
         async function loadSharing() {
             const selected = new Map<string, ShareMode>();
-            for (const file of owned) {
-                const id = await offerId(device, vaultRoot(file));
+            const { matches, byFile } = await matchOpenVaults(model, device);
+            for (const [file, id] of byFile) {
+                if (!ownsVault(model, file)) continue;
                 const mode = shareMode(await state(file.id), device.key, id);
                 if (mode) selected.set(file.id, mode);
             }
-            if (active) setShared(selected);
+            if (active) setLocal({ fileKey, shared: selected, matches });
         }
         void loadSharing().catch(() => { if (active) setError(true); });
         return () => { active = false; };
@@ -114,12 +120,13 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
     }
     useLayoutEffect(() => {
         publish(device.key, {
-            device, view, shared, busy, error,
+            device, view: view && matches ? { ...view, matches } : undefined,
+            shared: local?.shared, busy, error,
             share: (file, checked) => { void run(() => share(file, checked)); },
             request: offer => { if (view) void run(() => view.request(offer)); },
             cancel: () => view?.cancel()
         });
-    }, [publish, device.key, device.secret, device.kind, shared, view, busy, error]);
+    }, [publish, device.key, device.secret, device.kind, local, matches, view, busy, error]);
     useLayoutEffect(() => () => publish(device.key), [publish, device.key]);
     return null;
 }

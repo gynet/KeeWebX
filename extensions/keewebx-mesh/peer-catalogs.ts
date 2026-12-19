@@ -9,7 +9,6 @@ import { devices, type Device, type VaultState } from './store';
 
 type Channel = Awaited<ReturnType<typeof openCatalog>>;
 export type CatalogSession = Readonly<CatalogState & {
-    matches: ReadonlyMap<string, FileModel | null>;
     request(offer: Offer): Promise<void>;
     cancel(): void;
 }>;
@@ -26,6 +25,8 @@ interface Node {
     retryAt: number;
     stop?: () => void;
     listed?: boolean;
+    deferred?: Set<string>;
+    awaitingUnlock?: string;
     negotiating?: boolean;
     seen?: number;
     refresh?: (id: string) => void;
@@ -82,6 +83,9 @@ export class PeerCatalogs {
     observe(device: Device, observer: Observer) {
         const { key } = device;
         const subscription = { ...observer, device };
+        // A delivered offer is single-use. If the unlock was cancelled,
+        // fetch a fresh grant on the next visit to this device's picker.
+        if (this.nodes.get(key)?.awaitingUnlock) this.restart(key);
         this.observers.set(key, subscription);
         observer.changed(this.nodes.get(key)?.view);
         return () => {
@@ -91,6 +95,11 @@ export class PeerCatalogs {
             if (!this.managed) this.relabel(key);
             else if (this.nodes.get(key)?.view?.requested) this.restart(key);
         };
+    }
+
+    accepted(key: string, id: string) {
+        const node = this.nodes.get(key);
+        if (node?.awaitingUnlock === id) node.awaitingUnlock = undefined;
     }
 
     reset() {
@@ -147,11 +156,16 @@ export class PeerCatalogs {
 
     savedVersion(file: FileModel) {
         const saved = this.saved.get(file);
-        if (!saved || saved.stamp === file.editSeq) return;
+        if (!saved) return;
+        const edited = saved.stamp !== file.editSeq;
         saved.stamp = file.editSeq;
         for (const [key, id] of saved.keys) {
             const node = this.nodes.get(key);
-            if (node?.device.kind === 'headless') node.refresh?.(id);
+            // The initial listing can race a draft. Once the vault is clean,
+            // offer it even if cancelling the draft left the version unchanged.
+            if (node && (node.deferred?.delete(id) || (edited && node.device.kind === 'headless'))) {
+                node.refresh?.(id);
+            }
         }
     }
 
@@ -207,6 +221,8 @@ export class PeerCatalogs {
             if (node.stop !== stop) return;
             node.stop = undefined;
             node.listed = false;
+            node.deferred = undefined;
+            node.awaitingUnlock = undefined;
             node.negotiating = false;
             node.refresh = undefined;
             node.seen = undefined;
@@ -241,6 +257,7 @@ export class PeerCatalogs {
                 unreachable: retry,
                 named: name => this.named(device, name, current),
                 listing() { if (current()) node.listed = true; },
+                deferred(ids) { if (current()) node.deferred = ids; },
                 heartbeat: event => {
                     if (!current()) return;
                     if (event === 'ack') {
@@ -256,7 +273,7 @@ export class PeerCatalogs {
                     this.receipts.set(file, receipts);
                     this.notify();
                 } : undefined,
-                changed: (state, matches) => {
+                changed: state => {
                     if (!current() || !channel) return;
                     if (state.ready && !node.view?.ready) {
                         node.negotiating = false;
@@ -274,7 +291,7 @@ export class PeerCatalogs {
                         if (requested) importTimeout = window.setTimeout(cancel, 90_000);
                     }
                     node.channel = channel;
-                    node.view = { ...state, matches, request: channel.request, cancel };
+                    node.view = { ...state, request: channel.request, cancel };
                     this.observers.get(key)?.changed(node.view);
                     this.notify();
                     if (state.ready) {
@@ -283,7 +300,9 @@ export class PeerCatalogs {
                     }
                 },
                 received: (offer, bytes) => {
-                    if (current()) this.observers.get(key)?.received(offer, bytes);
+                    if (!current()) return;
+                    node.awaitingUnlock = offer.id;
+                    this.observers.get(key)?.received(offer, bytes);
                 },
                 closed: retry
             });

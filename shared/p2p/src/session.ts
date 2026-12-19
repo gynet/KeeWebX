@@ -16,6 +16,7 @@ export function normalizeDeviceName(value: string): string {
 
 export interface Session {
     readonly liveCatalog?: boolean;
+    readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
     rename?(name: string): Promise<void>;
     /** Round-trip time in milliseconds, independent of application acknowledgements. */
@@ -31,6 +32,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     events: DeviceNameEvents & {
         check(): void;
         liveCatalog?: boolean;
+        interactiveCatalog?: boolean;
         negotiating?: ChannelEvents['negotiating'];
         relaying?(): void;
         unreachable?: ChannelEvents['unreachable'];
@@ -59,11 +61,13 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         await channel.send(frame, undefined, authorizeHandshake);
     }
     const liveCatalog = events.liveCatalog === true;
+    const interactiveCatalog = events.interactiveCatalog === true;
     let deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     const deviceNames = deviceName !== undefined || events.named !== undefined;
     let namesAgreed = false;
     channel = openChannel(transport, route, {
         liveCatalog,
+        interactiveCatalog,
         deviceNames,
         negotiating: events.negotiating && (() => {
             if (!closed && !local) events.negotiating?.();
@@ -145,6 +149,9 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     let queue = Promise.resolve();
     const session: Session = {
         get liveCatalog() { return liveCatalog && established && !closed && channel.liveCatalog === true; },
+        get interactiveCatalog() {
+            return interactiveCatalog && established && !closed && channel.interactiveCatalog === true;
+        },
         get deviceNames() { return namesAgreed && !closed; },
         async rename(name) {
             guard();

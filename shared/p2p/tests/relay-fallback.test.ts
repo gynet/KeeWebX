@@ -70,7 +70,7 @@ test('absent peers, discovery failures and successful direct sessions never requ
     } finally { await Promise.all(sessions.map(session => session.close())); }
 });
 
-test('the authenticated catalog sees only the active transport’s capability and pings outside the data stream', async () => {
+test.each(['liveCatalog', 'interactiveCatalog'] as const)('relay fallback negotiates %s and keeps pings out of band', async feature => {
     const grant = temporaryRelay();
     const wire = observedLink();
     const room = await route(nonce(), { ...network, requestRelay: async () => grant }, 'catalog');
@@ -79,7 +79,7 @@ test('the authenticated catalog sees only the active transport’s capability an
     const transport: PairTransport = {
         open(address, events, mode) {
             const channel = wire.transport.open(address, events, mode);
-            return address.turn ? { ...channel, liveCatalog: true, ping } : channel;
+            return address.turn ? { ...channel, [feature]: true, ping } : channel;
         }
     };
     const keys = await Promise.all([me(), me()]);
@@ -87,8 +87,8 @@ test('the authenticated catalog sees only the active transport’s capability an
     const ready: boolean[] = [];
     const sessions = keys.map((key, i) =>
         connect(transport, room, key, 'catalog', keys[1 - i].publicKey, {
-            liveCatalog: true, check() {}, closed() {},
-            async ready() { ready.push(sessions[i].liveCatalog === true); },
+            [feature]: true, check() {}, closed() {},
+            async ready() { ready.push(sessions[i][feature] === true); },
             async message(fields) { received.push(fields); }
         }));
     try {
@@ -97,8 +97,8 @@ test('the authenticated catalog sees only the active transport’s capability an
         for (const side of wire.endpoints) side.events.negotiating!();
         jest.advanceTimersByTime(10_000);
         await wire.bothRelayed;
-        expect(wire.endpoints.every(side => side.events.liveCatalog)).toBe(true);
-        expect(session.liveCatalog).toBe(false);
+        expect(wire.endpoints.every(side => side.events[feature])).toBe(true);
+        expect(session[feature]).toBe(false);
         await expect(session.ping!()).rejects.toThrow('not ready');
         expect(ping).not.toHaveBeenCalled();
         await wire.handshake();
@@ -111,7 +111,7 @@ test('the authenticated catalog sees only the active transport’s capability an
         expect(received).toEqual([['listing']]);
         expect(wire.queue).toHaveLength(0);
         await session.close();
-        expect(session.liveCatalog).toBe(false);
+        expect(session[feature]).toBe(false);
     } finally {
         reply.resolve(42);
         await Promise.all(sessions.map(session => session.close()));

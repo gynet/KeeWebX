@@ -21,7 +21,7 @@ const { browser, cache, access, session, preferences } = installVaultFixtures(()
 const { rememberManagementVaults } = await import('../management');
 const { allowed, canManageDevices, canPairDevice, clean, eligible, vaultHost, reviewPlan, readSharedCopy, recoveryGuard }:
     typeof import('../host') = require('../host');
-const { listShared }: typeof import('../discovery') = require('../discovery');
+const { listShared, matchOpenVaults }: typeof import('../discovery') = require('../discovery');
 
 async function sharedFixture() {
     const fixture = modelFixture();
@@ -201,8 +201,23 @@ test('listShared suppresses ambiguous roots even when only one copy is clean', a
         expect(result.offers).toEqual([]);
     }
 });
+test('a local vault opened after discovery blocks duplicate imports even without a share grant', async () => {
+    const { model, files, file, device, id } = await sharedFixture();
+    record.copyGrants = [];
+    files.length = 0;
+    expect((await matchOpenVaults(model, device)).matches.has(id)).toBe(false);
+    files.push(file);
+    expect((await matchOpenVaults(model, device)).matches.get(id)).toBe(file);
+    const copy = Object.assign(modelFixture().file, { id: 'copy', db: file.db });
+    files.push(copy);
+    const { matches, byFile } = await matchOpenVaults(model, device);
+    expect(matches.get(id)).toBeNull();
+    expect(byFile.get(file)).toBe(id);
+    expect(byFile.get(copy)).toBe(id);
+    expect((await listShared(model, device)).offers).toEqual([]);
+});
 test('listShared withholds vaults with a stale cache, unsaved changes or a draft', async () => {
-    const { model, file, info, device } = await sharedFixture();
+    const { model, file, info, device, id } = await sharedFixture();
     info.cacheInvalid = true;
     expect((await listShared(model, device)).offers).toEqual([]);
     info.cacheInvalid = false;
@@ -210,7 +225,13 @@ test('listShared withholds vaults with a stale cache, unsaved changes or a draft
     expect((await listShared(model, device)).offers).toEqual([]);
     file.dirty = false;
     draft = file.id;
-    expect((await listShared(model, device)).offers).toEqual([]);
+    const withheld = await listShared(model, device);
+    expect(withheld.offers).toEqual([]);
+    expect(withheld.deferred.has(id)).toBe(true);
+    draft = '';
+    const ready = await listShared(model, device);
+    expect(ready.deferred.size).toBe(0);
+    expect(ready.offers).toEqual([{ id, name: 'Personal' }]);
 });
 test('listShared rejects invalid names after removing the KDBX extension', async () => {
     const { model, file, device } = await sharedFixture();

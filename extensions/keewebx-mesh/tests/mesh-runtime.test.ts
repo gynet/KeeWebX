@@ -24,6 +24,7 @@ const device: Device = { name: 'Phone', key: nonce(), secret: nonce() };
 const additional: Device = { name: 'Tablet', key: nonce(), secret: nonce() };
 let installed: Device[];
 let managementAccess: boolean;
+let pendingDraft: FileModel | undefined;
 const readDevices = mock(async () => installed);
 const files = [{ id: 'work', active: true }, { id: 'travel', active: true }] as FileModel[];
 const records = new Map<string, VaultState>();
@@ -89,7 +90,8 @@ mock.module('comp/app/session-access', () => ({
     })
 }));
 mock.module('../host', () => ({
-    allowed, canManageDevices: () => managementAccess && allowed(), canPairDevice: allowed, eligible: allowed, clean: allowed,
+    allowed, canManageDevices: () => managementAccess && allowed(), canPairDevice: allowed, eligible: allowed,
+    clean: (_model: AppModel, file: FileModel) => allowed() && file !== pendingDraft,
     ownsVault: allowed, vaultHost: reviewHost, reviewPlan: async () => ({ apply: async () => new ArrayBuffer(1) }),
     recoveryGuard: (_model: AppModel, _file: FileModel, current: () => void) => current
 }));
@@ -212,7 +214,7 @@ async function waitForCatalog(count = 1) {
 function ready(hooks: Hooks) {
     hooks.negotiating!();
     hooks.listing();
-    hooks.changed({ available: [], ready: true }, new Map());
+    hooks.changed({ available: [], ready: true });
 }
 
 function unshareAll() {
@@ -347,11 +349,11 @@ test('an import has a fixed deadline and an old cancel action cannot stop the ne
         ready(room.hooks);
         const requested = { id: nonce(), name: 'First' };
         const state = { ready: true, available: [requested], requested };
-        room.hooks.changed(state, new Map());
+        room.hooks.changed(state);
         const cancel = view!.cancel;
         clock.advance(60_000);
         room.hooks.heartbeat!('ack');
-        room.hooks.changed({ ...state, available: [requested, { id: nonce(), name: 'Second' }] }, new Map());
+        room.hooks.changed({ ...state, available: [requested, { id: nonce(), name: 'Second' }] });
         clock.advance(29_999);
         expect(room.stop).not.toHaveBeenCalled();
         clock.advance(1);
@@ -364,6 +366,43 @@ test('an import has a fixed deadline and an old cancel action cannot stop the ne
         expect(sync.peerSessions.status(device.key)).toBe('online');
     } finally { leave(); detach(); }
 });
+
+for (const outcome of ['cancelled', 'accepted'] as const) {
+    test(`reopening the picker retries only unclaimed offers (unlock ${outcome})`, async () => {
+        unshareAll();
+        streaming = true;
+        installed = [device, additional];
+        const sync = profile();
+        using clock = deadlineClock();
+        const detach = sync.attach();
+        const observer = { changed: mock(), received: mock() };
+        let leave = sync.peerSessions.observe(device, observer);
+        try {
+            await waitForCatalog(2);
+            const [owner, other] = catalogs;
+            ready(owner.hooks);
+            ready(other.hooks);
+            const offer = { id: nonce(), name: 'Travel' };
+            const bytes = new ArrayBuffer(32);
+            owner.hooks.changed({ ready: true, available: [offer], requested: offer });
+            // The wire protocol consumes the offer before handing it to the unlock screen.
+            owner.hooks.changed({ ready: true, available: [] });
+            owner.hooks.received(offer, bytes);
+            expect(observer.received).toHaveBeenCalledWith(offer, bytes);
+            leave();
+            expect(owner.stop).not.toHaveBeenCalled();
+            if (outcome === 'accepted') sync.peerSessions.accepted(device.key, offer.id);
+            leave = sync.peerSessions.observe(device, observer);
+            clock.advance(6000);
+            const retry = outcome === 'cancelled';
+            expect(owner.stop).toHaveBeenCalledTimes(retry ? 1 : 0);
+            expect(catalogs.map(room => room.key)).toEqual(retry ?
+                [device.key, additional.key, device.key] : [device.key, additional.key]);
+            expect(other.stop).not.toHaveBeenCalled();
+            expect(sync.peerSessions.status(additional.key)).toBe('online');
+        } finally { leave(); detach(); }
+    });
+}
 
 test('vault confirmation and device presence remain independent across a disconnect', async () => {
     const file = files[0];
@@ -404,11 +443,11 @@ test('browser discovery retries only the failed peer and ignores stale callbacks
         const retried = catalogs[2];
         expect(retried.key).toBe(lost.key);
         retried.hooks.negotiating!();
-        lost.hooks.changed({ available: [], ready: true }, new Map());
+        lost.hooks.changed({ available: [], ready: true });
         lost.hooks.heartbeat!('ack');
         expect(sync.peerSessions.status(lost.key)).toBe('connecting');
         retried.hooks.listing();
-        retried.hooks.changed({ available: [], ready: true }, new Map());
+        retried.hooks.changed({ available: [], ready: true });
         lost.hooks.closed();
         expect(sync.peerSessions.status(lost.key)).toBe('online');
         retried.hooks.closed();
@@ -441,6 +480,36 @@ test('new browser shares use the existing catalog and subsequent saves stay on t
         expect(catalogs).toHaveLength(2);
         for (const room of catalogs) expect(room.stop).not.toHaveBeenCalled();
     } finally { file.editSeq = stamp; detach(); }
+});
+
+test('an existing browser grant omitted during a draft is offered once when the vault becomes clean', async () => {
+    streaming = true;
+    const file = files[0], stamp = file.editSeq;
+    const id = records.get(file.id)!.copyGrants![0].id;
+    const opening = nextSession(records.get(file.id)!.peers[0]);
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await opening;
+        await waitForCatalog();
+        const { hooks, refresh, stop } = catalogs[0];
+        pendingDraft = file;
+        hooks.negotiating!();
+        hooks.listing();
+        hooks.deferred(new Set([id]));
+        hooks.changed({ available: [], ready: true });
+        clock.advance(4000);
+        expect(refresh).not.toHaveBeenCalled();
+        pendingDraft = undefined;
+        clock.advance(2000);
+        expect(refresh).toHaveBeenCalledWith(id);
+        file.editSeq = 1;
+        clock.advance(4000);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(stop).not.toHaveBeenCalled();
+        expect(catalogs).toHaveLength(1);
+    } finally { pendingDraft = undefined; file.editSeq = stamp; detach(); }
 });
 
 test('a new share and each saved version refresh only the authorized node without an open panel', async () => {
@@ -540,7 +609,7 @@ test('one Headless channel carries saves, wake probes and exact version receipts
         hooks.negotiating!();
         expect(sync.peerSessions.status(key)).toBe('connecting');
         hooks.listing();
-        hooks.changed({ available: [], ready: true }, new Map());
+        hooks.changed({ available: [], ready: true });
         expect(sync.peerSessions.status(key)).toBe('online');
         expect(sync.peerSessions.confirmed(key, file, head)).toBe(false);
         hooks.stored!(file, head);

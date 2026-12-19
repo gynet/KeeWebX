@@ -1405,6 +1405,14 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await expect(button(b, 'Send encrypted copy')).toHaveCount(0);
         const dialog = a.locator('.multi-vault-open');
         await expect(dialog.getByText(/Travel \(2\)/).first()).toBeVisible();
+        // Cancelling after delivery must leave the offer reclaimable without
+        // refreshing the app, re-pairing or toggling the owner's permission.
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        await settings(a);
+        await expect(openShared).toBeVisible({ timeout: 30000 });
+        await openShared.click();
+        await expect(dialog.getByText(/Travel \(2\)/).first()).toBeVisible();
         await dialog.locator('#password').fill(password);
         await dialog.locator('#unlock').click();
         const cards = a.locator('.open-vaults__item');

@@ -9,21 +9,36 @@ import { canPairDevice, clean, eligible, ownsVault, readSharedCopy } from './hos
 import { deviceIdentity, devices, state, update, type Device } from './store';
 import { selfName } from './device-name';
 
+// A device session can outlive any particular set of open vaults. Recompute
+// identities from the current roots whenever the picker or a transfer needs them.
+export async function matchOpenVaults(model: AppModel, peer: Device) {
+    const matches = new Map<string, FileModel | null>();
+    const byFile = new Map<FileModel, string>();
+    for (const file of model.files) {
+        if (!eligible(model, file)) continue;
+        const id = await offerId(peer, vaultRoot(file));
+        byFile.set(file, id);
+        matches.set(id, matches.has(id) ? null : file);
+    }
+    return { matches, byFile };
+}
+
 export async function listShared(model: AppModel, peer: Device) {
     const files = new Map<string, FileModel>();
     const offers: Offer[] = [];
     const duplicates = new Set<string>();
-    for (const file of model.files) {
-        if (!eligible(model, file)) continue;
-        const id = await offerId(peer, vaultRoot(file));
-        if (files.has(id)) duplicates.add(id);
+    const deferred = new Set<string>();
+    const { matches } = await matchOpenVaults(model, peer);
+    for (const [id, file] of matches) {
+        if (!file) { duplicates.add(id); continue; }
         files.set(id, file);
-        if (!ownsVault(model, file) || !clean(model, file) || !(await state(file.id)).copyGrants?.some(g => g.key === peer.key && g.id === id)) continue;
+        if (!ownsVault(model, file)) continue;
+        if (!clean(model, file)) { deferred.add(id); continue; }
+        if (!(await state(file.id)).copyGrants?.some(g => g.key === peer.key && g.id === id)) continue;
         const name = file.name.replace(/\.kdbx$/i, '');
         if (validName(name)) offers.push({ id, name });
     }
-    // A duplicated database may have diverged. Never pick one by display order.
-    return { files, offers: offers.filter(offer => !duplicates.has(offer.id)), duplicates };
+    return { files, offers, duplicates, deferred };
 }
 
 export async function openCatalog(model: AppModel, transport: PairTransport, network: Network, device: Device, hooks: {
@@ -34,7 +49,8 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     named?(name: string): Promise<void>;
     stored?(file: FileModel, head: string): void;
     listing(): void;
-    changed(state: CatalogState, matches: Map<string, FileModel | null>): void;
+    deferred(ids: Set<string>): void;
+    changed(state: CatalogState): void;
     received(offer: Offer, bytes: ArrayBuffer): void;
     closed(): void;
 }) {
@@ -45,10 +61,8 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     };
     await verifyPeer();
     const me = await deviceIdentity();
-    const local = await listShared(model, device);
-    const matches = new Map<string, FileModel | null>(local.files);
+    const { matches: local } = await matchOpenVaults(model, device);
     const sent = new Map<string, { file: FileModel; head: string; validate(): void }>();
-    for (const id of local.duplicates) matches.set(id, null);
     check(current(), 'inactive');
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
@@ -67,17 +81,17 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             await verifyPeer();
             hooks.listing();
             const visible = await listShared(model, device);
+            hooks.deferred(visible.deferred);
             // A newly unlocked vault can join a resident session. Preserve
             // the original binding if a second copy with the same root opens.
             for (const [id, file] of visible.files) {
-                if (!local.files.has(id)) local.files.set(id, file);
-                matches.set(id, visible.duplicates.has(id) ? null : file);
+                if (!local.has(id)) local.set(id, file);
             }
-            return visible.offers.filter(offer => visible.files.get(offer.id) === local.files.get(offer.id));
+            return visible.offers.filter(offer => visible.files.get(offer.id) === local.get(offer.id));
         },
         async read(offer) {
             await verifyPeer();
-            const file = local.files.get(offer.id);
+            const file = local.get(offer.id);
             check(file && clean(model, file), 'inactive');
             const { bytes: snapshot, head, validate } = await readSharedCopy(model, file, () => {
                 check(current() && ownsVault(model, file) && file.name.replace(/\.kdbx$/i, '') === offer.name, 'no longer shared');
@@ -99,9 +113,9 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             if (hooks.stored) sent.set(id, { file, head, validate });
             return snapshot;
         },
-        changed: value => hooks.changed(value, matches),
+        changed: hooks.changed,
         received(offer, bytes) {
-            check(current() && !matches.has(offer.id) && !model.fileInfos.some(info => info.shareSource?.id === offer.id), 'already here');
+            check(current() && !local.has(offer.id) && !model.fileInfos.some(info => info.shareSource?.id === offer.id), 'already here');
             hooks.received(offer, bytes);
         }
     });

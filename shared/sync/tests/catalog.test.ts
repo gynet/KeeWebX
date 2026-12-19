@@ -100,6 +100,44 @@ test.each(['enabled', 'legacy'])('catalog negotiates device names without stream
     } finally { left.stop(); right.stop(); }
 });
 
+test('a mislabeled Headless peer gets a single-use copy without negotiating incompatible updates', async () => {
+    const wire = link(), secret = nonce();
+    const transport: PairTransport = {
+        open(address, events, mode) {
+            const channel = wire.transport.open(address, events, mode);
+            const remote = () => wire.endpoints.find(side => side.events !== events)?.events;
+            return {
+                ...channel,
+                get liveCatalog() { return remote()?.liveCatalog; },
+                get interactiveCatalog() { return remote()?.interactiveCatalog; }
+            };
+        }
+    };
+    const [browser, node] = await Promise.all([me(), me()]);
+    const offer = { id: nonce(), name: 'Work' };
+    const owner = catalogHost([offer]), guest = catalogHost();
+    const sender = await catalog(transport, browser, network, { key: node.publicKey, secret }, {
+        ...owner, interactive: true, role: 'browser'
+    });
+    const receiver = await catalog(transport, node, network, { key: browser.publicKey, secret }, {
+        ...guest, role: 'headless', offered() { throw Error('Unexpected update'); }
+    });
+    try {
+        await wire.handshake();
+        expect(wire.endpoints.map(side => [side.events.liveCatalog, side.events.interactiveCatalog]))
+            .toEqual([[false, true], [true, false]]);
+        expect(sender.streaming || receiver.streaming).toBe(false);
+        const [item] = guest.state.available;
+        await receiver.request(item);
+        await wire.drain();
+        expect(guest.copies).toEqual([{ offer, bytes: kdbx() }]);
+        await expect(receiver.confirm(item, kdbx())).rejects.toThrow('unexpected copy');
+        await expect(sender.refresh(offer.id)).rejects.toThrow('live catalog unavailable');
+        expect(wire.queue).toEqual([]);
+        expect(wire.endpoints.every(side => !side.closed)).toBe(true);
+    } finally { sender.stop(); receiver.stop(); }
+});
+
 test('knowing the catalog secret without the pinned key grants no listing', async () => {
     const { wire, owner, guest } = await catalogs(undefined, (await me()).publicKey);
     let listed = false;

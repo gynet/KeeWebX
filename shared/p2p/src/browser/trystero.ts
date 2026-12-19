@@ -177,6 +177,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             };
         }
         const live = events.liveCatalog === true ? capability('kwxLive') : undefined;
+        const picker = events.interactiveCatalog === true ? capability('kwxPicker') : undefined;
         const names = events.deviceNames === true ? capability('kwxName') : undefined;
         room.onPeerJoin(({ peerId }) => enqueue(async () => {
             check(!target, 'already connected');
@@ -200,8 +201,9 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             if (abort.signal.aborted) return;
             local = binding(connection.localDescription);
             remote = binding(connection.remoteDescription);
-            if (live || names) {
+            if (live || picker || names) {
                 if (live) await live.announce();
+                if (picker) await picker.announce();
                 if (names) await names.announce();
                 check(currentPeer(), 'closed');
             }
@@ -226,6 +228,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         });
         return {
             get liveCatalog() { return live?.supported === true; },
+            get interactiveCatalog() { return picker?.supported === true; },
             get deviceNames() { return names?.supported === true; },
             // Keep the request off the ordered receive queue. A delayed pong
             // must not hold up catalog messages, acknowledgements or teardown.
