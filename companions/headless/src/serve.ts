@@ -1,7 +1,7 @@
 import type { Identity } from '@keewebx/crypto';
 import type { Pair } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { catalog, type Offer } from '@keewebx/sync/catalog';
+import { catalog, catalogTransferTimeoutMs, type Offer } from '@keewebx/sync/catalog';
 import { backoffDelay, waitForRetry } from '@keewebx/sync/retry';
 import { saveCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
@@ -23,12 +23,10 @@ interface PeerOptions {
     log(message: string): void;
 }
 
-const copyTimeout = 90_000;
-
 // The queue belongs to a single authenticated session. Only a completed
 // readback can send a receipt or release the next item for processing.
 async function session({ transport, network = pairingNetwork(), local, peer, signal, current, store, log,
-    connectivity, diagnostic, deviceName }: PeerOptions) {
+    connectivity, diagnostic, deviceName }: PeerOptions, restart: () => void) {
     const started = performance.now();
     const elapsed = () => performance.now() - started;
     const listed = Promise.withResolvers<boolean>();
@@ -39,6 +37,8 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     let active = true, online = false, receivedList = false;
     let channel: Awaited<ReturnType<typeof catalog>> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let requestedAt = 0;
+    const duration = () => performance.now() - requestedAt;
 
     function stop() {
         if (!active) return;
@@ -57,11 +57,19 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         // Recheck an established data channel before replacing it. Discovery
         // sockets bound to an old network need a new subscription.
         if (online) channel?.probe();
-        else stop();
+        else {
+            restart();
+            stop();
+        }
     }
     function offered(offer: Offer) {
         offers.push(offer);
         waiting?.resolve();
+    }
+    function requestTimeout() {
+        if (!active || !pending) return;
+        diagnostic?.('snapshot.timeout', { durationMs: duration() });
+        stop();
     }
     signal.addEventListener('abort', stop, { once: true });
     connectivity?.addEventListener('change', changedNetwork);
@@ -88,6 +96,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
                 async list() { return []; },
                 async read() { throw Error('No outbound offers'); },
                 offered: store ? offered : undefined,
+                requestTimeout,
                 changed(state) {
                     if (state.declined) {
                         diagnostic?.('snapshot.declined');
@@ -122,13 +131,9 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
                 waiting = undefined;
                 continue;
             }
-            const requestedAt = performance.now();
-            const duration = () => performance.now() - requestedAt;
-            deadline = setTimeout(() => {
-                diagnostic?.('snapshot.timeout', { durationMs: duration() });
-                stop();
-            }, copyTimeout);
+            requestedAt = performance.now();
             pending = Promise.withResolvers<ArrayBuffer | undefined>();
+            deadline = setTimeout(requestTimeout, catalogTransferTimeoutMs);
             diagnostic?.('snapshot.requested');
             void channel.request(offer).catch(stop);
             const bytes = await pending.promise;
@@ -149,7 +154,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
             if (channel.streaming && available()) {
                 confirming = Promise.withResolvers<boolean>();
                 const done = confirming;
-                deadline = setTimeout(stop, copyTimeout);
+                deadline = setTimeout(stop, catalogTransferTimeoutMs);
                 void channel.confirm(offer, bytes).then(() => done.resolve(true), stop);
                 const confirmed = await done.promise;
                 clearTimeout(deadline);
@@ -172,17 +177,31 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
 }
 
 export async function servePeer(options: PeerOptions, wait = waitForRetry) {
-    const { current, signal, diagnostic } = options;
+    const { current, signal, connectivity, diagnostic } = options;
     let failures = 0;
     while (!signal.aborted) {
         current();
-        const connected = await session(options);
+        // The backoff belongs to the network where discovery failed. On a
+        // new network, skip any remaining delay and start a fresh cycle.
+        const retry = new AbortController();
+        const restart = () => retry.abort();
+        const connected = await session(options, restart);
         if (signal.aborted) break;
         current();
-        failures = connected ? 1 : failures + 1;
-        const retryMs = backoffDelay(failures);
-        diagnostic?.('discovery.retry', { retryMs });
-        try { await wait(retryMs, signal); }
-        catch (error) { if (!signal.aborted) throw error; }
+        if (!retry.signal.aborted) {
+            failures = connected ? 1 : failures + 1;
+            const retryMs = backoffDelay(failures);
+            const waiting = AbortSignal.any([signal, retry.signal]);
+            connectivity?.addEventListener('change', restart);
+            try {
+                diagnostic?.('discovery.retry', { retryMs });
+                await wait(retryMs, waiting);
+            } catch (error) {
+                if (!waiting.aborted) throw error;
+            } finally {
+                connectivity?.removeEventListener('change', restart);
+            }
+        }
+        if (retry.signal.aborted) failures = 0;
     }
 }

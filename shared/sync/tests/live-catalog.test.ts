@@ -43,17 +43,18 @@ async function pair(live = true, ping?: () => Promise<number>, onHeartbeat?: (ev
     const source = await owner(live, ping, onHeartbeat);
     const { browser, node, secret, transport, wire, sender } = source;
     const updates: Offer[] = [], copies: ArrayBuffer[] = [];
+    const requestTimeout = mock(() => {});
     let state: CatalogState = { ready: false, available: [] };
     const receiver = await catalog(transport, node, network, { key: browser.publicKey, secret }, {
         current: () => true, async list() { return []; }, async read() { throw Error('unexpected read'); },
-        changed(value) { state = value; }, closed() {}, heartbeat: onHeartbeat,
+        changed(value) { state = value; }, closed() {}, heartbeat: onHeartbeat, requestTimeout,
         offered(offer) { updates.push(offer); },
         received(_offer, bytes) { copies.push(bytes); }
     });
     await wire.handshake();
     expect(state.ready).toBe(true);
     return {
-        ...source, receiver, updates, copies, initial: state.available[0],
+        ...source, receiver, updates, copies, requestTimeout, initial: state.available[0],
         [Symbol.dispose]() { sender.stop(); receiver.stop(); }
     };
 }
@@ -276,6 +277,27 @@ test('resuming before the timer callback cannot accept a late storage receipt', 
     expect(peers.stored).not.toHaveBeenCalled();
     expect(clock.pendingCount).toBe(0);
 });
+
+for (const delay of [89_999, 90_000]) {
+    test(`a queued copy delivered after ${delay} ms respects the receiver deadline on wake`, async () => {
+        using clock = deadlineClock();
+        using peers = await pair();
+        await peers.receiver.request(peers.initial);
+        await peers.wire.step(); // Queue the copy before the receiver suspends.
+        clock.sleep(delay);
+        await peers.wire.drain();
+        if (delay < 90_000) {
+            expect(peers.copies).toEqual([snapshot(1)]);
+            expect(peers.requestTimeout).not.toHaveBeenCalled();
+            expect(peers.receiver.streaming).toBe(true);
+        } else {
+            expect(peers.copies).toEqual([]);
+            expect(peers.requestTimeout).toHaveBeenCalledTimes(1);
+            expect(peers.receiver.streaming).toBe(false);
+        }
+        expect(peers.stored).not.toHaveBeenCalled();
+    });
+}
 
 test('a stalled ping closes its catalog once without confirming a copy', async () => {
     using clock = deadlineClock();

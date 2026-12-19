@@ -57,6 +57,48 @@ test('stopping during negotiation suppresses both timeout and late activation', 
     expect(jest.getTimerCount()).toBe(0);
 });
 
+test('a timed-out neighbor and its late reply do not disturb another peer or its replacement', async () => {
+    const late = Promise.withResolvers<number>();
+    const closed = mock(() => {});
+    const healthy = peerSession(network, { role: 'browser' }, closed);
+    const lost = mock(() => {});
+    const stale = peerSession(network, { role: 'browser' }, lost);
+    const replacement = peerSession(network, { role: 'browser' }, closed);
+    const ping = mock(async () => 5);
+    const nextPing = mock(async () => 3);
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+    try {
+        healthy.negotiating();
+        stale.negotiating();
+        healthy.listed(ping);
+        stale.listed(() => late.promise);
+        jest.advanceTimersByTime(25_000);
+        await settle();
+        jest.advanceTimersByTime(12_000);
+        expect(lost).toHaveBeenCalledTimes(1);
+        expect(healthy.ready).toBe(true);
+        replacement.negotiating();
+        replacement.listed(nextPing);
+        late.resolve(2);
+        await settle();
+        expect(stale.ready).toBe(false);
+        expect(jest.getTimerCount()).toBe(2);
+        jest.advanceTimersByTime(13_000);
+        await settle();
+        expect(ping).toHaveBeenCalledTimes(2);
+        expect(nextPing).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(12_000);
+        await settle();
+        expect(nextPing).toHaveBeenCalledTimes(1);
+        expect(closed).not.toHaveBeenCalled();
+    } finally {
+        healthy.stop();
+        stale.stop();
+        replacement.stop();
+    }
+    expect(jest.getTimerCount()).toBe(0);
+});
+
 for (const role of ['browser', 'headless'] as const) {
     test(`${role} starts its own cadence only after listing and wake probes share one deadline`, async () => {
         const interval = role === 'browser' ? 25_000 : 15_000;

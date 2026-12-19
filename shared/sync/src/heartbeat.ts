@@ -31,8 +31,14 @@ export function heartbeat(ping: () => Promise<number>, lost: () => void,
     }
     function probe() {
         if (stopped) return;
-        const delayed = Date.now() - due > timeoutMs;
-        if (pending && !delayed) return;
+        const lateness = Date.now() - due;
+        const delayed = lateness > timeoutMs;
+        // A network event can run before the expired timer. Respect the same
+        // deadline as finish(), including the fresh probe after a long sleep.
+        if (pending && !delayed) {
+            if (lateness >= 0) fail('timeout');
+            return;
+        }
         pending = true;
         const attempt = ++generation;
         clearTimeout(timer);

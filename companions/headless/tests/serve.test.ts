@@ -3,7 +3,10 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nonce } from '@keewebx/crypto';
+import type { PairTransport } from '@keewebx/p2p/transport';
 import { catalog, type Offer } from '@keewebx/sync/catalog';
+import { waitForRetry } from '@keewebx/sync/retry';
+import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import { link, me } from '../../../shared/p2p/tests/link';
 import { initStore, openStore, StorageError, storeStatus } from '../src';
 import { pairingNetwork } from '../src/pair-device';
@@ -12,7 +15,13 @@ import { kdbx } from './volume-kdbx.mjs';
 
 const offer = () => ({ id: nonce(), name: 'Private fixture' });
 
-async function fixture(options: Partial<Pick<Parameters<typeof servePeer>[0], 'store' | 'current' | 'diagnostic'>> = {}) {
+type FixtureOptions = Pick<Parameters<typeof servePeer>[0], 'store' | 'diagnostic' | 'connectivity'> & {
+    current?(): void;
+    ping?(): Promise<number>;
+    stored?(offer: Offer, head: string): void;
+};
+
+async function fixture({ ping, stored, ...options }: FixtureOptions = {}) {
     const wire = link();
     const [local, browser] = await Promise.all([me(), me()]);
     const secret = nonce();
@@ -20,13 +29,15 @@ async function fixture(options: Partial<Pick<Parameters<typeof servePeer>[0], 's
     const listening = Promise.withResolvers<void>();
     const retries: number[] = [];
     const logs: string[] = [];
-    const running = servePeer({
-        local, peer: { key: browser.publicKey, secret }, signal: controller.signal,
-        transport: { open(...args) {
+    const transport: PairTransport = {
+        open(...args) {
             const channel = wire.transport.open(...args);
             listening.resolve();
-            return channel;
-        } },
+            return { ...channel, ping, liveCatalog: !!stored };
+        }
+    };
+    const running = servePeer({
+        local, peer: { key: browser.publicKey, secret }, signal: controller.signal, transport,
         current() {}, log(message) { logs.push(message); }, ...options
     }, async ms => {
         if (retries.length >= 3) throw Error('Unexpected retry loop');
@@ -51,8 +62,8 @@ async function fixture(options: Partial<Pick<Parameters<typeof servePeer>[0], 's
         const endpoint = wire.endpoints.at(-1)!;
         const previous = logs.length;
         let listed: number | undefined;
-        sender = await catalog(wire.transport, browser, pairingNetwork(), { key: local.publicKey, secret }, {
-            current: () => true, async list() { return offers; }, read,
+        sender = await catalog(transport, browser, pairingNetwork(), { key: local.publicKey, secret }, {
+            current: () => true, async list() { return offers; }, read, stored,
             changed(state) { if (state.ready) listed = state.available.length; },
             received() { throw Error('The node must never send a copy'); },
             closed() {}
@@ -122,6 +133,134 @@ test('presence alone can reconnect without requesting shared files', async () =>
         expect(reads).toBe(0);
     } finally { await server.stop(); }
     expect(await server.result).toBeUndefined();
+});
+
+test('a network change restarts stale discovery immediately but probes an established peer in place', async () => {
+    const connectivity = new EventTarget();
+    const events: string[] = [];
+    const server = await fixture({ connectivity, ping: async () => 8, diagnostic: event => events.push(event) });
+    try {
+        await server.listening;
+        const first = server.endpoints[0];
+        first.events.negotiating!();
+        connectivity.dispatchEvent(new Event('change'));
+        await server.pump(() => server.endpoints.length === 2);
+        expect(first.closed).toBe(true);
+        expect(server.retries).toEqual([]);
+        await server.connect([], async () => { throw Error('unexpected read'); });
+        connectivity.dispatchEvent(new Event('change'));
+        connectivity.dispatchEvent(new Event('change'));
+        await server.pump(() => events.includes('heartbeat.ack'));
+        expect(events.filter(event => event === 'heartbeat.sent')).toHaveLength(1);
+        expect(server.logs).toEqual(['Peer online.']);
+        expect(server.endpoints).toHaveLength(3);
+    } finally { await server.stop(); }
+});
+
+test('a wake or network change interrupts capped backoff and resets the retry delay', async () => {
+    const connectivity = new EventTarget();
+    const controller = new AbortController();
+    const [local, browser] = await Promise.all([me(), me()]);
+    const waiting = Promise.withResolvers<AbortSignal>();
+    const delays: number[] = [];
+    const running = servePeer({
+        connectivity, local, peer: { key: browser.publicKey, secret: nonce() }, signal: controller.signal,
+        transport: { open() { throw Error('offline'); } },
+        current() {}, log() {}
+    }, async (ms, signal) => {
+        delays.push(ms);
+        if (delays.length < 6) return;
+        if (delays.length > 6) return controller.abort();
+        waiting.resolve(signal);
+        await waitForRetry(ms, signal);
+    });
+    try {
+        const pending = await waiting.promise;
+        expect(delays[5]).toBeGreaterThanOrEqual(60_000);
+        connectivity.dispatchEvent(new Event('change'));
+        expect(pending.aborted).toBe(true);
+        await running;
+        expect(delays).toHaveLength(7);
+        expect(delays[6]).toBeGreaterThanOrEqual(3000);
+        expect(delays[6]).toBeLessThan(5000);
+    } finally {
+        controller.abort();
+        await running;
+    }
+});
+
+test('a copy arriving before the overdue timer runs after wake cannot enter storage', async () => {
+    const bytes = await kdbx.save('Late');
+    using clock = deadlineClock();
+    const events: string[] = [];
+    let reads = 0;
+    const server = await fixture({
+        diagnostic: event => events.push(event),
+        store: {
+            async list() { reads++; throw Error('unexpected storage access'); },
+            async putIfAbsent() { throw Error('unexpected write'); },
+            async read() { throw Error('unexpected read'); },
+            close() {}
+        }
+    });
+    try {
+        await server.connect([offer()], async () => {
+            clock.sleep(90_000);
+            return bytes;
+        });
+        await server.pump(() => reads > 0 || server.retries.length > 0);
+        clock.advance(1);
+        expect(reads).toBe(0);
+        expect(events.filter(event => event.startsWith('snapshot.'))).toEqual(['snapshot.requested', 'snapshot.timeout']);
+        expect(server.retries).toHaveLength(1);
+    } finally { await server.stop(); }
+});
+
+test('disconnecting after commit but before readback only sends a receipt after a fresh listing', async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'serve-receipt-'));
+    const directory = join(root, 'store');
+    try {
+        initStore(directory);
+        const store = openStore(directory);
+        const resume = Promise.withResolvers<void>();
+        let reading = false, receipts = 0;
+        const events: string[] = [];
+        const server = await fixture({
+            store: {
+                ...store,
+                async read(...args) {
+                    reading = true;
+                    await resume.promise;
+                    return store.read(...args);
+                }
+            },
+            stored() { receipts++; },
+            diagnostic: event => events.push(event)
+        });
+        try {
+            const item = offer();
+            const bytes = await kdbx.save('Reconnected');
+            const disconnect = await server.connect([item], async () => bytes);
+            await server.pump(() => reading);
+            expect(storeStatus(directory).revisions).toBe(1);
+            disconnect();
+            resume.resolve();
+            await server.pump(() => server.retries.length > 0);
+            expect(receipts).toBe(0);
+            expect(events).not.toContain('snapshot.confirmed');
+            await server.connect([item], async () => bytes);
+            await server.pump(() => receipts > 0 && events.includes('snapshot.confirmed'));
+            expect(receipts).toBe(1);
+            expect(storeStatus(directory).revisions).toBe(1);
+            expect(events.filter(event => event.startsWith('snapshot.'))).toEqual([
+                'snapshot.requested', 'snapshot.requested', 'snapshot.unchanged', 'snapshot.confirmed'
+            ]);
+        } finally {
+            resume.resolve();
+            await server.stop();
+            store.close();
+        }
+    } finally { rmSync(root, { recursive: true }); }
 });
 
 test('a store receives each offer after the prior write, then deduplicates a fresh listing', async () => {

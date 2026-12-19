@@ -13,7 +13,9 @@ export interface CatalogState {
     ready: boolean;
 }
 
-const receiptTimeoutMs = 90_000;
+// The receiver starts this budget when requesting a copy. The sender starts
+// its own budget when the request arrives, inclusive of the storage receipt.
+export const catalogTransferTimeoutMs = 90_000;
 interface PendingCopy {
     offer: Offer;
     head?: string;
@@ -44,6 +46,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     events: DeviceNameEvents & PeerSessionEvents & {
         current(): boolean;
         unreachable?(reason: 'relay' | 'peer'): void;
+        requestTimeout?(): void;
         /** Update an open picker without requesting a copy or tracking backup receipts. */
         interactive?: boolean;
         /** Optional streaming updates. Older peers continue using single-use listings. */
@@ -65,11 +68,11 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const interactive = events.interactive === true;
     const backup = interactive ? undefined : events;
     let received: Offer | undefined;
-    let requested: Offer | undefined;
+    let requested: { offer: Offer; expiresAt: number } | undefined;
     const interrupt = () => finish('interrupted');
     const lifecycle = peerSession(network, events, interrupt);
     const notify = (declined = false) => events.changed({
-        available: [...remote.values()], requested, declined, ready: lifecycle.ready
+        available: [...remote.values()], requested: requested?.offer, declined, ready: lifecycle.ready
     });
     // The selected device type can change locally. Only use streaming when
     // both peers agree on the same protocol, otherwise keep single-use offers.
@@ -165,7 +168,8 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 // Bound the whole read, transfer and receipt. Transport pongs and
                 // subsequent saves cannot extend an outstanding storage request.
                 if (live() && backup?.stored) pending.set(id, {
-                    offer, expiresAt: Date.now() + receiptTimeoutMs, timer: setTimeout(interrupt, receiptTimeoutMs)
+                    offer, expiresAt: Date.now() + catalogTransferTimeoutMs,
+                    timer: setTimeout(interrupt, catalogTransferTimeoutMs)
                 });
                 const snapshot = await events.read(offer);
                 guard();
@@ -177,7 +181,13 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 await session.send(['copy', id], snapshot);
                 return;
             }
-            check(requested && requested.id === id, 'unsolicited');
+            check(requested && requested.offer.id === id, 'unsolicited');
+            // A queued response may beat the caller's timeout callback on wake.
+            if (Date.now() >= requested.expiresAt) {
+                try { events.requestTimeout?.(); }
+                finally { interrupt(); }
+                return;
+            }
             // Older senders can still decline an individual transfer.
             if (kind === 'decline' && !bytes) {
                 requested = undefined;
@@ -186,7 +196,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
             }
             check(kind === 'copy' && bytes, 'copy');
             validate(bytes);
-            const offer = requested;
+            const { offer } = requested;
             requested = undefined;
             if (live() && (interactive || backup?.offered)) {
                 remote.delete(id);
@@ -218,7 +228,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         async request(offer: Offer) {
             guard();
             check(lifecycle.ready && !requested && !received && remote.get(offer.id) === offer, 'stale offer');
-            requested = offer;
+            requested = { offer, expiresAt: Date.now() + catalogTransferTimeoutMs };
             notify();
             await session.send(['request', offer.id]);
         },

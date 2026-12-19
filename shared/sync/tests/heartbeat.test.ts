@@ -4,6 +4,29 @@ import { heartbeat, type HeartbeatEvent } from '../src/heartbeat';
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
 
+test('a network change at the probe deadline cannot keep an expired session alive', async () => {
+    const reply = Promise.withResolvers<number>();
+    const ping = mock(() => reply.promise);
+    const lost = mock(() => {});
+    const events: HeartbeatEvent[] = [];
+    const monitor = heartbeat(ping, lost, event => events.push(event));
+    try {
+        monitor.probe();
+        await Promise.resolve();
+        setSystemTime(Date.now() + 11_999);
+        monitor.probe();
+        expect(lost).not.toHaveBeenCalled();
+        setSystemTime(Date.now() + 1);
+        monitor.probe();
+        expect(lost).toHaveBeenCalledTimes(1);
+        reply.resolve(1);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(ping).toHaveBeenCalledTimes(1);
+        expect(events).toEqual(['sent', 'timeout']);
+        expect(jest.getTimerCount()).toBe(0);
+    } finally { monitor.stop(); }
+});
+
 // Advance the wall clock only. Promise reactions can run before overdue
 // timers when a suspended browser or resident node resumes.
 for (const outcome of ['reply', 'rejection']) {
