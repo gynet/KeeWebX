@@ -17,5 +17,9 @@ export default defineConfig({
                 }
             }
         }
+    }, {
+        name: 'mobile-webkit-presence',
+        testMatch: '**/next-mesh-presence.spec.ts',
+        use: { ...devices['iPhone 13'] }
     }]
 });

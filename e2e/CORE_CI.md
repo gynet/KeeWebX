@@ -37,3 +37,7 @@ UDP port at `127.0.0.1` so the browsers can connect even when mDNS is unavailabl
 The temporary Firefox profile allows loopback ICE candidates. Both browsers keep
 host address masking enabled and exchange encrypted KDBX files over real WebRTC.
 Mobile WebKit emulation does not cover physical iPhone behavior.
+
+Use `--project=mobile-webkit-presence` with the same config to check saved
+Headless rows after a page resumes, a vault unlocks or IndexedDB closes.
+These tests use synthetic pairings and the browser's own storage.

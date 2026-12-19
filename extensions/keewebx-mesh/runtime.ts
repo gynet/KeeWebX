@@ -357,6 +357,10 @@ class Runtime {
         this.notify();
     }
     private nameRevision = 0;
+    private pairingRevision = 0;
+    // Presence and transfer progress do not invalidate a device list read.
+    // A session reset (including a local or remote unpair) always does.
+    get deviceListVersion() { return this.generation + '/' + this.pairingRevision + '/' + this.nameRevision; }
     get deviceNameVersion() { return this.nameRevision; }
     renameSelf(value: string) {
         const name = saveSelfName(value);
@@ -385,6 +389,7 @@ class Runtime {
         if (!current()) return;
         if ('name' in change || device.kind === 'headless' || change.kind === 'headless') this.nameRevision++;
         if ('kind' in change) {
+            this.pairingRevision++;
             if ((change.kind === 'headless') !== (device.kind === 'headless')) {
                 this.peerSessions.relabel(device.key);
                 this.tick();
@@ -610,11 +615,15 @@ class Runtime {
                 const device = { ...peer, ...deviceNames(name, proposed), ...(kind ? { kind } : {}) };
                 await addDevice(device, valid);
                 installed = device;
+                // The last pairing receipt can be interrupted after IndexedDB
+                // commits. Invalidate the old scan even if complete never runs.
+                this.pairingRevision++;
+                this.peerSessions.relabel(device.key);
+                this.removals.wake();
+                this.notify();
             },
             complete: () => {
                 if (!installed || !valid()) return;
-                this.peerSessions.relabel(installed.key);
-                this.removals.wake();
                 events.paired(installed);
                 this.tick();
                 this.notify();

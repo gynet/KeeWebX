@@ -1203,6 +1203,27 @@ test('first sync includes owner changes made while the shared copy waits for unl
         }
         await button(b, 'Browse vault').click();
         await expect(b.locator('.vault-p2p summary')).toBeVisible();
+        if (phone) {
+            // Lose the live session on both ends. The saved row must be
+            // available on the phone before the original peer even starts.
+            await a.goto('about:blank');
+            await b.reload();
+            async function unlockSaved(page: Page) {
+                await page.locator('#password').fill(password);
+                await page.locator('#unlock').click();
+                await expect(row(page, 'Phone maps')).toBeVisible();
+            }
+            await unlockSaved(b);
+            await settings(b);
+            const paired = b.getByRole('region', { name: 'Paired devices' });
+            await expect(paired.getByText('Laptop', { exact: true })).toBeVisible();
+            await expect(paired).toContainText('0 of 1 online');
+            await visitApp(a);
+            await unlockSaved(a);
+            await expect(paired).toContainText('1 of 1 online', { timeout: 45_000 });
+            await button(b, 'Back to vault').click();
+            await confirmed();
+        }
         if (turn) {
             await settings(a);
             const status = a.locator('.device-sync__turn-status');

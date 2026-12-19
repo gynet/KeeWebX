@@ -137,7 +137,8 @@ const devicesKey = ['device-sync-devices', 1];
 export async function devices(): Promise<Device[]> {
     const list = await transaction<Device[] | undefined>(devicesKey);
     if (list === undefined) return [];
-    check(Array.isArray(list), 'invalid device list');
+    check(Array.isArray(list) && list.every(device => device && typeof device.key === 'string' &&
+        typeof device.secret === 'string' && typeof device.name === 'string'), 'invalid device list');
     return list;
 }
 

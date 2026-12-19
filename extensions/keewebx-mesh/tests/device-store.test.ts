@@ -42,6 +42,12 @@ function profile(...initial: Device[]) {
     return { writes: () => writes, failCommit: () => { rollback = true; } };
 }
 
+test('a damaged device record fails the read without returning an empty list or replacing the record', async () => {
+    const db = profile(null as unknown as Device);
+    await expect(devices()).rejects.toThrow('invalid device list');
+    expect(db.writes()).toBe(0);
+});
+
 test('legacy aliases survive remote renames and clearing reveals the most recent proposal', async () => {
     const other = { ...peer, key: 'two', name: 'Tablet' };
     const db = profile(peer, other);

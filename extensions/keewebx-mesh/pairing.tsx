@@ -37,20 +37,24 @@ type Props = { model: AppModel; onPaired(device: Device): void };
 
 export function Pairing({ additional, model, onPaired }: Props & { additional: boolean }) {
     const [adding, setAdding] = useState(false);
-    if (!additional) return <PairingSession model={model} onPaired={onPaired} />;
-    return <div class="device-sync__more">
-        <button type="button" class="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-            <Icon name={adding ? 'chevron' : 'plus'} />{t('Pair another device')}
-        </button>
-        {adding && <PairingSession model={model} onPaired={device => {
-            setAdding(false);
-            onPaired(device);
-        }} />}
-    </div>;
+    // A refreshed list can gain its first row between the local commit
+    // and the peer's final receipt. Keep the handshake mounted until then.
+    return <>
+        {additional && <div class="device-sync__more">
+            <button type="button" class="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+                <Icon name={adding ? 'chevron' : 'plus'} />{t('Pair another device')}
+            </button>
+        </div>}
+        {(!additional || adding) && <PairingSession model={model} onStart={() => setAdding(true)}
+            onPaired={device => {
+                setAdding(false);
+                onPaired(device);
+            }} />}
+    </>;
 }
 
 // Closing the panel unmounts this session and stops its camera and handshake.
-function PairingSession({ model, onPaired }: Props) {
+function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void }) {
     const sync = runtime(model);
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
@@ -101,6 +105,7 @@ function PairingSession({ model, onPaired }: Props) {
     }, [model, sync.config, sync.turn]);
     async function start(source?: File | 'camera') {
         cancel();
+        onStart();
         setBusy(true); setError('');
         const attempt = generation.current;
         const current = () => attempt === generation.current;

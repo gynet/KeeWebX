@@ -1658,6 +1658,8 @@
   "Device types are labels you choose in this browser.": "Les types d’appareils sont des libellés que vous choisissez dans ce navigateur.",
   "e.g. Work laptop": "Ex. ordinateur de travail",
   "Paired devices": "Appareils associés",
+  "Could not read paired devices from browser storage.": "Impossible de lire les appareils associés dans le stockage du navigateur.",
+  "No paired devices in this browser profile.": "Aucun appareil associé dans ce profil de navigateur.",
   "Unpair {}? Sharing and sync stop for all vaults. Both devices keep their copies.": "Dissocier {} ? Le partage et la synchronisation s’arrêtent pour tous les coffres. Chaque appareil conserve ses copies.",
   "Remove device": "Retirer l’appareil",
   "Pair another device": "Associer un autre appareil",

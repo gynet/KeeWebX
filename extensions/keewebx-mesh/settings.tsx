@@ -14,10 +14,11 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { ReceiveVault } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
-import { allowed, canManageDevices, canPairDevice, clean, eligible, recoveryGuard } from './host';
+import { allowed, clean, eligible, recoveryGuard } from './host';
+import { usePairedDevices } from './paired-devices';
 import { runtime } from './runtime';
 import { defaultNetwork, parseServices, serviceFields } from './services';
-import { devices, Device, state } from './store';
+import { type Device, state } from './store';
 import { Icon } from 'ui-kit/mark';
 import { Members, ThisDevice } from './members';
 import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
@@ -184,11 +185,8 @@ function ExistingStorage({ model, file, onManageLocalFile }: Props & { onManageL
 export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; onManageLocalFile(): void }) {
     const sync = runtime(model);
     const receive = useContext(ReceiveVault);
-    const canPair = canPairDevice(model);
-    const canManage = canManageDevices(model);
-    const [paired, setPaired] = useState<Device>();
-    const [version, repaint] = useState(0);
-    const [known, setList] = useState<Device[]>([]);
+    const { canPair, canManage, paired, added, removed, list, failed, loading, retry } = usePairedDevices(model);
+    const [, repaint] = useState(0);
     const { register, canShare, selectedVaults } = useStorageTargets();
     const [offline, setOffline] = useState(navigator.onLine === false);
     useEffect(() => {
@@ -200,22 +198,10 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             window.removeEventListener('offline', update);
         };
     }, []);
-    // Without an unlocked vault, expose only this screen's newly approved
-    // device. Never populate the list from older pairings in a locked profile.
-    const list = canManage ? known : paired && canPair ? [paired] : [];
     const { listings, publish } = useListings(list);
     const [expanded, expand] = useState<boolean>();
     const browse = expanded ?? (list.length === 1 || !!paired);
     const latestPair = paired && list.find(device => device.key === paired.key);
-    useEffect(() => {
-        let active = true;
-        if (canManage) void devices().then(value => {
-            if (!active) return;
-            setList(value);
-            setPaired(previous => previous && value.some(d => d.key === previous.key) ? previous : undefined);
-        }).catch(() => setError(true));
-        return () => { active = false; };
-    }, [model, version, canManage]);
     const [error, setError] = useState(false);
     const { enabled, network } = sync.config;
     const grant = sync.turn;
@@ -232,7 +218,7 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             setError(false);
         } catch { setError(true); repaint(n => n + 1); }
     }
-    const pairing = canPair && enabled && !draft && <Pairing additional={list.length > 0} model={model} onPaired={setPaired} />;
+    const pairing = canPair && enabled && !draft && <Pairing additional={list.length > 0} model={model} onPaired={added} />;
     const files = model.files.filter(file => file.active && !file.demo &&
         (eligible(model, file) || file.storage === 'webdav' || file.storage === linkedFileStorage));
     return <div class="device-sync">
@@ -246,12 +232,17 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
                         e.currentTarget.checked = sync.config.enabled;
                     }} />
             </label>
-            {!enabled && !list.length && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
+            {!enabled && !list.length && !failed && !loading && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
         </div>
         {enabled && canPair && <ThisDevice model={model} />}
         {sync.temporaryPause && <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p>}
         {!enabled && list.length > 0 && <small class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
         {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
+        {failed ? <p role="alert">
+            {t('Could not read paired devices from browser storage.')}
+            {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
+        </p> : loading ? <small role="status">{t('Loading…')}</small> :
+            enabled && canManage && !list.length && <small role="status">{t('No paired devices in this browser profile.')}</small>}
         {pairing}
         {latestPair && enabled &&
             <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
@@ -259,8 +250,7 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
         {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
         {canPair && list.length > 0 && <Members model={model} list={list}
             offline={offline} selectedVaults={selectedVaults}
-            manage={canManage} failed={() => setError(true)}
-            removed={device => setPaired(previous => previous?.key === device.key ? undefined : previous)} />}
+            manage={canManage} failed={() => setError(true)} removed={removed} />}
         {enabled && canPair && receive && list.map(device =>
             <DeviceCatalog key={device.key} model={model} device={device} receive={receive}
                 firstImport={!canManage && paired?.key === device.key} publish={publish} />)}
@@ -269,7 +259,7 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             <div class="device-sync__heading">
                 <h3>{t('Vaults')}</h3>
             </div>}
-        {canPair && !canManage && <small class="muted">{t('Unlock a vault to share it or manage previously paired devices.')}</small>}
+        {canPair && !canManage && !failed && <small class="muted">{t('Unlock a vault to share it or manage previously paired devices.')}</small>}
         {!files.length && !canPair && <p>{t('Pairing is unavailable in this session.')}</p>}
         {enabled && receive && canPair && <VaultOffers model={model} listings={listings} browse={browse} toggle={expand} />}
         {files.map(file => file.storage ? <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
