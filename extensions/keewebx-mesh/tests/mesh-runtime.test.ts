@@ -366,23 +366,190 @@ test('a frozen workspace resumes each paired session once without reusing a stal
     } finally { detach(); }
 });
 
-test('successive network switches retire late opens without replacing a healthy channel', async () => {
+test('returning to the foreground finds a pairing added after an empty scan without polling storage', async () => {
+    unshareAll();
+    installed = [];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await Bun.sleep(0);
+        readDevices.mockClear();
+        installed = [{ ...device, kind: 'headless' }];
+        for (let i = 0; i < 12; i++) {
+            clock.advance(5000);
+            sync.peerSessions.wake(true);
+        }
+        expect(readDevices).not.toHaveBeenCalled();
+        browser.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+        browser.dispatchEvent(new Event('pageshow'));
+        expect(readDevices).toHaveBeenCalledTimes(1);
+        await waitForCatalog();
+        expect(catalogs[0].hooks.stored).toBeFunction();
+        ready(catalogs[0].hooks);
+        browser.dispatchEvent(new Event('focus'));
+        expect(readDevices).toHaveBeenCalledTimes(1);
+        expect(catalogs[0].stop).not.toHaveBeenCalled();
+    } finally { detach(); }
+});
+
+test('a sleep gap supersedes a stuck device scan and ignores its late result', async () => {
+    unshareAll();
+    const stale = Promise.withResolvers<Device[]>();
+    readDevices.mockReturnValueOnce(stale.promise);
+    installed = [additional];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await Bun.sleep(0);
+        expect(catalogs).toHaveLength(0);
+        readDevices.mockClear();
+        clock.sleep(46_000);
+        clock.advance(0);
+        expect(readDevices).toHaveBeenCalledTimes(1);
+        await waitForCatalog();
+        ready(catalogs[0].hooks);
+        stale.resolve([device]);
+        await Bun.sleep(0);
+        expect(catalogs.map(room => room.key)).toEqual([additional.key]);
+        expect(catalogs[0].stop).not.toHaveBeenCalled();
+    } finally { stale.resolve([]); detach(); }
+});
+
+test('foreground reconciliation retires removed, re-paired and reclassified devices but preserves renames', async () => {
+    unshareAll();
+    const old = { ...device, kind: 'headless' as const };
+    installed = [old, additional];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [previous, healthy] = catalogs;
+        ready(previous.hooks);
+        ready(healthy.hooks);
+        const head = nonce();
+        previous.hooks.stored!(files[0], head);
+        expect(sync.peerSessions.confirmed(device.key, files[0], head)).toBe(true);
+        const replacement = { ...old, secret: nonce() };
+        const renamed = { ...additional, name: 'Tablet B' };
+        installed = [replacement, renamed];
+        browser.dispatchEvent(new Event('focus'));
+        await Bun.sleep(0);
+        expect(previous.stop).toHaveBeenCalledTimes(1);
+        expect(previous.hooks.current()).toBe(false);
+        previous.hooks.stored!(files[0], head);
+        expect(sync.peerSessions.confirmed(device.key, files[0], head)).toBe(false);
+        ready(catalogs[2].hooks);
+        installed = [{ ...replacement, kind: 'mobile' }, renamed];
+        clock.advance(6000);
+        browser.dispatchEvent(new Event('focus'));
+        await waitForCatalog(4);
+        expect(catalogs[2].stop).toHaveBeenCalledTimes(1);
+        expect(catalogs[3].hooks.stored).toBeUndefined();
+        ready(catalogs[3].hooks);
+        installed = [renamed];
+        clock.advance(6000);
+        browser.dispatchEvent(new Event('focus'));
+        await Bun.sleep(0);
+        expect(catalogs[3].stop).toHaveBeenCalledTimes(1);
+        expect(sync.peerSessions.status(device.key)).toBe('disconnected');
+        expect(healthy.stop).not.toHaveBeenCalled();
+        expect(catalogs).toHaveLength(4);
+    } finally { detach(); }
+});
+
+test('foreground events refresh stale silent discovery once, without waking an active backoff', async () => {
+    unshareAll();
+    installed = [{ ...device, kind: 'headless' }];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const initial = catalogs[0];
+        clock.advance(44_999);
+        browser.dispatchEvent(new Event('focus'));
+        expect(initial.stop).not.toHaveBeenCalled();
+        clock.advance(1);
+        document.dispatchEvent(new Event('visibilitychange'));
+        browser.dispatchEvent(new Event('pageshow'));
+        browser.dispatchEvent(new Event('focus'));
+        expect(initial.stop).toHaveBeenCalledTimes(1);
+        await waitForCatalog(2);
+        expect(catalogs).toHaveLength(2);
+        initial.hooks.closed();
+        const retry = catalogs[1];
+        expect(retry.stop).not.toHaveBeenCalled();
+        retry.hooks.unreachable!();
+        browser.dispatchEvent(new Event('focus'));
+        sync.peerSessions.wake(true);
+        clock.advance(2000);
+        expect(catalogs).toHaveLength(2);
+        clock.advance(4000);
+        await waitForCatalog(3);
+        ready(catalogs[2].hooks);
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+    } finally { detach(); }
+});
+
+test('network quality updates cannot starve negotiation, but sleep and offline still recover', async () => {
+    unshareAll();
+    installed = [{ ...device, kind: 'headless' }];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const negotiating = catalogs[0];
+        negotiating.hooks.negotiating!();
+        // The browser can report a different RTT every few seconds. A new
+        // direct attempt on each change would never reach relay fallback.
+        for (let i = 0; i < 12; i++) {
+            clock.advance(5000);
+            sync.peerSessions.wake(true);
+        }
+        expect(negotiating.stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(device.key)).toBe('connecting');
+        clock.sleep(46_000);
+        document.dispatchEvent(new Event('resume'));
+        expect(negotiating.stop).toHaveBeenCalledTimes(1);
+        await waitForCatalog(2);
+        catalogs[1].hooks.negotiating!();
+        browser.dispatchEvent(new Event('offline'));
+        expect(catalogs[1].stop).toHaveBeenCalledTimes(1);
+        browser.dispatchEvent(new Event('online'));
+        await waitForCatalog(3);
+        ready(catalogs[2].hooks);
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+    } finally { detach(); }
+});
+
+test('network switches coalesce during discovery and retire late opens without replacing a healthy channel', async () => {
     unshareAll();
     installed = [device, additional];
     const connection = new EventTarget();
     const previous = Object.getOwnPropertyDescriptor(navigator, 'connection');
     Object.defineProperty(navigator, 'connection', { value: connection, configurable: true });
     const opening = Promise.withResolvers<void>();
-    const sync = profile(), detach = sync.attach();
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
     try {
         await waitForCatalog(2);
-        const [healthy, negotiating] = catalogs;
+        const [healthy, waiting] = catalogs;
         ready(healthy.hooks);
-        negotiating.hooks.negotiating!();
         holdOpen = opening.promise;
         connection.dispatchEvent(new Event('change'));
         await waitForCatalog(3);
-        expect(negotiating.stop).toHaveBeenCalledTimes(1);
+        expect(waiting.stop).toHaveBeenCalledTimes(1);
+        clock.advance(5000);
+        connection.dispatchEvent(new Event('change'));
+        expect(catalogs).toHaveLength(3);
+        clock.advance(40_000);
+        healthy.hooks.heartbeat!('ack');
         holdOpen = undefined;
         connection.dispatchEvent(new Event('change'));
         await waitForCatalog(4);
@@ -392,7 +559,7 @@ test('successive network switches retire late opens without replacing a healthy 
         expect(catalogs[2].stop).toHaveBeenCalledTimes(1);
         expect(catalogs[3].stop).not.toHaveBeenCalled();
         expect(sync.peerSessions.status(additional.key)).toBe('online');
-        expect(healthy.probe).toHaveBeenCalledTimes(2);
+        expect(healthy.probe).toHaveBeenCalledTimes(3);
         expect(healthy.stop).not.toHaveBeenCalled();
         expect(sync.peerSessions.status(device.key)).toBe('online');
     } finally {

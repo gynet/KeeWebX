@@ -23,6 +23,8 @@ interface Node {
     device: Device;
     failures: number;
     retryAt: number;
+    openedAt?: number;
+    lastWakeRestart?: number;
     stop?: () => void;
     listed?: boolean;
     deferred?: Set<string>;
@@ -41,6 +43,7 @@ interface Confirmation {
 }
 
 const staleAfter = presenceStaleMs('browser');
+const scanDelay = 5000;
 
 // A catalog belongs to the unlocked app session. Mounting, collapsing or
 // leaving the settings panel only changes who observes that session.
@@ -51,8 +54,9 @@ export class PeerCatalogs {
     private holds = new Map<string, number>();
     private saved = new WeakMap<FileModel, { stamp: number; keys: Map<string, string> }>();
     private receipts = new WeakMap<FileModel, Map<string, Confirmation>>();
-    private scan?: symbol;
+    private scan?: { started: number };
     private nextScan = 0;
+    private nextForegroundScan = 0;
     private lastTick?: number;
 
     constructor(private notify: () => void, private connected: (key: string) => void,
@@ -74,9 +78,33 @@ export class PeerCatalogs {
     }
 
     wake(networkChanged = false) {
+        const now = Date.now();
+        const slept = this.lastTick !== undefined && now - this.lastTick > staleAfter;
+        this.lastTick = now;
+        // Another tab may have changed the pairings. Supersede even a stuck
+        // read, but coalesce pageshow, visibility and focus on the same return.
+        if (this.managed && (slept || (!networkChanged && now >= this.nextForegroundScan))) {
+            this.nextForegroundScan = now + scanDelay;
+            this.scan = undefined;
+            if (this.nextScan === Infinity) this.nextScan = 0;
+        }
         for (const node of this.nodes.values()) {
-            if (node.view?.ready) node.channel?.probe();
-            else if (networkChanged) this.restart(node.device.key);
+            if (node.view?.ready) {
+                node.channel?.probe();
+                continue;
+            }
+            if (!node.stop) continue; // Keep the failure backoff.
+            if (!slept) {
+                // Network quality updates can arrive faster than TURN fallback.
+                // Once a peer has answered, let negotiation use its own deadline.
+                if (node.negotiating) continue;
+                // A network change can invalidate even a new discovery socket.
+                // Coalesce further hints, and refresh on focus only if stale.
+                const since = networkChanged ? node.lastWakeRestart : node.openedAt;
+                if (since !== undefined && now - since < staleAfter) continue;
+            }
+            node.lastWakeRestart = now;
+            this.restart(node.device.key);
         }
     }
 
@@ -105,6 +133,7 @@ export class PeerCatalogs {
     reset() {
         this.scan = undefined;
         this.nextScan = 0;
+        this.nextForegroundScan = 0;
         this.lastTick = undefined;
         for (const node of this.nodes.values()) node.stop?.();
         this.nodes.clear();
@@ -175,6 +204,27 @@ export class PeerCatalogs {
         }
     }
 
+    private reconcile(model: AppModel, list: Device[]) {
+        const additions = new Map(list.map(device => [device.key, device]));
+        let removed = false;
+        for (const [key, node] of this.nodes) {
+            const next = additions.get(key);
+            // Aliases and display labels can change on a live connection.
+            // Pairing and backup capabilities are fixed at the handshake.
+            if (next && next.secret === node.device.secret &&
+                (next.kind === 'headless') === (node.device.kind === 'headless')) {
+                additions.delete(key);
+                continue;
+            }
+            removed = true;
+            this.nodes.delete(key);
+            for (const file of model.files) this.receipts.get(file)?.delete(key);
+            node.stop?.();
+        }
+        for (const device of additions.values()) this.include(device);
+        if (removed || additions.size) this.notify();
+    }
+
     tick(model: AppModel, transport: PairTransport, network: Network, allowed: () => boolean, canManage: () => boolean) {
         if (!allowed()) return this.reset();
         const managed = canManage();
@@ -196,18 +246,21 @@ export class PeerCatalogs {
                 void this.open(node, model, transport, network, current);
             }
         };
-        if (managed && this.nextScan <= Date.now() && !this.scan) {
-            const scan = this.scan = Symbol();
-            void devices().then(list => {
-                if (this.scan !== scan || !allowed() || !canManage()) return;
-                for (const device of list) this.include(device);
-                this.nextScan = Infinity;
-                connect();
-            }).catch(() => {
-                if (this.scan === scan) this.nextScan = Date.now() + 5000;
-            }).finally(() => { if (this.scan === scan) this.scan = undefined; });
-        }
-        connect();
+        if (!managed || this.nextScan === Infinity) return connect();
+        // Wait for the latest list before reopening a previously known peer.
+        // A suspended IndexedDB request may never complete.
+        const now = Date.now();
+        if (this.nextScan > now || (this.scan && now - this.scan.started < staleAfter)) return;
+        const scan = this.scan = { started: now };
+        void devices().then(list => {
+            if (this.scan !== scan || !allowed() || !canManage()) return;
+            this.reconcile(model, list);
+            if (this.scan !== scan) return;
+            this.nextScan = Infinity;
+            connect();
+        }).catch(() => {
+            if (this.scan === scan) this.nextScan = Date.now() + scanDelay;
+        }).finally(() => { if (this.scan === scan) this.scan = undefined; });
     }
 
     private async open(node: Node, model: AppModel, transport: PairTransport, network: Network, allowed: () => boolean) {
@@ -239,6 +292,7 @@ export class PeerCatalogs {
             stop();
         };
         node.stop = stop;
+        node.openedAt = Date.now();
         const refresh = node.refresh = (id: string) => {
             if (!current() || !node.listed) return;
             if (!node.view?.ready && channel?.refresh) queued.add(id);
