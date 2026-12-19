@@ -9,6 +9,7 @@ import type { FileModel } from 'models/file-model';
 import type { Device, Peer, Removal, VaultState } from '../store';
 import type { MemberLabel } from '../member-state';
 import type { openCatalog } from '../discovery';
+import type { CatalogSession } from '../peer-catalogs';
 
 const browser = Object.defineProperties(new EventTarget(), {
     setTimeout: { get: () => globalThis.setTimeout },
@@ -279,6 +280,89 @@ test('permission to pair a new device does not authorize a background scan of sa
         expect(catalogs[0].hooks.current()).toBe(false);
         expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
     } finally { detach(); }
+});
+
+test('a first import can reach the newly paired device only while its view is open', async () => {
+    unshareAll();
+    managementAccess = false;
+    installed = [device, additional];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        const observer = { changed: mock(), received: mock() };
+        const other = sync.peerSessions.observe(device, observer);
+        const leave = sync.peerSessions.observe(additional, { ...observer, firstImport: () => true });
+        clock.advance(2000);
+        await waitForCatalog();
+        expect(catalogs.map(room => room.key)).toEqual([additional.key]);
+        ready(catalogs[0].hooks);
+        expect(sync.peerSessions.status(additional.key)).toBe('online');
+        leave();
+        expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
+        expect(catalogs[0].hooks.current()).toBe(false);
+        clock.advance(8000);
+        expect(catalogs).toHaveLength(1);
+        other();
+    } finally { detach(); }
+});
+
+test('a frozen workspace resumes each paired session once without reusing a stale heartbeat', async () => {
+    unshareAll();
+    installed = [device, additional];
+    const sync = profile(), detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        for (const room of catalogs) ready(room.hooks);
+        document.dispatchEvent(new Event('freeze'));
+        for (const room of catalogs) {
+            expect(room.stop).toHaveBeenCalledTimes(1);
+            expect(sync.peerSessions.status(room.key)).toBe('disconnected');
+        }
+        document.dispatchEvent(new Event('resume'));
+        browser.dispatchEvent(new Event('pageshow'));
+        await waitForCatalog(4);
+        expect(catalogs.map(room => room.key)).toEqual([device.key, additional.key, device.key, additional.key]);
+        for (const room of catalogs.slice(0, 2)) {
+            room.hooks.heartbeat!('ack');
+            expect(sync.peerSessions.status(room.key)).toBe('disconnected');
+        }
+        for (const room of catalogs.slice(2)) {
+            ready(room.hooks);
+            expect(sync.peerSessions.status(room.key)).toBe('online');
+        }
+    } finally { detach(); }
+});
+
+test('an import has a fixed deadline and an old cancel action cannot stop the next session', async () => {
+    unshareAll();
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    let view: CatalogSession | undefined;
+    const leave = sync.peerSessions.observe(device, { changed: next => { view = next; }, received: mock() });
+    try {
+        await waitForCatalog();
+        const room = catalogs[0];
+        ready(room.hooks);
+        const requested = { id: nonce(), name: 'First' };
+        const state = { ready: true, available: [requested], requested };
+        room.hooks.changed(state, new Map());
+        const cancel = view!.cancel;
+        clock.advance(60_000);
+        room.hooks.heartbeat!('ack');
+        room.hooks.changed({ ...state, available: [requested, { id: nonce(), name: 'Second' }] }, new Map());
+        clock.advance(29_999);
+        expect(room.stop).not.toHaveBeenCalled();
+        clock.advance(1);
+        expect(room.stop).toHaveBeenCalledTimes(1);
+        clock.advance(2000);
+        await waitForCatalog(2);
+        ready(catalogs[1].hooks);
+        cancel();
+        expect(catalogs[1].stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+    } finally { leave(); detach(); }
 });
 
 test('vault confirmation and device presence remain independent across a disconnect', async () => {

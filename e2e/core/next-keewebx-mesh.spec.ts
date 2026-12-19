@@ -687,6 +687,14 @@ test('one pairing, explicit vault consent, interruption, conflict review and loc
         await checkbox(a, 'Personal').click();
         await expect(checkbox(a, 'Personal')).toBeChecked();
         await expect(checkbox(b, 'Personal')).not.toBeChecked();
+        // Device presence is independent of a grant on the other side.
+        await expect(a.getByText('1 of 1 online', { exact: true })).toBeVisible({ timeout: 25000 });
+        await expect(vaultPanel(a, 'Personal')).toContainText('Waiting for vault confirmation');
+        await button(a, 'Back to vault').click();
+        const pending = a.locator('.vault-p2p');
+        await expect(pending.locator('summary')).toHaveText('Mesh · 0 of 1 confirmed');
+        await expect(pending).toContainText('Waiting for vault confirmation');
+        await settings(a);
         await checkbox(b, 'Personal').click();
         await expect(checkbox(b, 'Personal')).toBeChecked();
         await confirmed();
@@ -1096,11 +1104,16 @@ async function shareWithEmptyDevice(contexts: BrowserContext[], server: ReturnTy
     }
     const local = vaultPanel(a, 'Travel');
     await expect(local.locator('.vault-owner')).toHaveText('Original owner · Laptop (This device)');
+    // The status and offer rows above the disclosure change height as the
+    // first catalog arrives. Verify the empty session on both sides first.
+    for (const page of [a, b]) {
+        await expect(page.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
+        await expect(page.getByText('1 of 1 online', { exact: true })).toBeVisible();
+    }
     await expect(local.locator('details.vault-sharing')).toHaveJSProperty('open', false);
     const sharing = await manageSharing(a);
     const share = sharing.getByRole('checkbox', { name: 'Share Travel with Phone', exact: true });
     await expect(share).not.toBeChecked();
-    await expect(b.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
     await share.click();
     await expect(share).toBeChecked();
     await expect(a.getByText('Shared with Phone', { exact: true })).toBeVisible();

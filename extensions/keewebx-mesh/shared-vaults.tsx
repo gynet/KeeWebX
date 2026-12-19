@@ -101,17 +101,6 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
         return () => { active = false; };
     }, [device.key, device.secret, version, revision, fileKey]);
 
-    function cancelRequest() {
-        sync.peerSessions.restart(device.key);
-    }
-    useLayoutEffect(() => {
-        if (!view?.requested) return;
-        // Tear down this particular session on timeout. A late file from that
-        // session cannot satisfy a subsequent request for the same vault.
-        const timer = window.setTimeout(cancelRequest, 90000);
-        return () => clearTimeout(timer);
-    }, [view?.requested]);
-
     async function run(action: () => Promise<void>) {
         if (busy) return;
         setBusy(true); setError(false);
@@ -127,8 +116,8 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
         publish(device.key, {
             device, view, shared, busy, error,
             share: (file, checked) => { void run(() => share(file, checked)); },
-            request: offer => { if (view) void run(() => view.channel.request(offer)); },
-            cancel: cancelRequest
+            request: offer => { if (view) void run(() => view.request(offer)); },
+            cancel: () => view?.cancel()
         });
     }, [publish, device.key, device.secret, device.kind, shared, view, busy, error]);
     useLayoutEffect(() => () => publish(device.key), [publish, device.key]);

@@ -48,9 +48,17 @@ conflict and pause components. Opening settings loads the panel on demand. The e
 owns peer sessions and retries independently of that panel. This internal API accepts
 app and file models. The [public SDK](core/extension-sdk) handles data-only theme packs.
 
+Mesh and Headless use the same [peer session](shared/sync/src/peer-session.ts).
+An offline peer stays in discovery. Once a peer responds, negotiation has a deadline.
+After both sides exchange listings, the browser probes the data channel every 25 seconds
+and Headless every 15 seconds. Each probe allows 12 seconds for a reply. A foreground
+browser owns these channels while Mesh is enabled and the profile is accessible.
+Resuming a suspended page checks or reopens them. A successful probe establishes
+device presence only. Vault sync and backup confirmation each require their own evidence.
+
 ## Companion applications
 
-[KeeWebX Headless](companions/headless) provides a local CLI, filesystem checks and a SQLite store for signed, encrypted revisions. The CLI currently supports initialization and integrity checks.
+[KeeWebX Headless](companions/headless) provides a local CLI, filesystem checks and a SQLite store for signed, encrypted revisions. Run `start` to pair on first use or reconnect to an existing profile. Use `unpair` to remove the pairing.
 
 ## Development
 

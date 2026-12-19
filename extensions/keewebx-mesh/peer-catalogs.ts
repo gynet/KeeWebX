@@ -8,7 +8,11 @@ import type { SessionPresence } from './member-state';
 import { devices, type Device, type VaultState } from './store';
 
 type Channel = Awaited<ReturnType<typeof openCatalog>>;
-export type CatalogSession = CatalogState & { matches: Map<string, FileModel | null>; channel: Channel };
+export type CatalogSession = Readonly<CatalogState & {
+    matches: ReadonlyMap<string, FileModel | null>;
+    request(offer: Offer): Promise<void>;
+    cancel(): void;
+}>;
 interface Observer {
     // A first import may target just the device paired on this screen,
     // even when the profile's existing pairings cannot be enumerated.
@@ -25,6 +29,7 @@ interface Node {
     negotiating?: boolean;
     seen?: number;
     refresh?: (id: string) => void;
+    channel?: Channel;
     view?: CatalogSession;
 }
 
@@ -53,7 +58,7 @@ export class PeerCatalogs {
         private named: (device: Device, name: string, current: () => boolean) => Promise<void>) {}
 
     rename(name: string) {
-        for (const node of this.nodes.values()) void node.view?.channel.rename(name).catch(() => {});
+        for (const node of this.nodes.values()) void node.channel?.rename(name).catch(() => {});
     }
 
     status(key: string): SessionPresence {
@@ -69,7 +74,7 @@ export class PeerCatalogs {
 
     wake(networkChanged = false) {
         for (const node of this.nodes.values()) {
-            if (node.view?.ready) node.view.channel.probe();
+            if (node.view?.ready) node.channel?.probe();
             else if (networkChanged) this.restart(node.device.key);
         }
     }
@@ -195,6 +200,7 @@ export class PeerCatalogs {
         const { device } = node;
         const { key } = device;
         let channel: Channel | undefined;
+        let importTimeout: number | undefined;
         const queued = new Set<string>();
         const current = () => node.stop === stop && allowed();
         const stop = () => {
@@ -205,6 +211,8 @@ export class PeerCatalogs {
             node.refresh = undefined;
             node.seen = undefined;
             node.view = undefined;
+            node.channel = undefined;
+            clearTimeout(importTimeout);
             channel?.stop();
             this.observers.get(key)?.changed();
             this.notify();
@@ -255,7 +263,18 @@ export class PeerCatalogs {
                         node.seen = Date.now();
                         node.failures = 0;
                     }
-                    node.view = { ...state, matches, channel };
+                    const requested = state.requested;
+                    const cancel = () => {
+                        if (requested && current() && node.view?.requested === requested) this.restart(key);
+                    };
+                    // Other offers and heartbeat replies must never extend
+                    // the deadline for an outstanding import.
+                    if (requested !== node.view?.requested) {
+                        clearTimeout(importTimeout);
+                        if (requested) importTimeout = window.setTimeout(cancel, 90_000);
+                    }
+                    node.channel = channel;
+                    node.view = { ...state, matches, request: channel.request, cancel };
                     this.observers.get(key)?.changed(node.view);
                     this.notify();
                     if (state.ready) {

@@ -112,7 +112,10 @@ function SyncVault({ model, file, list, offline, register, listings, canShare }:
     const source = report.received && list.find(device => device.key === sharing?.source);
     const owner = report.received ? (source ? deviceName(source) : t('Unknown owner')) :
         selfName() + ' (' + t('This device') + ')';
-    const here = listings.some(({ view }) => view?.available.some(offer => view.matches.get(offer.id) === file));
+    // Importing consumes the offer. The saved source and its active grant
+    // still identify this copy without opening another catalog.
+    const here = selected.some(peer => peer.key === source?.key) ||
+        listings.some(({ view }) => view?.available.some(offer => view.matches.get(offer.id) === file));
     return <section class="device-sync__vault" aria-label={label}
         data-share={report.direction ? report.received ? 'in' : 'out' : undefined}>
         <h3><Icon name={report.direction ? 'exchange-alt' : 'browser'} size={18} />{label}</h3>

@@ -294,8 +294,8 @@ export function DeviceReceipt({ model, file, peer, status, confirmed, ready, las
     const message = peer.removed ? t('Sync stopped on the other device') : peer.paused ? t('Paused') : status === 'review' ? t('Review changes in the vault') :
         !sync.config.enabled ? t('Paused') : !ready ? t('Unsaved changes') :
         confirmed ? t('Current version confirmed') :
-        status === 'failed' ? t('Connection interrupted') :
-        status === 'syncing' ? t('Syncing…') : t('Waiting for the other device');
+        status === 'failed' ? t('Vault sync interrupted') : status === 'syncing' ? t('Syncing…') :
+        nodePresence(model, peer.key) === 'online' ? t('Waiting for vault confirmation') : t('Waiting for the other device');
     const date = confirmationDate(peer.confirmed);
     const last = date && t('Last confirmed {}', date.toLocaleString());
     return <>
@@ -335,13 +335,14 @@ function VaultStatus({ model, file }: { model: AppModel; file: FileModel }) {
     </small>;
     const overview = <>{badge}{destination}<NodeBackups nodes={nodes} /></>;
     if (!selected.length) return overview;
+    const waitingForDevice = waiting && !selected.some(peer => nodePresence(model, peer.key) === 'online');
     const status = review ? 'review' : confirmed.length === selected.length ? 'confirmed' : 'waiting';
     return <>{overview}<details class="vault-p2p" data-status={status}
         open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary>
             <Icon name={review ? 'exclamation-triangle' : 'sync-alt'} size={15} />
             <span role="status">{review ? t('Mesh · Review changes') :
-                waiting ? t('Mesh · Waiting for device') : t('Mesh · {} of {} confirmed', String(confirmed.length), String(selected.length))}</span>
+                waitingForDevice ? t('Mesh · Waiting for device') : t('Mesh · {} of {} confirmed', String(confirmed.length), String(selected.length))}</span>
         </summary>
         <div>
             {selected.map(peer => <div key={peer.key}>
