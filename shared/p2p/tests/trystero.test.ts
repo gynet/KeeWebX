@@ -9,8 +9,19 @@ const description = () => ({ sdp: 'a=fingerprint:sha-256 ' + nonce().match(/../g
 class TestPeer extends EventTarget {
     connectionState?: RTCPeerConnectionState;
     iceConnectionState?: RTCIceConnectionState;
-    localDescription = description();
-    remoteDescription = description();
+    localDescription: { sdp: string; type?: RTCSdpType } = description();
+    remoteDescription: { sdp: string; type?: RTCSdpType } = description();
+    signalingState: RTCSignalingState = 'stable';
+    async setRemoteDescription(value: RTCSessionDescriptionInit) {
+        this.remoteDescription = { ...value, sdp: value.sdp ?? '' };
+        this.signalingState = value.type === 'offer' ? 'have-remote-offer' : 'stable';
+        this.dispatchEvent(new Event('signalingstatechange'));
+    }
+    answer() {
+        this.localDescription = { ...description(), type: 'answer' };
+        this.signalingState = 'stable';
+        this.dispatchEvent(new Event('signalingstatechange'));
+    }
     sctp = { transport: { iceTransport: new EventTarget() } };
     closed = mock(() => {});
     write = mock(() => {});
@@ -213,6 +224,43 @@ function stats(local = 'host', remote = 'prflx') {
 const copy = ['data', '1', 'tag', 'copy', 'id'];
 const payload = new Uint8Array([1, 2, 3]);
 const events: ChannelEvents = { async connected() {}, async message() {}, closed() {} };
+
+test('a reopened room waits for a fresh offer before reporting negotiation', async () => {
+    const { transport } = rtcTransport();
+    const offer = { type: 'offer', sdp: 'v=0\r\no=- 8123456789123456789 2 IN IP4 0.0.0.0\r\n' + description().sdp } as const;
+    const initial = transport.open(address, events);
+    try {
+        await latest.connection.setRemoteDescription(offer);
+        latest.connection.answer();
+        await latest.connection.setRemoteDescription(offer);
+        latest.connection.answer();
+        latest.join();
+        await Bun.sleep(0);
+    } finally { await initial.close(); }
+
+    const negotiating = mock(() => {});
+    const next = transport.open(address, { ...events, negotiating });
+    try {
+        await expect(latest.connection.setRemoteDescription(offer)).rejects.toThrow('retired room offer');
+        expect(negotiating).not.toHaveBeenCalled();
+        await latest.connection.setRemoteDescription({ ...offer, sdp: offer.sdp.replace(' 2 IN', ' 3 IN') });
+        await Bun.sleep(0);
+        expect(negotiating).toHaveBeenCalledTimes(1);
+    } finally { await next.close(); }
+});
+
+test('a lost local answer leaves the original offer available for a retry', async () => {
+    const { transport } = rtcTransport();
+    const offer = { type: 'offer', sdp: 'o=- 12345678 0 IN IP4 0.0.0.0\r\n' } as const;
+    const initial = transport.open(address, events);
+    try {
+        await latest.connection.setRemoteDescription(offer);
+        latest.connection.answer();
+    } finally { await initial.close(); }
+    const next = transport.open(address, events);
+    try { await latest.connection.setRemoteDescription(offer); } finally { await next.close(); }
+});
+
 async function joined(report = stats(), overrides: Partial<ChannelEvents> = {}, turn?: TurnGrant, transport = trystero) {
     const channel = transport.open({ ...address, turn }, { ...events, ...overrides });
     latest.connection.getStats = async () => report;

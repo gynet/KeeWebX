@@ -42,6 +42,8 @@ export interface ChannelEvents {
     closed(error?: unknown): void;
 }
 export interface Channel {
+    /** Signal that a replacement connected, so discovery can discard the old offers. */
+    readonly retireOffers?: () => void;
     /** True only after the current peer advertises live catalog support. */
     readonly liveCatalog?: boolean;
     readonly deviceNames?: boolean;

@@ -1,5 +1,6 @@
 import { check } from '@keewebx/crypto';
 import { checkTurn, type Network, type TurnGrant, turnServer } from '../transport';
+import type { RoomOffers } from './rtc-offers';
 
 // Trystero can wait for receipt permission or a writable buffer between
 // chunks. Timers may stall in a suspended tab. Check each actual write on
@@ -17,7 +18,7 @@ function guardWrites(channel: RTCDataChannel, grant: TurnGrant) {
 // Trystero merges multiple ICE options and may have outstanding offers that
 // aren't visible in room.getPeers(). Own the constructor and peers per room.
 export function createRoomIce(network: Network, signal: AbortSignal, notify?: () => void,
-    RTCPeerConnection = globalThis.RTCPeerConnection) {
+    RTCPeerConnection = globalThis.RTCPeerConnection, offers?: RoomOffers) {
     check(typeof RTCPeerConnection === 'function', 'WebRTC unavailable');
     const { turn } = network;
     const relayOnly = turn?.kind === 'keewebx';
@@ -65,6 +66,11 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: ()
             this.addEventListener('connectionstatechange', release, { signal });
             this.addEventListener('iceconnectionstatechange', release, { signal });
             if (turn) this.addEventListener('datachannel', event => this.guardChannel(event.channel), { signal });
+            if (offers) this.addEventListener('signalingstatechange', () => {
+                if (this.signalingState === 'stable' && this.localDescription?.type === 'answer') {
+                    offers.answered(this.remoteDescription);
+                }
+            }, { signal });
             // A local offer alone doesn't establish that a peer is present.
             if (notify) this.addEventListener('signalingstatechange', () => {
                 if (!reported && this.remoteDescription) {
@@ -85,6 +91,10 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: ()
         }
         override createDataChannel(label: string, options?: RTCDataChannelInit) {
             return this.guardChannel(super.createDataChannel(label, options));
+        }
+        override async setRemoteDescription(description: RTCSessionDescriptionInit) {
+            if (offers?.retired(description)) throw Error('retired room offer');
+            await super.setRemoteDescription(description);
         }
         override setConfiguration(config: RTCConfiguration = {}) {
             verify(config);

@@ -3,6 +3,7 @@ import { check, isDigest } from '@keewebx/crypto';
 import { ChannelInterrupted, maxBytes, type PairTransport, validateNetwork } from '../transport';
 import { createRtcDiagnostics } from './rtc-diagnostics';
 import { createRoomIce } from './rtc-config';
+import { createOfferHistory } from './rtc-offers';
 import { observeRoute } from './rtc-route';
 
 export function rtcTransport(implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void) {
@@ -36,6 +37,7 @@ function binding(description: RTCSessionDescription | null) {
 // Keep all vendor types, peer IDs, ICE configuration and SDP inside this adapter.
 function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
     implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void): PairTransport['open'] {
+    const offers = createOfferHistory();
     return function open(route, events, mode) {
         validateNetwork(route);
         check(isDigest(route.secret) && isDigest(route.room), 'route');
@@ -47,11 +49,12 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         let local = '', remote = '';
         let path: ReturnType<typeof observeRoute>;
         let queue = Promise.resolve();
+        const history = offers(route.room);
         const ice = createRoomIce(route, abort.signal, events.negotiating && (() => enqueue(async () => {
             negotiating = true;
             clearTimeout(relayCheck);
             if (!target) events.negotiating?.();
-        })), implementation);
+        })), implementation, history);
         const { turn, rtcPolyfill, rtcConfig } = ice;
         const requireLocalRelay = turn?.kind === 'keewebx';
         // Only these two policies select one unambiguous path for all guarded sends.
@@ -106,6 +109,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         }
         async function close(error?: unknown, immediate = false) {
             if (abort.signal.aborted) return;
+            if (local && remote) history.retire();
             clearTimeout(relayCheck);
             abort.abort();
             // Keep listening during Trystero's leave grace period in case the
@@ -253,6 +257,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
                     try { report(); } catch { /* Reporting must never turn a completed send into a retry. */ }
                 }
             },
+            retireOffers: history.retire,
             close
         };
     };

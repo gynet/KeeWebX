@@ -17,16 +17,17 @@ function temporaryRelay() {
 
 function observedLink() {
     const wire = link();
+    const retireDirectOffers = mock(() => {});
     let notify!: () => void;
     const bothRelayed = new Promise<void>(resolve => { notify = resolve; });
     const transport: PairTransport = {
         open(address, events, mode) {
             const channel = wire.transport.open(address, events, mode);
             if (wire.endpoints.filter(entry => entry.address.turn).length === 2) notify();
-            return channel;
+            return address.turn ? channel : { ...channel, retireOffers: retireDirectOffers };
         }
     };
-    return { ...wire, bothRelayed, transport };
+    return { ...wire, bothRelayed, transport, retireDirectOffers };
 }
 
 async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 'catalog' = 'sync') {
@@ -142,7 +143,9 @@ test('a failed negotiation and a slower remote timeout converge in one new room,
         await first.events.connected(nonce(), nonce());
         first.events.closed();
         expect(wire.queue).toHaveLength(0);
+        expect(wire.retireDirectOffers).not.toHaveBeenCalled();
         await wire.handshake();
+        expect(wire.retireDirectOffers).toHaveBeenCalledTimes(2);
         for (const side of [direct, catalog]) {
             await side.sessions[1].send(['updated']);
             await side.wire.drain();

@@ -22,6 +22,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     const controller = new AbortController();
     const { signal } = controller;
     let active: Channel | undefined;
+    let retireDirectOffers: Channel['retireOffers'];
     let leaving = Promise.resolve();
     let matched = false, connected = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,6 +56,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             attempt.current();
             attempt.relaying?.();
             if (signal.aborted) return;
+            retireDirectOffers = active.retireOffers;
             const [, next] = await Promise.all([leave(), relayRoute(signal)]);
             if (signal.aborted) return;
             attempt.current();
@@ -86,6 +88,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 if (!current()) return;
                 connected = true;
                 clearTimeout(timer);
+                if (relayed) retireDirectOffers?.();
                 await events.connected(local, remote);
             },
             async message(frame, bytes) {
