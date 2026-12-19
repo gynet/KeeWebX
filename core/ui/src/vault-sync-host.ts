@@ -98,7 +98,7 @@ function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
     }
     function onVaultSaved(callback: () => void) {
         current();
-        let active = true;
+        let active = true, queued = false;
         function unsubscribe() {
             active = false;
             file.off('change:syncing', finished);
@@ -107,9 +107,11 @@ function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
         }
         function closed() { if (!file.active) unsubscribe(); }
         function finished() {
-            if (file.syncing) return;
+            if (file.syncing || queued) return;
+            queued = true;
             // setSyncComplete publishes the remaining save flags in the same turn.
             queueMicrotask(() => {
+                queued = false;
                 if (!active) return;
                 try { current(); } catch { unsubscribe(); return; }
                 if (hasSavedVault(model, file)) {
@@ -120,6 +122,9 @@ function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
         const offSession = session.subscribeInvalidation(unsubscribe);
         file.on('change:active', closed);
         file.on('change:syncing', finished);
+        // A local save can finish between confirming the snapshot and sending
+        // its receipt. publish() already advanced seq for our own installs.
+        if (file.editSeq !== seq) finished();
         return unsubscribe;
     }
     async function snapshot() {

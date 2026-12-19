@@ -1,7 +1,7 @@
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { presenceStaleMs, type CatalogState, type Offer } from '@keewebx/sync/catalog';
+import { catalogTransferTimeoutMs, presenceStaleMs, type CatalogState, type Offer } from '@keewebx/sync/catalog';
 import { backoffDelay } from '@keewebx/sync/retry';
 import { openCatalog } from './discovery';
 import type { SessionPresence } from './member-state';
@@ -55,7 +55,7 @@ export class PeerCatalogs {
     private nextScan = 0;
     private lastTick?: number;
 
-    constructor(private notify: () => void,
+    constructor(private notify: () => void, private connected: (key: string) => void,
         private named: (device: Device, name: string, current: () => boolean) => Promise<void>) {}
 
     rename(name: string) {
@@ -279,6 +279,7 @@ export class PeerCatalogs {
                         node.negotiating = false;
                         node.seen = Date.now();
                         node.failures = 0;
+                        this.connected(key);
                     }
                     const requested = state.requested;
                     const cancel = () => {
@@ -288,7 +289,7 @@ export class PeerCatalogs {
                     // the deadline for an outstanding import.
                     if (requested !== node.view?.requested) {
                         clearTimeout(importTimeout);
-                        if (requested) importTimeout = window.setTimeout(cancel, 90_000);
+                        if (requested) importTimeout = window.setTimeout(cancel, catalogTransferTimeoutMs);
                     }
                     node.channel = channel;
                     node.view = { ...state, request: channel.request, cancel };
@@ -306,7 +307,10 @@ export class PeerCatalogs {
                 },
                 closed: retry
             });
-            if (!current()) channel.stop();
+            // A superseded open owns only its late channel. If access changed
+            // during this open, release the slot as well as the channel.
+            if (node.stop !== stop) channel.stop();
+            else if (!allowed()) stop();
         } catch { retry(); }
     }
 }

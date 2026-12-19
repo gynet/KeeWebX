@@ -49,6 +49,7 @@ const reviewHost = mock((_model: AppModel, _file: FileModel, peer: Peer, current
 const rooms = new Set<symbol>();
 type Hooks = Parameters<typeof openCatalog>[4];
 let streaming = false;
+let holdOpen: Promise<void> | undefined;
 const catalogs: {
     key: string; hooks: Hooks; stop: ReturnType<typeof mock>; refresh: ReturnType<typeof mock>;
     probe: ReturnType<typeof mock>; rename: ReturnType<typeof mock>
@@ -60,6 +61,7 @@ mock.module('../discovery', () => ({
         const probe = mock(() => {});
         const rename = mock(async (_name: string) => {});
         catalogs.push({ key: peer.key, hooks, stop, refresh, probe, rename });
+        if (holdOpen) await holdOpen;
         return streaming ? { stop, streaming, refresh, probe, rename } : { stop, probe, rename };
     }
 }));
@@ -176,6 +178,7 @@ beforeEach(async () => {
     installed = [device];
     catalogs.length = 0;
     streaming = false;
+    holdOpen = undefined;
     connections.clear();
     sessions.removeAllListeners();
     retryDelay.mockClear();
@@ -284,6 +287,33 @@ test('permission to pair a new device does not authorize a background scan of sa
     } finally { detach(); }
 });
 
+test('a permission change while opening a catalog cannot leave a stopped channel occupying the peer slot', async () => {
+    unshareAll();
+    const opening = Promise.withResolvers<void>();
+    holdOpen = opening.promise;
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const old = catalogs[0];
+        managementAccess = false;
+        opening.resolve();
+        await Bun.sleep(0);
+        expect(old.stop).toHaveBeenCalledTimes(1);
+
+        // Access was restored before the next periodic scan could see the change.
+        managementAccess = true;
+        expect(old.hooks.current()).toBe(false);
+        clock.advance(2000);
+        await waitForCatalog(2);
+        ready(catalogs[1].hooks);
+        old.hooks.closed();
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+        expect(catalogs[1].stop).not.toHaveBeenCalled();
+    } finally { opening.resolve(); detach(); }
+});
+
 test('a first import can reach the newly paired device only while its view is open', async () => {
     unshareAll();
     managementAccess = false;
@@ -334,6 +364,43 @@ test('a frozen workspace resumes each paired session once without reusing a stal
             expect(sync.peerSessions.status(room.key)).toBe('online');
         }
     } finally { detach(); }
+});
+
+test('successive network switches retire late opens without replacing a healthy channel', async () => {
+    unshareAll();
+    installed = [device, additional];
+    const connection = new EventTarget();
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'connection');
+    Object.defineProperty(navigator, 'connection', { value: connection, configurable: true });
+    const opening = Promise.withResolvers<void>();
+    const sync = profile(), detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [healthy, negotiating] = catalogs;
+        ready(healthy.hooks);
+        negotiating.hooks.negotiating!();
+        holdOpen = opening.promise;
+        connection.dispatchEvent(new Event('change'));
+        await waitForCatalog(3);
+        expect(negotiating.stop).toHaveBeenCalledTimes(1);
+        holdOpen = undefined;
+        connection.dispatchEvent(new Event('change'));
+        await waitForCatalog(4);
+        ready(catalogs[3].hooks);
+        opening.resolve();
+        await Bun.sleep(0);
+        expect(catalogs[2].stop).toHaveBeenCalledTimes(1);
+        expect(catalogs[3].stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(additional.key)).toBe('online');
+        expect(healthy.probe).toHaveBeenCalledTimes(2);
+        expect(healthy.stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+    } finally {
+        opening.resolve();
+        detach();
+        if (previous) Object.defineProperty(navigator, 'connection', previous);
+        else Reflect.deleteProperty(navigator, 'connection');
+    }
 });
 
 test('an import has a fixed deadline and an old cancel action cannot stop the next session', async () => {
@@ -419,6 +486,55 @@ test('vault confirmation and device presence remain independent across a disconn
         hooks.closed();
         expect(sync.status(file, device)).toBe('confirmed');
         expect(sync.peerSessions.status(device.key)).toBe('disconnected');
+    } finally { detach(); }
+});
+
+test('a returning peer wakes its exhausted editor once without resetting other devices or reviews', async () => {
+    const [file, sibling] = files;
+    const { peers } = records.get(file.id)!;
+    const [target] = peers;
+    const other = { ...additional, scope: target.scope, secret: target.secret };
+    peers.push(other);
+    installed.push(additional);
+    const opening = Promise.all([nextSession(target), nextSession(other), nextSession(records.get(sibling.id)!.peers[0])]);
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        const [first, unrelated, review] = await opening;
+        await waitForCatalog(2);
+        for (const room of catalogs) ready(room.hooks);
+        review.progress('review');
+        catalogs[0].hooks.closed();
+        // No further timer-based retries for either editor.
+        first.disconnected();
+        unrelated.disconnected();
+        clock.advance(6000);
+        await waitForCatalog(3);
+        const returning = catalogs[2];
+        expect(returning.key).toBe(target.key);
+        returning.hooks.negotiating!();
+        expect(sync.status(file, device)).toBe('failed');
+
+        const reopening = nextSession(target);
+        ready(returning.hooks);
+        expect(sync.status(file, device)).toBe('waiting');
+        clock.advance(2000);
+        const second = await reopening;
+        first.disconnected();
+        expect(second.closed).toBe(false);
+        expect(sync.status(file, additional)).toBe('failed');
+        expect(sync.status(sibling, device)).toBe('review');
+        expect(review.closed).toBe(false);
+        expect(review.resumed).toBe(0);
+
+        // An unrelated catalog update or a heartbeat is not a new connection.
+        second.disconnected();
+        returning.hooks.changed({ ready: true, available: [{ id: nonce(), name: 'Other' }] });
+        returning.hooks.heartbeat!('ack');
+        clock.advance(4000);
+        expect(sync.status(file, device)).toBe('failed');
+        expect(connections.get(target.scope!)).toHaveLength(3);
     } finally { detach(); }
 });
 

@@ -65,8 +65,8 @@ class Runtime {
     get config() { return this.current; }
     get turn() { return this.current.network.turn; }
     private removals = new RemovalDelivery();
-    readonly peerSessions = new PeerCatalogs(() => this.notify(), (device, name, current) =>
-        this.proposed(device, name, current));
+    readonly peerSessions = new PeerCatalogs(() => this.notify(), key => this.wakeFailedLinks(key),
+        (device, name, current) => this.proposed(device, name, current));
     private permissions = new Permissions();
     private links = new Map<string, Link>();
     private generation = 0;
@@ -114,6 +114,16 @@ class Runtime {
         link.retry = Date.now();
         this.tick();
         this.notify();
+    }
+    // A peer can return long after the vault's bounded retries have ended.
+    // Schedule a fresh attempt on the normal clean-vault tick, without
+    // treating device availability as confirmation of any particular save.
+    private wakeFailedLinks(key?: string) {
+        for (const link of this.links.values()) {
+            if (link.status !== 'failed' || (key !== undefined && link.peer.key !== key)) continue;
+            link.failures = 0;
+            link.retry = Date.now();
+        }
     }
     receiptVersion(file: FileModel) {
         return this.generation + '/' + (this.receiptVersions.get(file) ?? 0);
@@ -897,11 +907,7 @@ class Runtime {
             if (document.hidden || navigator.onLine === false) return;
             // A network switch can leave failed channels dormant without firing online.
             this.peerSessions.wake(true);
-            for (const link of this.links.values()) {
-                if (link.status !== 'failed') continue;
-                link.failures = 0;
-                link.retry = Date.now();
-            }
+            this.wakeFailedLinks();
             this.tick();
         };
         network?.addEventListener('change', changed);

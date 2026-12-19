@@ -504,11 +504,60 @@ test('a new pending branch survives a stale receipt or install even when disk is
     expect(await hash(disk)).toBe(local.head);
 });
 
-test('save notifications carry no model and end on unsubscribe, lock or revocation', async () => {
-    const { file, host, revoke } = await hostFixture();
+function saveEvents(file: FileModel) {
     const events = new EventEmitter();
     file.on = events.on.bind(events);
     file.off = events.off.bind(events);
+    return events;
+}
+
+test('an edit saved while the previous receipt is in flight wakes the next round once', async () => {
+    const { file, host, local, model, pair, current } = await hostFixture();
+    const events = saveEvents(file);
+    await host.confirm(local);
+    // Replication starts listening again only once the receipt has been sent.
+    file.db.getDefaultGroup().entries[0].fields.set('Title', 'Saved during delivery');
+    file.editSeq++;
+    disk = await file.db.save();
+    events.emit('change:syncing', file, false);
+    const saved = mock(() => {});
+    const off = host.onVaultSaved(saved);
+    try {
+        expect(saved).not.toHaveBeenCalled();
+        await Promise.resolve();
+        expect(saved).toHaveBeenCalledTimes(1);
+        const next = await vaultHost(model, file, pair, current).read();
+        expect(next.base).toBe(local.head);
+        expect(next.head).toBe(await hash(disk));
+        expect(next.head).not.toBe(local.head);
+    } finally { off(); }
+});
+
+test('installing a remote copy does not wake another round, and an unfinished edit waits for save', async () => {
+    const { file, host, local, remote } = await hostFixture();
+    const events = saveEvents(file);
+    await host.confirm(await host.install(local, remote));
+    const saved = mock(() => {});
+    const off = host.onVaultSaved(saved);
+    await Promise.resolve();
+    off();
+    expect(saved).not.toHaveBeenCalled();
+    file.editSeq++;
+    file.syncing = true;
+    const unsubscribe = host.onVaultSaved(saved);
+    try {
+        await Promise.resolve();
+        expect(saved).not.toHaveBeenCalled();
+        file.syncing = false;
+        events.emit('change:syncing', file, false);
+        await Promise.resolve();
+        expect(saved).toHaveBeenCalledTimes(1);
+    } finally { unsubscribe(); }
+});
+
+test('save notifications carry no model and end on unsubscribe, lock or revocation', async () => {
+    const { file, host, revoke } = await hostFixture();
+    const events = saveEvents(file);
     const saved = mock(() => {});
     const finish = () => events.emit('change:syncing', file, false);
     const off = host.onVaultSaved(saved);
