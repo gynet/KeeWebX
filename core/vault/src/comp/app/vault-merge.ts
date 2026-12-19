@@ -286,16 +286,21 @@ function combineEntry(base: KdbxEntry, left: KdbxEntry, right: KdbxEntry,
         (changed(right, 'Password') && destinationChanged(left))) return;
     const history = alignHistory(base, left, right, limit);
     if (!history) return;
+    // History can reveal a replay even when the clock tied or went backwards.
+    // Only a strictly later version may settle a replay automatically, and
+    // reusing it must never restore an evicted prefix from either side.
+    const keepsRight = history.left.length === left.history.length && retainsRevision(left, right, history.right);
+    const keepsLeft = history.right.length === right.history.length && retainsRevision(right, left, history.left);
+    const retaining = keepsRight ? left : keepsLeft ? right : undefined;
+    const retainingSide = retaining && (retaining === left ? 'local' : 'remote');
+    const previous = keepsRight ? right : left;
+    const ordered = retaining && retaining.lastModTime > previous.lastModTime;
+    const replayNotes = ordered && previous.lastModTime >= base.lastModTime &&
+        (history.retention || retainsRevision(previous, base));
     const combined = copyRevision(left);
     if (!mergeAttachments(base, left, right, combined)) return;
+    if (retaining && !same(combined.binaries, retaining.binaries)) return;
     combined.parentGroup = left.parentGroup;
-    const newer = left.lastModTime > right.lastModTime ? left : right;
-    const older = newer === left ? right : left;
-    const newerHistory = newer === left ? history.left : history.right;
-    const olderHistory = older === left ? history.left : history.right;
-    // Replaying a late edit must not restore an evicted prefix from either side.
-    const retainedBranch = newer.lastModTime > older.lastModTime && newerHistory.length === newer.history.length &&
-        retainsRevision(newer, older, olderHistory);
     const priorConflicts = conflicts.length;
     const title = base.fields.get('Title');
     function choose(field: string, values: Pick<FieldConflict, 'line' | 'original' | 'local' | 'remote'>) {
@@ -308,14 +313,16 @@ function combineEntry(base: KdbxEntry, left: KdbxEntry, right: KdbxEntry,
     for (const field of [...names].sort()) {
         const before = base.fields.get(field), local = left.fields.get(field), remote = right.fields.get(field);
         let selected = local;
-        // Check before the one-sided shortcut. The entire note may have
-        // been deliberately restored to its original text.
-        const retained = field === 'Notes' && retainedBranch && !same(local, remote) && older.lastModTime >= base.lastModTime &&
-            (history.retention || retainsRevision(older, base)) ? retainedNoteDecision(before, older, newer, same) : undefined;
-        if (retained === 'keep') selected = newer.fields.get(field);
+        // Matching the base may mean a deliberate undo, including removal
+        // of a field added by the earlier version.
+        let retained: 'keep' | 'review' | undefined;
+        if (retaining && !same(local, remote)) {
+            if (field === 'Notes' && replayNotes) retained = retainedNoteDecision(before, previous, retaining, same);
+            else if (same(before, retaining.fields.get(field))) retained = 'review';
+        }
+        if (retained === 'keep') selected = retainingSide === 'local' ? local : remote;
         else if (!retained && same(local, before)) selected = remote;
         else if (retained === 'review' || (!same(remote, before) && !same(local, remote))) {
-            const retainingSide = retained === 'review' ? (newer === left ? 'local' : 'remote') : undefined;
             const notes = field === 'Notes' ? mergeNotes(before, local, remote, line => choose(field, line), retainingSide) : undefined;
             if (notes !== undefined) selected = notes;
             else if (choose(field, { original: before, local, remote }) === 'remote') selected = remote;
@@ -323,14 +330,12 @@ function combineEntry(base: KdbxEntry, left: KdbxEntry, right: KdbxEntry,
         if (selected === undefined) combined.fields.delete(field);
         else combined.fields.set(field, selected);
     }
-    // A retry can present one of the branches already retained by an earlier
-    // merge. Reuse the newer entry only if it contains the full other branch
-    // and applying the changes would leave both fields and attachments intact.
-    if (conflicts.length === priorConflicts && retainedBranch &&
-        same(combined.fields, newer.fields) && same(combined.binaries, newer.binaries)) {
-        const retained = copyRevision(newer);
-        retained.parentGroup = newer.parentGroup;
-        retained.history = newer.history.slice();
+    // The attachments already match. Reuse a retained entry only when
+    // applying the merge would also leave its fields intact.
+    if (conflicts.length === priorConflicts && ordered && same(combined.fields, retaining.fields)) {
+        const retained = copyRevision(retaining);
+        retained.parentGroup = retaining.parentGroup;
+        retained.history = retaining.history.slice();
         return retained;
     }
     // Keep the larger occurrence count for every shared revision, plus both edits.

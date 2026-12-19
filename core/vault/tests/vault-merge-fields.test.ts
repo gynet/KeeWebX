@@ -541,6 +541,26 @@ for (const operation of ['trash', 'delete'] as const) {
 }
 
 for (const minor of [0, 1]) {
+    test(`replaying an earlier attachment cannot undo its removal in KDBX 4.${minor}`, async () => {
+        const { base, open } = await fixture();
+        base.header.versionMinor = minor;
+        const original = await base.save();
+        const ancestor = await open(original);
+        const db = await open(original);
+        const entry = db.getDefaultGroup().entries[0];
+        entry.pushHistory();
+        entry.binaries.set('draft.bin', await db.createBinary(Uint8Array.of(1).buffer));
+        entry.times.lastModTime = new Date(200000);
+        const old = await db.save();
+        entry.pushHistory();
+        entry.binaries.delete('draft.bin');
+        entry.times.lastModTime = new Date(300000);
+        const removed = await db.save();
+        for (const [local, remote] of [[old, removed], [removed, old]]) {
+            expect(mergePlan(ancestor, await open(local), await open(remote))).toBe('review');
+        }
+    });
+
     test(`deleting and replacing the same attachment requires review in KDBX 4.${minor}`, async () => {
         const { base, open } = await fixture();
         base.header.versionMinor = minor;
@@ -993,6 +1013,40 @@ for (const minor of [0, 1]) {
         await checkReview();
         entry.history.at(-1)!.times.lastModTime = new Date(200000); // Out-of-order after an apparent match.
         await checkReview();
+    });
+
+    test.each([300000, 200000, 150000])(`replaying a saved branch cannot undo a field revert at %i in KDBX 4.${minor}`, async time => {
+        const { original, open, branch } = await multilineNotes(minor, 'start\nunchanged');
+        const base = await open(original);
+        const draft = await open(await branch('edited\nunchanged', 'Draft'));
+        const entry = draft.getDefaultGroup().entries[0];
+        entry.fields.set('Label', 'temporary');
+        const old = await draft.save();
+        entry.pushHistory();
+        entry.fields.set('Title', 'one');
+        entry.fields.delete('Label');
+        entry.fields.set('Notes', 'start\nindependent');
+        entry.times.lastModTime = new Date(time);
+        const reverted = await draft.save();
+        for (const side of ['local', 'remote'] as const) {
+            const local = await open(side === 'local' ? reverted : old);
+            const remote = await open(side === 'local' ? old : reverted);
+            const preview = mergePlan(base, local, remote);
+            if (typeof preview === 'string') throw Error('expected a field review');
+            expect(preview.conflicts.map(c => [c.field, c.line])).toEqual([
+                ['Label', undefined], ['Notes', 1], ['Title', undefined]
+            ]);
+            expect(() => preview.apply()).toThrow('unresolved fields');
+            const decision = mergePlan(base, local, remote, [side, side, side]);
+            if (typeof decision === 'string') throw Error('expected a resolved merge');
+            decision.apply();
+            const result = await open(await local.save());
+            expect(decision.verify(result)).toBe(true);
+            const fields = result.getDefaultGroup().entries[0].fields;
+            expect(fields.has('Label')).toBe(false);
+            expect(fields.get('Notes')).toBe('start\nindependent');
+            expect(fields.get('Title')).toBe('one');
+        }
     });
 
     test(`a retained single-line note cannot overwrite a complete undo in KDBX 4.${minor}`, async () => {
