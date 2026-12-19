@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { signRevision, type RevisionSnapshot, type RevisionStore } from '../src/revision';
-import { revisionFetcher, type RevisionFetchOptions } from '../src/revision-fetch';
+import { revisionFetcher, type RevisionFetchOptions, type RevisionFetchResult } from '../src/revision-fetch';
 
 const device = () => generateIdentity().then(identity);
 
@@ -169,6 +169,63 @@ test('a concurrent local save wins, with no redundant insert or blind trust in t
     f.local.set(f.revision.revisionId, { ...f.snapshot, bytes: new ArrayBuffer(1) });
     await expect(announce(f.revision, f.b)).rejects.toThrow('snapshot digest');
     expect(f.requests).toEqual([f.a]);
+});
+
+test('the last peer disconnecting cannot hide a concurrent local copy from duplicate callers', async () => {
+    const f = await setup();
+    const { announce } = revisionFetcher({
+        ...f.options,
+        async fetch(peer) {
+            f.requests.push(peer);
+            f.local.set(f.revision.revisionId, f.snapshot);
+            throw Error('disconnected');
+        }
+    });
+    const results = await Promise.all([announce(f.revision, f.a), announce(f.revision, f.a)]);
+    expect(results).toEqual(['present', 'present']);
+    expect(f.requests).toEqual([f.a]);
+    expect(f.writes()).toBe(0);
+});
+
+test('a final refusal cannot mask a mismatched local copy as unavailable', async () => {
+    const f = await setup();
+    const other = await f.signed(2);
+    const { announce } = revisionFetcher({
+        ...f.options,
+        async fetch() {
+            f.local.set(f.revision.revisionId, other);
+            return undefined;
+        }
+    });
+    await expect(announce(f.revision, f.a)).rejects.toThrow('wrong revision');
+    expect(f.writes()).toBe(0);
+});
+
+test.each(['stored', 'present'] as const)('a source joining during the last local read shares the %s result', async result => {
+    const f = await setup();
+    let joined: Promise<RevisionFetchResult> | undefined;
+    const { announce } = revisionFetcher({
+        ...f.options,
+        async fetch(peer) {
+            f.requests.push(peer);
+            return peer === f.b ? f.snapshot : undefined;
+        }
+    });
+    const read = f.options.store.read;
+    f.options.store.read = async (vault, id) => {
+        const found = await read(vault, id);
+        if (f.requests.length && !joined) {
+            joined = announce(f.revision, f.b);
+            // The read is already complete. Another tab can save the copy
+            // before the second source is ready to serve it.
+            if (result === 'present') f.local.set(id, f.snapshot);
+        }
+        return found;
+    };
+    expect(await announce(f.revision, f.a)).toBe(result);
+    expect(await joined).toBe(result);
+    expect(f.requests).toEqual(result === 'present' ? [f.a] : [f.a, f.b]);
+    expect(f.writes()).toBe(result === 'present' ? 0 : 1);
 });
 
 test('different revisions can download together but writes serialize and recover from failure', async () => {

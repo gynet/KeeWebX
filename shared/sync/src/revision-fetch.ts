@@ -85,20 +85,23 @@ export function revisionFetcher({ vaultId, store, signal, grant, fetch }: Revisi
                 const expected = await approved;
                 current();
                 if (!expected) continue;
-                attempted.add(peer);
+                // A local write can finish while a new source is being checked.
                 if (await present(expected)) return 'present';
+                attempted.add(peer);
                 current();
-                let snapshot: RevisionSnapshot;
+                let snapshot: RevisionSnapshot | undefined;
                 try {
                     const reply = await fetch(peer, id, signal);
-                    if (!reply || signal.aborted) continue;
-                    snapshot = await exact(expected, reply);
+                    if (reply && !signal.aborted) snapshot = await exact(expected, reply);
                 } catch {
                     // Only request and peer data errors can trigger failover.
-                    continue;
                 }
                 current();
-                return await commit(snapshot);
+                if (snapshot) return await commit(snapshot);
+                // Another tab may have saved this version while the peer was
+                // offline. Recheck even on the last refusal, inside the loop
+                // so announcements arriving during the read still join.
+                if (await present(expected)) return 'present';
             }
             current();
             return 'unavailable';

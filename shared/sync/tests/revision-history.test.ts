@@ -6,14 +6,18 @@ import { completeLocalHistory } from '../src/revision-history';
 const vault = nonce();
 const active = () => {};
 
-async function chain() {
+async function writer() {
     const author = await identity(await generateIdentity());
-    async function create(value: number, parent?: RevisionSnapshot) {
+    return async (value: number, ...ancestors: RevisionSnapshot[]) => {
         const bytes = Uint8Array.of(value).buffer;
-        const parents = parent ? [parent.revision.revisionId] : [];
+        const parents = ancestors.map(row => row.revision.revisionId);
         const revision = await signRevision(author, { vaultId: vault, parents, timestamp: value }, bytes);
         return { revision, bytes };
-    }
+    };
+}
+
+async function chain() {
+    const create = await writer();
     const root = await create(1);
     const middle = await create(2, root);
     return [root, middle, await create(3, middle)] as const;
@@ -64,6 +68,37 @@ test('an unavailable ancestor stays missing until a later copy supplies it', asy
         copied: [root.revision.revisionId], heads: [tip.revision.revisionId], pending: [], missing: []
     });
     expect(source.reads).toEqual([root.revision.revisionId]);
+});
+
+test('partial replicas repair a merge through local gaps without losing concurrent edits', async () => {
+    const [alice, bob, cara] = await Promise.all([writer(), writer(), writer()]);
+    const root = await alice(1);
+    const left = await alice(2, root), right = await bob(2, root);
+    const merge = await alice(3, left, right);
+    const a = await alice(4, merge), b = await bob(4, merge), c = await cara(4, merge);
+    const id = (row: RevisionSnapshot) => row.revision.revisionId;
+    const local = copy(a, b, right);
+
+    // The first source lacks both parents. The local right branch links
+    // the two gaps, so the root must precede the merge in the write order.
+    const first = copy(merge, root);
+    expect(await completeLocalHistory(vault, local.store, first.store, active)).toEqual({
+        copied: [id(root), id(merge)], heads: [id(right)], missing: [id(left)],
+        pending: [a, b, merge].map(id).sort()
+    });
+
+    // The local merge is still pending. Its other parent must be restored
+    // before the third concurrent edit, without recopying any shared rows.
+    const second = copy(c, merge, left, root);
+    const heads = [a, b, c].map(id).sort();
+    expect(await completeLocalHistory(vault, local.store, second.store, active)).toEqual({
+        copied: [id(left), id(c)], heads, pending: [], missing: []
+    });
+    expect(second.reads).toEqual([id(left), id(c)]);
+    const graph = await revisionGraph(vault, await local.store.list(vault));
+    expect(graph.plan(id(a))).toEqual({ kind: 'merge', base: id(merge), parents: heads });
+    expect((await completeLocalHistory(vault, local.store, first.store, active)).copied).toEqual([]);
+    expect(local.writes).toEqual([root, merge, left, c].map(id));
 });
 
 test('an interrupted copy resumes after the last committed ancestor without re-reading its payload', async () => {
