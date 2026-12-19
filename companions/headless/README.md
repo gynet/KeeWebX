@@ -2,15 +2,15 @@
 
 ## Install or upgrade
 
-Download the [Beta 4 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.4)
+Download the [Beta 5 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.5)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.4-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.4-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.4-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.4-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.5-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.5-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.5-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.5-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -20,14 +20,16 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.4-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.5-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 
 For an upgrade, stop the previous process with Ctrl+C. Keep your existing
 profile and store. Run the new executable as the same user, with the same
 `--dir` or `--config` if you used one. Check the build with
-`./keewebx-headless --version`.
+`./keewebx-headless --version`. If an upgrade unexpectedly shows a pairing
+QR code, stop and check the account and original paths before continuing.
+With `--dir`, use the parent of `profile/` and `store/`.
 
 ## Start
 
@@ -39,13 +41,13 @@ Open a terminal in the extracted package and run
 
 1. On first use, scan the QR code in **Mesh** within ten minutes. Compare
    the two codes. Type `yes` on the node only if they match.
-2. Keep the command running. Beta 4 recognizes new Headless pairings
+2. Keep the command running. Mesh recognizes new Headless pairings
    automatically. For existing pairings, check that the type in **Mesh**
    is **Headless**. The browser reconnects when you unlock the vault and
    shows **Online** when connected.
 3. Under **Vaults**, open **Manage sharing** for a vault and select the node.
    Pairing alone transfers no files. Check for **Backup confirmed for this version**
-   in the Beta 4 browser.
+   in the browser after saving a change.
 
 Use Ctrl+C to stop. Run the same command to reconnect with the saved pairing.
 An offline peer is retried automatically. A restart does not require a new QR code.
@@ -60,8 +62,8 @@ copy or `Snapshot unchanged.` when the current copy already matches.
 **Online** indicates a live connection. **Backup confirmed for this version**
 means the browser received a receipt for the current saved version. If you see
 **Unsaved changes**, save first. If **Backup not confirmed** persists, check
-sharing, reconnect and wait for the receipt. Use Beta 4 on both ends for
-live updates and receipts.
+sharing, reconnect and wait for the receipt. Use the current Beta on both
+ends for live updates and receipts.
 
 Headless cannot unlock vaults, merge edits or send stored copies back to
 peers. Keep an independent backup. See [storage maintenance](STORAGE.md)
@@ -75,10 +77,11 @@ delivery. The running node keeps listening. Return to the tab and unlock
 the vault to reconnect. Both devices need internet access for Mesh discovery,
 even on the same LAN.
 
-An active connection sends its first heartbeat after 15 seconds, then waits
-15 seconds after each reply to send the next one. A failed probe or a
-12-second timeout triggers reconnection. Sleep can delay these checks. The
-node checks the connection again after a long pause or a network change.
+Each connected device checks the session independently. Headless waits
+15 seconds and the visible browser waits 25 seconds after the handshake
+and after each reply. A failed probe or 12 seconds without a reply triggers
+reconnection. Sleep can delay these checks. The node checks the connection
+again after a long pause or a network change.
 
 For fallback, go to **Mesh** on [KeeWebX Beta](https://beta.keewebx.app/app)
 and allow **KeeWebX Relay (TURN)** when a direct connection fails.
