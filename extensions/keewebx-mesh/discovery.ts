@@ -51,7 +51,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     for (const id of local.duplicates) matches.set(id, null);
     check(current(), 'inactive');
     return catalog(transport, me, network, device, {
-        current, closed: hooks.closed,
+        current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
         deviceName: selfName(), named: hooks.named,
         negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat,
@@ -67,11 +67,11 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             await verifyPeer();
             hooks.listing();
             const visible = await listShared(model, device);
-            if (hooks.stored) {
-                // An unlocked vault can join a running Headless session.
-                for (const { id } of visible.offers) {
-                    if (!local.files.has(id)) local.files.set(id, visible.files.get(id)!);
-                }
+            // A newly unlocked vault can join a resident session. Preserve
+            // the original binding if a second copy with the same root opens.
+            for (const [id, file] of visible.files) {
+                if (!local.files.has(id)) local.files.set(id, file);
+                matches.set(id, visible.duplicates.has(id) ? null : file);
             }
             return visible.offers.filter(offer => visible.files.get(offer.id) === local.files.get(offer.id));
         },

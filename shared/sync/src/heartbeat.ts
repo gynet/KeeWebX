@@ -1,12 +1,20 @@
 export type HeartbeatEvent = 'sent' | 'ack' | 'failed' | 'timeout' | 'sleep_gap';
+export type PeerRole = 'browser' | 'headless';
 
-const intervalMs = 15_000;
+const intervals = { browser: 25_000, headless: 15_000 };
 const timeoutMs = 12_000;
+
+// Allow one full probe cycle plus scheduling slack before declaring an
+// otherwise ready session stale after sleep or a throttled timer.
+export function presenceStaleMs(role: PeerRole) {
+    return intervals[role] + timeoutMs + 8_000;
+}
 
 // A successful probe must come back over the already established data channel.
 // The transport's own promise may never settle after a network change.
 export function heartbeat(ping: () => Promise<number>, lost: () => void,
-    report?: (event: HeartbeatEvent, latency?: number) => void) {
+    report?: (event: HeartbeatEvent, latency?: number) => void, role: PeerRole = 'headless') {
+    const intervalMs = intervals[role];
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false, pending = false;
     let due = Date.now() + intervalMs;

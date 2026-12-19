@@ -1,10 +1,9 @@
 import { useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
-import type { FileModel } from 'models/file-model';
 import { t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import { browserKind, selfName, storedName } from './device-name';
-import { memberAlias, memberKind, memberNameLimit, presence, type MemberKind } from './member-state';
+import { memberAlias, memberKind, memberNameLimit, type MemberKind } from './member-state';
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName, nodePresence, statusLabel } from './vault-status';
@@ -78,8 +77,6 @@ export function ThisDevice({ model }: { model: AppModel }) {
 interface MembersProps {
     model: AppModel;
     list: Device[];
-    files: FileModel[];
-    catalogs: ReadonlySet<string>;
     manage: boolean;
     offline: boolean;
     selectedVaults(key: string): number;
@@ -87,14 +84,11 @@ interface MembersProps {
     failed(): void;
 }
 
-export function Members({ model, list, files, catalogs, manage, offline, selectedVaults, removed, failed }: MembersProps) {
+export function Members({ model, list, manage, offline, selectedVaults, removed, failed }: MembersProps) {
     const sync = runtime(model);
     const { enabled } = sync.config;
     const [editing, edit] = useState<string>();
-    const members = list.map(device => ({
-        device, status: device.kind === 'headless' ? nodePresence(model, device.key) :
-            presence(enabled, offline, catalogs.has(device.key), files.map(file => sync.status(file, device)))
-    }));
+    const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
     const count = members.filter(({ status }) => status === 'online').length;
     return <section class="device-sync__devices" aria-label={t('Paired devices')}>
         <div class="device-sync__members-heading">

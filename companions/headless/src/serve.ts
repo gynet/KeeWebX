@@ -23,7 +23,6 @@ interface PeerOptions {
     log(message: string): void;
 }
 
-const listingTimeout = 45_000;
 const copyTimeout = 90_000;
 
 // The queue belongs to a single authenticated session. Only a completed
@@ -70,13 +69,13 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     try {
         try {
             channel = await catalog(transport, local, network, peer, {
-                current: available, deviceName,
+                role: 'headless', current: available, deviceName,
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
-                    deadline ??= setTimeout(() => {
-                        diagnostic?.('discovery.timeout', { durationMs: elapsed() });
-                        stop();
-                    }, network.requestRelay ? 75_000 : listingTimeout);
+                },
+                timeout() {
+                    diagnostic?.('discovery.timeout', { durationMs: elapsed() });
+                    stop();
                 },
                 unreachable(reason) {
                     diagnostic?.('discovery.unavailable', { reason, durationMs: elapsed() });
@@ -112,7 +111,6 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
             return false;
         }
         if (!await listed.promise || !available()) return false;
-        clearTimeout(deadline);
         online = true;
         diagnostic?.('peer.online', { durationMs: elapsed() });
         log('Peer online.');

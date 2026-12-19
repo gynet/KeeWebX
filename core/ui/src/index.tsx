@@ -23,7 +23,7 @@ import { WebDavSyncAlert, webDavSyncNotices, type WebDavSyncNotice } from '@keew
 import { LinkedFileSync, LocalFileLinkNotice } from '@keewebx/linked-local-file';
 import { LockDecision } from './lock-decision';
 import { SaveVerificationWarning } from './save-verification-warning';
-import { MeshNotice, MeshConflicts, useMesh, vaultSync } from './extension-host/vault-sync';
+import { VaultSyncNotice, VaultSyncConflicts, useVaultSync, vaultSync } from './extension-host/vault-sync';
 import { useCoreConnect, NewProtocolUiHost } from '@keewebx/connect';
 import { EmbeddedVault } from 'comp/browser/embedded-vault';
 import { waitForPendingOperations } from './pending-operations';
@@ -228,7 +228,7 @@ function App({ model }: { model: AppModel }) {
         };
     }, [model]);
 
-    const syncEnabled = useMesh(model);
+    const syncEnabled = useVaultSync(model);
     const syncId = vaultSync?.extension.id;
     const connect = useCoreConnect(model, showUnlockView);
     useThemeStorageSync();
@@ -251,7 +251,7 @@ function App({ model }: { model: AppModel }) {
     return (
         <>
         <PreferenceEffects />
-        {!gate && syncEnabled && <MeshNotice model={model} />}
+        {!gate && syncEnabled && <VaultSyncNotice model={model} />}
         {connect.enabled && <NewProtocolUiHost controller={connect.prompts} />}
         <SaveVerificationWarning model={model} version={version} suspended={!!gate} />
         {canUseAppUpdates() && <UpdateNotice canReload={!model.files.hasOpenFiles() && !gate} />}
@@ -260,7 +260,7 @@ function App({ model }: { model: AppModel }) {
                 <WebDavSyncAlert notices={lockedSyncNotices} />
                 <div class="app-workspace__body">
                     <Unlock model={model} showForm={!showExtensions} received={received} consumed={() => setReceived(undefined)}
-                        onMesh={syncId && (trigger => openExtensions(syncId, trigger))}
+                        onPairDevice={syncId && (trigger => openExtensions(syncId, trigger))}
                         onSettings={() => { if (model.settings.canOpenSettings) setSettingsOpen(true); }}
                         onExtensions={trigger => openExtensions('installed', trigger)}
                         onPasskeySetup={(id) => { if (model.settings.canOpenSettings) { setCredentialSettingsId(undefined); setPasskeySettingsId(id); setSettingsOpen(true); } }}
@@ -292,7 +292,7 @@ function App({ model }: { model: AppModel }) {
             }} />}
         <div ref={surface} hidden={!!gate} class="app-workspace">
         {!gate && <WebDavSyncAlert notices={syncNotices} model={model} />}
-        {!gate && !showExtensions && !showSettings && syncEnabled && <MeshConflicts model={model} />}
+        {!gate && !showExtensions && !showSettings && syncEnabled && <VaultSyncConflicts model={model} />}
         {!gate && <LinkedFileSync model={model} />}
         {!gate && <LocalFileLinkNotice model={model} />}
         <div class="app-workspace__body">

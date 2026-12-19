@@ -1,0 +1,49 @@
+import { expect, mock, test } from 'bun:test';
+import { registerSyncContribution, type SyncContribution } from '../src/extension-host/sync-contribution';
+
+mock.module('storage', () => ({ Storage: {} }));
+const host = await import('../src/extension-host/vault-sync');
+const provider = host.vaultSync!;
+
+test('the app binds the bundled provider through one stable set of hooks and UI slots', () => {
+    expect(provider.extension.id).toBe('core.device-sync');
+    expect(provider.apiVersion).toBe(1);
+    expect(Object.isFrozen(provider)).toBe(true);
+    expect(Object.isFrozen(provider.extension)).toBe(true);
+    expect(host.useVaultSync).toBe(provider.useLifecycle);
+    expect(host.useVaultSyncEnabled).toBe(provider.useEnabled);
+    expect(host.VaultSyncNotice).toBe(provider.Notice);
+    expect(host.VaultSyncConflicts).toBe(provider.Conflicts);
+    expect(host.VaultDeviceStatus).toBe(provider.Status);
+    expect(host.PauseVaultSync).toBe(provider.Pause);
+    expect(host.useDeviceSelection).toBe(provider.useSelection);
+    expect(host.checkLocalFileChange).toBe(provider.beforeLink);
+});
+
+test('registration neither starts a runtime nor loads the settings panel', () => {
+    const getSettings = mock(() => () => null);
+    const useLifecycle = mock(() => false);
+    const registered = registerSyncContribution('core.example', {
+        ...provider, extension: { id: 'core.example', kind: 'sync', name: 'Example' },
+        getSettings, useLifecycle
+    });
+    expect(getSettings).not.toHaveBeenCalled();
+    expect(useLifecycle).not.toHaveBeenCalled();
+    registered.getSettings();
+    expect(getSettings).toHaveBeenCalledTimes(1);
+    expect(useLifecycle).not.toHaveBeenCalled();
+});
+
+test('the host rejects incompatible versions, mismatched routes and incomplete providers', () => {
+    // Exercise invalid module exports even though the built-in also has a compile-time contract.
+    const register = (changes: Record<string, unknown>) => registerSyncContribution(
+        host.syncExtensionId, { ...provider, ...changes } as SyncContribution<typeof host.syncExtensionId>
+    );
+    expect(() => register({ apiVersion: 2 })).toThrow('version');
+    for (const changes of [{ kind: 'theme' }, { id: 'core.other' }, { name: '  ' }]) {
+        expect(() => register({ extension: { ...provider.extension, ...changes } })).toThrow('metadata');
+    }
+    for (const [name, value] of Object.entries(provider)) {
+        if (typeof value === 'function') expect(() => register({ [name]: undefined })).toThrow(name);
+    }
+});

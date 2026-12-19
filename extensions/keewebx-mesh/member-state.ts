@@ -1,9 +1,9 @@
 import { normalizeDeviceName } from '@keewebx/p2p/session';
-import type { ConnectionState } from './progress';
 
 export type MemberKind = 'desktop' | 'mobile' | 'headless';
 export type MemberLabel = { kind: MemberKind | undefined } | { name: string };
-export type Presence = 'online' | 'connecting' | 'disconnected' | 'paused' | 'offline';
+export type SessionPresence = 'online' | 'connecting' | 'disconnected';
+export type Presence = SessionPresence | 'paused' | 'offline';
 
 export const memberNameLimit = 50;
 
@@ -49,12 +49,7 @@ export function memberKind(value: unknown): MemberKind | undefined {
 
 // Only current sessions count. A saved receipt, pending review or a reachable
 // discovery service says nothing about whether a device is connected now.
-export function presence(enabled: boolean, offline: boolean, catalogReady: boolean,
-    sessions: readonly (ConnectionState | undefined)[]): Presence {
+export function presence(enabled: boolean, offline: boolean, session: SessionPresence): Presence {
     if (!enabled) return 'paused';
-    if (offline) return 'offline';
-    if (catalogReady || sessions.some(state => state === 'syncing' || state === 'confirmed' || state === 'review')) {
-        return 'online';
-    }
-    return sessions.includes('waiting') ? 'connecting' : 'disconnected';
+    return offline ? 'offline' : session;
 }

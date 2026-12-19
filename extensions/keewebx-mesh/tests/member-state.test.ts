@@ -31,17 +31,11 @@ test('member labels are explicit and unknown types stay unclassified', () => {
     for (const value of [true, undefined, 'phone', {}, '']) expect(memberKind(value)).toBeUndefined();
 });
 
-test('one member can have several vault sessions or just a live catalog', () => {
-    expect(presence(true, false, false, ['failed', 'waiting', 'confirmed', 'syncing'])).toBe('online');
-    expect(presence(true, false, false, ['review'])).toBe('online');
-    expect(presence(true, false, true, [])).toBe('online');
-    expect(presence(true, false, false, [undefined, 'waiting'])).toBe('connecting');
-    expect(presence(true, false, false, ['failed', undefined])).toBe('disconnected');
-    expect(presence(true, false, false, [])).toBe('disconnected');
-});
-
-test('offline and paused sessions do not count stale views', () => {
-    expect(presence(true, true, true, ['confirmed'])).toBe('offline');
-    expect(presence(false, false, true, ['syncing'])).toBe('paused');
-    expect(presence(false, true, false, ['review'])).toBe('paused');
+test('only the current device session determines presence while the browser is online', () => {
+    for (const status of ['online', 'connecting', 'disconnected'] as const) {
+        expect(presence(true, false, status)).toBe(status);
+        expect(presence(true, true, status)).toBe('offline');
+        expect(presence(false, false, status)).toBe('paused');
+        expect(presence(false, true, status)).toBe('paused');
+    }
 });

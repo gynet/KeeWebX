@@ -8,9 +8,10 @@ import { MeshConflicts } from './conflicts';
 
 // Resolve the panel synchronously on first use. Standalone HTML cannot fetch chunks.
 declare function require(module: './settings'): typeof import('./settings');
-export const contribution: SyncContribution = {
+export const contribution = {
+    apiVersion: 1,
     extension: { id: 'core.device-sync', name: 'Mesh', kind: 'sync' },
-    get settings() { return require('./settings').MeshSettings; },
+    getSettings() { return require('./settings').MeshSettings; },
     Notice: MeshNotice,
     Conflicts: MeshConflicts,
     Status: VaultDeviceStatus,
@@ -23,4 +24,4 @@ export const contribution: SyncContribution = {
     useSelection: useDeviceSelection,
     beforeLink: checkLocalFileChange,
     beforeRemoval: queueRemovals
-};
+} satisfies SyncContribution;

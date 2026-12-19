@@ -5,18 +5,14 @@ import { Icon } from 'ui-kit/mark';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { offerId, ownerTag, validName, type Offer } from '@keewebx/sync/catalog';
-import type { CatalogSession } from './headless-catalogs';
+import type { CatalogSession } from './peer-catalogs';
 import { getSessionAccess } from 'comp/app/session-access';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
-import { openCatalog } from './discovery';
 import { clean, eligible, ownsVault } from './host';
 import { runtime } from './runtime';
 import { state, type Device } from './store';
 import { deviceName, shareMode, type ShareMode } from './vault-status';
-
-type Channel = Awaited<ReturnType<typeof openCatalog>>;
-const retryMs = 4000;
 
 interface DeviceListing {
     device: Device;
@@ -48,99 +44,65 @@ export function useListings(devices: Device[]) {
         const row = byKey.get(device.key);
         return row && row.device.secret === device.secret ? [{ ...row, device }] : [];
     });
-    const connected = new Set(listings.filter(item => item.view?.ready).map(item => item.device.key));
-    return { listings, publish, connected };
+    return { listings, publish };
 }
 
-export function DeviceCatalog({ model, device, browse, receive, publish, offline }: {
-    model: AppModel; device: Device; browse: boolean; offline: boolean; publish: Publish;
+export function DeviceCatalog({ model, device, firstImport, receive, publish }: {
+    model: AppModel; device: Device; firstImport: boolean; publish: Publish;
     receive(copy: ReceivedVault): void;
 }) {
     const sync = runtime(model);
-    const headless = device.kind === 'headless';
     const [view, setView] = useState<CatalogSession>();
     const [shared, setShared] = useState<Map<string, ShareMode>>();
     const [error, setError] = useState(false);
     const [busy, setBusy] = useState(false);
-    const awaitingList = useRef(false);
     const [revision, refresh] = useState(0);
     const opened = model.files.filter(file => eligible(model, file));
     const owned = opened.filter(file => ownsVault(model, file));
     const fileKey = JSON.stringify(opened.map(f => [f.id, f.name, vaultRoot(f), ownsVault(model, f), clean(model, f)]));
     const config = sync.config;
     const version = sync.catalogVersion();
+    const access = getSessionAccess(model);
+    const epoch = access.epoch;
+    // The host may replace its callback during a render while a copy is in flight.
+    const receiver = useRef(receive);
+    useLayoutEffect(() => { receiver.current = receive; }, [receive]);
     useLayoutEffect(() => {
-        const update = () => refresh(n => n + 1);
-        document.addEventListener('visibilitychange', update);
-        return () => document.removeEventListener('visibilitychange', update);
-    }, [sync]);
+        let active = true;
+        const current = () => active && sync.config === config && config.enabled &&
+            !document.hidden && navigator.onLine !== false && access.state === 'open' && access.isCurrent(epoch);
+        const unsubscribe = sync.peerSessions.observe(device, {
+            firstImport: firstImport ? current : undefined,
+            changed: setView,
+            received({ id, name }, bytes) {
+                void ownerTag(device, id).then(owner => {
+                    if (current()) receiver.current({ source: { id, owner }, name, bytes });
+                }).catch(() => { if (current()) setError(true); });
+            }
+        });
+        return () => {
+            active = false;
+            unsubscribe();
+        };
+    }, [sync, device.key, device.secret, config, access, epoch, firstImport]);
+
     useLayoutEffect(() => {
-        let active = true, timer: number | undefined, channel: Channel | undefined;
-        let deadline: number | undefined;
-        const access = getSessionAccess(model), epoch = access.epoch;
-        const current = () => active && sync.catalogVersion() === version &&
-            sync.config === config && config.enabled && !document.hidden && navigator.onLine !== false && access.state === 'open' && access.isCurrent(epoch);
-        setView(undefined);
-        function received({ id, name }: Offer, bytes: ArrayBuffer) {
-            void ownerTag(device, id).then(owner => {
-                if (current()) receive({ source: { id, owner }, name, bytes });
-            }).catch(() => { if (current()) setError(true); });
-        }
-        const unsubscribe = headless ? sync.headless.observe(device, { changed: setView, received }) : undefined;
-        const retry = () => {
-            if (!active) return;
-            awaitingList.current = false;
-            clearTimeout(deadline);
-            setView(undefined);
-            if (current() && !timer) timer = window.setTimeout(() => refresh(n => n + 1), retryMs);
-        };
-        const restart = () => { channel?.stop(); retry(); };
-        const expire = () => {
-            // When only one side heard its peer, keep the other listening
-            // through the first retry. Never extend the same attempt twice.
-            if (current() && channel?.waitingForPeer) deadline = window.setTimeout(restart, 2 * retryMs);
-            else restart();
-        };
-        async function start() {
+        let active = true;
+        async function loadSharing() {
             const selected = new Map<string, ShareMode>();
             for (const file of owned) {
                 const id = await offerId(device, vaultRoot(file));
                 const mode = shareMode(await state(file.id), device.key, id);
                 if (mode) selected.set(file.id, mode);
             }
-            if (!active) return;
-            setShared(selected);
-            if (headless) return;
-            // Do not contact a device merely because it appears in the paired list.
-            if (!current() || (!browse && !selected.size)) return;
-            deadline = window.setTimeout(expire, 30000);
-            awaitingList.current = true;
-            channel = await openCatalog(model, sync.transport, config.network, device, {
-                current, named: name => sync.proposed(device, name, current),
-                listing() { if (active) awaitingList.current = false; },
-                changed(value, matches) {
-                    clearTimeout(deadline);
-                    if (current() && channel) setView({ ...value, matches, channel });
-                },
-                received,
-                closed: retry
-            });
-            if (!current()) channel.stop();
+            if (active) setShared(selected);
         }
-        void start().catch(() => { if (current()) setError(true); retry(); });
-        return () => {
-            active = false;
-            unsubscribe?.();
-            awaitingList.current = false;
-            clearTimeout(timer);
-            clearTimeout(deadline);
-            channel?.stop();
-        };
-    }, [device.key, device.secret, config, version, revision, fileKey, browse, model, offline, headless]);
+        void loadSharing().catch(() => { if (active) setError(true); });
+        return () => { active = false; };
+    }, [device.key, device.secret, version, revision, fileKey]);
 
     function cancelRequest() {
-        if (headless) sync.headless.restart(device.key);
-        else refresh(n => n + 1);
+        sync.peerSessions.restart(device.key);
     }
     useLayoutEffect(() => {
         if (!view?.requested) return;
@@ -158,19 +120,9 @@ export function DeviceCatalog({ model, device, browse, receive, publish, offline
         finally { setBusy(false); }
     }
     async function share(file: FileModel, checked: boolean) {
-        // Stop pending transfers immediately, before waiting for IndexedDB.
-        if (!checked && !headless) view?.channel.stop();
         await sync.allowCopy(file, device, checked);
-        if (!checked) return;
-        // Restarting ICE mid-negotiation strands the other peer on the old offer.
-        // Until list() starts, the same connection will read the committed grant.
-        if (awaitingList.current) setShared(previous => new Map(previous).set(file.id, 'sync'));
-        else refresh(n => n + 1);
+        refresh(n => n + 1);
     }
-    useLayoutEffect(() => {
-        if (view?.ready && !headless) return sync.followNames(view.channel);
-    }, [sync, view?.channel, view?.ready, headless]);
-
     useLayoutEffect(() => {
         publish(device.key, {
             device, view, shared, busy, error,
@@ -178,7 +130,7 @@ export function DeviceCatalog({ model, device, browse, receive, publish, offline
             request: offer => { if (view) void run(() => view.channel.request(offer)); },
             cancel: cancelRequest
         });
-    }, [publish, device.key, device.secret, headless, shared, view, busy, error]);
+    }, [publish, device.key, device.secret, device.kind, shared, view, busy, error]);
     useLayoutEffect(() => () => publish(device.key), [publish, device.key]);
     return null;
 }
@@ -238,7 +190,7 @@ export function VaultOffers({ model, listings, browse, toggle }: {
             }}>
                 <summary>{t('Available vaults')} {offers.length > 0 && <span>({offers.length})</span>}</summary>
                 {!offers.length && <small class="muted">{ready ? t('No vaults shared yet.') :
-                    t('Open Mesh on both devices and keep both pages visible.')}</small>}
+                    t('Keep both devices online and KeeWebX open.')}</small>}
                 {offers.map(({ listing, view, offer }) => {
                     const stored = model.fileInfos.some(info => info.shareSource?.id === offer.id);
                     return <article key={offer.id} class="vault-offer">

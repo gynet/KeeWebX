@@ -40,6 +40,14 @@ Upgrades retain the `core.device-sync` extension ID, the `deviceSync.*` browser 
 the `device-sync` IndexedDB key prefixes. Existing builds can still disable the extension with
 `KEEWEBX_DEVICE_SYNC=0`.
 
+The [sync host](core/ui/src/extension-host/vault-sync.ts) binds one trusted, bundled
+[sync contribution](core/ui/src/extension-host/sync-contribution.ts) before the first render.
+It checks API version 1, the registered ID and all required callbacks. The app root calls
+`useLifecycle` while views observe `useEnabled` and render the supplied status, notice,
+conflict and pause components. Opening settings loads the panel on demand. The extension
+owns peer sessions and retries independently of that panel. This internal API accepts
+app and file models. The [public SDK](core/extension-sdk) handles data-only theme packs.
+
 ## Companion applications
 
 [KeeWebX Headless](companions/headless) provides a local CLI, filesystem checks and a SQLite store for signed, encrypted revisions. The CLI currently supports initialization and integrity checks.

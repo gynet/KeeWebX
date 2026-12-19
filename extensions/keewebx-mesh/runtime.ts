@@ -19,7 +19,7 @@ import { browserMembership } from './membership/registry';
 import type { StorageTarget } from './revisions/destinations';
 import { deviceNames, normalizeMemberName, type MemberLabel } from './member-state';
 import { selfName, saveSelfName } from './device-name';
-import { HeadlessCatalogs } from './headless-catalogs';
+import { PeerCatalogs } from './peer-catalogs';
 import { addDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice, deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
 import type { networkSession } from './network/host';
 import { observeOutbox } from './revisions/resume';
@@ -29,7 +29,7 @@ import { readPreferences, savedNetwork } from './services';
 import { RemovalDelivery, type GrantCheck, type Disconnected } from './removals';
 import { scope, enablePeer, seedBase, sourceDevice, syncGrant } from './enrollment';
 
-// Loading the app offline or viewing a paused vault must not initialize WebRTC.
+// Defer WebRTC until Mesh is enabled and the browser is online.
 declare function require(module: '@keewebx/p2p/browser'): typeof import('@keewebx/p2p/browser');
 declare function require(module: './revisions/publisher'): typeof import('./revisions/publisher');
 declare function require(module: './network/host'): typeof import('./network/host');
@@ -50,6 +50,7 @@ interface Link {
     stamp?: number;
     checkAfter?: number;
 }
+type VaultChange = 'add' | 'withdrawAll' | { withdraw: string } | { review: Peer };
 const preferences = () => readPreferences(() => localStorage.getItem(preference));
 
 class Runtime {
@@ -64,7 +65,7 @@ class Runtime {
     get config() { return this.current; }
     get turn() { return this.current.network.turn; }
     private removals = new RemovalDelivery();
-    readonly headless = new HeadlessCatalogs(() => this.notify(), (device, name, current) =>
+    readonly peerSessions = new PeerCatalogs(() => this.notify(), (device, name, current) =>
         this.proposed(device, name, current));
     private permissions = new Permissions();
     private links = new Map<string, Link>();
@@ -251,7 +252,6 @@ class Runtime {
     // tear down authenticated sessions or clear receipts for its siblings.
     private detachVault(file: FileModel, retained?: Link) {
         this.catalogEpoch++;
-        this.headless.reset();
         this.loading.delete(file);
         this.loaded.delete(file);
         this.outboxes.get(file)?.abort();
@@ -272,10 +272,16 @@ class Runtime {
         link.savingReview = true;
         return link;
     }
-    private async changeVault(file: FileModel, action: 'add' | 'withdraw' | { review: Peer }, change: () => Promise<void | Peer>) {
+    private async changeVault(file: FileModel, action: VaultChange, change: () => Promise<void | Peer>) {
         check(!this.mutations.has(file), 'vault change in progress');
         this.mutations.add(file);
-        if (action === 'withdraw') this.withdrawals++;
+        if (action === 'withdrawAll') {
+            this.withdrawals++;
+            this.peerSessions.reset();
+        }
+        const review = typeof action === 'object' && 'review' in action;
+        const release = typeof action === 'object' && 'withdraw' in action ?
+            this.peerSessions.hold(action.withdraw) : undefined;
         let added: Peer | void = undefined;
         let held: Link | undefined;
         let committed = false;
@@ -288,15 +294,16 @@ class Runtime {
             } else {
                 // Only the idle review channel can survive. Block exchanges
                 // until the decision and its recovery copy have committed.
-                if (typeof action === 'object') held = this.holdReview(file, action.review);
+                if (review) held = this.holdReview(file, action.review);
                 this.detachVault(file, held);
             }
             added = await change();
             committed = true;
-            if (typeof action === 'string') this.removals.wake();
+            if (!review) this.removals.wake();
         } finally {
             this.mutations.delete(file);
-            if (action === 'withdraw') this.withdrawals--;
+            release?.();
+            if (action === 'withdrawAll') this.withdrawals--;
             if (held && this.links.get(this.index(file, held.peer.key)) === held) {
                 delete held.savingReview;
                 if (committed && held.status === 'review' && this.active(file) && clean(this.model, file)) {
@@ -320,7 +327,7 @@ class Runtime {
         this.networkManagement?.close();
         this.networkManagement = undefined;
         this.catalogEpoch++;
-        this.headless.reset();
+        this.peerSessions.reset();
         this.permissions.suspend();
         this.cancelPairing?.();
         if (resetNotices) this.removals.reset();
@@ -341,19 +348,13 @@ class Runtime {
     }
     private nameRevision = 0;
     get deviceNameVersion() { return this.nameRevision; }
-    private catalogs = new Set<{ rename(name: string): Promise<void> }>();
-    followNames(channel: { rename(name: string): Promise<void> }) {
-        this.catalogs.add(channel);
-        return () => { this.catalogs.delete(channel); };
-    }
     renameSelf(value: string) {
         const name = saveSelfName(value);
         this.nameRevision++;
         this.notify();
         // The saved name will also travel with the next handshake. A peer
         // leaving during this broadcast must not undo a local edit.
-        for (const channel of this.catalogs) void channel.rename(name).catch(() => {});
-        this.headless.rename(name);
+        this.peerSessions.rename(name);
         for (const link of this.links.values()) void link.session?.rename?.(name).catch(() => {});
         return name;
     }
@@ -374,8 +375,9 @@ class Runtime {
         if (!current()) return;
         if ('name' in change || device.kind === 'headless' || change.kind === 'headless') this.nameRevision++;
         if ('kind' in change) {
-            this.headless.relabel(device.key);
             if ((change.kind === 'headless') !== (device.kind === 'headless')) {
+                this.peerSessions.relabel(device.key);
+                this.tick();
                 for (const file of this.loaded) {
                     const record = await state(file.id);
                     if (!current()) return;
@@ -409,7 +411,7 @@ class Runtime {
         if (!enabled) {
             // Revoke live send and apply permissions before the first storage
             // read. Keep unrelated vaults and their signed receipts intact.
-            return this.changeVault(file, 'withdraw', () => this.setCopyGrant(file, device, false));
+            return this.changeVault(file, { withdraw: device.key }, () => this.setCopyGrant(file, device, false));
         }
         check(!this.mutations.has(file), 'grant change in progress');
         await this.setCopyGrant(file, device, true);
@@ -437,7 +439,7 @@ class Runtime {
             record.copyGrants = grants;
         });
         if (!enabled) return;
-        this.headless.added(file, device.key, id);
+        this.peerSessions.added(file, device.key, id);
         // Do not restart a catalog ICE negotiation to open the separate sync channel.
         if (selected && version === this.catalogVersion() && this.active(file)) this.connectPeer(file, selected);
         this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
@@ -473,7 +475,7 @@ class Runtime {
         const current = () => access.state === 'open' && access.isCurrent(epoch) &&
             this.model.files.get(file.id) === file && file.active;
         check(current(), 'inactive');
-        await this.changeVault(file, 'withdraw', async () => {
+        await this.changeVault(file, 'withdrawAll', async () => {
             const vault = await scope(file);
             await update(file.id, (record, store) => {
                 check(current(), 'inactive');
@@ -526,7 +528,8 @@ class Runtime {
     }
     private changePeer(file: FileModel, target: { peer: Peer } | { device: Device; enabled: boolean }) {
         const enabled = 'device' in target && target.enabled;
-        return this.changeVault(file, enabled ? 'add' : 'withdraw', async () => {
+        const key = 'device' in target ? target.device.key : target.peer.key;
+        return this.changeVault(file, enabled ? 'add' : { withdraw: key }, async () => {
             const generation = this.generation;
             const installed = await devices();
             const device = 'device' in target ? target.device : installed.find(d => d.key === target.peer.key);
@@ -598,8 +601,12 @@ class Runtime {
                 installed = device;
             },
             complete: () => {
-                if (installed && valid()) events.paired(installed);
-                this.refresh();
+                if (!installed || !valid()) return;
+                this.peerSessions.relabel(installed.key);
+                this.removals.wake();
+                events.paired(installed);
+                this.tick();
+                this.notify();
             }
         });
         const stop = () => {
@@ -775,18 +782,22 @@ class Runtime {
     private tick = () => {
         if (!this.config.enabled || this.stopped) return;
         for (const file of new Set([...this.loaded, ...this.loading.keys()])) {
-            if (!this.active(file)) this.detachVault(file);
+            if (!this.active(file)) {
+                this.peerSessions.reset();
+                this.detachVault(file);
+            }
         }
         const deliver = () => !document.hidden && navigator.onLine !== false && canPairDevice(this.model);
         // A catalog spans multiple vaults. Do not reopen a room against the
         // previous grant while a device or sharing removal is still committing.
-        this.headless.tick(this.model, this.transport, this.config.network, () =>
-            !this.withdrawals && !this.stopped && this.config.enabled && deliver() && canManageDevices(this.model) &&
-            this.model.files.some(file => file.active && !file.demo));
+        this.peerSessions.tick(this.model, this.transport, this.config.network, () =>
+            !this.withdrawals && !this.stopped && this.config.enabled && deliver(),
+            () => canManageDevices(this.model));
         if (deliver()) this.removals.tick(this.transport, this.config.network, deliver, () => canManageDevices(this.model), this.pendingCheck(), (device, id) => {
             // Stop data channels immediately, keeping the signed receipt channel
             // open until the sender acknowledges durable delivery by leaving.
             if (id) {
+                this.peerSessions.restart(device.key);
                 const file = this.model.files.get(id);
                 if (file) this.detachVault(file);
             } else this.reset(false);
@@ -803,7 +814,7 @@ class Runtime {
             }
             if (!this.active(file)) continue;
             if (this.loaded.has(file)) {
-                this.headless.savedVersion(file);
+                this.peerSessions.savedVersion(file);
                 for (const [key, link] of this.links) {
                     if (link.file !== file || link.status === 'review') continue;
                     if (link.retry && Date.now() >= link.retry) {
@@ -828,7 +839,7 @@ class Runtime {
                     if (record.storageGrants.some(g => g.scope === vaultId)) this.resumeOutbox(db, file, vaultId);
                 }
                 this.loaded.add(file);
-                this.headless.track(file, record.copyGrants);
+                this.peerSessions.track(file, record.copyGrants);
                 for (const peer of record.peers) this.connectPeer(file, peer);
                 this.notify();
             }).catch(() => this.notify()).finally(() => { if (this.loading.get(file) === attempt) this.loading.delete(file); });
@@ -877,14 +888,14 @@ class Runtime {
         const suspend = () => { this.reset(); this.notify(); };
         const resume = () => {
             if (document.hidden) return suspend();
-            this.headless.wake();
+            this.peerSessions.wake();
             this.tick();
         };
         const network = (navigator as Navigator & { connection?: EventTarget }).connection;
         const changed = () => {
             if (document.hidden || navigator.onLine === false) return;
             // A network switch can leave failed channels dormant without firing online.
-            this.headless.wake(true);
+            this.peerSessions.wake(true);
             for (const link of this.links.values()) {
                 if (link.status !== 'failed') continue;
                 link.failures = 0;

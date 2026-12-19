@@ -1,4 +1,4 @@
-import { test, expect } from 'bun:test';
+import { test, expect, jest, mock } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
 import { route } from '@keewebx/p2p/pairing';
 import { connect } from '@keewebx/p2p/session';
@@ -131,6 +131,46 @@ test('stopping before discovery ends the catalog wait immediately', async () => 
     sender.stop();
     expect(sender.waitingForPeer).toBe(false);
     receiver.stop();
+});
+
+test('catalog heartbeat runs on the existing channel at the selected cadence without a live listing', async () => {
+    jest.useFakeTimers();
+    const wire = link(), secret = nonce();
+    const [a, b] = await Promise.all([me(), me()]);
+    const pings = [mock(async () => 3), mock(async () => 5)];
+    const transport: PairTransport = {
+        open(...args) {
+            const ping = pings[wire.endpoints.length];
+            return { ...wire.transport.open(...args), ping };
+        }
+    };
+    const browser = await catalog(transport, a, network, { key: b.publicKey, secret }, {
+        ...catalogHost(), role: 'browser'
+    });
+    const node = await catalog(transport, b, network, { key: a.publicKey, secret }, {
+        ...catalogHost(), role: 'headless'
+    });
+    try {
+        await wire.handshake();
+        expect(browser.streaming || node.streaming).toBe(false);
+        jest.advanceTimersByTime(15_000);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(pings[0]).not.toHaveBeenCalled();
+        expect(pings[1]).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(10_000);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(pings[0]).toHaveBeenCalledTimes(1);
+        expect(pings[1]).toHaveBeenCalledTimes(1);
+        expect(wire.queue).toEqual([]);
+        expect(wire.endpoints).toHaveLength(2);
+        browser.stop();
+        node.stop();
+        expect(jest.getTimerCount()).toBe(0);
+    } finally {
+        browser.stop();
+        node.stop();
+        jest.useRealTimers();
+    }
 });
 
 test('listing alone sends no bytes and one click gets only the selected encrypted copy', async () => {

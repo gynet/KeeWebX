@@ -1,7 +1,7 @@
 import { createContext, type ComponentType } from 'preact';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import type { CoreExtension } from 'vault/extension-host/registry';
+import { defineCoreExtensions, type CoreExtension } from 'vault/extension-host/registry';
 
 export interface ReceivedVault {
     source: { id: string; owner: string };
@@ -14,15 +14,18 @@ export const ReceiveVault = createContext<((copy: ReceivedVault) => void) | unde
 type Workspace = { model: AppModel };
 type Vault = Workspace & { file: FileModel };
 
-// Trusted, bundled UI only. The host never hands an external script a model.
-export interface SyncContribution {
-    extension: CoreExtension<'sync'> & { id: 'core.device-sync' };
-    settings: ComponentType<Workspace & { onManageLocalFile(): void }>;
+// Internal contract for trusted, bundled UI. The public SDK never receives app models.
+export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> {
+    readonly apiVersion: 1;
+    readonly extension: CoreExtension<'sync'> & { readonly id: Id };
+    getSettings(): ComponentType<Workspace & { onManageLocalFile(): void }>;
     Notice: ComponentType<Workspace>;
     Conflicts: ComponentType<Workspace>;
     Status: ComponentType<Vault>;
     Pause: ComponentType<Vault>;
+    /** Mount only at the app root. Own the runtime until the workspace unmounts. */
     useLifecycle(model: AppModel): boolean;
+    /** Observe the enabled flag without starting another runtime. */
     useEnabled(model: AppModel): boolean;
     canPair(model: AppModel): boolean;
     refresh(model: AppModel): void;
@@ -30,4 +33,26 @@ export interface SyncContribution {
     useSelection(model: AppModel, id?: string, locked?: boolean): boolean | 'error' | undefined;
     beforeLink(model: AppModel, file: FileModel, linking: boolean, current: () => boolean): Promise<void>;
     beforeRemoval(store: IDBObjectStore, id: string): void;
+}
+
+const slots = [
+    'getSettings', 'Notice', 'Conflicts', 'Status', 'Pause',
+    'useLifecycle', 'useEnabled', 'canPair', 'refresh', 'acceptCopy',
+    'useSelection', 'beforeLink', 'beforeRemoval'
+] as const satisfies readonly (keyof SyncContribution)[];
+
+/** Validate once before rendering. Never load the settings panel during registration. */
+export function registerSyncContribution<Id extends CoreExtension['id']>(
+    id: Id, provider: SyncContribution<NoInfer<Id>>
+): Readonly<SyncContribution<Id>> {
+    if (provider?.apiVersion !== 1) throw Error('Unsupported sync contribution API version');
+    const { extension } = provider;
+    if (extension?.kind !== 'sync' || extension.id !== id || typeof extension.name !== 'string' || !extension.name.trim()) {
+        throw Error('Invalid sync contribution metadata');
+    }
+    for (const slot of slots) {
+        if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);
+    }
+    defineCoreExtensions([extension]);
+    return Object.freeze(provider);
 }

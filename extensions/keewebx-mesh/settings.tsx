@@ -200,7 +200,7 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
     // Without an unlocked vault, expose only this screen's newly approved
     // device. Never populate the list from older pairings in a locked profile.
     const list = canManage ? known : paired && canPair ? [paired] : [];
-    const { listings, publish, connected } = useListings(list);
+    const { listings, publish } = useListings(list);
     const [expanded, expand] = useState<boolean>();
     const browse = expanded ?? (list.length === 1 || !!paired);
     const latestPair = paired && list.find(device => device.key === paired.key);
@@ -254,14 +254,13 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
         {draft && enabled && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
         {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
-        {canPair && list.length > 0 && <Members model={model} list={list} files={files} catalogs={connected}
+        {canPair && list.length > 0 && <Members model={model} list={list}
             offline={offline} selectedVaults={selectedVaults}
             manage={canManage} failed={() => setError(true)}
             removed={device => setPaired(previous => previous?.key === device.key ? undefined : previous)} />}
         {enabled && canPair && receive && list.map(device =>
-            <DeviceCatalog key={device.key} model={model} device={device} offline={offline} receive={receive}
-                browse={browse && (expanded === true || list.length === 1 || device.key === paired?.key)}
-                publish={publish} />)}
+            <DeviceCatalog key={device.key} model={model} device={device} receive={receive}
+                firstImport={!canManage && paired?.key === device.key} publish={publish} />)}
         {enabled && canManage && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}
         {list.length > 0 && files.some(file => !file.storage) &&
             <div class="device-sync__heading">

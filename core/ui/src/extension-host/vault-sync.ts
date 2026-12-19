@@ -1,21 +1,22 @@
 import { hasSyncRecord, useReservedStorage } from './sync-history';
-import type { SyncContribution } from './sync-contribution';
+import { registerSyncContribution, type SyncContribution } from './sync-contribution';
 
 declare const __KW_DEVICE_SYNC__: boolean;
-declare function require(module: '@keewebx/mesh-extension'): { contribution: SyncContribution };
+declare function require(module: '@keewebx/mesh-extension'): typeof import('@keewebx/mesh-extension');
 
 // Resolve once, before rendering. Hook order never changes when sync is paused.
 // The compile-time branch keeps the entire provider out of a local-only build.
+export const syncExtensionId = 'core.device-sync';
 export const vaultSync = typeof __KW_DEVICE_SYNC__ === 'undefined' || __KW_DEVICE_SYNC__
-    ? require('@keewebx/mesh-extension').contribution : undefined;
+    ? registerSyncContribution(syncExtensionId, require('@keewebx/mesh-extension').contribution) : undefined;
 
 const hidden = () => null;
-export const MeshNotice = vaultSync?.Notice ?? hidden;
-export const MeshConflicts = vaultSync?.Conflicts ?? hidden;
+export const VaultSyncNotice = vaultSync?.Notice ?? hidden;
+export const VaultSyncConflicts = vaultSync?.Conflicts ?? hidden;
 export const VaultDeviceStatus = vaultSync?.Status ?? hidden;
 export const PauseVaultSync = vaultSync?.Pause ?? hidden;
-export const useMesh = vaultSync?.useLifecycle ?? (() => false);
-export const useMeshEnabled = vaultSync?.useEnabled ?? (() => false);
+export const useVaultSync = vaultSync?.useLifecycle ?? (() => false);
+export const useVaultSyncEnabled = vaultSync?.useEnabled ?? (() => false);
 export const useDeviceSelection = vaultSync?.useSelection ?? useReservedStorage;
 
 export const checkLocalFileChange: SyncContribution['beforeLink'] = vaultSync?.beforeLink ??

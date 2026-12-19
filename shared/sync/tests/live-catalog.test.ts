@@ -159,6 +159,55 @@ test('legacy transport retains single-use copies without sending new frame types
     expect(jest.getTimerCount()).toBe(0);
 });
 
+test('two interactive catalogs publish new shares in place and transfer only on explicit selection', async () => {
+    jest.useFakeTimers();
+    const wire = link(), secret = nonce();
+    const transport: PairTransport = {
+        open(address, events, mode) {
+            return { ...wire.transport.open(address, events, mode), liveCatalog: events.liveCatalog };
+        }
+    };
+    const [a, b] = await Promise.all([me(), me()]);
+    async function open(local: typeof a, peer: typeof a) {
+        const shares: Offer[] = [];
+        const read = mock(async () => snapshot(1));
+        const received = mock((_offer: Offer, _bytes: ArrayBuffer) => {});
+        let state: CatalogState = { ready: false, available: [] };
+        const channel = await catalog(transport, local, network, { key: peer.publicKey, secret }, {
+            role: 'browser', interactive: true, current: () => true,
+            async list() { return shares; }, read, received,
+            changed(value) { state = value; }, closed() {}
+        });
+        return { channel, shares, read, received, get state() { return state; }, [Symbol.dispose]: channel.stop };
+    }
+    using left = await open(a, b);
+    using right = await open(b, a);
+    await wire.handshake();
+    expect(left.channel.streaming && right.channel.streaming).toBe(true);
+    for (const [source, picker] of [[left, right], [right, left], [left, right]]) {
+        const share = { id: nonce(), name: 'New share' };
+        source.shares.push(share);
+        const before = source.read.mock.calls.length;
+        await source.channel.refresh(share.id);
+        await source.channel.refresh(share.id);
+        await wire.drain();
+        expect(picker.state.available).toEqual([share]);
+        expect(picker.state.requested).toBeUndefined();
+        expect(source.read).toHaveBeenCalledTimes(before);
+        const item = picker.state.available[0];
+        await picker.channel.request(item);
+        await wire.drain();
+        expect(source.read).toHaveBeenCalledTimes(before + 1);
+        expect(picker.received).toHaveBeenLastCalledWith(share, snapshot(1));
+        expect(picker.state.available).toEqual([]);
+        await expect(picker.channel.request(item)).rejects.toThrow('stale offer');
+        await expect(picker.channel.confirm(item, snapshot(1))).rejects.toThrow('unexpected copy');
+        expect(jest.getTimerCount()).toBe(0);
+    }
+    expect(wire.endpoints).toHaveLength(2);
+    expect(wire.endpoints.every(endpoint => !endpoint.closed)).toBe(true);
+});
+
 test('successful pings and more saves cannot extend the 90-second storage receipt deadline', async () => {
     jest.useFakeTimers();
     const ping = mock(async () => 1);

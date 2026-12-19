@@ -22,6 +22,8 @@ const identity = { publicKey: nonce() };
 const device: Device = { name: 'Phone', key: nonce(), secret: nonce() };
 const additional: Device = { name: 'Tablet', key: nonce(), secret: nonce() };
 let installed: Device[];
+let managementAccess: boolean;
+const readDevices = mock(async () => installed);
 const files = [{ id: 'work', active: true }, { id: 'travel', active: true }] as FileModel[];
 const records = new Map<string, VaultState>();
 const allowed = () => !settings.disableOfflineStorage;
@@ -86,7 +88,7 @@ mock.module('comp/app/session-access', () => ({
     })
 }));
 mock.module('../host', () => ({
-    allowed, canManageDevices: allowed, canPairDevice: allowed, eligible: allowed, clean: allowed,
+    allowed, canManageDevices: () => managementAccess && allowed(), canPairDevice: allowed, eligible: allowed, clean: allowed,
     ownsVault: allowed, vaultHost: reviewHost, reviewPlan: async () => ({ apply: async () => new ArrayBuffer(1) }),
     recoveryGuard: (_model: AppModel, _file: FileModel, current: () => void) => current
 }));
@@ -125,7 +127,7 @@ mock.module('../store', () => ({
     state: async (id: string) => structuredClone(records.get(id)),
     grantSecret: async (scope: string) => scope,
     inbox: async (_device: Device, recipient: string) => recipient,
-    devices: async () => installed, deviceIdentity: async () => identity,
+    devices: readDevices, deviceIdentity: async () => identity,
     removalId: (key: string, vault: string) => key + '/' + vault,
     pendingRemovals: scan, clearRemoval: mock(), hasGrant: mock(), withdraw: mock(),
     removeDevice: mock(), addDevice: mock(), saveDeviceLabel, saveProposedName,
@@ -166,6 +168,8 @@ async function waitForGuard(vault: string) {
 }
 
 beforeEach(async () => {
+    managementAccess = true;
+    readDevices.mockClear();
     installed = [device];
     catalogs.length = 0;
     streaming = false;
@@ -197,47 +201,168 @@ afterEach(() => {
     expect(settings.listenerCount('change')).toBe(0);
 });
 
-async function waitForCatalog() {
+async function waitForCatalog(count = 1) {
     const deadline = performance.now() + 2000;
-    while (!catalogs.length && performance.now() < deadline) await Bun.sleep(1);
-    expect(catalogs.length).toBeGreaterThan(0);
+    while (catalogs.length < count && performance.now() < deadline) await Bun.sleep(1);
+    expect(catalogs.length).toBeGreaterThanOrEqual(count);
     await Promise.resolve();
 }
 
-test('headless presence belongs to the app and a silent node keeps a single discovery room', async () => {
+function ready(hooks: Hooks) {
+    hooks.negotiating!();
+    hooks.listing();
+    hooks.changed({ available: [], ready: true }, new Map());
+}
+
+function unshareAll() {
+    for (const file of files) records.set(file.id, { peers: [], copyGrants: [] });
+}
+
+test('without any shared vault the app maintains one session per paired device, even with settings closed', async () => {
+    unshareAll();
     installed = [{ ...device, kind: 'headless' }, additional];
     const sync = profile();
     using clock = deadlineClock();
     const detach = sync.attach();
     try {
-        await waitForCatalog();
-        expect(catalogs.map(room => room.key)).toEqual([device.key]);
-        const { hooks, stop } = catalogs[0];
+        await waitForCatalog(2);
+        expect(catalogs.map(room => room.key)).toEqual([device.key, additional.key]);
+        expect(catalogs[0].hooks.stored).toBeFunction();
+        expect(catalogs[1].hooks.stored).toBeUndefined();
         clock.advance(120_000);
-        expect(stop).not.toHaveBeenCalled();
-        hooks.negotiating!();
-        hooks.listing();
-        hooks.changed({ available: [], ready: true }, new Map());
+        for (const { key, hooks, stop } of catalogs) {
+            expect(sync.peerSessions.status(key)).toBe('disconnected');
+            expect(stop).not.toHaveBeenCalled();
+            ready(hooks);
+        }
         const changed = mock(() => {});
-        const subscribe = () => sync.headless.observe(device, { changed, received: mock() });
+        const subscribe = () => sync.peerSessions.observe(additional, { changed, received: mock() });
         subscribe()();
         const leave = subscribe();
         expect(changed).toHaveBeenCalledTimes(2);
-        expect(catalogs).toHaveLength(1);
-        expect(stop).not.toHaveBeenCalled();
+        expect(catalogs).toHaveLength(2);
+        expect(connections.size).toBe(0);
+        browser.dispatchEvent(new Event('focus'));
+        for (const room of catalogs) {
+            expect(room.probe).toHaveBeenCalledTimes(1);
+            expect(room.stop).not.toHaveBeenCalled();
+            expect(sync.peerSessions.status(room.key)).toBe('online');
+        }
         invalidate!();
-        expect(hooks.current()).toBe(false);
-        expect(stop).toHaveBeenCalledTimes(1);
+        for (const room of catalogs) {
+            expect(room.hooks.current()).toBe(false);
+            expect(room.stop).toHaveBeenCalledTimes(1);
+            expect(sync.peerSessions.status(room.key)).toBe('disconnected');
+        }
         expect(changed).toHaveBeenLastCalledWith();
         leave();
     } finally { detach(); }
+});
+
+test('permission to pair a new device does not authorize a background scan of saved pairings', async () => {
+    unshareAll();
+    managementAccess = false;
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        clock.advance(6000);
+        await Promise.resolve();
+        expect(readDevices).not.toHaveBeenCalled();
+        expect(catalogs).toHaveLength(0);
+        managementAccess = true;
+        clock.advance(2000);
+        await waitForCatalog();
+        expect(catalogs[0].key).toBe(device.key);
+        managementAccess = false;
+        clock.advance(2000);
+        expect(catalogs[0].hooks.current()).toBe(false);
+        expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
+    } finally { detach(); }
+});
+
+test('vault confirmation and device presence remain independent across a disconnect', async () => {
+    const file = files[0];
+    const opening = nextSession(records.get(file.id)!.peers[0]);
+    const sync = profile(), detach = sync.attach();
+    try {
+        const editor = await opening;
+        await waitForCatalog();
+        const { hooks } = catalogs[0];
+        ready(hooks);
+        expect(sync.status(file, device)).toBe('waiting');
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+        editor.progress('confirmed');
+        hooks.closed();
+        expect(sync.status(file, device)).toBe('confirmed');
+        expect(sync.peerSessions.status(device.key)).toBe('disconnected');
+    } finally { detach(); }
+});
+
+test('browser discovery retries only the failed peer and ignores stale callbacks after recovery', async () => {
+    unshareAll();
+    installed = [{ ...device, kind: 'mobile' }, { ...additional, kind: 'desktop' }];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [lost, healthy] = catalogs;
+        ready(healthy.hooks);
+        lost.hooks.negotiating!();
+        lost.hooks.unreachable!();
+        expect(lost.stop).toHaveBeenCalledTimes(1);
+        expect(sync.peerSessions.status(lost.key)).toBe('disconnected');
+        clock.advance(2000);
+        expect(catalogs).toHaveLength(2);
+        clock.advance(4000);
+        await waitForCatalog(3);
+        const retried = catalogs[2];
+        expect(retried.key).toBe(lost.key);
+        retried.hooks.negotiating!();
+        lost.hooks.changed({ available: [], ready: true }, new Map());
+        lost.hooks.heartbeat!('ack');
+        expect(sync.peerSessions.status(lost.key)).toBe('connecting');
+        retried.hooks.listing();
+        retried.hooks.changed({ available: [], ready: true }, new Map());
+        lost.hooks.closed();
+        expect(sync.peerSessions.status(lost.key)).toBe('online');
+        retried.hooks.closed();
+        clock.advance(6000);
+        await waitForCatalog(4);
+        expect(catalogs.map(room => room.key)).toEqual([lost.key, healthy.key, lost.key, lost.key]);
+        expect(sync.peerSessions.status(healthy.key)).toBe('online');
+        expect(healthy.stop).not.toHaveBeenCalled();
+    } finally { detach(); }
+});
+
+test('new browser shares use the existing catalog and subsequent saves stay on the vault channel', async () => {
+    unshareAll();
+    streaming = true;
+    installed = [device, additional];
+    const file = files[0], stamp = file.editSeq;
+    const id = await offerId(device, file.id);
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        for (const room of catalogs) ready(room.hooks);
+        await sync.allowCopy(file, device, true);
+        expect(catalogs[0].refresh).toHaveBeenCalledWith(id);
+        file.editSeq = 1;
+        clock.advance(2000);
+        expect(catalogs[0].refresh).toHaveBeenCalledTimes(1);
+        expect(catalogs[1].refresh).not.toHaveBeenCalled();
+        expect(catalogs).toHaveLength(2);
+        for (const room of catalogs) expect(room.stop).not.toHaveBeenCalled();
+    } finally { file.editSeq = stamp; detach(); }
 });
 
 test('a new share and each saved version refresh only the authorized node without an open panel', async () => {
     installed = [{ ...device, kind: 'headless' }, { ...additional, kind: 'headless' }];
     const file = files[0], stamp = file.editSeq;
     records.get(file.id)!.copyGrants = [];
-    const opening = nextSession(records.get(file.id)!.peers[0]);
     const sync = profile();
     using clock = deadlineClock();
     const detach = sync.attach();
@@ -265,46 +390,53 @@ test('a new share and each saved version refresh only the authorized node withou
     }
 });
 
-test('only a matched headless peer starts the listing deadline and relabeling stops its retry', async () => {
-    installed = [{ ...device, kind: 'headless' }];
+test('reclassifying a Headless node as mobile replaces just its backup session', async () => {
+    unshareAll();
+    installed = [{ ...device, kind: 'headless' }, additional];
     const sync = profile();
     using clock = deadlineClock();
     const detach = sync.attach();
     try {
-        await waitForCatalog();
-        const { hooks, stop } = catalogs[0];
-        hooks.negotiating!();
-        clock.advance(45_000);
-        expect(stop).toHaveBeenCalledTimes(1);
-        expect(catalogs).toHaveLength(1);
-        clock.advance(6000);
-        expect(catalogs).toHaveLength(2);
-        installed = [device];
-        await sync.labelDevice(device, { kind: 'mobile' });
-        expect(catalogs[1].stop).toHaveBeenCalledTimes(1);
+        await waitForCatalog(2);
+        const [old, other] = catalogs;
+        const previous = installed[0];
+        installed = [{ ...device, kind: 'mobile' }, additional];
+        await sync.labelDevice(previous, { kind: 'mobile' });
+        clock.advance(2000);
+        await waitForCatalog(3);
+        expect(old.stop).toHaveBeenCalledTimes(1);
+        expect(other.stop).not.toHaveBeenCalled();
+        expect(catalogs[2].key).toBe(device.key);
+        expect(catalogs[2].hooks.stored).toBeUndefined();
+        ready(catalogs[2].hooks);
+        old.hooks.closed();
         clock.advance(10_000);
-        expect(catalogs).toHaveLength(2);
+        expect(catalogs).toHaveLength(3);
+        expect(sync.peerSessions.status(device.key)).toBe('online');
     } finally { detach(); }
 });
 
-test('a slow withdrawal cannot reopen the old headless listing on a later app tick', async () => {
-    installed = [{ ...device, kind: 'headless' }];
+test('a slow withdrawal holds only the affected peer until its old grant is gone', async () => {
+    installed = [{ ...device, kind: 'headless' }, additional];
     const sync = profile();
     const held = Promise.withResolvers<void>();
     using clock = deadlineClock();
     const detach = sync.attach();
     try {
-        await waitForCatalog();
+        await waitForCatalog(2);
+        ready(catalogs[1].hooks);
         holdWrite = held.promise;
         const pending = sync.allowCopy(files[0], device, false);
         expect(catalogs[0].hooks.current()).toBe(false);
         clock.advance(6000);
         await Promise.resolve();
-        expect(catalogs).toHaveLength(1);
+        expect(catalogs).toHaveLength(2);
+        expect(sync.peerSessions.status(additional.key)).toBe('online');
         held.resolve();
         await pending;
         expect(records.get(files[0].id)!.copyGrants).toEqual([]);
-        expect(catalogs).toHaveLength(2);
+        expect(catalogs.map(room => room.key)).toEqual([device.key, additional.key, device.key]);
+        expect(catalogs[1].stop).not.toHaveBeenCalled();
     } finally { held.resolve(); detach(); }
 });
 
@@ -320,37 +452,40 @@ test('one Headless channel carries saves, wake probes and exact version receipts
     try {
         await waitForCatalog();
         const { hooks, stop, refresh, probe } = catalogs[0];
-        expect(sync.headless.status(key)).toBe('disconnected');
+        expect(sync.peerSessions.status(key)).toBe('disconnected');
         hooks.negotiating!();
-        expect(sync.headless.status(key)).toBe('connecting');
+        expect(sync.peerSessions.status(key)).toBe('connecting');
         hooks.listing();
         hooks.changed({ available: [], ready: true }, new Map());
-        expect(sync.headless.status(key)).toBe('online');
-        expect(sync.headless.confirmed(key, file, head)).toBe(false);
+        expect(sync.peerSessions.status(key)).toBe('online');
+        expect(sync.peerSessions.confirmed(key, file, head)).toBe(false);
         hooks.stored!(file, head);
-        expect(sync.headless.confirmed(key, file, head)).toBe(true);
-        expect(sync.headless.confirmed(key, file, nonce())).toBe(false);
+        expect(sync.peerSessions.confirmed(key, file, head)).toBe(true);
+        expect(sync.peerSessions.confirmed(key, file, nonce())).toBe(false);
         browser.dispatchEvent(new Event('focus'));
         expect(probe).toHaveBeenCalledTimes(1);
         file.editSeq = 5;
         clock.advance(2000);
         expect(refresh).toHaveBeenCalledWith(id);
-        expect(sync.headless.confirmed(key, file, head)).toBe(false);
-        expect(sync.headless.status(key)).toBe('online');
+        expect(sync.peerSessions.confirmed(key, file, head)).toBe(false);
+        expect(sync.peerSessions.status(key)).toBe('online');
         expect(stop).not.toHaveBeenCalled();
-        clock.advance(35_000);
-        expect(sync.headless.status(key)).toBe('disconnected');
         hooks.heartbeat!('ack');
-        expect(sync.headless.status(key)).toBe('online');
-        expect(sync.headless.confirmed(key, file, head)).toBe(false);
+        clock.advance(44_999);
+        expect(sync.peerSessions.status(key)).toBe('online');
+        clock.advance(1);
+        expect(sync.peerSessions.status(key)).toBe('disconnected');
+        hooks.heartbeat!('ack');
+        expect(sync.peerSessions.status(key)).toBe('online');
+        expect(sync.peerSessions.confirmed(key, file, head)).toBe(false);
         expect(catalogs).toHaveLength(1);
         expect(connections.size).toBe(0);
         hooks.closed();
-        expect(sync.headless.status(key)).toBe('disconnected');
+        expect(sync.peerSessions.status(key)).toBe('disconnected');
         hooks.heartbeat!('ack');
         hooks.stored!(file, head);
-        expect(sync.headless.status(key)).toBe('disconnected');
-        expect(sync.headless.confirmed(key, file, head)).toBe(false);
+        expect(sync.peerSessions.status(key)).toBe('disconnected');
+        expect(sync.peerSessions.confirmed(key, file, head)).toBe(false);
     } finally { file.editSeq = stamp; detach(); }
 });
 
@@ -824,23 +959,21 @@ test('going offline during outbox startup leaves pending work for a future sessi
 });
 
 test('renaming this browser reaches active catalogs without interrupting transfers or reopening rooms', async () => {
-    installed = [{ ...device, kind: 'headless' }];
+    installed = [{ ...device, kind: 'headless' }, additional];
     const sync = profile(), detach = sync.attach();
     try {
-        await waitForCatalog();
-        const room = catalogs[0];
-        room.hooks.listing();
-        room.hooks.changed({ available: [], ready: true }, new Map());
-        const rename = mock(async (_value: string) => {});
-        const stop = sync.followNames({ rename });
+        await waitForCatalog(2);
+        const [room, peer] = catalogs;
+        ready(room.hooks);
+        ready(peer.hooks);
         const catalog = sync.catalogVersion(), receipt = sync.receiptVersion(files[0]);
         sync.renameSelf('  Studio  ');
         expect(storage.setItem).toHaveBeenCalledWith('deviceSync.localName.v1', 'Studio');
-        expect(rename).toHaveBeenCalledWith('Studio');
+        expect(peer.rename).toHaveBeenCalledWith('Studio');
         expect(room.rename).toHaveBeenCalledWith('Studio');
-        stop();
+        peer.hooks.closed();
         sync.renameSelf('Work');
-        expect(rename).toHaveBeenCalledTimes(1);
+        expect(peer.rename).toHaveBeenCalledTimes(1);
         expect(room.rename).toHaveBeenCalledWith('Work');
         expect(room.stop).not.toHaveBeenCalled();
         expect(sync.catalogVersion()).toBe(catalog);

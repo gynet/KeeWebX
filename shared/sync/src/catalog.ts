@@ -2,8 +2,8 @@ import { check, hash, encode, isDigest, type Identity } from '@keewebx/crypto';
 import { type Pair, route } from '@keewebx/p2p/pairing';
 import { connect, type DeviceNameEvents } from '@keewebx/p2p/session';
 import { maxBytes, type Network, type PairTransport } from '@keewebx/p2p/transport';
-import { heartbeat, type HeartbeatEvent } from './heartbeat';
-export type { HeartbeatEvent } from './heartbeat';
+import { peerSession, type PeerSessionEvents } from './peer-session';
+export { presenceStaleMs, type HeartbeatEvent, type PeerRole } from './heartbeat';
 
 export interface Offer { id: string; name: string }
 export interface CatalogState {
@@ -41,12 +41,11 @@ function validate(bytes: ArrayBuffer) {
 // Only list vaults the owner has explicitly authorized this peer to copy.
 // The host rechecks the grant and the vault before releasing encrypted bytes.
 export async function catalog(transport: PairTransport, me: Identity, network: Network, peer: Pair,
-    events: DeviceNameEvents & {
+    events: DeviceNameEvents & PeerSessionEvents & {
         current(): boolean;
-        /** A passive node can wait indefinitely until a peer actually arrives. */
-        negotiating?(): void;
         unreachable?(reason: 'relay' | 'peer'): void;
-        heartbeat?(event: HeartbeatEvent, latency?: number): void;
+        /** Update an open picker without requesting a copy or tracking backup receipts. */
+        interactive?: boolean;
         /** Optional streaming updates. Older peers continue using single-use listings. */
         offered?(offer: Offer): void;
         stored?(offer: Offer, head: string): void;
@@ -63,27 +62,31 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const local = new Map<string, Offer>(), remote = new Map<string, Offer>();
     const pending = new Map<string, PendingCopy>();
     const dirty = new Set<string>();
-    let monitor: ReturnType<typeof heartbeat> | undefined;
+    const interactive = events.interactive === true;
+    const backup = interactive ? undefined : events;
     let received: Offer | undefined;
-    let requested: Offer | undefined, ready = false, matched = false;
-    const notify = (declined = false) => events.changed({ available: [...remote.values()], requested, declined, ready });
-    const live = () => ready && session.liveCatalog === true;
+    let requested: Offer | undefined;
+    const interrupt = () => finish('interrupted');
+    const lifecycle = peerSession(network, events, interrupt);
+    const notify = (declined = false) => events.changed({
+        available: [...remote.values()], requested, declined, ready: lifecycle.ready
+    });
+    const live = () => lifecycle.ready && session.liveCatalog === true;
     function finish(reason: 'closed' | 'interrupted' | 'stopped') {
         if (!active) return;
         active = false;
-        monitor?.stop();
+        lifecycle.stop();
         for (const copy of pending.values()) clearTimeout(copy.timer);
         pending.clear();
         dirty.clear();
         if (reason !== 'closed') void session.close().catch(() => {});
         if (reason !== 'stopped') events.closed();
     }
-    const interrupt = () => finish('interrupted');
     // A save during a transfer is coalesced until its exact predecessor has
     // been acknowledged. Never issue a second request for an outstanding offer.
     async function refresh(id: string) {
         guard();
-        check(live() && events.stored && isDigest(id), 'live catalog unavailable');
+        check(live() && (interactive || backup?.stored) && isDigest(id), 'live catalog unavailable');
         if (pending.has(id)) { dirty.add(id); return; }
         if (local.has(id)) return;
         const offers = await events.list();
@@ -99,16 +102,10 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         check: guard,
         deviceName: events.deviceName,
         named: events.named,
-        liveCatalog: !!(events.offered || events.stored),
-        negotiating() {
-            matched = true;
-            events.negotiating?.();
-        },
+        liveCatalog: interactive || !!(backup?.offered || backup?.stored),
+        negotiating: lifecycle.negotiating,
         unreachable: events.unreachable,
-        connected() {
-            if (!matched) events.negotiating?.();
-            matched = true;
-        },
+        connected: lifecycle.negotiating,
         async ready() {
             const offers = await events.list();
             guard();
@@ -122,12 +119,10 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         async message(fields, bytes) {
             const [kind, id, name] = fields;
-            if (!ready) {
+            if (!lifecycle.ready) {
                 check(!bytes, 'unsolicited copy');
                 if (kind === 'listed' && fields.length === 1) {
-                    ready = true;
-                    if (session.ping) monitor = heartbeat(session.ping, interrupt, events.heartbeat);
-                    notify();
+                    if (lifecycle.listed(session.ping)) notify();
                     return;
                 }
                 check(kind === 'offer' && fields.length === 3 && remote.size < 128 &&
@@ -136,22 +131,23 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 return;
             }
             if (live() && kind === 'available') {
-                check(!bytes && fields.length === 3 && events.offered && isDigest(id) && validName(name) &&
+                check(!bytes && fields.length === 3 && (interactive || backup?.offered) && isDigest(id) && validName(name) &&
                     remote.size < 128 && !remote.has(id) && received?.id !== id, 'offer');
                 const offer = { id, name };
                 remote.set(id, offer);
-                events.offered(offer);
+                if (backup?.offered) backup.offered(offer);
+                else notify();
                 return;
             }
             if (live() && kind === 'stored') {
                 const sent = pending.get(id);
-                check(!bytes && fields.length === 3 && events.stored && sent && isDigest(name) &&
+                check(!bytes && fields.length === 3 && backup?.stored && sent && isDigest(name) &&
                     sent.head === name, 'unexpected receipt');
                 // A suspended browser may resume delivery before running overdue timers.
                 if (Date.now() >= sent.expiresAt) return interrupt();
                 clearTimeout(sent.timer);
                 pending.delete(id);
-                events.stored(sent.offer, name);
+                backup.stored(sent.offer, name);
                 if (dirty.delete(id)) await refresh(id);
                 return;
             }
@@ -164,7 +160,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 local.delete(id);
                 // Bound the whole read, transfer and receipt. Transport pongs and
                 // subsequent saves cannot extend an outstanding storage request.
-                if (live() && events.stored) pending.set(id, {
+                if (live() && backup?.stored) pending.set(id, {
                     offer, expiresAt: Date.now() + receiptTimeoutMs, timer: setTimeout(interrupt, receiptTimeoutMs)
                 });
                 const snapshot = await events.read(offer);
@@ -188,9 +184,9 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
             validate(bytes);
             const offer = requested;
             requested = undefined;
-            if (live() && events.offered) {
+            if (live() && (interactive || backup?.offered)) {
                 remote.delete(id);
-                received = offer;
+                if (backup?.offered) received = offer;
             }
             notify();
             events.received(offer, bytes);
@@ -198,9 +194,9 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         closed() { finish('closed'); }
     });
     return {
-        get waitingForPeer() { return active && !ready && !matched; },
+        get waitingForPeer() { return lifecycle.waitingForPeer; },
         get streaming() { return active && live(); },
-        probe() { monitor?.probe(); },
+        probe: lifecycle.probe,
         async rename(name: string) {
             guard();
             await session.rename?.(name);
@@ -217,7 +213,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         async request(offer: Offer) {
             guard();
-            check(ready && !requested && !received && remote.get(offer.id) === offer, 'stale offer');
+            check(lifecycle.ready && !requested && !received && remote.get(offer.id) === offer, 'stale offer');
             requested = offer;
             notify();
             await session.send(['request', offer.id]);

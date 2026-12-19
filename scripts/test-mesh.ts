@@ -28,8 +28,9 @@ const modules = new Map([
         ...suites(mesh, 'mesh-host')
     ]],
     ['sync', [
+        ...suites('core/ui', 'sync-contribution'),
         ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'mesh-services'),
-        ...suites(sync, 'catalog', 'live-catalog', 'heartbeat', 'compatibility', 'exchange', 'replication')
+        ...suites(sync, 'catalog', 'live-catalog', 'heartbeat', 'peer-session', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [
         ...suites(mesh, 'headless-sync'),

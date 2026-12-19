@@ -182,6 +182,98 @@ test('a paired device updates its name live while a local alias takes priority',
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
+async function observePresence(page: Page) {
+    return page.evaluateHandle(() => {
+        const channels = new Set<RTCDataChannel>();
+        const native = window.RTCPeerConnection;
+        window.RTCPeerConnection = class extends native {
+            constructor(config?: RTCConfiguration) {
+                super(config);
+                this.addEventListener('datachannel', event => channels.add(event.channel));
+            }
+            override createDataChannel(label: string, options?: RTCDataChannelInit) {
+                const channel = super.createDataChannel(label, options);
+                channels.add(channel);
+                return channel;
+            }
+        };
+        const open = () => [...channels].filter(channel => channel.readyState === 'open');
+        return {
+            count: () => open().length,
+            watch() {
+                const [channel] = open();
+                const encoder = new TextEncoder();
+                const ping = encoder.encode('@_ping\0'), reply = encoder.encode('@_response\0');
+                let requests = 0, replies = 0, first = 0, spanMs = 0;
+                channel.addEventListener('message', ({ data }) => {
+                    // Trystero 0.27 puts the action name at offset 2. Compare
+                    // only the fixed control tags, never the metadata or body.
+                    if (!(data instanceof ArrayBuffer) || data.byteLength < 2 + reply.length) return;
+                    const tag = new Uint8Array(data, 2, reply.length);
+                    if (ping.every((byte, i) => tag[i] === byte)) {
+                        requests++;
+                        if (requests === 1) first = performance.now();
+                        if (requests === 2) spanMs = Math.round(performance.now() - first);
+                    } else if (reply.every((byte, i) => tag[i] === byte)) replies++;
+                });
+                return () => ({
+                    original: channel.readyState === 'open' && open().length === 1,
+                    exchanges: Math.min(requests, replies), spanMs
+                });
+            }
+        };
+    });
+}
+
+test('paired browsers keep exchanging heartbeats outside Mesh without sharing a vault', async ({ browser, baseURL }) => {
+    test.setTimeout(120000);
+    const server = relay();
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    try {
+        const clients = await Promise.all(contexts.map(async (context, i) => {
+            await server.install(context);
+            const page = await context.newPage();
+            await page.goto('/next.html');
+            const local = i ? 'Work' : 'Travel';
+            await open(page, await vault(local));
+            const channels = await observePresence(page);
+            await configure(page, i ? 'Phone' : 'Laptop');
+            const online = page.getByText('1 of 1 online', { exact: true });
+            return { page, local, channels, online };
+        }));
+        await pair(clients[0].page, clients[1].page);
+        await Promise.all(clients.map(async ({ channels, online }) => {
+            await expect(online).toBeVisible({ timeout: 25000 });
+            // The short-lived pairing channel must have finished leaving.
+            await expect.poll(() => channels.evaluate(view => view.count())).toBe(1);
+        }));
+        const probes = await Promise.all(clients.map(({ channels }) => channels.evaluateHandle(view => view.watch())));
+        await Promise.all(clients.map(async ({ page }) => {
+            await button(page, 'Back to vault').click();
+            await expect(page.locator('.device-sync, .vault-share, .vault-p2p')).toHaveCount(0);
+        }));
+        // Wait for two real 25-second browser cycles, with scheduling slack.
+        await Promise.all(probes.map(async probe => {
+            expect(await probe.evaluate(read => read().original)).toBe(true);
+            await expect.poll(() => probe.evaluate(read => read().exchanges), {
+                timeout: 65000, intervals: [1000]
+            }).toBeGreaterThanOrEqual(2);
+            const { original, spanMs } = await probe.evaluate(read => read());
+            expect(original).toBe(true);
+            expect(spanMs).toBeGreaterThanOrEqual(20000);
+        }));
+        await Promise.all(clients.map(async ({ page, local, online }, i) => {
+            await settings(page);
+            await expect(online).toBeVisible();
+            await expect(page.locator('.device-sync__vault')).toHaveCount(1);
+            await expect(vaultPanel(page, local)).toBeVisible();
+            await expect(page.locator('.vault-offer')).toHaveCount(0);
+            await expect((await manageSharing(page, local)).getByRole('checkbox')).not.toBeChecked();
+            expect(await probes[i].evaluate(read => read().original)).toBe(true);
+        }));
+    } finally { await Promise.all(contexts.map(context => context.close())); }
+});
+
 test('enabling uses the displayed services and changing them releases the old relay', async ({ browser, baseURL }) => {
     const server = relay();
     const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });

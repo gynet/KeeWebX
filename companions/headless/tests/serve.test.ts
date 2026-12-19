@@ -12,7 +12,7 @@ import { kdbx } from './volume-kdbx.mjs';
 
 const offer = () => ({ id: nonce(), name: 'Private fixture' });
 
-async function fixture(options: Partial<Pick<Parameters<typeof servePeer>[0], 'store' | 'current'>> = {}) {
+async function fixture(options: Partial<Pick<Parameters<typeof servePeer>[0], 'store' | 'current' | 'diagnostic'>> = {}) {
     const wire = link();
     const [local, browser] = await Promise.all([me(), me()]);
     const secret = nonce();
@@ -82,7 +82,8 @@ async function fixture(options: Partial<Pick<Parameters<typeof servePeer>[0], 's
 
 test('idle discovery stays online, but a stalled negotiation and a discovery outage trigger retries', async () => {
     jest.useFakeTimers();
-    const server = await fixture();
+    const events: string[] = [];
+    const server = await fixture({ diagnostic: event => events.push(event) });
     try {
         await server.listening;
         jest.advanceTimersByTime(3_600_000);
@@ -96,6 +97,8 @@ test('idle discovery stays online, but a stalled negotiation and a discovery out
         jest.useRealTimers();
         await server.pump(() => server.endpoints.length === 2);
         expect(first.closed).toBe(true);
+        expect(events).toEqual(['discovery.started', 'discovery.negotiating', 'discovery.timeout',
+            'discovery.retry', 'discovery.started']);
         server.endpoints[1].events.unreachable!('relay');
         await server.pump(() => server.endpoints.length === 3);
         expect(server.logs).toEqual(['Mesh discovery unavailable. Retrying.']);

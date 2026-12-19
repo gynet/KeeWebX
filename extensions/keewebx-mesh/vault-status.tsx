@@ -11,7 +11,7 @@ import { t } from 'app/i18n';
 import { PauseVaultSync } from './vault-sync-method';
 import { hasPendingDrafts } from 'app/pending-drafts';
 import { hasSavedVersion, eligible, ownsVault, recoveryGuard } from './host';
-import { memberName, type Presence } from './member-state';
+import { memberName, presence, type Presence } from './member-state';
 import { backupState, confirmationDate, progressFor, type ConnectionState, type Receipt } from './progress';
 import { runtime } from './runtime';
 import { cacheDb, devices, state, type VaultState } from './store';
@@ -246,7 +246,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         peer => sync.config.enabled ? sync.status(file, peer) : undefined, record?.sharing);
     const nodes = Array.from(record?.sharing?.backups ?? [], ([key, name]) => ({
         key, name, status: nodePresence(model, key),
-        backup: backupState(ready, current, current && sync.headless.confirmed(key, file, record.head))
+        backup: backupState(ready, current, current && sync.peerSessions.confirmed(key, file, record.head))
     }));
     const names = record?.sharing?.names.join(', ');
     const published = usePublishedHistory(model, file);
@@ -262,9 +262,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
 
 export function nodePresence(model: AppModel, key: string): Presence {
     const sync = runtime(model);
-    if (!sync.config.enabled) return 'paused';
-    if (navigator.onLine === false) return 'offline';
-    return sync.headless.status(key);
+    return presence(sync.config.enabled, navigator.onLine === false, sync.peerSessions.status(key));
 }
 
 export function statusLabel(status: Presence) {

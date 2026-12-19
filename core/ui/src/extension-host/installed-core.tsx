@@ -8,7 +8,7 @@ import { t } from '../i18n';
 import { coreConnectExtension, CoreConnectSettings, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
 import { canLinkLocalFile, LinkedLocalFileSettings } from '@keewebx/linked-local-file';
 import { coreThemeExtensions, CoreThemeSettings } from '@keewebx/themes';
-import { vaultSync } from './vault-sync';
+import { syncExtensionId, vaultSync } from './vault-sync';
 import { WebDavSettings } from '@keewebx/webdav';
 
 declare const __KW_NEW_EXTENSION__: boolean;
@@ -23,7 +23,7 @@ const coreExtensions = [
     ...coreStorageExtensions.map(({ id, name, providerId }) => ({ id, name, ...storagePanels[providerId] })),
     ...(sync ? [{
         ...sync.extension, icon: 'sync-alt' as const,
-        get settings() { return sync.settings; }
+        get settings() { return sync.getSettings(); }
     }] : []),
     { ...coreConnectExtension, icon: 'browser', settings: CoreConnectSettings },
     { id: 'themes', name: 'Themes', icon: 'sun', settings: CoreThemeSettings }
@@ -42,7 +42,7 @@ export function InstalledCoreExtensions({ model, selected, onSelect }: {
         themes: coreThemeExtensions.map(extension => t(extension.name)).join(' · '),
         'core.storage.webdav': t(canOpenProvider('webdav') ? 'Save to your WebDAV server' : 'Unavailable'),
         'core.storage.local-file': t(canLinkLocalFile(model) ? 'Save back to a file you select' : 'Unavailable'),
-        'core.device-sync': t('Peer-to-peer sync for encrypted vaults'),
+        [syncExtensionId]: t('Peer-to-peer sync for encrypted vaults'),
         [coreConnectExtension.id]: t(__KW_NEW_EXTENSION__ ? 'Fill website logins from your vault' : 'Unavailable')
     };
     return <section aria-labelledby="built-in-extensions-title">
