@@ -15,7 +15,7 @@ const modules = new Map([
         ...suites('shared/p2p', 'pairing', 'device-names')
     ]],
     ['members', [
-        ...suites(mesh, 'member-state', 'device-name', 'device-store', 'mesh-enrollment', 'mesh-removals', 'mesh-selection'),
+        ...suites(mesh, 'member-state', 'device-name', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-selection'),
         ...suites('shared/mesh', 'catalog-index', 'membership', 'network-catalog')
     ]],
     ['versions', [

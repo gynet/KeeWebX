@@ -81,3 +81,18 @@ test('a transaction abort after the put still fails an unobserved local save', (
     expect(done).toHaveBeenCalledTimes(1);
     expect(done.mock.calls[0][0]).toMatchObject({ name: 'AbortError' });
 });
+
+test('a closing cache connection fails the pending save once and only invalidates that handle', () => {
+    for (const name of ['InvalidStateError', 'QuotaExceededError']) {
+        const { open, transaction, put, done } = pendingSave();
+        const error = new DOMException('Storage unavailable', name);
+        transaction.mockImplementation(() => { throw error; });
+        open();
+        expect(done).toHaveBeenCalledTimes(1);
+        expect(done.mock.calls[0][0]).toBe(error);
+        expect(transaction).toHaveBeenCalledTimes(1);
+        expect(put).not.toHaveBeenCalled();
+        if (name === 'InvalidStateError') expect(cache.io!.db).toBeNull();
+        else expect(cache.io!.db?.transaction).toBe(transaction);
+    }
+});

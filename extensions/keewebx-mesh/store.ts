@@ -39,10 +39,14 @@ export interface VaultState {
     previous?: ArrayBuffer;
 }
 
-export async function cacheDb() {
+async function openCache() {
     const io = Storage.cache.io!;
     await new Promise<void>((resolve, reject) => io.initDb(err => err ? reject(err) : resolve()));
-    return io.db!;
+    return io;
+}
+
+export async function cacheDb() {
+    return (await openCache()).db!;
 }
 
 export async function openConflictCopies(fileId: string, vaultId: string, current: () => void) {
@@ -53,9 +57,9 @@ export async function openConflictCopies(fileId: string, vaultId: string, curren
 }
 
 async function transaction<T>(key: IDBValidKey, update?: (value: T, store: IDBObjectStore) => void): Promise<T> {
-    const db = await cacheDb();
+    const io = await openCache();
     return new Promise((resolve, reject) => {
-        const tx = db.transaction('files', update ? 'readwrite' : 'readonly', { durability: 'strict' });
+        const tx = io.beginTransaction(update ? 'readwrite' : 'readonly');
         const store = tx.objectStore('files');
         const req = store.get(key);
         const abort = watchFileTransaction(tx, () => resolve(req.result), reject);
@@ -130,7 +134,12 @@ export interface Device extends Pair, DeviceNames {
     kind?: MemberKind;
 }
 const devicesKey = ['device-sync-devices', 1];
-export const devices = async (): Promise<Device[]> => await transaction<Device[]>(devicesKey) || [];
+export async function devices(): Promise<Device[]> {
+    const list = await transaction<Device[] | undefined>(devicesKey);
+    if (list === undefined) return [];
+    check(Array.isArray(list), 'invalid device list');
+    return list;
+}
 
 export async function saveDeviceLabel(device: Device, label: MemberLabel, current: () => boolean) {
     await transaction<Device[]>(devicesKey, (list = [], store) => {

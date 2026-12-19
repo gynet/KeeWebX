@@ -16,6 +16,12 @@ function dispatch(name: string, change: unknown) {
     local.dispatchEvent(new CustomEvent(name, { detail: change }));
 }
 
+// A connection replacement can follow an aborted read in several views.
+// Refresh local readers only. Reopening the database commits no changes.
+export function notifyCacheReopened(db: IDBDatabase) {
+    local.dispatchEvent(new Event('reopen:' + db.name));
+}
+
 // A channel never receives its own messages. Sharing it lets every watcher
 // use the same local event path, even if a previous attempt to open it failed.
 function openChannel(name: string, group?: Subscribers) {
@@ -79,6 +85,8 @@ export function watchFileChanges(db: IDBDatabase, fileId: string, refresh: () =>
     local.addEventListener(name, localChange);
     // Also recover missed events after suspension or on browsers without channels.
     const resume = () => { if (!document.hidden) refresh(); };
+    const reopened = 'reopen:' + db.name;
+    local.addEventListener(reopened, resume);
     if (!channel) window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('pageshow', resume);
@@ -87,6 +95,7 @@ export function watchFileChanges(db: IDBDatabase, fileId: string, refresh: () =>
         if (stopped) return;
         stopped = true;
         local.removeEventListener(name, localChange);
+        local.removeEventListener(reopened, resume);
         window.removeEventListener('focus', resume);
         document.removeEventListener('visibilitychange', resume);
         window.removeEventListener('pageshow', resume);

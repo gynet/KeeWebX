@@ -1,7 +1,7 @@
 import { Logger } from 'util/logger';
 import { storageKey } from 'comp/settings/storage-namespace';
 import { fileRecords, watchFileTransaction } from './file-records';
-import { notifyFileCommit } from './file-changes';
+import { notifyCacheReopened, notifyFileCommit } from './file-changes';
 
 const idb: IDBFactory | undefined =
     typeof window !== 'undefined'
@@ -26,6 +26,7 @@ class IoBrowserCache {
     cacheName: string;
     logger: Logger;
     private readonly trackFileChanges: boolean;
+    private opened = false;
     private opening: CacheCallback[] | null = null;
 
     static readonly enabled: boolean = !!idb;
@@ -58,7 +59,10 @@ class IoBrowserCache {
                 const closed = () => { if (this.db === db) this.db = null; };
                 db.onversionchange = () => { db.close(); closed(); };
                 db.onclose = closed;
+                const reopened = this.opened;
+                this.opened = true;
                 finish();
+                if (reopened && this.trackFileChanges) notifyCacheReopened(db);
             };
             req.onupgradeneeded = () => {
                 req.result.createObjectStore('files');
@@ -66,6 +70,19 @@ class IoBrowserCache {
         } catch (error) {
             this.logger.error('Error opening indexed db', error);
             finish(error);
+        }
+    }
+
+    /** Invalidate a closing connection even if onclose has not run since
+     * suspension. Only a future operation may reopen it, never replay a write. */
+    beginTransaction(mode: 'readonly' | 'readwrite') {
+        const db = this.db;
+        if (!db) throw new DOMException('Browser storage closed', 'InvalidStateError');
+        try {
+            return db.transaction(['files'], mode, { durability: 'strict' });
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'InvalidStateError' && this.db === db) this.db = null;
+            throw error;
         }
     }
 
@@ -94,7 +111,7 @@ class IoBrowserCache {
             try {
                 // Recheck at transaction creation, after any asynchronous database open.
                 if (canWrite && !canWrite()) return finish();
-                const tx = this.db!.transaction(['files'], 'readwrite', { durability: 'strict' });
+                const tx = this.beginTransaction('readwrite');
                 const abort = watchFileTransaction(tx, () => finish(), finish);
                 try {
                     const store = tx.objectStore('files');
@@ -119,8 +136,7 @@ class IoBrowserCache {
             }
             try {
                 const ts = this.logger.ts();
-                const req = this.db!
-                    .transaction(['files'], 'readonly')
+                const req = this.beginTransaction('readonly')
                     .objectStore('files')
                     .get(id);
                 req.onsuccess = () => {

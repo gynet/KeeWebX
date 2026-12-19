@@ -11,25 +11,48 @@ const key = storageKey('deviceSync.management.v1');
 // This is a UI boundary inside one browser profile. Transfer permissions are
 // checked separately against the decrypted root, pairing and live session.
 type Profile = { vaults: Map<string, string | null>; raw: string | null };
-const profiles = new WeakMap<AppModel, Profile | undefined>();
+type Unavailable = { initial: Profile['vaults']; invalid?: string };
+const profiles = new WeakMap<AppModel, Profile | Unavailable>();
 
-function load(model: AppModel): Profile | undefined {
+export function managementUnavailable(model: AppModel): boolean {
+    const cached = profiles.get(model);
+    return !!cached && 'initial' in cached;
+}
+
+function load(pending: Unavailable): Profile | undefined {
     try {
         const raw = localStorage.getItem(key);
         // Earlier versions have only local file IDs. Bind each previously
         // remembered slot to its root on the first successful unlock.
-        if (raw === null) return { vaults: new Map(model.fileInfos.map(info => [info.id, null])), raw };
+        if (raw === null) return { vaults: pending.initial, raw };
+        // A malformed value can be repaired, but need not be parsed on every tick.
+        if (pending.invalid === raw) return;
+        pending.invalid = raw;
         const pairs: unknown = JSON.parse(raw);
-        if (Array.isArray(pairs) && pairs.every(item => Array.isArray(item) && item.length === 2 &&
-            typeof item[0] === 'string' && (item[1] === null || isDigest(item[1])))) {
-            return { vaults: new Map(pairs), raw };
+        if (!Array.isArray(pairs)) return;
+        const vaults = new Map<string, string | null>();
+        for (const item of pairs) {
+            if (!Array.isArray(item) || item.length !== 2) return;
+            const [id, root] = item;
+            if (typeof id !== 'string' || !id || vaults.has(id) || (root !== null && !isDigest(root))) return;
+            vaults.set(id, root);
         }
+        return { vaults, raw };
     } catch { /* No access to an unreadable profile. */ }
 }
 
-function profile(model: AppModel) {
-    if (!profiles.has(model)) profiles.set(model, load(model));
-    return profiles.get(model);
+function profile(model: AppModel): Profile | undefined {
+    const cached = profiles.get(model);
+    if (cached && 'vaults' in cached) return cached;
+    // Retry unavailable storage without treating imports made during the
+    // outage as vaults that were already known on first use.
+    const pending = cached ?? { initial: new Map(model.fileInfos.map(info => [info.id, null])) };
+    const stored = load(pending);
+    // If we eventually find a legacy profile, an already unlocked slot
+    // must still belong to its original root, even after a same-ID import.
+    if (!cached && !stored) bindOpenVaults(model, pending.initial);
+    profiles.set(model, stored ?? pending);
+    return stored;
 }
 
 // Same-name imports can reuse a local ID. Scope the digest to the local
@@ -38,10 +61,16 @@ function tag(file: FileModel) {
     return bytesToHex(sha256(encode('management', file.id, vaultRoot(file))));
 }
 
+function bindOpenVaults(model: AppModel, vaults: Profile['vaults']) {
+    for (const file of model.files) {
+        if (file.active && !file.demo && model.fileInfos.get(file.id)) vaults.set(file.id, tag(file));
+    }
+}
+
 export function hasManagementAccess(model: AppModel) {
-    if (!model.fileInfos.length) return true;
     const stored = profile(model);
     if (!stored) return false;
+    if (!model.fileInfos.length) return true;
     const remembered = model.fileInfos.some(info => stored.vaults.has(info.id));
     return model.files.some(file => {
         if (!file.active || file.demo || !model.fileInfos.get(file.id)) return false;
@@ -56,11 +85,7 @@ export function rememberManagementVaults(model: AppModel, enabled: boolean) {
     const stored = profile(model);
     if (!enabled || !stored) return;
     const vaults = new Map([...stored.vaults].filter(([id]) => model.fileInfos.get(id)));
-    if (hasManagementAccess(model)) {
-        for (const file of model.files) {
-            if (file.active && !file.demo && model.fileInfos.get(file.id)) vaults.set(file.id, tag(file));
-        }
-    }
+    if (hasManagementAccess(model)) bindOpenVaults(model, vaults);
     if (!vaults.size && stored.raw === null) return;
     const raw = JSON.stringify([...vaults]);
     if (raw === stored.raw) return;

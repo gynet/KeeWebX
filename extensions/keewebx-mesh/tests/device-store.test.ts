@@ -1,10 +1,12 @@
 import { expect, mock, test } from 'bun:test';
+import { IoBrowserCache } from 'storage/io-browser-cache';
+import { Logger } from 'util/logger';
 import type { Device } from '../store';
 import { deviceNames, memberAlias } from '../member-state';
 
 const peer = { key: 'one', secret: 'original', name: 'Phone' };
 const current = () => true;
-const io = { initDb: (ready: () => void) => ready(), db: {} };
+const io = new IoBrowserCache({ cacheName: 'files', logger: new Logger('test', undefined, Logger.Level.Off) });
 mock.module('storage', () => ({ Storage: { cache: { io } } }));
 const { devices, saveDeviceLabel, saveProposedName } = await import('../store');
 
@@ -36,7 +38,7 @@ function profile(...initial: Device[]) {
             });
             return tx;
         }
-    };
+    } as unknown as IDBDatabase;
     return { writes: () => writes, failCommit: () => { rollback = true; } };
 }
 
