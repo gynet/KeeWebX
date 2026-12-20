@@ -15,16 +15,20 @@ const deliveryEvents = new Set([
     'discovery.started', 'webrtc.direct', 'webrtc.relay', 'peer.online', 'peer.offline',
     'snapshot.saved', 'snapshot.unchanged', 'snapshot.confirmed'
 ]);
+const removalEvents = new Set([
+    ...deliveryEvents, 'node.started', 'node.stopped', 'pairing.started', 'membership.removed',
+    'membership.notice_retry', 'snapshot.requested', 'snapshot.declined', 'snapshot.failed'
+]);
 
 // Expose only known event names to Playwright, never diagnostic lines or their metadata.
-function deliveryHistory(profile: string): string[] {
+function deliveryHistory(profile: string, events = deliveryEvents): string[] {
     const lines = readFileSync(join(profile, 'diagnostics.jsonl'), 'utf8').split('\n');
     const history: string[] = [];
     for (const line of lines.slice(0, -1)) {
         let event: unknown;
         try { event = JSON.parse(line)?.event; }
         catch { throw Error('Invalid Headless diagnostic record'); }
-        if (typeof event === 'string' && deliveryEvents.has(event)) history.push(event);
+        if (typeof event === 'string' && events.has(event)) history.push(event);
     }
     return history;
 }
@@ -74,6 +78,12 @@ function startNode(executable: string, config: string) {
         async expectStopped() {
             await expect.poll(() => child.exitCode, { timeout: 15_000,
                 message: 'Waiting for unpair to stop the running node' }).toBe(0);
+        },
+        async expectRemoved(timeout: number) {
+            await expect.poll(() => child.exitCode, { timeout,
+                message: 'Waiting for Headless to stop after removal by the owner' }).toBe(1);
+            await closed;
+            if (failed || child.signalCode !== null) throw Error('Unexpected Headless process failure');
         },
         invitation(path: string) {
             return waitFor('Waiting for a new invitation', () =>
@@ -127,6 +137,12 @@ function nodeFixture(executable: string, root: string) {
             const active = node;
             node = undefined;
             await active?.stop();
+        },
+        async restartAfterRemoval(timeout: number) {
+            const offset = deliveryHistory(profile, removalEvents).length;
+            await this.start().expectRemoved(timeout);
+            node = undefined;
+            return deliveryHistory(profile, removalEvents).slice(offset);
         },
         unpair() {
             run('unpair', '--config', config);
@@ -454,4 +470,37 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     await second.snapshot('saved');
     await confirmed(meshBackup, localAlias);
     cli.checkBackup(2, 2);
+});
+
+test('offline Headless receives owner removal on restart and keeps the backup without reconnecting', async ({ page, cli }) => {
+    const { pair, devices, member, share, meshBackup, confirmed } = meshPanel(page, cli);
+    const first = await pair('new');
+    await share.click();
+    await expect(share).toBeChecked();
+    await first.snapshot('saved');
+    await confirmed(meshBackup);
+    await cli.stop();
+    cli.checkBackup();
+    await expect(devices.getByText('0 of 1 online', { exact: true })).toBeVisible({ timeout: 45_000 });
+
+    page.once('dialog', dialog => dialog.accept());
+    await devices.getByRole('button', { name: 'Remove device', exact: true }).click();
+    await expect(member).toHaveCount(0);
+    await expect(meshBackup).toHaveCount(0);
+    cli.checkDevices(1);
+
+    // The owner's notice needs a direct channel. The retired node must never
+    // open a backup session, even if discovery retries before delivery.
+    const received = await cli.restartAfterRemoval(90_000);
+    const stopped = ['node.started', 'membership.removed', 'node.stopped'];
+    expect(received).toContain('webrtc.direct');
+    expect(received.filter(event => !['discovery.started', 'membership.notice_retry', 'webrtc.direct'].includes(event)))
+        .toEqual(stopped);
+    cli.checkBackup();
+
+    // With the owner gone, the local removal record must stop this same
+    // profile before any discovery, pairing or backup activity.
+    await page.close();
+    expect(await cli.restartAfterRemoval(15_000)).toEqual(stopped);
+    cli.checkBackup();
 });

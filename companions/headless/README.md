@@ -54,6 +54,11 @@ Open a terminal in the extracted package and run
 Use Ctrl+C to stop. Run the same command to reconnect with the saved pairing.
 An offline peer is retried automatically. A restart does not require a new QR code.
 
+On an owner-managed network, Headless also listens for removal by the owner.
+An offline node needs to receive the notice after reconnecting. Once the node
+records removal, it stops and will not reconnect on restart. Stored backups
+remain available. Run `unpair` before adding the node to another network.
+
 ## Confirm a backup
 
 Headless receives encrypted KDBX copies when you reconnect, change sharing

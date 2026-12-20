@@ -11,7 +11,7 @@ import { Storage } from 'storage';
 import { check, generateIdentity, identity, Identity, isDigest, nonce, hash, encode } from '@keewebx/crypto';
 import { deviceNames, memberAlias, type DeviceNames, type MemberKind, type MemberLabel } from './member-state';
 import { normalizeDeviceName } from '@keewebx/p2p/session';
-import type { Pair } from '@keewebx/p2p/pairing';
+import { noticeInbox as inbox, type Pair } from '@keewebx/p2p/pairing';
 import { watchFileTransaction } from 'storage/file-records';
 import { fileTransaction, requestReader, sameBytes, type Operation } from './revisions/transaction';
 
@@ -457,9 +457,7 @@ export async function addDevice(device: Device, current: () => boolean, previous
     return installed;
 }
 
-// A one-way notification address is scoped to this pairing and recipient.
-// Once unpaired, it cannot derive the old sync, catalog or reverse address.
-export const inbox = (device: Device, recipient: string) => hash(encode('inbox', device.secret, recipient).buffer);
+export { inbox };
 
 export async function removeDevice(device: Device, current: () => boolean) {
     const address = await inbox(device, device.key);

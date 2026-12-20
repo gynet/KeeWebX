@@ -1,13 +1,15 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nonce, type Identity } from '@keewebx/crypto';
 import { publishRoster, rosterMessage, type RosterPeer } from '@keewebx/mesh';
+import { noticeInbox, route } from '@keewebx/p2p/pairing';
+import { connect as openSession } from '@keewebx/p2p/session';
 import type { PairTransport } from '@keewebx/p2p/transport';
 import { catalog } from '@keewebx/sync/catalog';
 import { link, me, network } from '../../../shared/p2p/tests/link';
-import { initStore, openStore, storeStatus } from '../src';
+import { initStore, openStore, StorageError, storeStatus } from '../src';
 import { RemovedFromNetwork, serveNetwork } from '../src/serve-network';
 import { kdbx } from './volume-kdbx.mjs';
 
@@ -24,15 +26,26 @@ async function fixture() {
     initStore(data);
     const store = openStore(data);
 
-    function start(pairing = peer) {
+    function start(pairing = peer, dropAck?: () => void) {
         const wire = link();
         const transport: PairTransport = {
-            open: (...args) => ({ ...wire.transport.open(...args), liveCatalog: true })
+            open(...args) {
+                const channel = wire.transport.open(...args);
+                return {
+                    ...channel, liveCatalog: true,
+                    async send(frame, ...rest) {
+                        if (dropAck && frame[3] === 'ack') return dropAck();
+                        await channel.send(frame, ...rest);
+                    }
+                };
+            }
         };
         const controller = new AbortController();
+        const connectivity = new EventTarget();
+        const catalogs = () => wire.endpoints.filter(endpoint => endpoint.events.liveCatalog);
         const clients: Awaited<ReturnType<typeof catalog>>[] = [];
         const result = serveNetwork({
-            directory, store, peer: pairing, local, signal: controller.signal, network, transport,
+            directory, store, peer: pairing, local, signal: controller.signal, network, transport, connectivity,
             current() {}, log() {}
         }).catch((error: unknown) => error);
         async function pump(until: () => boolean) {
@@ -55,7 +68,7 @@ async function fixture() {
                 stored() { receipts++; }, changed() {}, closed() {}
             });
             clients.push(client);
-            const scanner = wire.endpoints.at(-1)!;
+            const scanner = catalogs().at(-1)!;
             const remote = () => wire.endpoints.find(endpoint => endpoint !== scanner &&
                 endpoint.address.room === scanner.address.room && !endpoint.closed);
             await pump(() => !!remote());
@@ -70,8 +83,42 @@ async function fixture() {
                 }
             };
         }
+        async function notify(sender: Identity, scope = '') {
+            const room = await route(await noticeInbox(pairing, local.publicKey), network, 'notice');
+            const receiver = () => wire.endpoints.find(e => e.address.room === room.room && !e.closed);
+            await pump(() => !!receiver());
+            const remote = receiver()!;
+            const token = nonce();
+            let acknowledged = false;
+            const session = openSession(transport, room, sender, 'notice-v1', local.publicKey, {
+                check() {},
+                async ready(): Promise<void> { await session.send(['remove', token, scope]); },
+                async message(fields) {
+                    expect(fields).toEqual(['ack', token]);
+                    const state = JSON.parse(readFileSync(join(directory, 'roster-checkpoint.json'), 'utf8'));
+                    expect(state.removed).toBe(true);
+                    acknowledged = true;
+                },
+                closed() {}
+            });
+            const client = wire.endpoints.at(-1)!;
+            try {
+                await wire.handshake(client);
+                return acknowledged;
+            } finally {
+                await session.close();
+                // As in the real transport, discard frames queued on a
+                // rejected handshake without disturbing the other rooms.
+                for (let i = wire.queue.length - 1; i >= 0; i--) {
+                    const { receiver } = wire.queue[i];
+                    if (receiver === remote.events || receiver === client.events) wire.queue.splice(i, 1);
+                }
+                remote.closed = true;
+                remote.events.closed();
+            }
+        }
         return {
-            result, pump, connect, endpoints: wire.endpoints,
+            result, pump, connect, notify, connectivity, endpoints: wire.endpoints, catalogs,
             async [Symbol.asyncDispose]() {
                 controller.abort();
                 for (const client of clients) client.stop();
@@ -100,7 +147,7 @@ test('owner introductions enable backups, public lists only relay membership and
     const added = await publishRoster(owner, pin.networkId, 2, [node, a, b], initial);
     await first.send(JSON.stringify({ roster: added.roster }));
     await service.pump(() => first.seen.length === 2);
-    expect(service.endpoints).toHaveLength(4);
+    expect(service.catalogs()).toHaveLength(4);
     expect(first.seen[1]).toBe(JSON.stringify({ roster: added.roster }));
     const direct = rosterMessage(added, node);
     await source.send(direct);
@@ -129,28 +176,28 @@ test('restart remembers the latest admission, refuses old rosters and needs fres
     {
         await using service = env.start();
         await service.connect(owner, node.secret, rosterMessage(latest, node));
-        await service.pump(() => service.endpoints.length === 3);
+        await service.pump(() => service.catalogs().length === 3);
         const checkpoint = readFileSync(join(env.directory, 'roster-checkpoint.json'), 'utf8');
         for (const value of [node.secret, b.key, latest.tickets[0].secret]) expect(checkpoint).not.toContain(value);
     }
     {
         await using service = env.start();
-        await service.pump(() => service.endpoints.length === 1);
+        await service.pump(() => service.catalogs().length === 1);
         const stale = await service.connect(owner, node.secret, rosterMessage(old, node), await kdbx.save('Owner'));
         expect(stale.endpoint.closed).toBe(false);
         expect(stale.confirmed()).toBe(false);
-        expect(service.endpoints).toHaveLength(2);
+        expect(service.catalogs()).toHaveLength(2);
         await stale.send(rosterMessage(latest, node));
         await service.pump(stale.confirmed);
         expect(stale.endpoint.closed).toBe(false);
-        expect(service.endpoints).toHaveLength(3);
+        expect(service.catalogs()).toHaveLength(3);
     }
     {
         await using service = env.start();
         const source = await service.connect(owner, node.secret, JSON.stringify({ roster: latest.roster }));
-        expect(service.endpoints).toHaveLength(2);
+        expect(service.catalogs()).toHaveLength(2);
         await source.send(rosterMessage(latest, node));
-        await service.pump(() => service.endpoints.length === 3);
+        await service.pump(() => service.catalogs().length === 3);
         const replacement = await publishRoster(owner, pin.networkId, 3, [{ ...node, admission: nonce() }, b], latest);
         await source.send(JSON.stringify({ roster: replacement.roster }));
         expect(await service.result).toBeInstanceOf(RemovedFromNetwork);
@@ -201,4 +248,73 @@ test('a first owner list excluding the local node stops service and never grants
     await source.send(JSON.stringify({ roster: denied.roster }));
     expect(await service.result).toBeInstanceOf(RemovedFromNetwork);
     expect(storeStatus(env.data).revisions).toBe(0);
+});
+
+test('an owner departure before the first roster survives restart and applies only to that pairing', async () => {
+    using env = await fixture();
+    const { owner, peer, node, pin } = env;
+    {
+        await using service = env.start();
+        expect(await service.notify(owner)).toBe(true);
+        expect(await service.result).toBeInstanceOf(RemovedFromNetwork);
+        expect(service.endpoints.every(e => e.closed)).toBe(true);
+    }
+    {
+        await using restart = env.start();
+        expect(await restart.result).toBeInstanceOf(RemovedFromNetwork);
+        expect(restart.endpoints).toHaveLength(0);
+    }
+    const replacement = { ...node, secret: nonce(), admission: nonce() };
+    const roster = await publishRoster(owner, pin.networkId, 2, [replacement]);
+    await using fresh = env.start({ ...peer, secret: replacement.secret });
+    const client = await fresh.connect(owner, replacement.secret, rosterMessage(roster, replacement), await kdbx.save('Fresh'));
+    await fresh.pump(client.confirmed);
+});
+
+test('only an owner network departure closes live sessions and keeps previously confirmed backups', async () => {
+    using env = await fixture();
+    const { owner, phone, node, pin, a } = env;
+    await using service = env.start();
+    const roster = await publishRoster(owner, pin.networkId, 1, [node, a]);
+    const source = await service.connect(owner, node.secret, rosterMessage(roster, node));
+    const member = await service.connect(phone, roster.tickets[0].secret, undefined, await kdbx.save('Existing'));
+    await service.pump(member.confirmed);
+    await expect(service.notify(phone)).rejects.toThrow('peer');
+    service.connectivity.dispatchEvent(new Event('change'));
+    await expect(service.notify(owner, nonce())).rejects.toThrow('invalid network departure');
+    expect(member.endpoint.closed).toBe(false);
+    expect(source.endpoint.closed).toBe(false);
+    service.connectivity.dispatchEvent(new Event('change'));
+    expect(await service.notify(owner)).toBe(true);
+    expect(await service.result).toBeInstanceOf(RemovedFromNetwork);
+    expect(member.endpoint.closed).toBe(true);
+    expect(source.endpoint.closed).toBe(true);
+    expect(storeStatus(env.data).revisions).toBe(1);
+});
+
+test('losing the removal acknowledgement cannot restore this pairing on restart', async () => {
+    using env = await fixture();
+    let dropped = 0;
+    await using service = env.start(env.peer, () => { dropped++; });
+    expect(await service.notify(env.owner)).toBe(false);
+    expect(dropped).toBe(1);
+    expect(await service.result).toBeInstanceOf(RemovedFromNetwork);
+    await using restart = env.start();
+    expect(await restart.result).toBeInstanceOf(RemovedFromNetwork);
+    expect(restart.endpoints).toHaveLength(0);
+});
+
+test('a failed removal write stops the node without sending an acknowledgement', async () => {
+    using env = await fixture();
+    async function run() {
+        await using service = env.start();
+        await service.pump(() => service.endpoints.length === 2);
+        // Prevent the atomic rename after startup without changing permissions.
+        mkdirSync(join(env.directory, 'roster-checkpoint.json'));
+        expect(await service.notify(env.owner)).toBe(false);
+        expect(await service.result).toBeInstanceOf(StorageError);
+        expect(service.endpoints.every(endpoint => endpoint.closed)).toBe(true);
+    }
+    // The fixture rethrows a storage failure at disposal.
+    await expect(run()).rejects.toBeInstanceOf(StorageError);
 });

@@ -12,7 +12,11 @@ export interface Checkpoint {
     admission: string | null;
 }
 
-function read(file: string, binding: string): Checkpoint | undefined {
+// A direct owner notice can arrive before the first signed list does.
+// Persist that decision without inventing a list version or a signature.
+type SavedMembership = Checkpoint | { removed: true };
+
+function read(file: string, binding: string): SavedMembership | undefined {
     let fd: number;
     try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
     catch (error) {
@@ -27,6 +31,7 @@ function read(file: string, binding: string): Checkpoint | undefined {
         check(isDigest(stored?.binding), 'invalid roster binding');
         // Re-pairing the same device also creates a new binding.
         if (stored.binding !== binding) return;
+        if (stored.removed === true) return { removed: true };
         const { version, signature, admission } = stored;
         check(Number.isSafeInteger(version) && version > 0 && typeof signature === 'string' &&
             /^[0-9a-f]{128}$/.test(signature) && (admission === null || isDigest(admission)), 'invalid roster checkpoint');
@@ -43,12 +48,14 @@ export async function rosterCheckpoint(directory: string, owner: Pair, current: 
     const previous = read(file, binding);
     return {
         previous,
-        save({ version, signature, admission }: Checkpoint) {
+        save(value: SavedMembership) {
             current();
             const pending = file + '.' + crypto.randomUUID();
             const fd = openSync(pending, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
             try {
-                writeFileSync(fd, JSON.stringify({ binding, version, signature, admission }));
+                const record = 'removed' in value ? { binding, removed: true } :
+                    { binding, version: value.version, signature: value.signature, admission: value.admission };
+                writeFileSync(fd, JSON.stringify(record));
                 fsyncSync(fd);
                 current();
                 renameSync(pending, file);

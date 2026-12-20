@@ -2,11 +2,12 @@ import type { Identity } from '@keewebx/crypto';
 import type { Pair } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import { catalog, catalogTransferTimeoutMs, type CatalogRoster, type Offer } from '@keewebx/sync/catalog';
-import { backoffDelay, waitForRetry } from '@keewebx/sync/retry';
+import type { waitForRetry } from '@keewebx/sync/retry';
 import { saveCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
 import { storageError } from './errors';
 import { pairingNetwork } from './pair-device';
+import { retrySession } from './retry-session';
 import type { HeadlessStore } from './store';
 
 export interface PeerOptions {
@@ -185,32 +186,6 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     }
 }
 
-export async function servePeer(options: PeerOptions, wait = waitForRetry) {
-    const { current, signal, connectivity, diagnostic } = options;
-    let failures = 0;
-    while (!signal.aborted) {
-        current();
-        // The backoff belongs to the network where discovery failed. On a
-        // new network, skip any remaining delay and start a fresh cycle.
-        const retry = new AbortController();
-        const restart = () => retry.abort();
-        const connected = await session(options, restart);
-        if (signal.aborted) break;
-        current();
-        if (!retry.signal.aborted) {
-            failures = connected ? 1 : failures + 1;
-            const retryMs = backoffDelay(failures);
-            const waiting = AbortSignal.any([signal, retry.signal]);
-            connectivity?.addEventListener('change', restart);
-            try {
-                diagnostic?.('discovery.retry', { retryMs });
-                await wait(retryMs, waiting);
-            } catch (error) {
-                if (!waiting.aborted) throw error;
-            } finally {
-                connectivity?.removeEventListener('change', restart);
-            }
-        }
-        if (retry.signal.aborted) failures = 0;
-    }
+export function servePeer(options: PeerOptions, wait?: typeof waitForRetry) {
+    return retrySession(options, 'discovery.retry', restart => session(options, restart), wait);
 }

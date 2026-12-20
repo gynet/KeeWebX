@@ -74,6 +74,11 @@ function mayPair(current: PairMembership, local: string, scanning?: Invitation['
 type Purpose = 'pair' | 'pair-retry' | 'sync' | 'catalog' | 'notice' | 'revision' | 'enroll' | 'revoke' |
     'refresh' | 'introduce' | 'presence' | 'roster' | 'admit' | 'recovery';
 
+/** Both runtimes address a departure to one recipient of one pairing. */
+export function noticeInbox(pair: Pick<Pair, 'secret'>, recipient: string) {
+    return hash(encode('inbox', pair.secret, recipient).buffer);
+}
+
 export async function route(secret: string, network: Network, purpose: Purpose): Promise<Route> {
     check(isDigest(secret), 'secret');
     // The room is also authenticated in the session transcript. Both endpoints

@@ -1,5 +1,7 @@
 import { check } from '@keewebx/crypto';
 import { receiveRoster, type DeviceRoster, type RosterPeer } from '@keewebx/mesh';
+import { storageError } from './errors';
+import { watchOwnerRemoval } from './owner-removal';
 import { rosterCheckpoint } from './roster-checkpoint';
 import { servePeer, type PeerOptions } from './serve';
 
@@ -13,8 +15,9 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
     check(owner.ownerKey === owner.key && owner.networkId, 'missing network owner');
     const pin = { ownerKey: owner.key, networkId: owner.networkId };
     const checkpoint = await rosterCheckpoint(directory, owner, current);
-    const floor = checkpoint.previous;
-    if (floor?.admission === null) throw new RemovedFromNetwork();
+    const saved = checkpoint.previous;
+    if (saved && ('removed' in saved || saved.admission === null)) throw new RemovedFromNetwork();
+    const floor = saved;
 
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
@@ -86,11 +89,26 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
         }
     }
 
+    // An owner can remove this admission before it has sent a single roster.
+    // Saving and stopping are synchronous, so an in-flight list cannot
+    // overwrite the removal after its asynchronous validation returns.
+    const notices = watchOwnerRemoval({ ...options, signal: lifetime }, () => {
+        lifetime.throwIfAborted();
+        current();
+        try { checkpoint.save({ removed: true }); }
+        catch (error) {
+            // Do not accept another backup while the failed notice closes.
+            const failure = storageError(error);
+            stop.abort(failure);
+            throw failure;
+        }
+        stop.abort(new RemovedFromNetwork());
+    }).catch(error => stop.abort(error));
     try {
         await servePeer({ ...options, signal: lifetime, roster: catalogFor(owner, lifetime) });
         if (stop.signal.aborted) throw stop.signal.reason;
     } finally {
         stop.abort();
-        await Promise.allSettled([queue, ...tasks]);
+        await Promise.allSettled([queue, notices, ...tasks]);
     }
 }

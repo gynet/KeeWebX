@@ -5,7 +5,7 @@ import { requirePrivate } from './files';
 
 const events = [
     'node.started', 'node.listening', 'node.stopped', 'node.failed', 'node.sleep_gap', 'node.network_changed',
-    'profile.unpaired',
+    'profile.unpaired', 'membership.removed', 'membership.notice_retry',
     'storage.opened', 'storage.failed', 'pairing.started', 'pairing.paired', 'pairing.failed',
     'discovery.started', 'discovery.negotiating', 'discovery.unavailable', 'discovery.timeout',
     'discovery.retry', 'discovery.idle', 'discovery.reconnected', 'discovery.rate_limited',

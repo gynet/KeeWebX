@@ -183,6 +183,7 @@ export async function nodeCommand(command: 'start' | 'unpair', args: string[]) {
             diagnostic('storage.failed', { reason: error.code });
             reason = error.code === 'busy' ? 'profile or store already in use' : error.code;
         } else if (error instanceof RemovedFromNetwork) {
+            diagnostic('membership.removed');
             console.error('Removed from the network. Stored copies were kept. Run unpair before pairing again.');
             return 1;
         } else if (error instanceof PairTerminalError) {
