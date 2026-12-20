@@ -190,6 +190,9 @@ class Runtime {
             this.pauseNotSaved = false;
             this.replaceConfig(next);
         } catch (error) {
+            // A save while already paused is not a request to remove an existing opt-in.
+            // Keep the previous addresses and let the editor retain the unsaved draft.
+            if (!enabled && !this.config.enabled) throw error;
             this.replaceConfig({ ...next, enabled: false });
             // A full store can still allow deletion. Never leave the user
             // believing a previous opt-in was removed if storage is blocked.

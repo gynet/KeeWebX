@@ -253,16 +253,25 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
     const [draft, setDraft] = useState<ReturnType<typeof serviceFields>>();
     const fields = draft ?? serviceFields(network);
     useEffect(() => sync.subscribe(() => repaint(n => n + 1)), [sync]);
+    const [saved, setSaved] = useState(false);
     const suggestedRelay = enabled && canPair && !draft && !grant && !pairing && !sync.pairingActive &&
         suggestedDiscoveryRelay(network);
-    function configure(on: boolean, apply = on, values = fields) {
-        try {
-            // Enabling always uses the visible addresses. Pausing must work even with an invalid draft.
-            sync.configure(on, apply ? parseServices(values) : network);
-            if (apply) setDraft(undefined);
-            setError(false);
-        } catch { setError(true); repaint(n => n + 1); }
+    function editServices(next: ReturnType<typeof serviceFields>) {
+        const current = serviceFields(network);
+        setDraft(next.relays === current.relays && next.stun === current.stun ? undefined : next);
+        setSaved(false);
+        setError(false);
     }
+    // Enabling applies the visible draft. Pausing must work even with invalid addresses.
+    function configure(on: boolean, changes = on ? draft : undefined) {
+        try {
+            sync.configure(on, changes ? parseServices(changes) : network);
+            if (changes) setDraft(undefined);
+            setSaved(!!changes);
+            setError(false);
+        } catch { setSaved(false); setError(true); repaint(n => n + 1); }
+    }
+    const settingsError = error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>;
     const withdrawn = useWithdrawnCopies(model);
     const recovery = withdrawn.error ? <small role="alert">{t('Could not check received vaults. Check browser storage and try again.')}</small> :
         withdrawn.ids.size > 0 && <WithdrawnVaults model={model} ids={withdrawn.ids} />;
@@ -321,12 +330,12 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
             !enabled && list.length > 0 && <small role="status" class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
         {suggestedRelay && <small class="muted">
             {t('This browser uses an older discovery list. An additional relay can help devices find each other.')}
-            {' '}<button type="button" class="link" onClick={() => configure(true, true,
+            {' '}<button type="button" class="link" onClick={() => configure(true,
                 serviceFields({ ...network, relays: [...network.relays, suggestedRelay] }))}>
                 {t('Add {}', new URL(suggestedRelay).hostname)}
             </button>
         </small>}
-        {draft && enabled && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
+        {draft && !networkOpen && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
     </div>;
     const directory = <>
         {!enabled && canPair && !list.length && !failed && !loading && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
@@ -348,17 +357,19 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
                     allow={input => sync.allowTurn(input)} stop={stopTurn} />}
                 <p>{t('Devices need at least one Nostr relay in common. Leave STUN blank for local networks. A direct connection may not work on every network.')}</p>
                 <label>{t('Device discovery relays (wss://)')}<textarea rows={3} value={fields.relays}
-                    onInput={e => setDraft({ ...fields, relays: e.currentTarget.value })} /></label>
+                    onInput={e => editServices({ ...fields, relays: e.currentTarget.value })} /></label>
                 <label>{t('STUN servers (stun:)')}<textarea rows={2} value={fields.stun}
-                    onInput={e => setDraft({ ...fields, stun: e.currentTarget.value })} /></label>
+                    onInput={e => editServices({ ...fields, stun: e.currentTarget.value })} /></label>
+                {draft && error ? settingsError : <small class="device-sync__save-status" role="status">
+                    {draft ? t('Unsaved changes') : saved && <><Icon name="check" size={16} />{t('Connection settings saved')}</>}
+                </small>}
                 <div class="device-sync__actions">
-                    <button type="button" class="pill" disabled={!draft} onClick={() => configure(enabled, true)}>
+                    <button type="button" class="pill pill--primary" disabled={!draft} onClick={() => configure(enabled, draft)}>
                         {t('Save connection settings')}
                     </button>
-                    <button type="button" class="link" onClick={() => {
-                        setDraft(serviceFields(defaultNetwork()));
-                        setError(false);
-                    }}>{t('Restore defaults')}</button>
+                    <button type="button" class="link" onClick={() => editServices(serviceFields(defaultNetwork()))}>
+                        {t('Restore defaults')}
+                    </button>
                 </div>
             </details>
             <NetworkDiagnostics turnAllowed={!!grant} />
@@ -382,7 +393,7 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
     return <div class="device-sync">
         {catalogs}
         {toggle}
-        {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
+        {!(draft && networkOpen) && settingsError}
         {overview ? <MeshTabs pairing={pairing} devices={<div class="mesh-overview">{directory}</div>}
             vaults={vaults} settings={settings} /> : <>
             {directory}

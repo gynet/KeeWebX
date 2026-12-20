@@ -43,6 +43,9 @@
 .device-sync summary { cursor: pointer; font-weight: var(--kx-weight-title); }
 .device-sync details > * + * { margin-top: var(--kx-space-3); }
 .device-sync__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--kx-space-3); }
+.device-sync__save-status { display: flex; align-items: center; gap: var(--kx-space-1); color: var(--kx-acc); }
+.device-sync__save-status:empty { display: none; }
+.device-sync__network [role=alert] { color: var(--kx-error); }
 .device-sync input:is([type=text], [type=password]), .device-sync textarea, .device-sync__turn select {
     border: 1px solid var(--kx-line);
     background: var(--kx-bg);

@@ -1499,6 +1499,16 @@ test('offline cancels both invitation rooms and reconnect starts only authorized
     } finally { detach(); }
 });
 
+test('a failed settings save while paused preserves the previously saved addresses', () => {
+    storage.getItem.mockImplementation(() => JSON.stringify({ enabled: false, network }));
+    storage.setItem.mockImplementation(() => { throw Error('quota'); });
+    storage.removeItem.mockClear();
+    const sync = profile();
+    expect(() => sync.configure(false, { relays: ['wss://new.example.org'], stun: [] })).toThrow('quota');
+    expect(storage.removeItem).not.toHaveBeenCalled();
+    expect(sync.config).toEqual({ enabled: false, network });
+});
+
 test('a failed pause write falls back to deletion or reports a tab-only pause', () => {
     storage.setItem.mockImplementation(() => { throw Error('quota'); });
     const cleared = profile();
