@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { isApplePlatform } from '../../core/ui/src/keyboard-shortcuts';
 
 /** Emulated phones and the test runner can have different command modifiers. */
@@ -13,6 +13,7 @@ export async function openMeshFromExtensions(page: Page) {
     await expect(page.getByRole('main', { name: 'Mesh', exact: true })).toBeVisible();
 }
 
+/** Return from a Mesh page opened through Extensions in an unlocked vault. */
 export async function backFromSyncPanel(page: Page) {
     await page.getByRole('button', { name: 'Back to extensions', exact: true }).click();
     await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
@@ -27,12 +28,15 @@ export async function selectMeshTab(page: Page, name: 'Devices' | 'Vaults' | 'Se
     return panel;
 }
 
+async function ensureExpanded(toggle: Locator) {
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
 export async function expandVaultDetails(page: Page, name: string) {
     const panel = await selectMeshTab(page, 'Vaults');
     const vault = panel.getByRole('region', { name, exact: true });
-    const toggle = vault.getByRole('button', { name: 'Vault details', exact: true });
-    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await ensureExpanded(vault.getByRole('button', { name: 'Vault details', exact: true }));
     return vault;
 }
 
@@ -42,8 +46,7 @@ export async function expandMembers(page: Page) {
     const heading = page.getByRole('region', { name: 'Paired devices', exact: true })
         .getByRole('button', { name: /^Paired devices/ });
     await expect(heading).toBeVisible({ timeout: 15000 });
-    if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
-    await expect(heading).toHaveAttribute('aria-expanded', 'true');
+    await ensureExpanded(heading);
 }
 
 export async function expandDeviceOptions(page: Page, name?: string) {
@@ -51,8 +54,7 @@ export async function expandDeviceOptions(page: Page, name?: string) {
     // Playwright enforces a single matching peer if its reported name is still arriving.
     const toggle = page.getByRole('button', name === undefined
         ? { name: /^Device options for / } : { name: 'Device options for ' + name, exact: true });
-    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await ensureExpanded(toggle);
 }
 
 /** Follow the visible application controls on desktop, phone and the locked start screen. */

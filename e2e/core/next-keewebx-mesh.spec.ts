@@ -122,13 +122,18 @@ async function createNetwork(owner: Page) {
     await expect(joinNetwork(owner)).toHaveCount(0);
 }
 
+async function openFirstDeviceOptions(page: Page) {
+    await expandMembers(page);
+    const options = page.getByRole('button', { name: /^Device options for / }).first();
+    if (await options.getAttribute('aria-expanded') === 'false') await options.click();
+    await expect(options).toHaveAttribute('aria-expanded', 'true');
+}
+
 async function expectMemberControls(page: Page) {
     await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toBeEnabled({ timeout: 15000 });
     await selectMeshTab(page, 'Settings');
     await expect(button(page, 'Leave network')).toBeVisible({ timeout: 15000 });
-    await expandMembers(page);
-    const options = page.getByRole('button', { name: /^Device options for / }).first();
-    if (await options.getAttribute('aria-expanded') === 'false') await options.click();
+    await openFirstDeviceOptions(page);
     await expect(page.getByRole('button', {
         name: /^(Remove device|Add device|Create network|Invite device|Join existing network|Add Headless|Choose QR photo or file)/,
         includeHidden: true
@@ -179,8 +184,7 @@ async function approvePair(a: Page, b: Page, beforeConfirm?: () => Promise<void>
         .getByRole('button', { name: /^Paired devices/ })).toHaveAttribute('aria-expanded', 'true', { timeout: 15000 })));
     await expect(b.locator('.device-sync__peer').first()).toBeVisible({ timeout: 15000 });
     await expectMemberControls(b);
-    const options = a.getByRole('button', { name: /^Device options for / }).first();
-    if (await options.getAttribute('aria-expanded') === 'false') await options.click();
+    await openFirstDeviceOptions(a);
     await expect(button(a, 'Remove device').first()).toBeVisible();
 }
 
@@ -896,6 +900,7 @@ test('only the owner invites and removes members while all three browsers see on
         await button(tablet, 'Pair a device').click();
         await button(tablet, 'Finish leaving').click();
         await expect(tablet.getByText('No paired devices in this browser profile.')).toBeVisible();
+        await selectMeshTab(tablet, 'Vaults');
         await expect(button(tablet, 'Open shared vault')).toHaveCount(0);
         await phone.reload();
         await button(phone, 'Pair a device').click();
@@ -1230,7 +1235,8 @@ test('one pairing, explicit vault consent, interruption, conflict review and loc
         expect(server.subscriptions.liveOnly).toBe(server.subscriptions.total);
         await selectMeshTab(a, 'Vaults');
         await expect(copies).toHaveCount(2);
-        await expect(a.getByRole('region', { name: 'Work', exact: true }).getByText(/Conflict copies/)).toHaveCount(0);
+        const unrelated = await expandVaultDetails(a, 'Work');
+        await expect(unrelated.getByText(/Conflict copies/)).toHaveCount(0);
         await back();
         await both(p => activateVaultUtility(p, 'Lock'));
         await both(async p => {
@@ -2040,8 +2046,8 @@ cleanupTest('empty device can open a shared vault and sync with its owner but ca
         await expectMembers(b, ['Laptop', 'Tablet']);
         await selectMeshTab(tablet, 'Vaults');
         await expect(tablet.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
-        await expect(reverse).toHaveCount(0);
         await linkCopies(b);
+        await expect(reverse).toHaveCount(0);
         await expect(b.getByRole('checkbox', { name: 'Sync Travel with Tablet' })).toHaveCount(0);
         await expect(syncWithLaptop).toBeChecked();
         await expect(b.getByText('1 selected · 1 synced before · 1 confirmed this version')).toBeVisible({ timeout: 30000 });
@@ -2186,7 +2192,8 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await expandMembers(a);
         const names = a.locator('.device-sync__member-name strong');
         await expect(names).toHaveText(['Phone']);
-        await expect(button(a, 'Unlock a saved vault')).toHaveCount(0);
+        const unlock = a.getByRole('button', { name: 'Unlock a saved vault', includeHidden: true, exact: true });
+        await expect(unlock).toHaveCount(0);
         await expect(a.locator('.device-sync__vault')).toHaveCount(0);
         const fresh = await browser.newContext({ baseURL, serviceWorkers: 'block' });
         contexts.push(fresh);
@@ -2206,7 +2213,7 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await expandMembers(a);
         await expect(names).toHaveText(['Phone', 'Tablet']);
         await expect(a.locator('.device-sync__vault')).toHaveCount(0);
-        await expect(button(a, 'Unlock a saved vault')).toHaveCount(0);
+        await expect(unlock).toHaveCount(0);
         await a.reload();
         await a.locator('[data-vault="Travel"]').click();
         await a.locator('#password').fill(password);
