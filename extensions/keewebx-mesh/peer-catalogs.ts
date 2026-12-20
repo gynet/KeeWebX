@@ -130,9 +130,14 @@ export class PeerCatalogs {
         if (node?.awaitingUnlock === id) node.awaitingUnlock = undefined;
     }
 
-    reset() {
+    // Reconcile the saved list on the next tick without restarting channels.
+    rescan() {
         this.scan = undefined;
         this.nextScan = 0;
+    }
+
+    reset() {
+        this.rescan();
         this.nextForegroundScan = 0;
         this.lastTick = undefined;
         for (const node of this.nodes.values()) node.stop?.();
@@ -140,8 +145,7 @@ export class PeerCatalogs {
     }
 
     relabel(key: string) {
-        this.scan = undefined;
-        this.nextScan = 0;
+        this.rescan();
         this.nodes.get(key)?.stop?.();
         this.nodes.delete(key);
     }

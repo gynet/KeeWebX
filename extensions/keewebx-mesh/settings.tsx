@@ -10,6 +10,7 @@ import { ConnectionStatus, TurnSettings } from './turn-settings';
 import { useLinkedFileName } from 'app/database-details';
 import { linkedFilePermission, linkedFileStorage } from '@keewebx/linked-local-file/contract';
 import { getSessionAccess } from 'comp/app/session-access';
+import { isStandalone } from 'comp/browser/standalone';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { OpenVault } from 'app/extension-host/sync-contribution';
@@ -182,6 +183,15 @@ function ExistingStorage({ model, file, onManageLocalFile }: Props & { onManageL
     </section>;
 }
 
+function PairingHelp({ retry }: { retry(): void }) {
+    return <details>
+        <summary>{t('Missing a device?')}</summary>
+        {location.host && <p>{isStandalone() ? t('Installed app on {}', location.host) : t('Browser tab on {}', location.host)}</p>}
+        <p>{t('Use the same site and browser profile you used to pair. A Home Screen app can keep a separate device list.')}</p>
+        <button class="pill" type="button" onClick={retry}>{t('Check saved devices again')}</button>
+    </details>;
+}
+
 export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; onManageLocalFile(): void }) {
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
@@ -242,15 +252,18 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
                 {t('Unlock a saved vault')}
             </button>}
         </>}
-        {enabled && canPair && <ThisDevice model={model} />}
-        {sync.temporaryPause && <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p>}
-        {!enabled && list.length > 0 && <small class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
-        {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
         {failed ? <p role="alert">
             {t('Could not read paired devices from browser storage.')}
             {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
         </p> : loading ? <small role="status">{t('Loading…')}</small> :
-            enabled && canManage && !list.length && <small role="status">{t('No paired devices in this browser profile.')}</small>}
+            canManage && !list.length && <>
+                <small role="status">{t('No paired devices in this browser profile.')}</small>
+                <PairingHelp retry={retry} />
+            </>}
+        {enabled && canPair && <ThisDevice model={model} />}
+        {sync.temporaryPause && <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p>}
+        {!enabled && list.length > 0 && <small class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
+        {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
         {pairing}
         {latestPair && enabled &&
             <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}

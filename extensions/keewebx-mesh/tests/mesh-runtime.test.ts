@@ -394,6 +394,28 @@ test('returning to the foreground finds a pairing added after an empty scan with
     } finally { detach(); }
 });
 
+test('a manual rescan connects newly saved devices and keeps a live channel intact', async () => {
+    unshareAll();
+    installed = [additional];
+    const sync = profile();
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        ready(catalogs[0].hooks);
+        installed = [additional, { ...device, kind: 'headless' }];
+        readDevices.mockClear();
+        sync.peerSessions.rescan();
+        clock.advance(2000);
+        await waitForCatalog(2);
+        expect(readDevices).toHaveBeenCalledTimes(1);
+        expect(catalogs[0].stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(additional.key)).toBe('online');
+        expect(catalogs[1].key).toBe(device.key);
+        expect(catalogs[1].hooks.stored).toBeFunction();
+    } finally { detach(); }
+});
+
 test('a sleep gap supersedes a stuck device scan and ignores its late result', async () => {
     unshareAll();
     const stale = Promise.withResolvers<Device[]>();

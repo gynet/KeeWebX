@@ -102,6 +102,11 @@ export function usePairedDevices(model: AppModel) {
     }
     // A locked profile may show only the new pairing approved on this screen.
     const list = canManage ? known?.devices ?? [] : paired && canPair ? [paired] : [];
-    return { list, paired, added, removed, canPair, canManage, retry,
+    function checkAgain() {
+        if (!list.length) setKnown(undefined);
+        if (canManageDevices(model)) sync.peerSessions.rescan();
+        retry();
+    }
+    return { list, paired, added, removed, canPair, canManage, retry: checkAgain,
         failed: unavailable || (canManage && failed), loading: canManage && !list.length && known?.version !== version };
 }

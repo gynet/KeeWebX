@@ -17,11 +17,42 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     await enabled.check();
     const empty = page.getByText('No paired devices in this browser profile.');
     await expect(empty).toBeVisible();
+    await page.getByText('Missing a device?', { exact: true }).click();
+    await expect(page.getByText('Browser tab on ' + new URL(page.url()).host)).toBeVisible();
     const { other } = await configuredDevices(page, db.getDefaultGroup().uuid.id);
     await other.close();
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
     await expectOfflineDevices(page);
     await expect(empty).toHaveCount(0);
+    await expect(page.getByText('Missing a device?')).toHaveCount(0);
+});
+
+test('a Home Screen app can recheck local devices without enabling sync or pairing again', async ({ page }) => {
+    await simulateOffline(page);
+    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true, configurable: true }));
+    const { db, enabled, password } = await openSettings(page);
+    const { other } = await configuredDevices(page, db.getDefaultGroup().uuid.id);
+    await other.close();
+    await reopen(page, password, 'Travel');
+    // Give just the first list read an empty result. The subsequent manual
+    // read must find both records without a reload or a foreground event.
+    await page.evaluate(() => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (key) {
+            if (Array.isArray(key) && key[0] === 'device-sync-devices') {
+                IDBObjectStore.prototype.get = get;
+                return get.call(this, ['missing-test-row']);
+            }
+            return get.call(this, key);
+        };
+    });
+    await openSyncPanel(page);
+    await expect(enabled).not.toBeChecked();
+    await page.getByText('Missing a device?', { exact: true }).click();
+    await expect(page.getByText('Installed app on ' + new URL(page.url()).host)).toBeVisible();
+    await page.getByRole('button', { name: 'Check saved devices again' }).click();
+    await expectOfflineDevices(page);
+    await expect(enabled).not.toBeChecked();
 });
 
 test('opening the same KDBX again keeps pairings hidden until the original saved copy is unlocked', async ({ page }) => {
