@@ -2,7 +2,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DeviceNetwork } from '../../shared/mesh/src';
-import { openSettings, openSyncPanel, simulateOffline } from './queue-editor';
+import { parseInvitation } from '../../shared/p2p/src/pairing';
+import { decodeInvitation } from '../../shared/p2p/src/qr';
+import { relay } from './loopback-relay';
+import { goOnline, openSettings, openSyncPanel, simulateOffline } from './queue-editor';
 import { configuredDevices } from './queue-target';
 import { revisionFixture } from './revision-fixture';
 import { activateVaultUtility, backFromSyncPanel, openMeshFromExtensions } from './vault-utilities';
@@ -111,7 +114,9 @@ test('the start screen opens all Mesh tabs even before sync or a vault is config
     await expect(button(page, 'Pair a device')).toBeFocused();
 });
 
-async function openWithHeadless(page: Page, role: 'owner' | 'member' | 'legacy') {
+type Directory = 'owner' | 'member' | 'legacy-headless' | 'legacy-browser' | 'legacy-mixed';
+
+async function openWithDirectory(page: Page, role: Directory) {
     await page.setViewportSize({ width: 320, height: 568 });
     await simulateOffline(page);
     await page.goto('/next.html');
@@ -128,7 +133,7 @@ async function openWithHeadless(page: Page, role: 'owner' | 'member' | 'legacy')
 
     // Seed a synthetic directory without creating or unlocking a vault.
     const other = await page.context().newPage();
-    await revisionFixture('storage', new URL(page.url()).origin)(other);
+    await revisionFixture('admission', new URL(page.url()).origin)(other);
     await other.evaluate(async role => {
         const { open, nonce, signer } = window.revisionTest;
         const cache = await open('FilesCache');
@@ -138,22 +143,29 @@ async function openWithHeadless(page: Page, role: 'owner' | 'member' | 'legacy')
             if (role === 'owner' ? network?.role !== 'owner' : !!network) {
                 throw Error('Unexpected network in fixture');
             }
+            const { deviceKey, generateIdentity } = window.networkAdmission;
+            if (role.startsWith('legacy-') && !(await cache.values(IDBKeyRange.only(deviceKey()))).length) {
+                const original = await generateIdentity();
+                await cache.edit(store => store.add(original, deviceKey()));
+            }
             const peer = { key: (await signer()).publicKey, secret: nonce(), name: 'Headless', kind: 'headless' };
-            const ownerKey = role === 'member' ? (await signer()).publicKey : undefined;
+            const laptop = { key: (await signer()).publicKey, secret: nonce(), name: 'Laptop' };
             await cache.edit(store => {
-                if (ownerKey) {
+                if (role === 'member') {
+                    const ownerKey = laptop.key;
                     const membership = { phase: 'joined', role: 'member', networkId: nonce(), ownerKey, revision: 1 } as const;
                     const common = { ownerKey, networkId: membership.networkId, roster: true };
                     store.put(membership, key);
                     store.add([
                         { ...peer, ...common, admission: nonce() },
-                        { key: ownerKey, name: 'Laptop', secret: nonce(), ...common, admission: nonce() }
+                        { ...laptop, ...common, admission: nonce() }
                     ], ['device-sync-devices', 1]);
                     return;
                 }
                 const device = network ? { ...peer, ownerKey: network.ownerKey, networkId: network.networkId,
                     roster: true, admission: nonce() } : peer;
-                store.add([device], ['device-sync-devices', 1]);
+                const devices = role === 'legacy-mixed' ? [device, laptop] : role === 'legacy-browser' ? [laptop] : [device];
+                store.add(devices, ['device-sync-devices', 1]);
                 if (network) store.put({ ...network, revision: network.revision + 1 }, key);
             });
         } finally { cache.db.close(); }
@@ -163,29 +175,31 @@ async function openWithHeadless(page: Page, role: 'owner' | 'member' | 'legacy')
     const overview = await openMesh(page);
     const members = overview.getByRole('region', { name: 'Paired devices', exact: true });
     await expect(members.getByRole('button', { name: /^Paired devices/ })).toHaveAttribute('aria-expanded', 'true');
-    await expect(members).toContainText(role === 'member' ? '0 of 2 online' : '0 of 1 online');
-    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    const both = role === 'member' || role === 'legacy-mixed';
+    await expect(members).toContainText(both ? '0 of 2 online' : '0 of 1 online');
+    if (role !== 'legacy-browser') await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    if (both || role === 'legacy-browser') await expect(members.getByText('Laptop', { exact: true })).toBeVisible();
     await expect(members.getByRole('combobox')).toHaveCount(0);
     await expect(overview.getByRole('region', { name: 'Vaults', exact: true })).toHaveCount(0);
     return members;
 }
 
-async function checkHeadlessSettings(page: Page, exit: 'Dissolve network' | 'Leave network') {
+async function checkMemberSettings(page: Page, exit: 'Dissolve network' | 'Leave network', name = 'Headless') {
     await tab(page, 'Settings').click();
     await expect(page.getByRole('checkbox', { name: 'Enable device sync', exact: true })).toBeChecked();
     await expect(button(page, 'Rename this device')).toBeVisible();
     await expect(button(page, exit)).toBeVisible();
-    await expect(page.getByText('Headless', { exact: true })).toBeHidden();
+    await expect(page.getByText(name, { exact: true })).toBeHidden();
     await expect(page.getByRole('button', { name: /^(Add device|Invite device|Add Headless)/ })).toHaveCount(0);
     const settings = page.getByRole('tabpanel', { name: 'Settings', exact: true });
     await expect(settings.getByText('Paired devices', { exact: true })).toHaveCount(0);
     await tab(page, 'Devices').click();
     await expect(tab(page, 'Devices')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByText('Headless', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Paired devices' }).getByText(name, { exact: true })).toBeVisible();
 }
 
 test('an owner sees both invitation actions above paired devices without opening a vault', async ({ page }) => {
-    const members = await openWithHeadless(page, 'owner');
+    const members = await openWithDirectory(page, 'owner');
     const invite = page.getByRole('button', { name: /^Invite device/ });
     const headless = page.getByRole('button', { name: /^Add Headless/ });
     await expect(page.getByText('Network owner', { exact: true })).toBeVisible();
@@ -211,7 +225,7 @@ test('an owner sees both invitation actions above paired devices without opening
     await expect(invite).toBeVisible();
     await expect(headless).toBeVisible();
     await checkEmptyVaults(page);
-    await checkHeadlessSettings(page, 'Dissolve network');
+    await checkMemberSettings(page, 'Dissolve network');
     await expect(invite).toBeVisible();
     await expect(headless).toBeVisible();
 
@@ -240,19 +254,116 @@ test('an owner sees both invitation actions above paired devices without opening
 });
 
 test('a member sees who can invite devices instead of owner controls', async ({ page }) => {
-    const members = await openWithHeadless(page, 'member');
+    const members = await openWithDirectory(page, 'member');
     await expect(page.locator('.device-sync__role').getByText('Laptop', { exact: true })).toBeVisible();
     await expect(page.getByText('Only the network owner can add devices.', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /^(Add device|Invite device|Add Headless)/ })).toHaveCount(0);
     await expect(members.getByText('Laptop', { exact: true })).toBeVisible();
-    await checkHeadlessSettings(page, 'Leave network');
+    await checkMemberSettings(page, 'Leave network');
 });
 
-test('a phone with a legacy Headless pairing explains why it cannot invite devices', async ({ page }) => {
-    await openWithHeadless(page, 'legacy');
-    await expect(page.getByText('Paired without a network owner', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^(Add device|Invite device|Add Headless)/ })).toHaveCount(0);
-    await checkHeadlessSettings(page, 'Leave network');
+const createMesh = (page: Page) => button(page, 'Create Mesh to invite devices');
+
+for (const role of ['legacy-browser', 'legacy-mixed'] as const) {
+    test(`a ${role} directory cannot claim ownership to invite devices`, async ({ page }) => {
+        await openWithDirectory(page, role);
+        await expect(page.getByText('Paired without a network owner', { exact: true })).toBeVisible();
+        await expect(createMesh(page)).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /^(Add device|Invite device|Add Headless)/ })).toHaveCount(0);
+        await checkMemberSettings(page, 'Leave network', role === 'legacy-browser' ? 'Laptop' : 'Headless');
+    });
+}
+
+// Read the persisted directory from the isolated fixture, independently of the panel's cached state.
+async function headlessProfile(fixture: Page) {
+    return fixture.evaluate(async () => {
+        const { open, hash } = window.revisionTest;
+        const cache = await open('FilesCache');
+        try {
+            const [network] = await cache.values(IDBKeyRange.only(['device-sync-membership', 1])) as DeviceNetwork[];
+            const [devices] = await cache.values(IDBKeyRange.only(['device-sync-devices', 1])) as {
+                key: string; secret: string; kind?: string; networkId?: string; roster?: boolean;
+            }[][];
+            if (devices.length !== 1 || devices[0].kind !== 'headless') throw Error('Expected one Headless pairing');
+            if (devices[0].networkId || devices[0].roster) throw Error('The original backup link must stay separate');
+            const { key, secret } = devices[0];
+            return {
+                network,
+                local: (await window.networkAdmission.device(cache)).publicKey,
+                pairing: await hash(new TextEncoder().encode(JSON.stringify([key, secret])).buffer)
+            };
+        } finally { cache.db.close(); }
+    });
+}
+
+async function readInvitation(page: Page) {
+    const qr = page.getByRole('img', { name: 'Private pairing code', exact: true });
+    await expect(qr).toBeVisible();
+    const pixels = await qr.evaluate(async (image: HTMLImageElement) => {
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        const width = canvas.width = image.clientWidth;
+        const height = canvas.height = image.clientHeight;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0, width, height);
+        return { width, height, data: Array.from(context.getImageData(0, 0, width, height).data) };
+    });
+    const text = decodeInvitation({ ...pixels, data: new Uint8ClampedArray(pixels.data) });
+    if (!text) throw Error('The displayed invitation could not be scanned');
+    const { role, networkId } = parseInvitation(text);
+    return { role, networkId };
+}
+
+test('a legacy Headless pairing can create a Mesh and invite devices without replacing either identity', async ({ page }) => {
+    const discovery = relay();
+    await discovery.install(page.context());
+    const members = await openWithDirectory(page, 'legacy-headless');
+    const fixture = await page.context().newPage();
+    await revisionFixture('admission', new URL(page.url()).origin)(fixture);
+    await page.bringToFront();
+    const original = await headlessProfile(fixture);
+    expect(original.network).toMatchObject({ phase: 'joined', role: 'legacy' });
+    const invite = page.getByRole('button', { name: /^Invite device/ });
+    const addHeadless = page.getByRole('button', { name: /^Add Headless/ });
+    await expect(invite.or(addHeadless)).toHaveCount(0);
+    await expect(page.getByText('This device will own the Mesh. Your existing Headless pairing and backups stay on these two devices.',
+        { exact: true })).toBeVisible();
+    await expect(createMesh(page)).toBeInViewport({ ratio: 1 });
+
+    // Only local, intercepted discovery may run once the browser goes online.
+    await tab(page, 'Settings').click();
+    await page.getByText('Advanced settings', { exact: true }).click();
+    await page.getByLabel('Device discovery relays (wss://)').fill('wss://relay.example.test');
+    await page.getByLabel('STUN servers (stun:)').fill('');
+    await button(page, 'Save connection settings').click();
+    await tab(page, 'Devices').click();
+    await goOnline(page);
+    await createMesh(page).click();
+
+    async function checkOwner() {
+        await expect(createMesh(page)).toHaveCount(0);
+        await expect(page.locator('.device-sync__role strong')).toHaveText('This device');
+        await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+        await expect(invite).toBeEnabled();
+        await expect(addHeadless).toBeEnabled();
+        const current = await headlessProfile(fixture);
+        expect(current.local).toBe(original.local);
+        expect(current.pairing).toBe(original.pairing);
+        expect(current.network).toMatchObject({ phase: 'joined', role: 'owner', ownerKey: original.local });
+        return current.network.networkId;
+    }
+
+    const networkId = await checkOwner();
+    await invite.click();
+    expect(await readInvitation(page)).toEqual({ role: 'browser', networkId });
+    await page.reload();
+    await openMesh(page);
+    await goOnline(page);
+    expect(await checkOwner()).toBe(networkId);
+    await invite.click();
+    expect(await readInvitation(page)).toEqual({ role: 'browser', networkId });
+    expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
+    await fixture.close();
 });
 
 test('the phone sidebar keeps Extensions accessible and distinguishes package versions from the host', async ({ page }) => {
