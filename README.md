@@ -1,6 +1,6 @@
 # <img src="core/ui/assets/keewebx-logo.svg" width="36" height="36" alt="" align="top"> KeeWebX
 
-**[KeeWebX](https://keewebx.app/) is a web-centric, local-first password manager.** Open, edit, and save your vault offline in your browser. No account or cloud storage required.
+**[KeeWebX](https://keewebx.app/) is a KeePass-compatible password manager with a web-centric, local-first design.** Open, edit, and save your vault offline in your browser. No account or cloud storage required.
 
 [![Try the demo](https://img.shields.io/badge/demo-keewebx.app%2Fdemo-f5b324?style=flat-square)](https://keewebx.app/demo)
 [![Latest stable release](https://img.shields.io/github/v/release/gynet/keewebx?style=flat-square)](https://github.com/gynet/keewebx/releases/latest)
