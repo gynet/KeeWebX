@@ -1,6 +1,6 @@
 import { test, expect, spyOn } from 'bun:test';
-import { nonce } from '@keewebx/crypto';
-import { pair, route, type Pair, type PairEvents, type PairFailure } from '../src/pairing';
+import { isDigest, nonce } from '@keewebx/crypto';
+import { pair, parseInvitation, route, type Pair, type PairEvents, type PairFailure } from '../src/pairing';
 import { connect, type Session } from '../src/session';
 import {
     createTurnGrant, validateNetwork, type Network, type PairTransport, type Channel, type ChannelEvents
@@ -51,8 +51,10 @@ test('pairing, vault sync, catalog and notices have independent rooms and secret
     expect(await route(secret, network, 'catalog')).toEqual(c);
 });
 
+type Membership = PairEvents['membership'];
+const owner = (networkId: string) => (ownerKey: string) => ({ networkId, ownerKey });
 async function pendingPairing(config: Network = network, roles: ('browser' | 'headless' | undefined)[] = [],
-    names: (string | undefined)[] = []) {
+    names: (string | undefined)[] = [], memberships: (Membership | ((local: string) => Membership))[] = []) {
     const wire = link();
     const channels: Channel[] = [], handlers: PairEvents[] = [];
     const labels: (string | undefined)[] = [], proposals: (string | undefined)[] = [];
@@ -75,8 +77,10 @@ async function pendingPairing(config: Network = network, roles: ('browser' | 'he
     const active = [true, true], retries: number[] = [], reasons: (PairFailure | undefined)[] = [];
     const jobs = [];
     for (const [i, key] of keys.entries()) {
+        const selection = memberships[i];
         const events: PairEvents = {
             role: roles[i], deviceName: names[i],
+            membership: typeof selection === 'function' ? selection(key.publicKey) : selection,
             invite(text) { expect(i).toBe(0); invite = text; },
             current: () => active[i],
             compare(code) { codes[i] = code; },
@@ -93,6 +97,147 @@ async function pendingPairing(config: Network = network, roles: ('browser' | 'he
         labels, proposals
     };
 }
+
+test.each(['new', 'existing'])('a browser invitation joins both peers to one network (%s)', async state => {
+    const networkId = nonce();
+    const { wire, invite, jobs, saved, failures, proposals, complete, keys } = await pendingPairing(
+        network, ['browser', 'browser'], ['Laptop', 'Phone'],
+        [state === 'new' ? {} : owner(networkId), {}]);
+    try {
+        const parsed = parseInvitation(invite);
+        expect(parsed.version).toBe('kwx3');
+        expect(parsed.role).toBe('browser');
+        expect(isDigest(parsed.networkId)).toBe(true);
+        if (state !== 'new') expect(parsed.networkId).toBe(networkId);
+        expect(invite.length).toBeLessThan(256);
+        for (const endpoint of wire.endpoints) expect(JSON.stringify(endpoint.address)).not.toContain(parsed.networkId!);
+        await wire.handshake();
+        await jobs[0].accept!();
+        await wire.drain();
+        wire.endpoints[2].events.closed();
+        expect(failures).toEqual([]);
+        expect(complete.sort()).toEqual([0, 1]);
+        expect(saved.map(peer => peer.networkId)).toEqual([parsed.networkId, parsed.networkId]);
+        for (const peer of saved) expect(peer).toMatchObject({ ownerKey: keys[0].publicKey, roster: true });
+        expect(proposals).toEqual(['Phone', 'Laptop']);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test.each(['same', 'different'])('a joined owner declines a browser invitation before discovery (%s)', async state => {
+    const networkId = nonce();
+    const { wire, jobs, saved, reasons, failures, codes } = await pendingPairing(
+        network, ['browser', 'browser'], [], [owner(networkId), owner(state === 'same' ? networkId : nonce())]);
+    try {
+        expect(wire.endpoints).toHaveLength(2); // Only the issuer and its standby.
+        expect(codes).toEqual([]);
+        expect(saved).toEqual([]);
+        expect(failures).toEqual([1]);
+        expect(reasons).toEqual(['different-network']);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test.each(['member', 'missing owner'])('a joined %s cannot issue a browser invitation or add a node', async state => {
+    const { transport, endpoints } = link();
+    const other = await me(), device = await me();
+    const rejected: (PairFailure | undefined)[] = [];
+    const events: PairEvents = {
+        membership: { networkId: nonce(), ownerKey: state === 'member' ? other.publicKey : undefined },
+        role: 'browser', current: () => true,
+        invite() { throw Error('unexpected invitation'); },
+        failed(reason) { rejected.push(reason); }, complete() {}, compare() {}, async paired() {}
+    };
+    const prefix = [Date.now() + 120000, nonce(), nonce()];
+    for (const invite of [undefined, JSON.stringify(['kwx3', ...prefix, 'headless', null]), JSON.stringify(['kwx2', ...prefix])]) {
+        const job = await pair(transport, device, 'device', network, invite, events);
+        job.stop();
+    }
+    expect(rejected).toEqual(Array(3).fill('different-network'));
+    expect(endpoints).toHaveLength(0);
+});
+
+test.each(['new', 'existing', 'legacy'])('a Headless invitation adopts the scanning browser network (%s)', async state => {
+    const networkId = nonce();
+    const { wire, invite, jobs, saved, labels, failures, keys } = await pendingPairing(
+        network, ['headless', 'browser'], [], [state === 'legacy' ? undefined : {}, state === 'new' ? {} : owner(networkId)]);
+    try {
+        const parsed = parseInvitation(invite);
+        expect(parsed.version).toBe(state === 'legacy' ? 'kwx2' : 'kwx3');
+        expect(parsed.networkId).toBeUndefined();
+        expect(parsed.role).toBe(state === 'legacy' ? undefined : 'headless');
+        await wire.handshake();
+        expect(failures).toEqual([]);
+        await jobs[0].accept!();
+        await wire.step();
+        expect(wire.queue[0].frame.slice(3)).toHaveLength(state === 'legacy' ? 2 : 3);
+        await wire.drain();
+        expect(failures).toEqual([]);
+        expect(labels).toEqual([undefined, 'headless']);
+        expect(isDigest(saved[1].networkId)).toBe(true);
+        if (state !== 'new') expect(saved[1].networkId).toBe(networkId);
+        expect(saved[0].networkId).toBe(state === 'legacy' ? undefined : saved[1].networkId);
+        expect(saved[1].ownerKey).toBe(keys[1].publicKey);
+        expect(saved[0].ownerKey).toBe(state === 'legacy' ? undefined : keys[1].publicKey);
+        for (const peer of saved) expect(peer.roster).toBe(state === 'legacy' ? undefined : true);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test('a Headless invitation without matching role confirmation cannot join or save a pairing', async () => {
+    const { channels, wire, jobs, saved, reasons } = await pendingPairing(
+        network, ['headless', 'browser'], [], [{}, owner(nonce())]);
+    try {
+        Object.defineProperty(channels[0], 'liveCatalog', { value: false });
+        await wire.handshake();
+        await jobs[0].accept!();
+        await wire.step();
+        expect(wire.queue).toHaveLength(0);
+        expect(saved).toEqual([]);
+        expect(reasons).toEqual(['interrupted']);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test.each([true, false])('a legacy browser invitation waits for role confirmation (joined=%s)', async joined => {
+    const { wire, jobs, saved, reasons, handlers, keys } = await pendingPairing(
+        network, ['browser', 'browser'], [], [undefined, joined ? owner(nonce()) : {}]);
+    let checked = false;
+    handlers[1].beforeJoin = async () => { checked = true; return true; };
+    try {
+        await wire.handshake();
+        expect(reasons).toEqual([]);
+        await jobs[0].accept!();
+        await wire.drain();
+        expect(checked).toBe(!joined);
+        expect(reasons).toEqual(joined ? ['different-network'] : []);
+        if (joined) expect(saved).toEqual([]);
+        else {
+            expect(saved[0].networkId).toBeUndefined();
+            expect(isDigest(saved[1].networkId)).toBe(true);
+            expect(saved[1].ownerKey).toBe(keys[0].publicKey);
+            for (const peer of saved) expect(peer.roster).toBeUndefined();
+        }
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test('network invitations require explicit membership, a matching role and a valid device scope', async () => {
+    const { transport, endpoints } = link();
+    const events: PairEvents = {
+        current: () => true, invite() {}, failed() {}, complete() {}, compare() {}, async paired() {}
+    };
+    const key = await me(), id = nonce();
+    const prefix = ['kwx3', Date.now() + 120000, nonce(), nonce()];
+    for (const suffix of [[], ['browser'], ['browser', null], ['browser', 'bad'], ['browser', id, 'extra'],
+        ['headless', id], ['other', id]]) {
+        expect(() => parseInvitation(JSON.stringify([...prefix, ...suffix]))).toThrow('invitation');
+    }
+    const invite = JSON.stringify([...prefix, 'browser', id]);
+    await expect(pair(transport, key, 'device', network, invite, events)).rejects.toThrow('membership required');
+    for (const [scope, role, membership] of [
+        ['device', 'browser', { networkId: 'bad' }], ['device', 'headless', { networkId: id }], ['other', 'browser', {}]
+    ] as const) {
+        await expect(pair(transport, key, scope, network, undefined, { ...events, membership, role }))
+            .rejects.toThrow('invalid device membership');
+    }
+    expect(endpoints).toHaveLength(0);
+});
 
 test.each(['declined', 'read error'])(
     'scanner stops before join when checking the approved Headless device returns %s', async refusal => {

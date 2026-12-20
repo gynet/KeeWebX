@@ -33,7 +33,7 @@ export async function issueInvitation(transport: PairTransport, profile: Awaited
     try {
         profile.ensureCurrent();
         job = await pair(transport, profile.local, 'device', network, undefined, {
-            current, role: 'headless', deviceName,
+            current, role: 'headless', membership: {}, deviceName,
             invite: terminal.invite,
             compare(code) {
                 void terminal.confirm(code, attempt.signal).then(async confirmed => {

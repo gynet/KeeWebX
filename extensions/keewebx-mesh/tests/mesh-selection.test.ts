@@ -19,7 +19,11 @@ async function state(id: string) {
 mock.module('storage', () => ({ Storage: {} }));
 mock.module('@keewebx/p2p/browser', () => ({ trystero: {} }));
 mock.module('../store', () => ({
+    storeRoster: mock(), storedRoster: mock(),
+    createDeviceNetwork: mock(), beginLeave: mock(), finishLeave: mock(), recordLastSeen: mock(async () => {}),
+    deviceDirectory: async () => ({ network: { phase: 'detached', revision: 0 }, devices: [] }),
     cacheDb: mock(), assertPaired: mock(),
+    withdrawals: mock(), withdrawalKey: mock(), isCurrentRemoval: mock(),
     state, pendingRemovals: mock(), clearRemoval: mock(), removalId: mock(), inbox: mock(), withdraw: mock(), grantSecret: mock(), hasGrant: mock(), stopGrants: mock(),
     saved: mock(), openConflictCopies: mock(), addDevice: mock(), saveDeviceLabel: mock(), saveProposedName: mock(),
     removeDevice: mock(), devices: mock(), pairedDevice: mock(), deviceIdentity: mock(),

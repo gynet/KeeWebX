@@ -35,14 +35,18 @@ async function compareCodes(panels: Locator[]) {
 }
 
 async function pairEditors(owner: Page, guest: Page) {
+    await owner.getByRole('button', { name: 'Create network', exact: true }).click();
+    await expect(guest.getByRole('button', { name: /^Join existing network/ })).toBeVisible();
     await owner.getByRole('button', { name: 'Invite device Show QR code' }).click();
     await transferInvitation(owner, owner.getByRole('button', { name: 'Download invitation', exact: true }),
         guest.locator('.device-sync__pair input[type=file]:not([capture])'));
     await compareCodes([owner, guest].map(page => page.locator('.device-sync__pair')));
     await owner.getByRole('button', { name: 'Codes match. Pair devices' }).click();
-    for (const page of [owner, guest]) {
-        await expect(page.getByRole('button', { name: 'Remove device' })).toBeVisible({ timeout: 30_000 });
-    }
+    const remove = (page: Page) => page.getByRole('button', { name: 'Remove device', exact: true });
+    await expect(remove(owner)).toBeVisible({ timeout: 30_000 });
+    await expect(guest.getByRole('button', { name: 'Leave network', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(guest.locator('.device-sync__peer')).toHaveCount(1);
+    await expect(remove(guest)).toHaveCount(0);
 }
 
 function repairButton(page: Page) {

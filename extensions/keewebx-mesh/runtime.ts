@@ -21,14 +21,15 @@ import { normalizeMemberName, type MemberLabel } from './member-state';
 import { devicePairing, type DevicePairingEvents } from './device-pairing';
 import { selfName, saveSelfName } from './device-name';
 import { PeerCatalogs } from './peer-catalogs';
-import { addDevice, assertPaired, pairedDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
+import { beginLeave, finishLeave, createDeviceNetwork, deviceDirectory, type DeviceDirectory,
+    addDevice, assertPaired, pairedDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
     deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
 import type { networkSession } from './network/host';
 import { observeOutbox } from './revisions/resume';
 import type { ConnectionState } from './progress';
 import { readPreferences, savedNetwork } from './services';
 import { RemovalDelivery, type GrantCheck, type Disconnected } from './removals';
-import { scope, enablePeer, seedBase, sourceDevice, syncGrant } from './enrollment';
+import { scope, enablePeer, seedBase, sourceDevice, syncGrant, trackImportedPeer } from './enrollment';
 
 // Defer WebRTC until Mesh is enabled and the browser is online.
 declare function require(module: '@keewebx/p2p/browser'): typeof import('@keewebx/p2p/browser');
@@ -39,6 +40,7 @@ const browserTransport: PairTransport = {
 };
 
 const preference = storageKey('deviceSync.v1');
+const rosterChange = storageKey('deviceSync.membership');
 interface Link {
     file: FileModel;
     peer: Peer;
@@ -51,7 +53,7 @@ interface Link {
     stamp?: number;
     checkAfter?: number;
 }
-type VaultChange = 'add' | 'withdrawAll' | { withdraw: readonly string[] } | { review: Peer };
+type VaultChange = 'add' | 'withdrawAll' | { withdraw: readonly string[]; offers?: boolean } | { review: Peer };
 const preferences = () => readPreferences(() => localStorage.getItem(preference));
 
 class Runtime {
@@ -67,7 +69,27 @@ class Runtime {
     get turn() { return this.current.network.turn; }
     private removals = new RemovalDelivery();
     readonly peerSessions = new PeerCatalogs(() => this.notify(), key => this.wakeFailedLinks(key),
-        (device, name, current) => this.proposed(device, name, current));
+        (device, name, current) => this.proposed(device, name, current),
+        (revoked, removed) => {
+            if (removed) {
+                this.peerSessions.forgetLastSeen();
+                this.informOtherTabs();
+                this.reset(false);
+                this.tick();
+                this.notify();
+                return;
+            }
+            for (const key of revoked) {
+                this.replacedPairing(key);
+                this.peerSessions.relabel(key);
+            }
+            this.pairingRevision++;
+            this.informOtherTabs();
+            this.peerSessions.rescan();
+            this.peerSessions.broadcastRoster();
+            this.tick();
+            this.notify();
+        });
     private permissions = new Permissions();
     private links = new Map<string, Link>();
     private generation = 0;
@@ -292,7 +314,7 @@ class Runtime {
         }
         const review = typeof action === 'object' && 'review' in action;
         const releases = typeof action === 'object' && 'withdraw' in action ?
-            action.withdraw.map(key => this.peerSessions.hold(key)) : [];
+            action.withdraw.map(key => action.offers ? this.peerSessions.holdLegacy(key) : this.peerSessions.hold(key)) : [];
         let added: Peer[] | void = undefined;
         let held: Link | undefined;
         let committed = false;
@@ -313,7 +335,7 @@ class Runtime {
             if (!review) this.removals.wake();
         } finally {
             this.mutations.delete(file);
-            for (const release of releases) release();
+            for (const release of releases) release?.();
             if (action === 'withdrawAll') this.withdrawals--;
             if (held && this.links.get(this.index(file, held.peer.key)) === held) {
                 delete held.savingReview;
@@ -366,6 +388,40 @@ class Runtime {
     }
     private nameRevision = 0;
     private pairingRevision = 0;
+    private exiting = false;
+    private informOtherTabs() {
+        // A signal only. Other tabs must re-read their own committed profile.
+        try { localStorage.setItem(rosterChange, nonce()); } catch { /* Rescan on focus. */ }
+    }
+    get pairingActive() { return !!this.cancelPairing; }
+    async createNetwork() {
+        const generation = this.generation;
+        const current = () => generation === this.generation && !this.exiting && this.config.enabled &&
+            !this.stopped && canPairDevice(this.model);
+        check(current(), 'inactive');
+        await createDeviceNetwork(current);
+        this.informOtherTabs();
+        this.refresh();
+    }
+    async leaveNetwork(directory: DeviceDirectory, cleanup: () => Promise<void>, cleaned: () => void) {
+        check(!this.exiting && canPairDevice(this.model), 'exit unavailable');
+        this.exiting = true;
+        this.reset();
+        const generation = this.generation;
+        const current = () => canPairDevice(this.model) && generation === this.generation;
+        try {
+            const pending = await beginLeave(directory, current);
+            this.peerSessions.forgetLastSeen();
+            this.informOtherTabs();
+            check(current(), 'exit interrupted');
+            await cleanup();
+            await finishLeave(pending, current, cleaned);
+        } finally {
+            this.exiting = false;
+            this.informOtherTabs();
+            this.refresh();
+        }
+    }
     // Presence and transfer progress do not invalidate a device list read.
     // A session reset (including a local or remote unpair) always does.
     get deviceListVersion() { return this.generation + '/' + this.pairingRevision + '/' + this.nameRevision; }
@@ -419,15 +475,24 @@ class Runtime {
     }
     async revoke(device: Device) {
         check(canPairDevice(this.model), 'locked');
-        this.withdrawals++;
-        this.reset();
-        const current = this.generation;
+        const generation = this.generation;
+        const release = this.peerSessions.hold(device.key);
         try {
-            await removeDevice(device, () => current === this.generation && canPairDevice(this.model));
+            await removeDevice(device, () => generation === this.generation && canPairDevice(this.model));
+            this.memberLeft(device.key);
         } finally {
-            this.withdrawals--;
-            this.refresh();
+            release();
+            this.tick();
+            this.notify();
         }
+    }
+    private memberLeft(key: string, resetNotices = true) {
+        this.replacedPairing(key, resetNotices);
+        this.peerSessions.relabel(key);
+        this.pairingRevision++;
+        this.informOtherTabs();
+        this.peerSessions.broadcastRoster();
+        this.removals.wake();
     }
     catalogVersion() { return this.catalogEpoch; }
     async allowCopies(file: FileModel, members: readonly Device[], enabled: boolean) {
@@ -435,7 +500,7 @@ class Runtime {
         check(keys.size && keys.size === members.length, 'invalid selection');
         // Withdraw live permissions before awaiting storage. A single vault
         // transaction commits the entire selection, including removal notices.
-        return this.changeVault(file, enabled ? 'add' : { withdraw: [...keys] }, async () => {
+        return this.changeVault(file, enabled ? 'add' : { withdraw: [...keys], offers: true }, async () => {
             // Catalog updates are global UI notifications. Only a session
             // change or a change to this vault invalidates this transaction.
             const generation = this.generation;
@@ -453,22 +518,33 @@ class Runtime {
                 id: await offerId(device, root), grant: await syncGrant(file, device)
             })));
             const added: Peer[] = [];
-            await update(fileId, (record, store, read) => {
-                current();
-                assertPaired(store, read, members);
-                const retained = (record.copyGrants ?? []).filter(g => !keys.has(g.key));
-                for (const { id, grant } of grants) {
-                    const { key } = grant;
-                    if (enabled) {
-                        retained.push({ key, id, sync: true });
-                        added.push(enablePeer(record, store, grant));
-                    } else if (record.copyGrants?.some(g => g.key === key && g.sync && g.id === id)) {
-                        const peer = record.peers.find(p => p.key === key && p.secret === grant.secret);
-                        if (peer) stopGrants(store, fileId, record, grant.scope, peer);
+            current();
+            // Cancel a pending payload before the grant transaction can
+            // yield. A failed commit republishes only still-authorized offers.
+            if (!enabled) for (const { id, grant } of grants) this.peerSessions.withdrawOffer(grant.key, id);
+            try {
+                await update(fileId, (record, store, read) => {
+                    current();
+                    assertPaired(store, read, members);
+                    const retained = (record.copyGrants ?? []).filter(g => !keys.has(g.key));
+                    for (const { id, grant } of grants) {
+                        const { key } = grant;
+                        if (enabled) {
+                            retained.push({ key, id, sync: true });
+                            added.push(enablePeer(record, store, grant));
+                        } else if (record.copyGrants?.some(g => g.key === key && g.sync && g.id === id)) {
+                            const peer = record.peers.find(p => p.key === key && p.secret === grant.secret);
+                            if (peer) stopGrants(store, fileId, record, grant.scope, peer);
+                        }
                     }
+                    record.copyGrants = retained;
+                }, undefined, undefined, current);
+            } catch (error) {
+                if (!enabled && sameVault()) {
+                    for (const { id, grant } of grants) this.peerSessions.refreshOffer(grant.key, id);
                 }
-                record.copyGrants = retained;
-            }, undefined, undefined, current);
+                throw error;
+            }
             if (!sameVault()) return;
             for (const { id, grant } of grants) {
                 if (enabled) this.peerSessions.added(file, grant.key, id);
@@ -493,10 +569,13 @@ class Runtime {
         };
         const installed = await devices();
         check(installed.some(d => d.key === device.key && d.secret === device.secret), 'stale pairing');
-        await update(file.id, (record, store) => {
+        await update(file.id, (record, store, read) => {
             current();
+            assertPaired(store, read, [device]);
             check(!record.peers.length && !record.copyGrants?.length && !record.storageGrants?.length, 'existing selection');
-            seedBase(enablePeer(record, store, grant), bytes, head);
+            const peer = enablePeer(record, store, grant);
+            seedBase(peer, bytes, head);
+            trackImportedPeer(store, read, file.id, record, peer, source);
         }, bytes, undefined, current);
         this.peerSessions.accepted(device.key, source.id);
         this.detachVault(file);
@@ -579,6 +658,7 @@ class Runtime {
                 const existing = record.peers.find(p => p.key === device.key);
                 if (enabled) {
                     check(this.model.fileInfos.get(file.id)?.shareSource === source, 'vault changed');
+                    check(!source || !existing?.removed, 'withdrawn copy');
                     check(this.active(file) && clean(this.model, file), 'stale grant');
                     selected = enablePeer(record, store, grant);
                 } else if (existing) {
@@ -612,7 +692,8 @@ class Runtime {
             await host.install(local, merged);
         });
     }
-    private replacedPairing(key: string) {
+    private replacedPairing(key: string, resetNotices = true) {
+        this.peerSessions.forgetLastSeen(key);
         // Invalidate reads of the old grants without restarting live channels
         // for other devices or cancelling this pairing's final receipt.
         this.catalogEpoch++;
@@ -624,26 +705,40 @@ class Runtime {
             this.peerSessions.forgetGrant(file, key);
             this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
         }
-        this.removals.reset();
+        if (resetNotices) this.removals.reset();
     }
     async startPairing(invitation: string | undefined, events: DevicePairingEvents) {
-        const active = () => !this.stopped && this.config.enabled && canPairDevice(this.model);
+        const generation = this.generation;
+        const active = () => !this.exiting && !this.stopped && this.config.enabled && canPairDevice(this.model);
         check(active() && events.current() && !document.hidden && navigator.onLine !== false, 'inactive');
         this.cancelPairing?.();
+        const { network } = await deviceDirectory();
+        check(generation === this.generation && active() && events.current() &&
+            network.phase !== 'leaving', 'inactive pairing');
+        check(network.phase === 'detached' ? invitation !== undefined : network.role === 'owner', 'owner required');
         const attempt = devicePairing({
             transport: this.transport, network: this.config.network, name: selfName(), active,
-            identity: deviceIdentity, devices: { find: pairedDevice, commit: addDevice },
+            membership: { networkId: network.networkId, ownerKey: network.ownerKey },
+            identity: deviceIdentity, devices: {
+                find: pairedDevice,
+                commit: (device, current, previous) => addDevice(device, current, previous, network)
+            },
             installed: (device, replaced) => {
                 if (replaced) this.replacedPairing(device.key);
                 // A final receipt can be interrupted after persistence. Always
                 // invalidate stale discovery reads when the pairing commits.
                 this.pairingRevision++;
+                this.informOtherTabs();
                 this.peerSessions.relabel(device.key);
+                this.peerSessions.broadcastRoster();
                 this.removals.wake();
                 this.notify();
             },
             ended: () => {
-                if (this.cancelPairing === attempt.cancel) this.cancelPairing = undefined;
+                if (this.cancelPairing === attempt.cancel) {
+                    this.cancelPairing = undefined;
+                    this.notify();
+                }
             }
         }, {
             ...events,
@@ -812,7 +907,7 @@ class Runtime {
         await recoverStagedParents(db, { fileId, vaultId, current }, signal);
     }
     private tick = () => {
-        if (!this.config.enabled || this.stopped) return;
+        if (!this.config.enabled || this.stopped || this.exiting) return;
         for (const file of new Set([...this.loaded, ...this.loading.keys()])) {
             if (!this.active(file)) {
                 this.peerSessions.closedVault(file);
@@ -828,10 +923,18 @@ class Runtime {
             // Stop data channels immediately, keeping the signed receipt channel
             // open until the sender acknowledges durable delivery by leaving.
             if (id) {
-                this.peerSessions.restart(device.key);
+                if (!device.roster) this.peerSessions.restart(device.key);
                 const file = this.model.files.get(id);
                 if (file) this.detachVault(file);
-            } else this.reset(false);
+            } else if (device.ownerKey && device.ownerKey !== device.key) {
+                // The member left. Preserve other member sessions and the
+                // notification channel until the final receipt is delivered.
+                this.memberLeft(device.key, false);
+            } else {
+                this.peerSessions.forgetLastSeen(device.ownerKey ? undefined : device.key);
+                this.informOtherTabs();
+                this.reset(false);
+            }
             this.disconnects.forEach(listener => listener(device, id));
             this.tick();
             this.notify();
@@ -991,7 +1094,8 @@ export function useMesh(model: AppModel) {
     const enabled = useMeshEnabled(model);
     useEffect(() => {
         const changes = (event: StorageEvent) => {
-            if (event.key === preference || !event.key) {
+            if (event.key === rosterChange) sync.refresh();
+            else if (event.key === preference || !event.key) {
                 sync.reloadPreferences();
             }
         };

@@ -1,14 +1,24 @@
 .extensions-page__inner {
     max-width: 1100px;
 }
-.extensions-page .settings {
+:is(.extensions-page, .mesh-page) .settings {
     scroll-padding-block-start: 76px;
 }
-.extensions-page .settings__header {
+:is(.extensions-page, .mesh-page) .settings__header {
     border-bottom: 1px solid var(--kx-line);
 }
-.extensions-page .settings__title {
+:is(.extensions-page, .mesh-page) .settings__title {
     flex: 1;
+}
+.mesh-page .settings__inner {
+    max-width: 720px;
+}
+.mesh-page__panel {
+    margin-block-start: 16px;
+    padding: clamp(12px, 3vw, 24px);
+    background: var(--kx-bg);
+    border: 1px solid var(--kx-line);
+    border-radius: var(--kx-radius-card);
 }
 .extensions {
     padding-block-start: 22px;

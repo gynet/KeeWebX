@@ -1,4 +1,4 @@
-import { check, hash, encode, isDigest, type Identity } from '@keewebx/crypto';
+import { check, hash, encode, isDigest, nonce, type Identity } from '@keewebx/crypto';
 import { type Pair, route } from '@keewebx/p2p/pairing';
 import { connect, type DeviceNameEvents } from '@keewebx/p2p/session';
 import { maxBytes, type Network, type PairTransport } from '@keewebx/p2p/transport';
@@ -13,14 +13,30 @@ export interface CatalogState {
     ready: boolean;
 }
 
+export interface CatalogRoster {
+    send(): Promise<string | undefined>;
+    receive(message: string): Promise<void>;
+}
+
+const maxRosterBytes = 64 * 1024;
+const rosterDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
 // The receiver starts this budget when requesting a copy. The sender starts
 // its own budget when the request arrives, inclusive of the storage receipt.
 export const catalogTransferTimeoutMs = 90_000;
 interface PendingCopy {
-    offer: Offer;
     head?: string;
     expiresAt: number;
     timer: ReturnType<typeof setTimeout>;
+}
+
+interface Publication {
+    offer: Offer;
+    version?: string;
+    cancel?: AbortController;
+    requested?: boolean;
+    dirty?: boolean;
+    receipt?: PendingCopy;
 }
 
 // Never disclose a local storage ID or root UUID to a peer or a relay.
@@ -45,6 +61,8 @@ function validate(bytes: ArrayBuffer) {
 export async function catalog(transport: PairTransport, me: Identity, network: Network, peer: Pair,
     events: DeviceNameEvents & PeerSessionEvents & {
         current(): boolean;
+        /** The host validates membership and supplies snapshots only for opted-in pairings. */
+        roster?: CatalogRoster;
         unreachable?(reason: 'relay' | 'peer'): void;
         requestTimeout?(): void;
         /** Update an open picker without requesting a copy or tracking backup receipts. */
@@ -62,11 +80,20 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     let active = true;
     const guard = () => check(active && events.current(), 'inactive');
     guard();
-    const local = new Map<string, Offer>(), remote = new Map<string, Offer>();
-    const pending = new Map<string, PendingCopy>();
-    const dirty = new Set<string>();
+    const local = new Map<string, Publication>(), remote = new Map<string, Offer>();
+    // Only a mutually opted-in pairing understands versioned offers. The
+    // persistent vault id stays identical when a user shares it again.
+    const revocable = peer.roster === true;
+    const versions = new WeakMap<Offer, string>();
+    const withdrawn = new WeakSet<Offer>();
+    const listing = new Map<string, symbol>();
+    let initial: Set<string> | undefined = new Set();
     const interactive = events.interactive === true;
     const backup = interactive ? undefined : events;
+    const roster = peer.roster === true ? events.roster : undefined;
+    let rosterReady = false;
+    let lastRoster: string | undefined;
+    let rosterQueue = Promise.resolve();
     let received: Offer | undefined;
     let requested: { offer: Offer; expiresAt: number } | undefined;
     const interrupt = () => finish('interrupted');
@@ -82,27 +109,131 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         if (!active) return;
         active = false;
         lifecycle.stop();
-        for (const copy of pending.values()) clearTimeout(copy.timer);
-        pending.clear();
-        dirty.clear();
+        for (const item of local.values()) {
+            clearTimeout(item.receipt?.timer);
+            item.cancel?.abort();
+        }
+        local.clear();
+        listing.clear();
         if (reason !== 'closed') void session.close().catch(() => {});
         if (reason !== 'stopped') events.closed();
     }
+    // Read and send snapshots in order. A delayed read must never publish
+    // an older roster after a newer one. Before proof, ready will read it.
+    function refreshRoster(): Promise<void> {
+        if (!roster || !rosterReady) return Promise.resolve();
+        const sent = rosterQueue.then(async () => {
+            guard();
+            const message = await roster.send();
+            guard();
+            if (!message || message === lastRoster) return;
+            check(message.length <= maxRosterBytes, 'roster size');
+            const bytes = new TextEncoder().encode(message);
+            check(bytes.byteLength <= maxRosterBytes, 'roster size');
+            await session.send(['roster'], bytes.buffer);
+            lastRoster = message;
+        });
+        // Report failures to the caller while permitting a new snapshot
+        // after a transient local read failure.
+        rosterQueue = sent.catch(() => {});
+        return sent;
+    }
+    function publish(kind: 'offer' | 'available', offer: Offer) {
+        const { id, name } = offer;
+        check(isDigest(id) && validName(name) && local.size < 128 && !local.has(id), 'offer');
+        const item: Publication = { offer };
+        const fields = [kind, id, name];
+        if (revocable) {
+            item.cancel = new AbortController();
+            item.version = nonce();
+            fields.push(item.version);
+        }
+        local.set(id, item);
+        return session.send(fields, undefined, undefined, item.cancel?.signal);
+    }
+    async function withdraw(id: string) {
+        guard();
+        check(revocable && isDigest(id), 'withdraw unavailable');
+        initial?.add(id);
+        listing.delete(id);
+        const item = local.get(id);
+        if (!item) return;
+        local.delete(id);
+        clearTimeout(item.receipt?.timer);
+        item.cancel?.abort();
+        await session.send(['withdraw', id]);
+    }
     // A save during a transfer is coalesced until its exact predecessor has
-    // been acknowledged. Never issue a second request for an outstanding offer.
+    // been acknowledged. Revocation also invalidates any in-flight list read.
     async function refresh(id: string) {
         guard();
         check(live() && (interactive || backup?.stored) && isDigest(id), 'live catalog unavailable');
-        if (pending.has(id)) { dirty.add(id); return; }
-        if (local.has(id)) return;
-        const offers = await events.list();
+        const item = local.get(id);
+        if (item?.requested) item.dirty = true;
+        if (item) return;
+        const attempt = Symbol();
+        listing.set(id, attempt);
+        try {
+            const offers = await events.list().catch(error => {
+                if (listing.get(id) === attempt) throw error;
+                return [];
+            });
+            guard();
+            if (listing.get(id) !== attempt || local.has(id)) return;
+            check(offers.length <= 128, 'catalog size');
+            const offer = offers.find(item => item.id === id);
+            if (offer) await publish('available', offer);
+        } finally {
+            if (listing.get(id) === attempt) listing.delete(id);
+        }
+    }
+    function acceptOffer(fields: string[], bytes?: ArrayBuffer) {
+        const [, id, name, version] = fields;
+        check(!bytes && (revocable ? fields.length === 4 && isDigest(version) : fields.length === 3) &&
+            remote.size < 128 && isDigest(id) && validName(name) && !remote.has(id) &&
+            (received?.id !== id || withdrawn.has(received)), 'offer');
+        const offer = { id, name };
+        if (revocable) versions.set(offer, version);
+        remote.set(id, offer);
+        return offer;
+    }
+    function response(kind: 'request' | 'stored', offer: Offer, head?: string) {
+        const fields = [kind, offer.id];
+        if (head) fields.push(head);
+        const version = versions.get(offer);
+        if (version) fields.push(version);
+        return session.send(fields);
+    }
+    async function sendCopy(item: Publication) {
+        const { offer, cancel } = item;
+        const { id } = offer;
+        item.requested = true;
+        if (live() && backup?.stored) item.receipt = {
+            expiresAt: Date.now() + catalogTransferTimeoutMs,
+            timer: setTimeout(interrupt, catalogTransferTimeoutMs)
+        };
+        // Revocation can invalidate an outstanding host read. Let the
+        // channel handle other requests without waiting for that read.
+        const cancelled = cancel && new Promise<undefined>(resolve =>
+            cancel.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
+        const read = events.read(offer).catch(error => {
+            if (!cancel?.signal.aborted) throw error;
+        });
+        const snapshot = await (cancelled ? Promise.race([read, cancelled]) : read);
         guard();
-        const offer = offers.find(item => item.id === id);
-        if (!offer || local.has(id)) return;
-        if (pending.has(id)) { dirty.add(id); return; }
-        check(offers.length <= 128 && local.size + pending.size < 128 && validName(offer.name), 'offer');
-        local.set(id, offer);
-        await session.send(['available', id, offer.name]);
+        if (cancel?.signal.aborted) return;
+        check(snapshot, 'copy');
+        validate(snapshot);
+        const sent = item.receipt;
+        if (sent) sent.head = await hash(snapshot);
+        guard();
+        if (cancel?.signal.aborted) return;
+        if (sent && Date.now() >= sent.expiresAt) return interrupt();
+        await session.send(['copy', id], snapshot, undefined, cancel?.signal);
+        if (!sent && local.get(id) === item) {
+            local.delete(id);
+            if (item.dirty) await refresh(id);
+        }
     }
     const session = connect(transport, address, me, 'catalog-v1', peer.key, {
         check: guard,
@@ -114,73 +245,82 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         unreachable: events.unreachable,
         connected: lifecycle.negotiating,
         async ready() {
+            if (roster) {
+                rosterReady = true;
+                await refreshRoster();
+                guard();
+            }
             const offers = await events.list();
             guard();
             check(offers.length <= 128, 'catalog size');
             for (const offer of offers) {
-                check(isDigest(offer.id) && validName(offer.name) && !local.has(offer.id), 'offer');
-                local.set(offer.id, offer);
-                await session.send(['offer', offer.id, offer.name]);
+                if (!initial?.has(offer.id)) await publish('offer', offer);
             }
+            initial = undefined;
             await session.send(['listed']);
         },
         async message(fields, bytes) {
             const [kind, id, name] = fields;
+            if (kind === 'roster') {
+                check(roster && fields.length === 1 && bytes && bytes.byteLength > 0 &&
+                    bytes.byteLength <= maxRosterBytes, 'invalid roster');
+                await roster.receive(rosterDecoder.decode(bytes));
+                return;
+            }
+            if (kind === 'withdraw') {
+                check(revocable && !bytes && fields.length === 2 && isDigest(id), 'invalid withdrawal');
+                const offer = remote.get(id);
+                if (offer) withdrawn.add(offer);
+                remote.delete(id);
+                if (received?.id === id) withdrawn.add(received);
+                const declined = requested?.offer.id === id;
+                if (declined) requested = undefined;
+                if (lifecycle.ready && (offer || declined)) notify(declined);
+                return;
+            }
             if (!lifecycle.ready) {
                 check(!bytes, 'unsolicited copy');
                 if (kind === 'listed' && fields.length === 1) {
                     if (lifecycle.listed(session.ping)) notify();
                     return;
                 }
-                check(kind === 'offer' && fields.length === 3 && remote.size < 128 &&
-                    isDigest(id) && validName(name) && !remote.has(id), 'offer');
-                remote.set(id, { id, name });
+                check(kind === 'offer', 'offer');
+                acceptOffer(fields);
                 return;
             }
             if (live() && kind === 'available') {
-                check(!bytes && fields.length === 3 && (interactive || backup?.offered) && isDigest(id) && validName(name) &&
-                    remote.size < 128 && !remote.has(id) && received?.id !== id, 'offer');
-                const offer = { id, name };
-                remote.set(id, offer);
+                check(interactive || backup?.offered, 'offer');
+                const offer = acceptOffer(fields, bytes);
                 if (backup?.offered) backup.offered(offer);
                 else notify();
                 return;
             }
             if (live() && kind === 'stored') {
-                const sent = pending.get(id);
-                check(!bytes && fields.length === 3 && backup?.stored && sent && isDigest(name) &&
-                    sent.head === name, 'unexpected receipt');
+                check(!bytes && backup?.stored && isDigest(id) && isDigest(name) &&
+                    (revocable ? fields.length === 4 && isDigest(fields[3]) : fields.length === 3), 'unexpected receipt');
+                const item = local.get(id);
+                if (revocable && item?.version !== fields[3]) return;
+                const sent = item?.receipt;
+                check(item && sent && sent.head === name, 'unexpected receipt');
                 // A suspended browser may resume delivery before running overdue timers.
                 if (Date.now() >= sent.expiresAt) return interrupt();
                 clearTimeout(sent.timer);
-                pending.delete(id);
-                backup.stored(sent.offer, name);
-                if (dirty.delete(id)) await refresh(id);
+                local.delete(id);
+                backup.stored(item.offer, name);
+                if (item.dirty) await refresh(id);
                 return;
+            }
+            if (kind === 'request') {
+                check(!bytes && isDigest(id) &&
+                    (revocable ? fields.length === 3 && isDigest(name) : fields.length === 2), 'not offered');
+                const item = local.get(id);
+                // A request sent before withdrawal may arrive after the same
+                // id was re-shared. It cannot consume the replacement offer.
+                if (revocable && item?.version !== name) return;
+                check(item && !item.requested, 'not offered');
+                return sendCopy(item);
             }
             check(fields.length === 2 && isDigest(id), 'invalid action');
-            if (kind === 'request') {
-                const offer = local.get(id);
-                check(!bytes && offer, 'not offered');
-                // Consume this offer before the asynchronous read. Retrying
-                // requires a fresh authenticated listing and grant check.
-                local.delete(id);
-                // Bound the whole read, transfer and receipt. Transport pongs and
-                // subsequent saves cannot extend an outstanding storage request.
-                if (live() && backup?.stored) pending.set(id, {
-                    offer, expiresAt: Date.now() + catalogTransferTimeoutMs,
-                    timer: setTimeout(interrupt, catalogTransferTimeoutMs)
-                });
-                const snapshot = await events.read(offer);
-                guard();
-                validate(snapshot);
-                const sent = pending.get(id);
-                if (sent) sent.head = await hash(snapshot);
-                guard();
-                if (sent && Date.now() >= sent.expiresAt) return interrupt();
-                await session.send(['copy', id], snapshot);
-                return;
-            }
             check(requested && requested.offer.id === id, 'unsolicited');
             // A queued response may beat the caller's timeout callback on wake.
             if (Date.now() >= requested.expiresAt) {
@@ -198,9 +338,9 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
             validate(bytes);
             const { offer } = requested;
             requested = undefined;
-            if (live() && (interactive || backup?.offered)) {
+            if (revocable || (live() && (interactive || backup?.offered))) {
                 remote.delete(id);
-                if (backup?.offered) received = offer;
+                if (live() && backup?.offered) received = offer;
             }
             notify();
             events.received(offer, bytes);
@@ -210,12 +350,13 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     return {
         get waitingForPeer() { return lifecycle.waitingForPeer; },
         get streaming() { return active && live(); },
+        get canWithdraw() { return active && revocable; },
         probe: lifecycle.probe,
         async rename(name: string) {
             guard();
             await session.rename?.(name);
         },
-        refresh,
+        refresh, refreshRoster, withdraw,
         async confirm(offer: Offer, bytes: ArrayBuffer) {
             guard();
             check(live() && received === offer, 'unexpected copy');
@@ -223,14 +364,17 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
             guard();
             check(received === offer, 'stale copy');
             received = undefined;
-            await session.send(['stored', offer.id, head]);
+            await response('stored', offer, head);
         },
         async request(offer: Offer) {
             guard();
+            // Headless may already have queued this exact offer behind a
+            // different vault. Release that queue item without a stale request.
+            if (!requested && !received && withdrawn.has(offer)) return notify(true);
             check(lifecycle.ready && !requested && !received && remote.get(offer.id) === offer, 'stale offer');
             requested = { offer, expiresAt: Date.now() + catalogTransferTimeoutMs };
             notify();
-            await session.send(['request', offer.id]);
+            await response('request', offer);
         },
         stop() { finish('stopped'); }
     };

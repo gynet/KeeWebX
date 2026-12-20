@@ -16,6 +16,7 @@ interface PairingHost {
     transport: PairTransport;
     network: Network;
     name: string;
+    membership?: PairEvents['membership'];
     identity(): Promise<Identity>;
     devices: PairingStore;
     active(): boolean;
@@ -64,7 +65,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
             document.addEventListener('visibilitychange', visibility);
             job = await pair(host.transport, identity, 'device', host.network, invitation, {
                 current: () => active() && (!document.hidden || focus.canWait),
-                role: 'browser', deviceName: host.name,
+                role: 'browser', deviceName: host.name, membership: host.membership,
                 invite: events.invite, negotiating: events.negotiating, retrying: events.retrying,
                 compare(code) {
                     if (invitation !== undefined) focus.showCode();
@@ -72,6 +73,11 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                 },
                 async beforeJoin(key, kind) {
                     try {
+                        if (kind === 'headless' && host.membership && !host.membership.networkId) {
+                            stop();
+                            events.failed('create-first');
+                            return false;
+                        }
                         return await foreground() && await record.beforeJoin(key, kind) && visible();
                     } finally { focus.stop(); }
                 },

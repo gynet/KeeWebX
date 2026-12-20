@@ -5,6 +5,8 @@ import { decodeInvitation, invitationImage, invitationTerminal } from '@keewebx/
 
 // Synthetic, expired fixture with the size and shape of a pairing invitation.
 const fixture = JSON.stringify(['kwx2', 1000000000000, '0123'.repeat(16), 'abcd'.repeat(16)]);
+const browser = JSON.stringify(['kwx3', 1000000000000, '0123'.repeat(16), 'abcd'.repeat(16), 'browser', 'cdef'.repeat(16)]);
+const headless = JSON.stringify(['kwx3', 1000000000000, '0123'.repeat(16), 'abcd'.repeat(16), 'headless', null]);
 
 // Rasterize the actual terminal output independently of the generator's matrix.
 function terminalPixels(output: string) {
@@ -35,7 +37,7 @@ function terminalPixels(output: string) {
 }
 
 test('terminal invitations fit 80 columns and scan as the original bytes without inversion', () => {
-    for (const text of [fixture, fixture.padEnd(255), '测试 📱']) {
+    for (const text of [fixture, browser, headless, fixture.padEnd(255), '测试 📱']) {
         const pixels = terminalPixels(invitationTerminal(text));
         expect(decodeInvitation(pixels, true)).toBe(text);
         const code = jsQR(pixels.data, pixels.width, pixels.height, { inversionAttempts: 'dontInvert' });

@@ -4,7 +4,7 @@ import { route } from '@keewebx/p2p/pairing';
 import { connect } from '@keewebx/p2p/session';
 import { maxBytes, type PairTransport } from '@keewebx/p2p/transport';
 import { link, me, network } from '../../p2p/tests/link';
-import { catalog, offerId, ownerTag, validName, type CatalogState, type Offer } from '../src/catalog';
+import { catalog, offerId, ownerTag, validName, type CatalogRoster, type CatalogState, type Offer } from '../src/catalog';
 
 test('catalog offer IDs are stable for one pairing and vault only', async () => {
     const peer = { key: (await me()).publicKey, secret: nonce() };
@@ -63,6 +63,121 @@ async function catalogs(offers: Offer[] = [{ id: nonce(), name: 'Work' }], pinne
     const receiver = await catalog(wire.transport, b, network, { key: a.publicKey, secret }, guest);
     return { wire, owner, guest, sender, receiver, offer: offers[0] };
 }
+
+function rosterHost(value?: string) {
+    return { send: mock(async (): Promise<string | undefined> => value), receive: mock(async (_message: string) => {}) };
+}
+
+async function rosterCatalogs(left: CatalogRoster, right: CatalogRoster, enabled = true) {
+    const wire = link(), secret = nonce();
+    const [a, b] = await Promise.all([me(), me()]);
+    const owner = catalogHost([{ id: nonce(), name: 'Work' }]), guest = catalogHost();
+    const pair = { secret, roster: enabled ? true as const : undefined };
+    const sender = await catalog(wire.transport, a, network, { key: b.publicKey, ...pair }, { ...owner, roster: left });
+    const receiver = await catalog(wire.transport, b, network, { key: a.publicKey, ...pair }, { ...guest, roster: right });
+    return { wire, owner, guest, sender, receiver };
+}
+
+test('both peers exchange roster bytes before listing and wait for the receiver to finish', async () => {
+    const left = rosterHost('Laptop 电脑'), right = rosterHost('Phone');
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    right.receive.mockImplementationOnce(async () => { started.resolve(); await release.promise; });
+    const { wire, sender, receiver, owner, guest } = await rosterCatalogs(left, right);
+    try {
+        await sender.refreshRoster();
+        expect(left.send).not.toHaveBeenCalled();
+        const handshake = wire.handshake();
+        await started.promise;
+        expect(guest.state.ready).toBe(false);
+        expect(guest.state.available).toEqual([]);
+        release.resolve();
+        await handshake;
+        expect(left.receive).toHaveBeenCalledWith('Phone');
+        expect(right.receive).toHaveBeenCalledWith('Laptop 电脑');
+        expect(owner.state.ready && guest.state.ready).toBe(true);
+        expect(owner.reads).toHaveLength(0);
+        expect(guest.copies).toHaveLength(0);
+        expect(wire.endpoints).toHaveLength(2);
+
+        const [offer] = guest.state.available;
+        left.send.mockResolvedValueOnce('Updated');
+        await sender.refreshRoster();
+        await receiver.request(offer);
+        await wire.drain();
+        expect(right.receive).toHaveBeenLastCalledWith('Updated');
+        expect(guest.copies).toEqual([{ offer, bytes: kdbx() }]);
+    } finally { release.resolve(); sender.stop(); receiver.stop(); }
+});
+
+test('legacy pairings ignore roster providers and still exchange the original catalog', async () => {
+    const left = rosterHost('A'), right = rosterHost('B');
+    const { wire, sender, receiver, guest } = await rosterCatalogs(left, right, false);
+    try {
+        await wire.handshake();
+        await Promise.all([sender.refreshRoster(), receiver.refreshRoster()]);
+        for (const host of [left, right]) {
+            expect(host.send).not.toHaveBeenCalled();
+            expect(host.receive).not.toHaveBeenCalled();
+        }
+        expect(guest.state.available).toHaveLength(1);
+        expect(wire.queue).toEqual([]);
+    } finally { sender.stop(); receiver.stop(); }
+});
+
+test('roster refresh serializes reads, coalesces identical snapshots and skips absent data', async () => {
+    const left = rosterHost(), right = rosterHost('');
+    const { wire, sender, receiver } = await rosterCatalogs(left, right);
+    const pending = Promise.withResolvers<string>();
+    try {
+        await wire.handshake();
+        expect(right.receive).not.toHaveBeenCalled();
+        expect(left.receive).not.toHaveBeenCalled();
+        left.send.mockReturnValueOnce(pending.promise).mockResolvedValue('B');
+        const sends = Promise.all([sender.refreshRoster(), sender.refreshRoster(), sender.refreshRoster()]);
+        await Promise.resolve();
+        expect(left.send).toHaveBeenCalledTimes(2);
+        pending.resolve('A');
+        await sends;
+        expect(wire.queue).toHaveLength(2);
+        expect(wire.queue.map(item => item.frame.slice(3))).toEqual([['roster'], ['roster']]);
+        await wire.drain();
+        expect(right.receive.mock.calls).toEqual([['A'], ['B']]);
+    } finally { pending.resolve('A'); sender.stop(); receiver.stop(); }
+});
+
+test('roster size is bounded in UTF-8 bytes and an invalid local snapshot does not poison later reads', async () => {
+    const left = rosterHost(), right = rosterHost();
+    const { wire, sender, receiver } = await rosterCatalogs(left, right);
+    try {
+        await wire.handshake();
+        const limit = 'é'.repeat(32 * 1024);
+        left.send.mockResolvedValueOnce(limit + 'x').mockResolvedValueOnce(limit);
+        await expect(sender.refreshRoster()).rejects.toThrow('roster size');
+        expect(wire.queue).toHaveLength(0);
+        await sender.refreshRoster();
+        expect(wire.queue[0].bytes?.byteLength).toBe(64 * 1024);
+        await wire.drain();
+        expect(right.receive).toHaveBeenCalledWith(limit);
+    } finally { sender.stop(); receiver.stop(); }
+});
+
+test('closing a catalog during roster preparation cancels pending and queued sends', async () => {
+    const left = rosterHost(), right = rosterHost();
+    const { wire, sender, receiver } = await rosterCatalogs(left, right);
+    const pending = Promise.withResolvers<string>();
+    try {
+        await wire.handshake();
+        left.send.mockReturnValueOnce(pending.promise);
+        const first = sender.refreshRoster(), second = sender.refreshRoster();
+        await Promise.resolve();
+        sender.stop();
+        pending.resolve('late');
+        await expect(first).rejects.toThrow('inactive');
+        await expect(second).rejects.toThrow('inactive');
+        expect(left.send).toHaveBeenCalledTimes(2);
+        expect(wire.queue).toEqual([]);
+    } finally { pending.resolve('late'); sender.stop(); receiver.stop(); }
+});
 
 test.each(['enabled', 'legacy'])('catalog negotiates device names without streaming (%s)', async mode => {
     const supported = mode === 'enabled';
@@ -297,11 +412,12 @@ test('a grant cannot send truncated, malformed or oversized KDBX data', async ()
 });
 
 // Sign protocol messages that a well-behaved catalog would never send.
-async function signedCatalogPeer() {
+async function signedCatalogPeer(roster?: CatalogRoster) {
     const wire = link(), secret = nonce();
     const [a, b] = await Promise.all([me(), me()]);
     const host = catalogHost();
-    const client = await catalog(wire.transport, a, network, { key: b.publicKey, secret }, host);
+    const client = await catalog(wire.transport, a, network, { key: b.publicKey, secret, roster: roster && true },
+        { ...host, roster });
     const peer = connect(wire.transport, await route(secret, network, 'catalog'), b, 'catalog-v1', a.publicKey,
         { check() {}, closed() {}, async ready() {}, async message() {} });
     await wire.handshake();
@@ -311,6 +427,23 @@ async function signedCatalogPeer() {
     }
     return { host, client, send };
 }
+
+test('unexpected, malformed, oversized and invalid UTF-8 roster frames never reach the host', async () => {
+    const disabled = await signedCatalogPeer();
+    const roster = rosterHost();
+    const { client, send, host } = await signedCatalogPeer(roster);
+    const valid = new TextEncoder().encode('message').buffer;
+    try {
+        await expect(disabled.send(['roster'], valid)).rejects.toThrow('invalid roster');
+        await expect(send(['roster'])).rejects.toThrow('invalid roster');
+        await expect(send(['roster', 'extra'], valid)).rejects.toThrow('invalid roster');
+        await expect(send(['roster'], new ArrayBuffer(64 * 1024 + 1))).rejects.toThrow('invalid roster');
+        await expect(send(['roster'], Uint8Array.of(0xff).buffer)).rejects.toThrow();
+        expect(roster.receive).not.toHaveBeenCalled();
+        expect(host.state.ready).toBe(false);
+        expect(host.copies).toEqual([]);
+    } finally { disabled.client.stop(); client.stop(); }
+});
 
 test('signed malformed or duplicate listings and premature copies are rejected', async () => {
     const { host, send } = await signedCatalogPeer();

@@ -13,7 +13,7 @@ import { issueInvitation, pairingNetwork } from './pair-device';
 import { pairTerminal, PairTerminalError } from './pair-terminal';
 import { openProfile } from './profile';
 import { NodeRelay } from './relay';
-import { servePeer } from './serve';
+import { RemovedFromNetwork, serveNetwork } from './serve-network';
 import { initStore, openStore, type HeadlessStore } from './store';
 
 type Profile = Awaited<ReturnType<typeof openProfile>>;
@@ -45,6 +45,7 @@ function claimProfile(directory: string) {
 }
 
 interface Listener {
+    directory: string;
     transport: PairTransport;
     network: Network;
     diagnostic: Diagnostic;
@@ -57,11 +58,13 @@ async function listen(profile: Profile, devices: Devices, store: HeadlessStore, 
     const stop = () => group.abort();
     signal.addEventListener('abort', stop, { once: true });
     listener.diagnostic('node.listening');
-    console.log('Waiting for paired devices. Keep the browser tab visible. Unlock a shared vault to send backups.');
-    console.log('For older pairings, check that the device type in Mesh is Headless.');
+    console.log('Waiting for paired devices. You can connect without opening a vault.');
+    if (devices.some(device => !device.peer.roster)) {
+        console.log('For older pairings, check that the device type in Mesh is Headless.');
+    }
     const connectivity = new EventTarget();
     const checkConnectivity = connectivityCheck(connectivity, listener.diagnostic);
-    const peers = devices.map(({ peer, current }) => servePeer({
+    const peers = devices.map(({ peer, current }) => serveNetwork({
         ...listener, local: profile.local, peer, current, connectivity,
         signal: group.signal, store, log: message => console.log(message)
     }));
@@ -128,7 +131,9 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
             diagnostic('pairing.paired', { durationMs });
             console.log('Device paired.');
         }
-        await listen(profile, devices, store, signal, { transport, network, diagnostic, deviceName: paths.name });
+        await listen(profile, devices, store, signal, {
+            directory: paths.profile, transport, network, diagnostic, deviceName: paths.name
+        });
         return 0;
     } finally { store.close(); }
 }
@@ -177,6 +182,9 @@ export async function nodeCommand(command: 'start' | 'unpair', args: string[]) {
         if (error instanceof StorageError && storageErrorCodes.includes(error.code)) {
             diagnostic('storage.failed', { reason: error.code });
             reason = error.code === 'busy' ? 'profile or store already in use' : error.code;
+        } else if (error instanceof RemovedFromNetwork) {
+            console.error('Removed from the network. Stored copies were kept. Run unpair before pairing again.');
+            return 1;
         } else if (error instanceof PairTerminalError) {
             diagnostic('pairing.failed', { reason: 'terminal' });
             reason = error.hint;

@@ -1,10 +1,14 @@
 import { vaultDisplayName } from 'app/vault-location';
 import { download } from './download';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { Pairing } from './pairing';
 import { NetworkDiagnostics } from './network-diagnostics';
 import { ConflictHistory } from './conflict-history';
 import { LocalVersionHistory } from './local-version-history';
+import { useWithdrawnCopies } from './withdrawn-copies';
+import { WithdrawnVaults } from './withdrawn-vaults';
+import { LeaveNetwork } from './leave-network';
+import { assertNoReceivedVaults } from './leave-vaults';
 import { HistoryCatalog } from './history-catalog';
 import { ConnectionStatus, TurnSettings } from './turn-settings';
 import { useLinkedFileName } from 'app/database-details';
@@ -52,10 +56,24 @@ function LinkedQueue({ model, file }: Props) {
     </>;
 }
 
-function SyncVault({ model, file, list, offline, register, listings }: Props & {
+type VaultProps = Props & {
     listings: Listings;
     list: Device[]; offline: boolean; register: ReturnType<typeof useStorageTargets>['register'];
-}) {
+};
+
+function VaultSummary({ model, file, list, offline, register, listings }: VaultProps) {
+    const { received, sharing, error } = useVaultReport(model, file, register);
+    const owner = received && list.find(device => device.key === sharing?.source);
+    return <div class="mesh-overview__vault">
+        <strong>{vaultDisplayName(model, file)}</strong>
+        {error ? <small role="alert">{error}</small> : !sharing ? <small>{t('Loading…')}</small> :
+            received ? <small>{t('Original owner · {}', owner ? deviceName(owner) : t('Unknown owner'))}</small> :
+                <VaultSharing compact model={model} file={file} listings={listings} list={list}
+                    sharing={sharing} offline={offline} />}
+    </div>;
+}
+
+function SyncVault({ model, file, list, offline, register, listings }: VaultProps) {
     const sync = runtime(model);
     const [error, setError] = useState(false);
     const [updating, setUpdating] = useState(false);
@@ -191,10 +209,13 @@ function PairingHelp({ retry }: { retry(): void }) {
     </details>;
 }
 
-export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; onManageLocalFile(): void }) {
+export function MeshSettings({ model, onManageLocalFile, overview }: {
+    model: AppModel; onManageLocalFile(): void; overview?: boolean;
+}) {
+    const [detailed, setDetailed] = useState(false);
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
-    const { canPair, paired, added, removed, list, failed, loading, retry } = usePairedDevices(model);
+    const { canPair, paired, added, removed, list, failed, loading, retry, network: membership } = usePairedDevices(model);
     const [, repaint] = useState(0);
     const { register, selectedVaults } = useStorageTargets();
     const [offline, setOffline] = useState(navigator.onLine === false);
@@ -228,12 +249,62 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             setError(false);
         } catch { setError(true); repaint(n => n + 1); }
     }
-    const pairing = canPair && enabled && !draft && <Pairing additional={list.length > 0} model={model}
-        onStart={() => setShowSuccess(false)}
-        onPaired={device => { added(device); setShowSuccess(true); }} />;
-    const files = model.files.filter(file => file.active && !file.demo &&
+    const withdrawn = useWithdrawnCopies(model);
+    const recovery = withdrawn.error ? <small role="alert">{t('Could not check received vaults. Check browser storage and try again.')}</small> :
+        withdrawn.ids.size > 0 && <WithdrawnVaults model={model} ids={withdrawn.ids} />;
+    const owner = membership?.role === 'owner';
+    const legacy = membership?.role === 'legacy';
+    const manage = owner || legacy;
+    const networkOwner = list.find(device => device.key === membership?.ownerKey);
+    const role = legacy ? <small class="muted">{t('These existing pairings still work. Leave this network before creating or joining another one.')}</small> :
+        membership?.phase === 'joined' && <small class="muted">{t('Network owner · {}',
+            owner ? t('This device') : networkOwner ? deviceName(networkOwner) : t('Unknown owner'))}</small>;
+    const addingFromOverview = useRef(false);
+    const compact = !!(overview && !detailed && enabled && list.length);
+    const leaving = membership?.phase === 'leaving';
+    const leave = membership && membership.phase !== 'detached' && <LeaveNetwork model={model} owner={owner}
+        leaving={leaving} onDone={retry}
+        onLeave={cleanup => sync.leaveNetwork({ network: membership, devices: list }, cleanup,
+            () => assertNoReceivedVaults(model))} />;
+    const pairing = canPair && enabled && !draft && (sync.pairingActive || owner || membership?.phase === 'detached') &&
+        <Pairing additional={list.length > 0} model={model} owner={owner} onCreate={() => sync.createNetwork()}
+            onStart={() => { addingFromOverview.current = compact; setShowSuccess(false); }}
+            onPaired={device => { added(device); setShowSuccess(true); }} />;
+    const files = model.files.filter(file => file.active && !file.demo && !withdrawn.ids.has(file.id) &&
+        !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource) &&
         (eligible(model, file) || file.storage === 'webdav' || file.storage === linkedFileStorage));
+    if (leaving) return <div class="device-sync">{recovery}{leave}</div>;
+    const catalogs = enabled && canPair && openVault && list.map(device =>
+        <DeviceCatalog key={device.key} model={model} device={device} receive={openVault} publish={publish} />);
+    if (compact && (!sync.pairingActive || addingFromOverview.current)) {
+        const local = files.filter(file => !file.storage);
+        return <div class="device-sync mesh-overview">
+            {role}
+            <Members model={model} list={list} owner={manage} compact selectedVaults={selectedVaults}
+                failed={() => setError(true)} removed={removed} />
+            {failed && <p role="alert">{t('Could not read paired devices from browser storage.')}
+                {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
+            </p>}
+            {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
+            {catalogs}
+            {recovery}
+            {local.length > 0 && <section class="mesh-overview__vaults" aria-label={t('Vaults')}>
+                <h3>{t('Vaults')}</h3>
+                {local.map(file => <VaultSummary key={file.id} model={model} file={file} list={list}
+                    listings={listings} offline={offline} register={register} />)}
+            </section>}
+            {openVault && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings} browse={browse} toggle={expand} compact />}
+            {pairing}
+            {showSuccess && latestPair && <p role="status">{t('Paired with {}', deviceName(latestPair))}</p>}
+            <button class="link" type="button" onClick={() => setDetailed(true)}>{t('Mesh settings')}</button>
+        </div>;
+    }
     return <div class="device-sync">
+        {overview && detailed && enabled && list.length > 0 &&
+            <button type="button" class="link" onClick={() => setDetailed(false)}>{t('Back to Mesh')}</button>}
+        {role}
+        {canPair && list.length > 0 && <Members model={model} list={list} owner={manage}
+            selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed} />}
         <div class="device-sync__network-header">
             <label class="device-sync__toggle">
                 <span><Icon name="user-lock" size={20} />{t('Enable device sync')}</span>
@@ -263,20 +334,18 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
         {draft && enabled && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
         {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
-        {canPair && list.length > 0 && <Members model={model} list={list}
-            selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed} />}
-        {enabled && canPair && openVault && list.map(device =>
-            <DeviceCatalog key={device.key} model={model} device={device} receive={openVault}
-                publish={publish} />)}
+        {catalogs}
+        {recovery}
         {list.length > 0 && files.some(file => !file.storage) &&
             <div class="device-sync__heading">
                 <h3>{t('Vaults')}</h3>
             </div>}
         {!files.length && !canPair && <p>{t('Pairing is unavailable in this session.')}</p>}
-        {enabled && openVault && canPair && <VaultOffers model={model} listings={listings} browse={browse} toggle={expand} />}
+        {enabled && openVault && canPair && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings} browse={browse} toggle={expand} />}
         {files.map(file => file.storage ? <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
             <SyncVault key={file.id} model={model} file={file} list={list} offline={offline} register={register}
                 listings={listings} />)}
+        {leave}
         <details key="network" class="device-sync__network" onToggle={e => setNetworkOpen(e.currentTarget.open)}>
             <summary>{t('Advanced settings')}<Icon name="chevron" /></summary>
             {networkOpen && enabled && canPair && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}

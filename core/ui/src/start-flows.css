@@ -52,6 +52,9 @@
     overflow-wrap: anywhere;
 }
 .start__utilities > button:hover { color: var(--kx-text); background: var(--kx-sub); }
+@media (max-width: 380px) {
+    .start__utilities:has(#open-mesh) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .start-flow-drop {
     display: flex;
     flex-direction: column;

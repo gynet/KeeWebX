@@ -1,7 +1,7 @@
 import type { Identity } from '@keewebx/crypto';
 import type { Pair } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { catalog, catalogTransferTimeoutMs, type Offer } from '@keewebx/sync/catalog';
+import { catalog, catalogTransferTimeoutMs, type CatalogRoster, type Offer } from '@keewebx/sync/catalog';
 import { backoffDelay, waitForRetry } from '@keewebx/sync/retry';
 import { saveCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
@@ -9,7 +9,7 @@ import { storageError } from './errors';
 import { pairingNetwork } from './pair-device';
 import type { HeadlessStore } from './store';
 
-interface PeerOptions {
+export interface PeerOptions {
     transport: PairTransport;
     network?: Network;
     deviceName?: string;
@@ -17,6 +17,7 @@ interface PeerOptions {
     peer: Pair;
     signal: AbortSignal;
     connectivity?: EventTarget;
+    roster?: CatalogRoster & { changes: EventTarget; admitted(): boolean };
     current(): void;
     store?: HeadlessStore;
     diagnostic?: Diagnostic;
@@ -26,7 +27,7 @@ interface PeerOptions {
 // The queue belongs to a single authenticated session. Only a completed
 // readback can send a receipt or release the next item for processing.
 async function session({ transport, network = pairingNetwork(), local, peer, signal, current, store, log,
-    connectivity, diagnostic, deviceName }: PeerOptions, restart: () => void) {
+    connectivity, diagnostic, deviceName, roster }: PeerOptions, restart: () => void) {
     const started = performance.now();
     const elapsed = () => performance.now() - started;
     const listed = Promise.withResolvers<boolean>();
@@ -66,6 +67,10 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         offers.push(offer);
         waiting?.resolve();
     }
+    function refreshRoster() {
+        waiting?.resolve();
+        if (active) void channel?.refreshRoster().catch(stop);
+    }
     function requestTimeout() {
         if (!active || !pending) return;
         diagnostic?.('snapshot.timeout', { durationMs: duration() });
@@ -77,7 +82,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     try {
         try {
             channel = await catalog(transport, local, network, peer, {
-                role: 'headless', current: available, deviceName,
+                role: 'headless', current: available, deviceName, roster,
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
                 },
@@ -119,12 +124,15 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
             diagnostic?.('discovery.unavailable', { durationMs: elapsed() });
             return false;
         }
+        roster?.changes.addEventListener('change', refreshRoster);
         if (!await listed.promise || !available()) return false;
         online = true;
         diagnostic?.('peer.online', { durationMs: elapsed() });
         log('Peer online.');
         while (available()) {
-            const offer = offers.shift();
+            // The owner can still be publishing the first list. Keep the
+            // heartbeat running, but do not request any copy before admission.
+            const offer = !roster || roster.admitted() ? offers.shift() : undefined;
             if (!offer || !store) {
                 waiting = Promise.withResolvers<void>();
                 await waiting.promise;
@@ -167,6 +175,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         clearTimeout(deadline);
         signal.removeEventListener('abort', stop);
         connectivity?.removeEventListener('change', changedNetwork);
+        roster?.changes.removeEventListener('change', refreshRoster);
         stop();
         channel?.stop();
         if (online) {

@@ -119,7 +119,7 @@
 }
 .device-sync__member button.link { font-weight: 400; font-size: 13px; color: var(--kx-muted); justify-self: end; }
 .device-sync__member-name button.link:hover { color: var(--kx-acc); }
-.device-sync__member > button.link:hover { color: var(--kx-error); }
+.device-sync__member > button.device-sync__remove:hover { color: var(--kx-error); }
 .device-sync__members-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
 .device-sync__members-heading small { color: var(--kx-muted); }
 @container (min-width: 600px) {
@@ -371,3 +371,51 @@
 }
 .device-sync__vault[data-share] > h3 { padding: 8px 10px; }
 .device-sync__vault[data-share] > h3 svg { color: var(--kx-link, var(--kx-acc)); }
+
+.device-sync__leave-vault {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    justify-content: space-between;
+    align-items: center;
+}
+.device-sync__leave-vault small { display: block; color: var(--kx-muted); }
+.device-sync__leave-confirm { grid-template-columns: auto minmax(0, 1fr); align-items: start; line-height: 1.5; }
+.device-sync__leave-confirm input { margin-block: 3px; }
+.device-sync__leave .pill:enabled { color: var(--kx-error); }
+
+.mesh-overview .device-sync__devices { border-top: 0; padding-top: 0; }
+.mesh-overview .device-sync__member { grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 10px; }
+.mesh-overview .device-sync__member-name { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.mesh-overview .mesh-last-seen, .mesh-overview__vault > small { color: var(--kx-muted); font-size: 13px; }
+.mesh-overview .device-sync__member small { white-space: nowrap; }
+.mesh-overview .device-sync__member-name strong, .mesh-overview .mesh-last-seen {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+@container (max-width: 480px) {
+    .mesh-overview .device-sync__member-name { display: contents; }
+    .mesh-overview .mesh-last-seen { grid-column: 2 / -1; grid-row: 2; font-size: 12px; }
+}
+.mesh-overview .device-sync__member .mesh-more {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 20px;
+    border-radius: var(--kx-radius-control);
+}
+.mesh-overview .device-sync__member .mesh-more:is(:hover, [aria-expanded=true]) { color: var(--kx-acc); }
+.mesh-overview .device-sync__peer > .device-sync__actions { justify-content: flex-end; gap: 20px; }
+.mesh-overview .device-sync__peer > .device-sync__actions > button { min-height: 44px; }
+.mesh-overview .device-sync__peer > .device-sync__actions > .device-sync__remove { color: var(--kx-error); }
+.mesh-overview__vault { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; min-height: 46px; }
+.mesh-overview__vault + .mesh-overview__vault { border-top: 1px solid var(--kx-line); }
+.settings .mesh-overview__vault .cardlist__row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    min-height: 44px;
+}
+.settings .mesh-overview__vault .cardlist__row > span { flex: 0 1 auto; }

@@ -40,8 +40,7 @@ import { AppInstanceNotice } from './app-instance-notice';
 import { identifyInstance, prepareInstanceReturn, returnToInstance } from './app-instance-return';
 import { checkStartupUpdate } from './startup-update';
 import { useThemeStorageSync, useWorkspaceTheme } from '@keewebx/themes';
-import { ExtensionsPage } from './extension-host/extensions-page';
-import type { ExtensionRoute, OpenExtensions } from './extension-host/installed-core';
+import { ExtensionsPage, type ExtensionPageRoute } from './extension-host/extensions-page';
 
 declare const __KEEWEBX_BUILD_SHA__: string;
 declare const __KEEWEBX_BUILD_SHA_SHORT__: string;
@@ -51,7 +50,7 @@ Object.assign(window, { __KEEWEBX_BUILD_SHA__, __KEEWEBX_BUILD_SHA_SHORT__, __KE
 function App({ model }: { model: AppModel }) {
     const version = useVaultVersion(model);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [extensionsRoute, setExtensionsRoute] = useState<ExtensionRoute>();
+    const [extensionsRoute, setExtensionsRoute] = useState<ExtensionPageRoute>();
     const [received, setReceived] = useState<ReceivedVault>();
     const [openingAnother, setOpeningAnother] = useState(false);
     const [closingFile, setClosingFile] = useState<FileModel | null>(null);
@@ -72,7 +71,7 @@ function App({ model }: { model: AppModel }) {
         setExtensionsRoute(undefined);
         setSettingsOpen(false);
     }, []);
-    const openExtensions: OpenExtensions = (route, trigger) => {
+    const openExtensions = (route: ExtensionPageRoute, trigger?: HTMLElement) => {
         if (!model.settings.canOpenSettings || access.state !== 'open') return;
         extensionTrigger.current = trigger;
         setExtensionsRoute(route);
@@ -236,6 +235,8 @@ function App({ model }: { model: AppModel }) {
     const syncNotices = webDavSyncNotices(model);
     const showExtensions = extensionsRoute !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
+    const openMesh = syncEnabled && vaultSync?.canPair(model)
+        ? (trigger: HTMLButtonElement) => openExtensions('mesh', trigger) : undefined;
     const settingsPage = showSettings && <Settings model={model} onCloseVault={closeFile}
         hidden={showExtensions} passkeyVaultId={passkeySettingsId} credentialVaultId={credentialSettingsId}
         onExtensions={openExtensions} onBack={() => {
@@ -247,6 +248,7 @@ function App({ model }: { model: AppModel }) {
         showUnlockView();
         if (model.files.hasOpenFiles()) setOpeningAnother(true);
     }}><ExtensionsPage model={model} route={extensionsRoute}
+        onManageLocalFile={() => openExtensions('core.storage.local-file', extensionTrigger.current)}
         fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></OpenVault.Provider>;
     return (
         <>
@@ -261,6 +263,7 @@ function App({ model }: { model: AppModel }) {
                 <div class="app-workspace__body">
                     <Unlock model={model} showForm={!showExtensions} received={received} consumed={() => setReceived(undefined)}
                         onPairDevice={syncId && (trigger => openExtensions(syncId, trigger))}
+                        onMesh={openMesh}
                         onSettings={() => { if (model.settings.canOpenSettings) setSettingsOpen(true); }}
                         onExtensions={trigger => openExtensions('installed', trigger)}
                         onPasskeySetup={(id) => { if (model.settings.canOpenSettings) { setCredentialSettingsId(undefined); setPasskeySettingsId(id); setSettingsOpen(true); } }}
@@ -317,6 +320,7 @@ function App({ model }: { model: AppModel }) {
             version={version}
             onSave={commands.save}
             onGenerator={commands.generator}
+            onMesh={openMesh}
             onSettings={() => { if (model.settings.canOpenSettings) { setCredentialSettingsId(undefined); setPasskeySettingsId(undefined); setSettingsOpen(true); } }}
             onExtensions={trigger => openExtensions('installed', trigger)}
             onLock={() => void lock()}

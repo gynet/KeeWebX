@@ -4,6 +4,16 @@ import { check, generateIdentity, hash, identity, isDigest } from '@keewebx/cryp
 import type { Pair } from '@keewebx/p2p/pairing';
 import { profileFiles } from './files';
 
+// A networked node pairs directly with one owner. Other browsers are
+// introduced in memory, never recovered as independent local pairings.
+function validMembership(peer: Pair) {
+    if (peer.ownerKey === undefined && peer.roster === undefined) {
+        return peer.networkId === undefined || isDigest(peer.networkId);
+    }
+    return isDigest(peer.networkId) && peer.roster === true && peer.ownerKey === peer.key &&
+        /^04[0-9a-f]{128}$/.test(peer.key);
+}
+
 // Use the runtime's structured clone, just as the browser persists the
 // device object. A profile is local state, not a portable vault backup.
 export async function openProfile(directory: string, create = false) {
@@ -30,19 +40,30 @@ export async function openProfile(directory: string, create = false) {
             const value = deserialize(bytes);
             const peer: Pair = value?.peer;
             check(value?.version === 1 && value.owner === local.publicKey &&
-                typeof peer?.key === 'string' && isDigest(peer.secret) && await peerId(peer.key) === id,
+                typeof peer?.key === 'string' && isDigest(peer.secret) &&
+                validMembership(peer) && await peerId(peer.key) === id,
                 'unexpected device record');
             current();
             devices.push({ peer, current, remove });
         }
+        check(devices.length <= 1 || devices.every(({ peer }) => !peer.roster), 'multiple device owners');
         ensureCurrent();
         return devices;
     }
     return {
         local, ensureCurrent, pairedDevices,
         async save(peer: Pair, current: () => boolean) {
+            check(validMembership(peer) && peer.key !== local.publicKey, 'invalid device network');
             const id = await peerId(peer.key);
             const bytes = serialize({ version: 1, owner: local.publicKey, peer }, { binaryType: 'nodebuffer' });
+            if (peer.roster) {
+                // The listener holds the profile lock. Keep the final empty
+                // directory check and owner installation in one synchronous turn.
+                ensureCurrent();
+                check(!readdirSync(directory).some(file => file.endsWith('.peer')), 'multiple device owners');
+            } else {
+                check((await pairedDevices()).every(device => !device.peer.roster), 'multiple device owners');
+            }
             check(current(), 'pairing stopped');
             add(id, bytes);
         },

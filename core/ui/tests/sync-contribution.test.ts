@@ -16,6 +16,7 @@ test('the app binds the bundled provider through one stable set of hooks and UI 
     expect(host.VaultSyncConflicts).toBe(provider.Conflicts);
     expect(host.VaultDeviceStatus).toBe(provider.Status);
     expect(host.PauseVaultSync).toBe(provider.Pause);
+    expect(host.useWithdrawnCopies).toBe(provider.useWithdrawnCopies);
     expect(host.useDeviceSelection).toBe(provider.useSelection);
     expect(host.checkLocalFileChange).toBe(provider.beforeLink);
 });

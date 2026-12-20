@@ -1,5 +1,6 @@
 import type { SyncContribution } from 'app/extension-host/sync-contribution';
 import { runtime, useMesh, useMeshEnabled } from './runtime';
+import { useWithdrawnCopies } from './withdrawn-copies';
 import { canPairDevice } from './host';
 import { queueRemovals } from './store';
 import { checkLocalFileChange, PauseVaultSync, useDeviceSelection } from './vault-sync-method';
@@ -21,6 +22,7 @@ export const contribution = {
     canPair: canPairDevice,
     refresh: model => runtime(model).refresh(),
     acceptCopy: (model, file, source, bytes) => runtime(model).acceptCopy(file, source, bytes),
+    useWithdrawnCopies,
     useSelection: useDeviceSelection,
     beforeLink: checkLocalFileChange,
     beforeRemoval: queueRemovals

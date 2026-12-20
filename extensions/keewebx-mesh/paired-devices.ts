@@ -3,7 +3,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
 import { canPairDevice } from './host';
 import { runtime } from './runtime';
-import { devices, type Device } from './store';
+import { deviceDirectory, type Device, type DeviceDirectory } from './store';
 
 const retryDelays = [500, 1500, 5000];
 const readTimeout = 5000;
@@ -17,7 +17,7 @@ export function usePairedDevices(model: AppModel) {
     const epoch = access.epoch;
     const canPair = canPairDevice(model);
     const [paired, setPaired] = useState<Device>();
-    const [known, setKnown] = useState<{ version: string; devices: Device[] }>();
+    const [known, setKnown] = useState<{ version: string; devices: Device[]; network?: DeviceDirectory['network'] }>();
     const [failed, setFailed] = useState(false);
     const [request, refresh] = useState(0);
     const retry = useCallback(() => refresh(n => n + 1), []);
@@ -66,11 +66,11 @@ export function usePairedDevices(model: AppModel) {
             // An earlier read may never settle after the browser suspends
             // IndexedDB. A late completion cannot replace a newer result.
             timer = window.setTimeout(fail, readTimeout);
-            void devices().then(value => {
+            void deviceDirectory().then(({ network, devices: value }) => {
                 if (!current()) return;
                 clearTimeout(timer);
                 setFailed(false);
-                setKnown({ version, devices: value });
+                setKnown({ version, network, devices: value });
                 setPaired(previous => previous && value.some(d => samePair(d, previous)) ? previous : undefined);
             }, fail);
         }
@@ -86,8 +86,10 @@ export function usePairedDevices(model: AppModel) {
         setKnown(previous => {
             if (previous?.devices.some(d => samePair(d, device))) return previous;
             const others = previous?.devices.filter(d => d.key !== device.key) ?? [];
-            return { version: sync.deviceListVersion, devices: [...others, device] };
+            return { version: sync.deviceListVersion, devices: [...others, device],
+                network: previous?.network?.phase === 'joined' ? previous.network : undefined };
         });
+        retry();
     }
     function removed(device: Device) {
         setPaired(previous => previous && samePair(previous, device) ? undefined : previous);
@@ -102,5 +104,6 @@ export function usePairedDevices(model: AppModel) {
         retry();
     }
     return { list, paired, added, removed, canPair, retry: checkAgain,
+        network: canPair && !failed ? known?.network : undefined,
         failed: canPair && failed, loading: canPair && !list.length && known?.version !== version };
 }

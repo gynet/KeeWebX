@@ -31,7 +31,7 @@ import { pendingRecentRemovals, RecentRemovalChanged, removeRecent, type Pending
 import { webDavAddress } from '@keewebx/webdav/address';
 import type { BrowserAuth } from '@keewebx/browser-auth';
 import { savedAuth, SignInLinks, useWebDavFields, webDavError, WebDavConnectionHelp } from '@keewebx/webdav';
-import { vaultSync, useDeviceSelection } from './extension-host/vault-sync';
+import { vaultSync, useDeviceSelection, useWithdrawnCopies } from './extension-host/vault-sync';
 import type { ReceivedVault } from './extension-host/sync-contribution';
 import { localVaultLocation, vaultLocationIcon } from './vault-location';
 import { canLinkLocalFile, changeLocalFileLink, LocalFileCheckbox, localFileChangeGuard, reportLocalFileLinkFailure, selectLocalFile } from '@keewebx/linked-local-file';
@@ -100,8 +100,9 @@ function toBase64(buf: ArrayBuffer): string {
     return ByteUtils.bytesToBase64(buf);
 }
 
-export function Unlock({ model, showForm = true, extensionRequest = false, onCancelExtensionRequest, onPasskeySetup, canOpen, onOpened, onCreating, onSettings, onExtensions, onPairDevice, received, consumed }: {
+export function Unlock({ model, showForm = true, extensionRequest = false, onCancelExtensionRequest, onPasskeySetup, canOpen, onOpened, onCreating, onSettings, onExtensions, onPairDevice, onMesh, received, consumed }: {
     onPairDevice?(trigger: HTMLButtonElement): void;
+    onMesh?(trigger: HTMLButtonElement): void;
     received?: ReceivedVault; consumed?(): void;
     model: AppModel; showForm?: boolean; extensionRequest?: boolean; onCancelExtensionRequest?(): void; onPasskeySetup(id: string): void;
     canOpen?(): boolean; onOpened?(): void; onCreating?(busy: boolean): void; onSettings?(): void;
@@ -123,14 +124,21 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
     const localAllowed = () => admitted() && model.settings.canOpen;
     const remoteAllowed = () => admitted() && canOpenProvider('webdav');
     const localFileAction = t('Open a file');
-    const recent: RecentFile[] = model.fileInfos.filter(fi => (!additional || !model.files.get(fi.id)?.active) && (!fi.storage || canOpenProvider(fi.storage))).map((fi) => ({
+    const withdrawn = useWithdrawnCopies(model);
+    const candidates: RecentFile[] = model.fileInfos.filter(fi => (!additional || !model.files.get(fi.id)?.active) && (!fi.storage || canOpenProvider(fi.storage))).map((fi) => ({
         id: fi.id,
         name: fi.name,
         storage: fi.storage,
         path: fi.path
     }));
-    const [pane, setPane] = useState<Pane>(() => startup?.kind === 'webdav' && remoteAllowed()
-        ? { kind: 'webdav', url: startup.url } : !additional && recent[0] ? { kind: 'recent', file: recent[0] } : { kind: 'none' });
+    const recent = candidates.filter(file => !withdrawn.ids.has(file.id) &&
+        !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource));
+    const [selection, setPane] = useState<Pane>(() => startup?.kind === 'webdav' && remoteAllowed()
+        ? { kind: 'webdav', url: startup.url } : !additional && candidates[0] ? { kind: 'recent', file: candidates[0] } : { kind: 'none' });
+    // Keep the initial selection while checking a received copy, without
+    // mounting its credential form until it is known to be available.
+    const pane: Pane = selection.kind === 'recent' && !recent.some(file => file.id === selection.file.id)
+        ? { kind: 'none' } : selection;
     const main = useRef<HTMLElement>(null);
     useLayoutEffect(() => {
         if (!showForm) return;
@@ -248,6 +256,11 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
             return current.kind === 'recent' ? current : { kind: 'none' };
         });
     };
+    const launch = (open?: (trigger: HTMLButtonElement) => void) => open && ((trigger: HTMLButtonElement) => {
+        if (busy || !admitted() || !model.settings.canOpenSettings) return;
+        leaveForExtensions();
+        open(trigger);
+    });
     useLayoutEffect(() => {
         if (!received) return;
         consumed?.();
@@ -366,6 +379,11 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                         }}><Icon name="folder-open" size={18} /></button>}
                 </div>
                 <div id="start-sidebar-content" class="start-sidebar-content">
+                {withdrawn.error && <small role="alert">{t('Could not check received vaults. Check browser storage and try again.')}</small>}
+                {withdrawn.ids.size > 0 && !additional && !extensionRequest && onMesh &&
+                    <button type="button" class="link" disabled={busy} onClick={e => launch(onMesh)?.(e.currentTarget)}>
+                        {t('Mesh')} · {t('Pending cleanup')} ({withdrawn.ids.size})
+                    </button>}
                 {recent.length > 0 && <div class="start__vaults-heading">
                     <h2 class="start__heading">{t('Your vaults')}</h2>
                     {canDeselect && <button type="button" class="link" disabled={busy}
@@ -457,11 +475,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                 </button>}
                 </div>
                 {!additional && <StartTools model={model} disabled={busy} beforeOpen={cancelFileRead} onSettings={onSettings}
-                    onExtensions={onExtensions && (trigger => {
-                        if (busy || !admitted() || !model.settings.canOpenSettings) return;
-                        leaveForExtensions();
-                        onExtensions(trigger);
-                    })} />}
+                    onMesh={extensionRequest ? undefined : launch(onMesh)} onExtensions={launch(onExtensions)} />}
             </aside>
             <PanelResizer label={t('Resize Your vaults panel')} value={sidebar.width} min={240} max={sidebar.max}
                 onChange={sidebar.setWidth} onReset={() => sidebar.setWidth(360)} />

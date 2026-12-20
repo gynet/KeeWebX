@@ -37,6 +37,7 @@ test('the JSONL writer builds records solely from recognized events, reasons and
     log('storage.failed', { reason: 'busy' });
     log('relay.renewed', { ttlSeconds: 86_400, durationMs: 205.8, expiresInMs: 86_399_794 });
     log('discovery.retry', { retryMs: 10_000 });
+    arbitrary('pairing.failed', { reason: 'different-network', networkId: 'example' });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const base = { timestamp: expect.any(String), elapsedMs: expect.any(Number) };
     const lines = entries();
@@ -44,7 +45,8 @@ test('the JSONL writer builds records solely from recognized events, reasons and
         { ...base, event: 'node.started' },
         { ...base, event: 'storage.failed', reason: 'busy' },
         { ...base, event: 'relay.renewed', ttlSeconds: 86_400, durationMs: 206, expiresInMs: 86_399_794 },
-        { ...base, event: 'discovery.retry', retryMs: 10_000 }
+        { ...base, event: 'discovery.retry', retryMs: 10_000 },
+        { ...base, event: 'pairing.failed', reason: 'different-network' }
     ]);
     expect(new Date(lines[0].timestamp).toISOString()).toBe(lines[0].timestamp);
     expect(lines[3].elapsedMs).toBeGreaterThanOrEqual(lines[0].elapsedMs);

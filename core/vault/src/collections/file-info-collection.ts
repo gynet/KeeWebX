@@ -1,5 +1,6 @@
 import { Collection } from 'framework/collection';
 import { SettingsStore } from 'comp/settings/settings-store';
+import { storageKey } from 'comp/settings/storage-namespace';
 import { FileInfoModel, type FileInfoProperties } from 'models/file-info-model';
 
 type StoredFile = Partial<FileInfoProperties> & { id: string; name: string };
@@ -44,6 +45,14 @@ class FileInfoCollection extends Collection<FileInfoModel> {
     matchesPersisted(file: FileInfoModel): boolean {
         const stored = readRecentFiles().find(row => row.id === file.id);
         return !!stored && matchesFile(file, stored);
+    }
+
+    /** Check the latest rows without mutating the editor's in-memory list. */
+    somePersisted(test: (row: Readonly<StoredFile>) => boolean): boolean {
+        // No list has been written in a new profile. A blocked read or a
+        // malformed list must still fail, even if no rows loaded at startup.
+        if (!this.length && localStorage[storageKey('fileInfo')] == null) return false;
+        return readRecentFiles().some(test);
     }
 
     /** Remove only the selected row from the latest list, even on retry. */

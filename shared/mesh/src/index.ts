@@ -44,3 +44,7 @@ export { maxCheckpoints, type RecoveryRequest, type RecoveryReply } from './netw
 export * from './network-admission';
 export * from './network-admission-exchange';
 export { memberSecret } from './network-discovery';
+
+export * from './device-network';
+export * from './device-roster';
+export * from './roster-delivery';

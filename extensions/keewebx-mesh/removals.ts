@@ -2,7 +2,10 @@ import { check, nonce, isDigest } from '@keewebx/crypto';
 import { route } from '@keewebx/p2p/pairing';
 import { connect, type Session } from '@keewebx/p2p/session';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { clearRemoval, devices, deviceIdentity, hasGrant, inbox, pendingRemovals, withdraw, type Device, type Removal } from './store';
+import {
+    clearRemoval, devices, deviceIdentity, hasGrant, inbox, isCurrentRemoval, pendingRemovals, withdraw,
+    type Device, type Removal
+} from './store';
 
 export type Disconnected = (device: Device, fileId?: string) => void;
 export interface GrantCheck { key: string; scope: string; current(): boolean }
@@ -71,7 +74,11 @@ export class RemovalDelivery {
                 async ready() {
                     clearTimeout(timer);
                     timer = window.setTimeout(stop, 30000);
-                    if (outgoing) await session.send([outgoing.probe ? 'check' : 'remove', outgoing.token, outgoing.scope]);
+                    if (!outgoing) return;
+                    if (outgoing.probe) return session.send(['check', outgoing.token, outgoing.scope]);
+                    await session.send(['remove', outgoing.token, outgoing.scope], undefined, async () => {
+                        check(await isCurrentRemoval(outgoing), 'superseded removal');
+                    });
                 },
                 async message(fields, bytes) {
                     const [kind, token, scope] = fields;
@@ -113,7 +120,10 @@ export class RemovalDelivery {
         for (const notice of notices) {
             if (!current()) return;
             const device = paired.find(d => d.key === notice.key);
-            if (notice.expires <= Date.now() || (notice.address ? !!device : !device)) {
+            // Headless follows catalog updates and has no per-vault notice
+            // receiver. Network departures use their own return address.
+            const catalogOnly = notice.scope && !notice.address && device?.kind === 'headless';
+            if (catalogOnly || notice.expires <= Date.now() || (notice.address ? !!device : !device)) {
                 await clearRemoval(notice);
                 continue;
             }
@@ -122,7 +132,7 @@ export class RemovalDelivery {
         }
         if (probe?.current()) {
             const device = paired.find(d => d.key === probe.key);
-            if (device) await join(await inbox(device, probe.key), probe.key, undefined, {
+            if (device && device.kind !== 'headless') await join(await inbox(device, probe.key), probe.key, undefined, {
                 key: probe.key, scope: probe.scope, token: nonce(), expires: Date.now() + 60000, probe
             });
         }

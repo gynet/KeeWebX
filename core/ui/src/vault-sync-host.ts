@@ -28,6 +28,39 @@ function check(value: unknown, message: string): asserts value {
     if (!value) throw Error(message);
 }
 
+export type ReceivedVaultRemoval =
+    | { pending: true; retry(): Promise<void> }
+    | { pending: false; remove(beforeDelete: (store: IDBObjectStore) => void): Promise<void> };
+
+// Recent removal calls back into the registered sync provider. Resolve it
+// only when reviewing copies, never while the provider is being registered.
+declare function require(module: './recent-removal'): typeof import('./recent-removal');
+
+/** Bind cleanup to the specific received browser copy selected for review.
+ * A retry may finish a previously committed list update only. */
+export async function receivedVaultRemovals(model: AppModel): Promise<(id: string) => ReceivedVaultRemoval> {
+    const { pendingRecentRemovals, removeRecent } = require('./recent-removal');
+    const pending = await pendingRecentRemovals(model);
+    return id => {
+        const info = model.fileInfos.get(id);
+        const current = () => !!info && model.fileInfos.get(id) === info && !info.storage && !info.path && !!info.shareSource;
+        const job = pending.get(id);
+        if (job) return {
+            pending: true,
+            async retry() {
+                check(current() && job.remaining === 'recent', 'received vault changed');
+                check(await job.retry() === 'removed', 'recent list update pending');
+            }
+        };
+        return {
+            pending: false,
+            async remove(beforeDelete) {
+                check(await removeRecent(model, id, current, beforeDelete) === 'removed', 'recent list update pending');
+            }
+        };
+    };
+}
+
 // Expose the stable root only to the trusted local adapter. On the wire the
 // offer ID is derived separately for each pairing.
 export function vaultRoot(file: FileModel) {

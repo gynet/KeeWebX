@@ -1,6 +1,6 @@
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
-import { t } from 'app/i18n';
+import { currentLocale, t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import { browserKind, selfName, storedName } from './device-name';
 import { memberAlias, memberKind, memberNameLimit, type MemberKind } from './member-state';
@@ -76,14 +76,28 @@ export function ThisDevice({ model }: { model: AppModel }) {
 interface MembersProps {
     model: AppModel;
     list: Device[];
+    compact?: boolean;
+    owner?: boolean;
     selectedVaults(key: string): number;
     removed(device: Device): void;
     failed(): void;
 }
 
-export function Members({ model, list, selectedVaults, removed, failed }: MembersProps) {
+function LastSeen({ at }: { at: number }) {
+    const date = new Date(at);
+    const label = t('Last seen · {}', date.toLocaleString(currentLocale(), { dateStyle: 'short', timeStyle: 'short' }));
+    return <time class="mesh-last-seen" dateTime={date.toISOString()} title={label}>{label}</time>;
+}
+
+export function Members({ model, list, compact, owner, selectedVaults, removed, failed }: MembersProps) {
     const sync = runtime(model);
     const [editing, edit] = useState<string>();
+    const [expanded, expand] = useState<string>();
+    const [, refresh] = useState(0);
+    useLayoutEffect(() => {
+        // The session emits only on first contact and when the displayed minute changes.
+        if (compact) return sync.peerSessions.onLastSeen(() => refresh(n => n + 1));
+    }, [compact, sync]);
     const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
     const count = members.filter(({ status }) => status === 'online').length;
     return <section class="device-sync__devices" aria-label={t('Paired devices')}>
@@ -95,41 +109,52 @@ export function Members({ model, list, selectedVaults, removed, failed }: Member
             const kind = memberKind(device.kind);
             const name = deviceName(device);
             const destinations = selectedVaults(device.key);
+            const open = expanded === device.key;
+            const lastSeen = compact && sync.peerSessions.lastSeen(device);
+            const rename = editing !== device.key && <button class="link" type="button"
+                aria-label={t('Rename {}', name)} onClick={() => edit(device.key)}>{t('Rename')}</button>;
+            const remove = owner && <button type="button" class="link device-sync__remove" onClick={() => {
+                if (confirm(t('Remove {} from this network? Sharing and sync with this device will stop.', name))) {
+                    void sync.revoke(device).then(() => removed(device)).catch(failed);
+                }
+            }}>{t('Remove device')}</button>;
             return <div key={device.key} class="device-sync__peer">
                 <div class="device-sync__member">
                     <Icon name={kind ? icons[kind] : 'user-lock'} size={20} />
                     <span class="device-sync__member-name">
-                        <strong>{name}</strong>
-                        {editing !== device.key && <button class="link" type="button"
-                            aria-label={t('Rename {}', name)} onClick={() => edit(device.key)}>{t('Rename')}</button>}
+                        <strong title={compact ? name : undefined}>{name}</strong>
+                        {compact ? lastSeen && <LastSeen at={lastSeen} /> : rename}
                     </span>
-                    <small data-presence={status}>{statusLabel(status)}</small>
-                    <select aria-label={t('Device type for {}', name)} value={kind ?? ''}
-                        onChange={event => {
-                            const value = memberKind(event.currentTarget.value);
-                            event.currentTarget.value = kind ?? '';
-                            void sync.labelDevice(device, { kind: value }).catch(failed);
-                        }}>
-                        <option value="">{kindLabel()}</option>
-                        {(['desktop', 'mobile', 'headless'] as const).map(type =>
-                            <option value={type} key={type}>{kindLabel(type)}</option>)}
-                    </select>
-                    <button type="button" class="link" onClick={() => {
-                        if (confirm(t('Unpair {}? Sharing and sync stop for all vaults. Both devices keep their copies.', name))) {
-                            void sync.revoke(device).then(() => removed(device)).catch(failed);
-                        }
-                    }}>{t('Remove device')}</button>
+                    <small data-presence={status}>{compact && status !== 'online' ? t('Offline') : statusLabel(status)}</small>
+                    {compact ? <button type="button" class="link mesh-more" aria-label={t('Device options for {}', name)}
+                        aria-expanded={open} onClick={() => { edit(undefined); expand(open ? undefined : device.key); }}>
+                        <span aria-hidden="true">⋯</span>
+                    </button> : <>
+                        <select disabled={!!device.networkId && kind === 'headless'} aria-label={t('Device type for {}', name)} value={kind ?? ''}
+                            onChange={event => {
+                                const value = memberKind(event.currentTarget.value);
+                                event.currentTarget.value = kind ?? '';
+                                void sync.labelDevice(device, { kind: value }).catch(failed);
+                            }}>
+                            <option value="">{kindLabel()}</option>
+                            {(['desktop', 'mobile', 'headless'] as const)
+                                .filter(type => type !== 'headless' || !device.networkId || kind === 'headless').map(type =>
+                                <option value={type} key={type}>{kindLabel(type)}</option>)}
+                        </select>
+                        {remove}
+                    </>}
                 </div>
+                {compact && open && (rename || remove) && <div class="device-sync__actions">{rename}{remove}</div>}
                 {editing === device.key && <NameEditor name={memberAlias(device)} label={t('Device name')}
                     placeholder={device.proposedName || deviceName({ key: device.key, name: '' })}
                     hint={t('This label stays in this browser.')}
                     save={name => sync.labelDevice(device, { name })}
                     close={() => edit(active => active === device.key ? undefined : active)} />}
-                {destinations > 0 && <small class="muted">
+                {!compact && destinations > 0 && <small class="muted">
                     {t('Open vaults using this device for storage · {}', String(destinations))}
                 </small>}
             </div>;
         })}
-        <small class="muted">{t('Device types are labels you choose in this browser.')}</small>
+        {!compact && <small class="muted">{t('Device types are labels you choose in this browser.')}</small>}
     </section>;
 }

@@ -2,9 +2,40 @@ import { vaultRoot } from 'app/vault-sync-host';
 import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 import { check, encode, hash, nonce } from '@keewebx/crypto';
 import type { FileModel } from 'models/file-model';
-import { grantSecret, removalId, type Device, type Peer, type VaultState } from './store';
+import { receivedStatusKey, vaultStateKey } from './records';
+import type { Operation } from './revisions/transaction';
+import { grantSecret, removalId, withdrawalKey, withdrawals, type Device, type Peer, type VaultState, type Withdrawals } from './store';
 
 export const scope = (file: FileModel) => hash(encode('vault', vaultRoot(file)).buffer);
+
+// Only the live import owns this snapshot. Do not add it to the file's
+// persistent provenance or pass internal grant data through the host API.
+const requests = new WeakMap<ShareSource, Withdrawals>();
+
+export async function prepareImport(device: Device, id: string): Promise<ShareSource> {
+    const [owner, snapshot] = await Promise.all([ownerTag(device, id), withdrawals(device.key)]);
+    const source = { id, owner };
+    requests.set(source, snapshot);
+    return source;
+}
+
+// The owner can stop sharing between the download and the first unlock.
+// Read the marker in the enrollment transaction. Its request callback runs
+// after update() queues the initial record, but before that write can commit.
+export function trackImportedPeer(store: IDBObjectStore, read: Operation<void>['read'], fileId: string,
+    record: VaultState, peer: Peer, source: ShareSource) {
+    const vault = peer.scope;
+    check(vault, 'missing scope');
+    peer.source = { id: source.id, owner: source.owner };
+    const before = requests.get(source)?.get(vault);
+    read(store.get(withdrawalKey(peer.key)), (history?: Withdrawals) => {
+        const stopped = history?.get(vault) !== before;
+        store.put(stopped, receivedStatusKey(fileId, source));
+        if (!stopped) return;
+        peer.paused = peer.removed = true;
+        store.put(record, vaultStateKey(fileId));
+    });
+}
 
 // A received vault is bound to the specific pairing and the decrypted root.
 // Neither a matching filename nor a previous pairing with the same key suffices.

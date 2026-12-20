@@ -51,7 +51,7 @@ let streaming = false;
 let holdOpen: Promise<void> | undefined;
 const catalogs: {
     key: string; hooks: Hooks; stop: ReturnType<typeof mock>; refresh: ReturnType<typeof mock>;
-    probe: ReturnType<typeof mock>; rename: ReturnType<typeof mock>
+    probe: ReturnType<typeof mock>; rename: ReturnType<typeof mock>; withdraw: ReturnType<typeof mock>
 }[] = [];
 mock.module('../discovery', () => ({
     async openCatalog(_model: AppModel, _transport: unknown, _network: unknown, peer: Device, hooks: Hooks) {
@@ -59,9 +59,10 @@ mock.module('../discovery', () => ({
         const refresh = mock(async (_id: string) => {});
         const probe = mock(() => {});
         const rename = mock(async (_name: string) => {});
-        catalogs.push({ key: peer.key, hooks, stop, refresh, probe, rename });
+        const withdraw = mock(async (_id: string) => {});
+        catalogs.push({ key: peer.key, hooks, stop, refresh, probe, rename, withdraw });
         if (holdOpen) await holdOpen;
-        return streaming ? { stop, streaming, refresh, probe, rename } : { stop, probe, rename };
+        return streaming ? { stop, streaming, refresh, probe, rename, withdraw, canWithdraw: !!peer.roster } : { stop, probe, rename };
     }
 }));
 const pending: Removal[] = [];
@@ -127,6 +128,9 @@ const saveDeviceLabel = mock(async (_device: Device, _label: MemberLabel, curren
 const saveProposedName = mock(async (_device: Device, _name: string, _current: () => boolean) => false);
 const scan = mock(async () => [...pending]);
 mock.module('../store', () => ({
+    storeRoster: mock(), storedRoster: mock(),
+    createDeviceNetwork: mock(), beginLeave: mock(), finishLeave: mock(), recordLastSeen: mock(async () => {}),
+    deviceDirectory: async () => ({ network: { phase: 'joined', revision: 1, networkId: nonce(), ownerKey: identity.publicKey, role: 'owner' }, devices: [] }),
     cacheDb: async () => ({}),
     state: async (id: string) => structuredClone(records.get(id)),
     grantSecret: async (scope: string) => scope,
@@ -138,6 +142,7 @@ mock.module('../store', () => ({
         }
     },
     removalId: (key: string, vault: string) => key + '/' + vault,
+    withdrawals: mock(), withdrawalKey: mock(), isCurrentRemoval: mock(),
     pendingRemovals: scan, clearRemoval: mock(), hasGrant: mock(), withdraw: mock(),
     removeDevice: mock(), addDevice: mock(), pairedDevice: mock(), saveDeviceLabel, saveProposedName,
     stopGrants(_store: unknown, _id: string, record: VaultState, scope: string, selected?: Peer) {
@@ -335,6 +340,32 @@ test('a browser with no open vaults keeps every paired device online independent
             expect(sync.peerSessions.status(room.key)).toBe('online');
         }
     } finally { detach(); }
+});
+
+test('last seen follows the live device session even without an open vault', async () => {
+    const sync = profile([]);
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    const changes = mock(() => {});
+    const unsubscribe = sync.peerSessions.onLastSeen(changes);
+    try {
+        await waitForCatalog();
+        const { hooks } = catalogs[0];
+        expect(sync.peerSessions.lastSeen(device)).toBeUndefined();
+        ready(hooks);
+        expect(sync.peerSessions.lastSeen(device)).toBe(Date.now());
+        clock.advance(25_000);
+        hooks.heartbeat!('ack');
+        const lastReply = Date.now();
+        hooks.closed();
+        clock.advance(1000);
+        hooks.heartbeat!('ack');
+        expect(sync.peerSessions.lastSeen(device)).toBe(lastReply);
+        expect(sync.peerSessions.lastSeen({ ...device, secret: nonce() })).toBeUndefined();
+        expect(changes).toHaveBeenCalled();
+        sync.peerSessions.forgetLastSeen();
+        expect(sync.peerSessions.lastSeen(device)).toBeUndefined();
+    } finally { unsubscribe(); detach(); }
 });
 
 test('closing a shared vault refreshes only the affected listing and clears its receipt', async () => {
@@ -974,6 +1005,27 @@ test('reclassifying a Headless node as mobile replaces just its backup session',
         old.hooks.closed();
         clock.advance(10_000);
         expect(catalogs).toHaveLength(3);
+        expect(sync.peerSessions.status(device.key)).toBe('online');
+    } finally { detach(); }
+});
+
+test('a live withdrawal stops one vault without restarting the member heartbeat', async () => {
+    streaming = true;
+    installed = [{ ...device, roster: true }];
+    const sync = profile();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const live = catalogs[0];
+        ready(live.hooks);
+        const id = await offerId(device, files[0].id);
+        await sync.allowCopies(files[0], installed, false);
+        expect(live.withdraw).toHaveBeenCalledWith(id);
+        expect(records.get(files[0].id)!.copyGrants).toEqual([]);
+        expect(records.get(files[1].id)!.copyGrants).toHaveLength(1);
+        await sync.allowCopies(files[0], installed, true);
+        expect(live.refresh).toHaveBeenCalledWith(id);
+        expect(live.stop).not.toHaveBeenCalled();
         expect(sync.peerSessions.status(device.key)).toBe('online');
     } finally { detach(); }
 });

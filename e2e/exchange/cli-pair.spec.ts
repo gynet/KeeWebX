@@ -50,7 +50,10 @@ function startNode(executable: string, config: string) {
     });
     function waitFor(message: string, condition: () => boolean, timeout = 90_000) {
         return expect.poll(() => {
-            if (failed || child.exitCode !== null || child.signalCode !== null) throw Error('Headless node stopped early');
+            if (failed || child.exitCode !== null || child.signalCode !== null) {
+                const reason = child.signalCode ?? (child.exitCode === null ? 'stream error' : `exit ${child.exitCode}`);
+                throw Error(`Headless stopped during "${message}" (${reason})`);
+            }
             return condition();
         }, { timeout, message }).toBe(true);
     }
@@ -261,6 +264,10 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         }
     }
     async function pair(mode: 'new' | 'switch-apps' | 'replace') {
+        if (mode !== 'replace') {
+            await page.getByRole('button', { name: 'Create network', exact: true }).click();
+            await expect(page.getByRole('button', { name: /^Add Headless/ })).toBeVisible();
+        }
         const node = cli.start();
         await node.invitation(cli.invitationFile);
         await panel.locator('input[type=file]:not([capture])').setInputFiles(cli.invitationFile);
@@ -339,6 +346,11 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const second = cli.start();
     await second.online();
     await second.snapshot('unchanged');
+    // On phones the vault sidebar is a drawer. Keep it open during the
+    // heartbeat checks, then close it to edit without opening Mesh.
+    const browse = page.getByRole('button', { name: 'Browse vault', exact: true });
+    const mobile = await browse.isVisible();
+    if (mobile) await browse.click();
     await confirmed(homeBackup);
     cli.checkBackup();
 
@@ -357,16 +369,20 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
         cli.checkBackup();
     }
     // Editing and saving with the settings panel closed must deliver exactly one new revision.
+    if (mobile) await browse.click();
     const beforeEdit = await cli.directSession('restored');
     await page.getByRole('button', { name: 'New entry', exact: true }).click();
     const editor = page.locator('.entry-editor');
     await editor.getByLabel('Title', { exact: true }).fill('Saved with Mesh closed');
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    if (mobile) await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('.entry-row').filter({ hasText: 'Saved with Mesh closed' })).toBeVisible();
     await expect(localSave).toHaveText('Saved in browser', { timeout: 30_000 });
     await second.snapshot('saved');
     await expect(devices).toHaveCount(0);
+    if (mobile) await browse.click();
     await confirmed(homeBackup);
+    if (mobile) await browse.click();
     await cli.expectDeliverySince(beforeEdit);
     cli.checkBackup(2);
 

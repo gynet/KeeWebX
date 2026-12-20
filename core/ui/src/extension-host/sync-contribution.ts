@@ -20,7 +20,7 @@ type Vault = Workspace & { file: FileModel };
 export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> {
     readonly apiVersion: 1;
     readonly extension: CoreExtension<'sync'> & { readonly id: Id };
-    getSettings(): ComponentType<Workspace & { onManageLocalFile(): void }>;
+    getSettings(): ComponentType<Workspace & { onManageLocalFile(): void; overview?: boolean }>;
     Notice: ComponentType<Workspace>;
     Conflicts: ComponentType<Workspace>;
     Status: ComponentType<Vault>;
@@ -32,6 +32,8 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
     canPair(model: AppModel): boolean;
     refresh(model: AppModel): void;
     acceptCopy(model: AppModel, file: FileModel, source: ReceivedVault['source'], bytes: ArrayBuffer): Promise<void>;
+    /** Received copies retired by their source belong in the provider's recovery view. */
+    useWithdrawnCopies(model: AppModel): { ids: ReadonlySet<string>; loading: boolean; error: boolean };
     useSelection(model: AppModel, id?: string, locked?: boolean): boolean | 'error' | undefined;
     beforeLink(model: AppModel, file: FileModel, linking: boolean, current: () => boolean): Promise<void>;
     beforeRemoval(store: IDBObjectStore, id: string): void;
@@ -40,7 +42,7 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
 const slots = [
     'getSettings', 'Notice', 'Conflicts', 'Status', 'Pause',
     'useLifecycle', 'useEnabled', 'canPair', 'refresh', 'acceptCopy',
-    'useSelection', 'beforeLink', 'beforeRemoval'
+    'useWithdrawnCopies', 'useSelection', 'beforeLink', 'beforeRemoval'
 ] as const satisfies readonly (keyof SyncContribution)[];
 
 /** Validate once before rendering. Never load the settings panel during registration. */

@@ -9,8 +9,9 @@ import { t } from './i18n';
 import { commandKey, editingText } from './keyboard';
 import { shortcutKeys } from './keyboard-shortcuts';
 
-export function StartTools({ model, beforeOpen, disabled, onSettings, onExtensions }: {
+export function StartTools({ model, beforeOpen, disabled, onSettings, onExtensions, onMesh }: {
     model: AppModel; beforeOpen(): void; disabled: boolean; onSettings?(): void; onExtensions?(trigger: HTMLButtonElement): void;
+    onMesh?(trigger: HTMLButtonElement): void;
 }) {
     const root = useRef<HTMLDivElement>(null);
     const [generating, setGenerating] = useState(false);
@@ -47,6 +48,10 @@ export function StartTools({ model, beforeOpen, disabled, onSettings, onExtensio
         } catch { setMessage(t('Could not copy. Reveal the password and copy it manually.')); }
     };
     return <div ref={root} class="start__utilities">
+        {onMesh && <button type="button" id="open-mesh" disabled={disabled} onClick={event => onMesh(event.currentTarget)}
+            aria-label={t('Mesh')} title={t('Mesh')}>
+            <Icon name="sync-alt" size={20} /><span>{t('Mesh')}</span>
+        </button>}
         {model.settings.canOpenGenerator &&
             <button type="button" disabled={disabled} onClick={generate} aria-label={t('Password generator')} title={t('Password generator')}>
                 <Icon name="key" size={20} /><span>{t('Generator')}</span>

@@ -15,8 +15,8 @@ const modules = new Map([
         ...suites('shared/p2p', 'pairing', 'device-names')
     ]],
     ['members', [
-        ...suites(mesh, 'member-state', 'device-name', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-selection'),
-        ...suites('shared/mesh', 'catalog-index', 'membership', 'network-catalog')
+        ...suites(mesh, 'member-state', 'device-name', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
+        ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog')
     ]],
     ['versions', [
         ...suites(mesh, 'publication-plan', 'revision-resume'),
@@ -30,12 +30,12 @@ const modules = new Map([
     ['sync', [
         ...suites('core/ui', 'sync-contribution'),
         ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'mesh-services'),
-        ...suites(sync, 'catalog', 'live-catalog', 'heartbeat', 'peer-session', 'compatibility', 'exchange', 'replication')
+        ...suites(sync, 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [
         ...suites(mesh, 'headless-sync'),
         ...suites('companions/headless', 'inbox-client', 'inbox-cli', 'inbox-kdbx', 'follow', 'receiver', 'receiver-link',
-            'history', 'concurrent-writers', 'recovery', 'diagnostics', 'node-command', 'relay', 'serve')
+            'history', 'concurrent-writers', 'recovery', 'diagnostics', 'node-command', 'pair-device', 'relay', 'serve', 'serve-network')
     ]]
 ]);
 

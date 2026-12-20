@@ -252,8 +252,10 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     }));
     const names = record?.sharing?.names.join(', ');
     const published = usePublishedHistory(model, file);
-    const direction = received ? t('Received') : names ? t('Shared') : published ? t('History shared') : '';
-    const description = names ? received ? t('Received from {}', names) : t('Shared with {}', names) : direction;
+    const withdrawn = received && peers.some(peer => peer.key === record?.sharing?.source && peer.removed);
+    const direction = withdrawn ? t('Sharing stopped') : received ? t('Received') : names ? t('Shared') : published ? t('History shared') : '';
+    const description = withdrawn ? t('The owner stopped sharing this vault. This local copy no longer receives updates.') :
+        names ? received ? t('Received from {}', names) : t('Shared with {}', names) : direction;
     return {
         ...progress, peers, nodes, ready, current, queued, storage, hasStorage, direction, description, received,
         sharing: record?.sharing, previous: record?.previous, missing: record?.error === 'missing',

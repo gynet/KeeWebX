@@ -14,9 +14,11 @@ import { Icon } from 'ui-kit/mark';
 import type { Device } from './store';
 
 function pairingError(reason?: PairingFailure, turnAllowed = false) {
+    if (reason === 'create-first') return t('Create a network before adding Headless.');
     if (reason === 'expired') return t('This invitation is outside its 10-minute window. Check both device clocks and create a new code.');
     if (reason === 'relay') return t('Could not reach any discovery relay. Check your connection and the relay addresses on both devices, then create a new invitation.');
     if (reason === 'handshake') return t('The secure handshake failed. Create a new invitation and compare the codes again.');
+    if (reason === 'different-network') return t('Leave your current network before joining another one.');
     if (reason === 'duplicate') return t('This device is already paired. Check Paired devices on both devices.');
     if (reason === 'changed') return t('The pairing changed while you were confirming. Check Paired devices before trying again.');
     if (reason === 'read-failed') return t('Could not read paired devices in this browser. Check browser storage and try again.');
@@ -39,9 +41,15 @@ function inviteError(error: unknown) {
     return t('Could not open the photo. Try a JPEG, PNG or the invitation file.');
 }
 
-type Props = { model: AppModel; onPaired(device: Device): void; onStart(): void };
+interface Props {
+    model: AppModel;
+    owner?: boolean;
+    onCreate(): Promise<void>;
+    onPaired(device: Device): void;
+    onStart(): void;
+}
 
-export function Pairing({ additional, model, onPaired, onStart }: Props & { additional: boolean }) {
+export function Pairing({ additional, model, owner, onCreate, onPaired, onStart }: Props & { additional: boolean }) {
     const [adding, setAdding] = useState(false);
     // A refreshed list can gain its first row between the local commit
     // and the peer's final receipt. Keep the handshake mounted until then.
@@ -51,7 +59,7 @@ export function Pairing({ additional, model, onPaired, onStart }: Props & { addi
                 <Icon name={adding ? 'chevron' : 'plus'} />{t('Pair another device')}
             </button>
         </div>}
-        {(!additional || adding) && <PairingSession model={model}
+        {(!additional || adding) && <PairingSession model={model} owner={owner} onCreate={onCreate}
             onStart={() => { setAdding(true); onStart(); }}
             onPaired={device => {
                 setAdding(false);
@@ -61,11 +69,12 @@ export function Pairing({ additional, model, onPaired, onStart }: Props & { addi
 }
 
 // Closing the panel unmounts this session and stops its camera and handshake.
-function PairingSession({ model, onPaired, onStart }: Props) {
+function PairingSession({ model, owner, onCreate, onPaired, onStart }: Props) {
     const sync = runtime(model);
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
+    const [creating, setCreating] = useState(false);
     const [phase, setPhase] = useState<'discovery' | 'retry' | 'direct'>('discovery');
     const progress = phase === 'direct' ? t(sync.turn ? 'Device found. Connecting…' : 'Device found. Connecting directly…') :
         phase === 'retry' ? t('Retrying the connection… Keep both pages visible.') : '';
@@ -126,7 +135,16 @@ function PairingSession({ model, onPaired, onStart }: Props) {
             cancel();
         };
     }, [model, sync.config, sync.turn]);
+    async function create() {
+        if (creating || busy || owner) return;
+        setCreating(true);
+        setError('');
+        try { await onCreate(); }
+        catch { setError(t('Could not create the network. Check browser storage and try again.')); }
+        finally { setCreating(false); }
+    }
     async function start(source?: File | 'camera') {
+        if (creating || (!owner && !source)) return;
         cancel();
         onStart();
         setBusy(true); setError('');
@@ -155,7 +173,9 @@ function PairingSession({ model, onPaired, onStart }: Props) {
                     text = await readInvitation(source, current);
                 }
                 if (!current()) return;
-                parseInvitation(text);
+                const { role } = parseInvitation(text);
+                if (!owner && role === 'headless') return failed('create-first');
+                if (owner && role === 'browser') return failed('different-network');
                 setScanning(false);
                 setReading(false);
             } catch (error) {
@@ -226,23 +246,29 @@ function PairingSession({ model, onPaired, onStart }: Props) {
     return <div class="device-sync__pair" data-awaiting-foreground={awaitingForeground || undefined}>
         {!busy && <>
             <div class="device-sync__choices">
-                <button type="button" class="pill" onClick={() => void start()}>
+                {owner ? <button type="button" class="pill" onClick={() => void start()}>
                     <Icon name="qrcode" size={24} />
                     <strong>{t('Invite device')}</strong>
                     <small>{t('Show QR code')}</small>
-                </button>
-                <button type="button" class="pill" onClick={() => {
+                </button> : <button type="button" class="pill" disabled={creating} onClick={() => void create()}>
+                    <Icon name="plus" size={24} />
+                    <strong>{t('Create network')}</strong>
+                </button>}
+                <button type="button" class="pill" disabled={creating} onClick={() => {
                     if (liveCamera) void start('camera');
                     else (touch ? camera : picker).current?.click();
                 }}>
                     <Icon name="camera" size={24} />
-                    <strong>{t('Join network')}</strong>
+                    <strong>{t(owner ? 'Add Headless' : 'Join existing network')}</strong>
                     <small>{t(liveCamera ? 'Scan QR code' : touch ? 'Take a QR photo' : 'Open invitation')}</small>
                 </button>
             </div>
+            <small class="muted">{owner
+                ? t('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.')
+                : t('Create a network to become its owner, or join one using an invitation from another browser.')}</small>
             <small class="muted">{t('Pairing alone shares no vaults. Only pair devices you trust.')}</small>
             <div class="device-sync__options">
-                <button type="button" class="link" onClick={() => picker.current?.click()}>{t('Choose QR photo or file')}</button>
+                <button type="button" class="link" disabled={creating} onClick={() => picker.current?.click()}>{t('Choose QR photo or file')}</button>
                 <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={e => selected(e.currentTarget)} />
                 <input ref={picker} type="file" hidden accept={invitationFileAccept(navigator)} onChange={e => selected(e.currentTarget)} />
             </div>

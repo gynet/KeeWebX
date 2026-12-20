@@ -63,7 +63,8 @@ export async function pendingRecentRemovals(model: AppModel): Promise<Map<string
 }
 
 /** Keep the recent entry until both the browser copy and any local file link are gone. */
-export async function removeRecent(model: AppModel, id: string, confirm: () => boolean): Promise<RecentRemovalResult> {
+export async function removeRecent(model: AppModel, id: string, confirm: () => boolean,
+    beforeDelete?: (store: IDBObjectStore) => void): Promise<RecentRemovalResult> {
     const { info, storage, path, current, opened } = removalTarget(model, id);
     // Opening the browser database may yield. Repeat the check at the
     // transaction boundary, where a false result alone would mean a no-op.
@@ -81,6 +82,9 @@ export async function removeRecent(model: AppModel, id: string, confirm: () => b
             else if (!current()) reject(new RecentRemovalChanged());
             else resolve();
         }, canRemove, storage ? undefined : store => {
+            // Queue snapshot checks ahead of every delete. A failed check
+            // aborts the same transaction as the removal and its marker.
+            beforeDelete?.(store);
             vaultSync?.beforeRemoval(store, id);
             if (opened !== undefined) store.put(opened, removedCopyKey(id));
         });

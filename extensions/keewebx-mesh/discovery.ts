@@ -7,6 +7,7 @@ import type { FileModel } from 'models/file-model';
 import type { AppModel } from 'models/app-model';
 import { canPairDevice, clean, eligible, ownsVault, readSharedCopy } from './host';
 import { deviceIdentity, devices, state, update, type Device } from './store';
+import { rosterSync } from './roster-sync';
 import { selfName } from './device-name';
 
 // A device session can outlive any particular set of open vaults. Recompute
@@ -43,6 +44,7 @@ export async function listShared(model: AppModel, peer: Device) {
 
 export async function openCatalog(model: AppModel, transport: PairTransport, network: Network, device: Device, hooks: {
     current(): boolean;
+    rosterChanged?(revoked: string[], removed: boolean): void;
     negotiating?(): void;
     unreachable?(): void;
     heartbeat?(event: HeartbeatEvent): void;
@@ -67,6 +69,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
         deviceName: selfName(), named: hooks.named,
+        roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged),
         negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat,
         stored: hooks.stored && ((offer, head) => {
@@ -85,7 +88,9 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             // A newly unlocked vault can join a resident session. Preserve
             // the original binding if a second copy with the same root opens.
             for (const [id, file] of visible.files) {
-                if (!local.has(id)) local.set(id, file);
+                const previous = local.get(id);
+                if (!previous || (previous.id === file.id &&
+                    (!previous.active || model.files.get(file.id) === file))) local.set(id, file);
             }
             return visible.offers.filter(offer => visible.files.get(offer.id) === local.get(offer.id));
         },

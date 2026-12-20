@@ -133,6 +133,7 @@ function clampToolbar(point: ToolbarPoint, width: number, height: number): Toolb
 
 export function Vault(props: {
     model: AppModel; version: number; onSettings(): void; onExtensions(trigger: HTMLButtonElement): void;
+    onMesh?(trigger: HTMLButtonElement): void;
     onLock(): void; onOpenAnother?(): void; onSave(): void; onGenerator(): void; onCloseVault?(file: FileModel): void;
 }) {
     const { model } = props;
@@ -632,6 +633,14 @@ export function Vault(props: {
                     <button type="button" class="round" aria-label={t('Browse groups')} title={t('Browse groups')} onClick={sidebar.toggle}><Icon name="folder" size={18} /></button>
                     <button type="button" class="round" aria-label={t('Trash')} title={t('Trash')} onClick={() => changeFilter({ trash: true })}><Icon name="trash" size={18} /></button>
                 </div>}
+                {props.onMesh && <button type="button" id="open-mesh" class="nav-row side__extensions"
+                    aria-label={t('Mesh')} title={t('Mesh')} onClick={event => {
+                        closeNavigation();
+                        props.onMesh?.(event.currentTarget);
+                    }}>
+                    <Icon name="sync-alt" size={18} />
+                    <span class="nav-row__label">{t('Mesh')}</span>
+                </button>}
                 {model.settings.canOpenSettings && <button type="button" id="open-extensions" class="nav-row side__extensions"
                     aria-label={t('Extensions')} title={t('Extensions')} onClick={event => {
                         closeNavigation();

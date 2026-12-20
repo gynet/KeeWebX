@@ -1,4 +1,9 @@
-import { deviceKey, discardLegacyVisibility, revokeUploads, vaultStateKey, type StorageGrant } from './records';
+import { assertNetworkCurrent, beginNetworkExit, changeMembers, finishNetworkExit, joinDeviceNetwork, newerRoster,
+    readDeviceNetwork, type DeviceNetwork } from '@keewebx/mesh';
+import type { PublishedRoster } from './roster-delivery';
+import type { ShareSource } from '@keewebx/sync/catalog';
+import { withdrawnByOwner } from './withdrawal-state';
+import { deviceKey, receivedStatusKey, discardLegacyVisibility, revokeUploads, vaultStateKey, type StorageGrant } from './records';
 import { notifyReportCommit } from './revisions/report-changes';
 import { notifyFileCommit } from 'storage/file-changes';
 import { conflictCopies } from './revisions/conflict-copies';
@@ -12,6 +17,7 @@ import { fileTransaction, requestReader, sameBytes, type Operation } from './rev
 
 export interface Peer extends Pair {
     name: string;
+    source?: ShareSource;
     paused?: boolean;
     removed?: boolean;
     awaitingConsent?: boolean;
@@ -92,6 +98,13 @@ export function deviceIdentity() {
 export async function state(id: string): Promise<VaultState> {
     return await transaction<VaultState>(vaultStateKey(id)) || { peers: [] };
 }
+export async function receivedCopyStopped(fileId: string, source: ShareSource) {
+    const marker = await transaction<boolean | undefined>(receivedStatusKey(fileId, source));
+    // Earlier clients did not maintain a separate picker index.
+    if (marker === undefined) return withdrawnByOwner(source, await state(fileId));
+    check(typeof marker === 'boolean', 'invalid copy status');
+    return marker;
+}
 export async function saved(id: string) {
     const bytes = await transaction<ArrayBuffer>(id);
     check(bytes instanceof ArrayBuffer && bytes.byteLength, 'not saved');
@@ -131,6 +144,8 @@ export async function update(id: string, edit: VaultEdit, expected?: ArrayBuffer
 }
 
 export interface Device extends Pair, DeviceNames {
+    lastSeen?: number;
+    admission?: string;
     /** Local display label. Never interpreted as a capability of a peer. */
     kind?: MemberKind;
 }
@@ -151,11 +166,210 @@ export function assertPaired(store: IDBObjectStore, read: Operation<void>['read'
     });
 }
 
+const membershipKey = ['device-sync-membership', 1];
+
+export interface DeviceDirectory {
+    network: DeviceNetwork;
+    devices: Device[];
+}
+
+function sameDirectory(list: readonly Device[], expected: readonly Device[]) {
+    return list.length === expected.length && list.every((peer, index) =>
+        peer.key === expected[index].key && peer.secret === expected[index].secret &&
+        peer.admission === expected[index].admission);
+}
+
+// Legacy rows predate network identities. A missing membership beside a
+// modern directory must never silently grant peer-to-peer removal rights.
+function legacyPeer(peer: Device) {
+    return peer.networkId === undefined && peer.ownerKey === undefined &&
+        peer.admission === undefined && peer.roster === undefined;
+}
+
+function directoryNetwork(value: unknown, list: Device[]) {
+    const network = readDeviceNetwork(value);
+    if (value === undefined || network.role === 'legacy') check(list.every(legacyPeer), 'missing membership');
+    if (value !== undefined) check(!list.length || network.phase === 'joined', 'inconsistent membership');
+    return network;
+}
+
+// Read the profile and the roster on one IndexedDB snapshot. Older clients
+// stored only the roster. Adopt that set once without modifying its grants.
+export async function deviceDirectory(): Promise<DeviceDirectory> {
+    let directory!: DeviceDirectory;
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        validateDeviceList(list);
+        const read = requestReader(() => {}, abort);
+        read(store.get(membershipKey), value => {
+            let network = directoryNetwork(value, list);
+            if (value === undefined && list.length) {
+                network = joinDeviceNetwork(network, nonce());
+                store.put(network, membershipKey);
+            }
+            directory = { network, devices: list };
+        });
+    });
+    return directory;
+}
+
+const publishedKey = ['device-sync-roster', 1];
+
+export async function createDeviceNetwork(current: () => boolean) {
+    const me = await deviceIdentity();
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        check(!list.length, 'already paired');
+        const read = requestReader(() => check(current(), 'stale session'), abort);
+        read(store.get(membershipKey), value => {
+            const network = readDeviceNetwork(value);
+            check(network.phase === 'detached', 'already joined');
+            store.put(joinDeviceNetwork(network, nonce(), me.publicKey, 'owner'), membershipKey);
+        });
+    });
+}
+
+export async function storedRoster() {
+    return transaction<PublishedRoster | undefined>(publishedKey);
+}
+
+interface PendingExit {
+    retiring: Device[];
+    removedByOwner?: true;
+}
+
+// A removed member must be able to review and back up unsynced copies.
+// Stop all discovery immediately, retaining grants and pending edits until
+// the user has reviewed the local vaults and cleanup has actually committed.
+function stageExit(store: IDBObjectStore, network: DeviceNetwork, retiring: Device[], removedByOwner = false) {
+    check(network.phase === 'joined' && (!removedByOwner || network.role === 'member'), 'invalid exit');
+    const leaving = beginNetworkExit(network);
+    store.put({ ...leaving, retiring, ...(removedByOwner && { removedByOwner: true }) }, membershipKey);
+    store.put([], devicesKey);
+    return leaving;
+}
+
+// Signature checks and ticket generation happen outside IndexedDB. Recheck the
+// exact local generation and last signed revision inside the committing write.
+export async function storeRoster(directory: DeviceDirectory, previous: PublishedRoster | undefined,
+    snapshot: PublishedRoster, current: () => boolean, replacement?: { devices: Device[]; removed: boolean }) {
+    let saved = false;
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        const network = store.get(membershipKey);
+        const read = requestReader(() => check(current(), 'stale session'), abort);
+        read(store.get(publishedKey), value => {
+            const membership = readDeviceNetwork(network.result);
+            assertNetworkCurrent(directory.network, membership);
+            check(membership.phase === 'joined' && membership.networkId === snapshot.roster.networkId &&
+                membership.ownerKey === snapshot.roster.ownerKey, 'wrong network');
+            if (value?.roster.signature !== previous?.roster.signature) return;
+            if (replacement) {
+                check(membership.role === 'member', 'owner controls membership');
+                if (!sameDirectory(list, directory.devices)) return;
+                // A private introduction may complete a public snapshot of
+                // the same revision, but it cannot revoke a member twice.
+                const newer = newerRoster(value?.roster, snapshot.roster);
+                if (!newer && (replacement.removed || value?.roster.signature !== snapshot.roster.signature)) return;
+                if (replacement.removed) {
+                    stageExit(store, membership, list, true);
+                } else {
+                    const updated = replacement.devices.map(next => {
+                        const old = list.find(item => item.key === next.key && item.secret === next.secret);
+                        return old ?? next;
+                    });
+                    validateDeviceList(updated);
+                    const revoked = list.filter(peer => !updated.some(next => next.key === peer.key && next.secret === peer.secret));
+                    check(updated.some(peer => peer.key === membership.ownerKey) &&
+                        !revoked.some(peer => peer.key === membership.ownerKey), 'missing owner');
+                    if (!newer && revoked.length) return;
+                    for (const peer of revoked) store.delete(removalRange(peer.key));
+                    revokeGroupGrants(store, new Set(revoked.map(peer => peer.key)), current, abort);
+                    store.put(updated, devicesKey);
+                }
+            } else {
+                check(membership.role === 'owner' && snapshot.roster.version === membership.revision, 'stale owner');
+            }
+            store.put(snapshot, publishedKey);
+            saved = true;
+        });
+    });
+    return saved;
+}
+
+// Quarantine the old roster before deleting anything. A reload can continue
+// the same exit but cannot start discovery, join another network or grant access.
+export async function beginLeave(directory: DeviceDirectory, current: () => boolean) {
+    let pending!: DeviceNetwork;
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        const read = requestReader(() => check(current(), 'exit cancelled'), abort);
+        read(store.get(membershipKey), value => {
+            const network = readDeviceNetwork(value);
+            assertNetworkCurrent(directory.network, network);
+            validateDeviceList(list);
+            check(sameDirectory(list, directory.devices), 'members changed');
+            pending = network.phase === 'leaving' ? network : stageExit(store, network, list);
+        });
+    });
+    return pending;
+}
+
+// Only the caller knows when the user-confirmed cleanup is complete.
+// Forget the old network and queue its disconnect notices in one commit.
+export async function finishLeave(pending: DeviceNetwork, current: () => boolean, cleaned: () => void) {
+    const stored = await transaction<PendingExit>(membershipKey);
+    assertNetworkCurrent(pending, readDeviceNetwork(stored));
+    validateDeviceList(stored.retiring);
+    // Only the owner publishes membership changes. An eviction is already
+    // known to the owner. Legacy pairings still disconnect individually.
+    const recipients = pending.role === 'member' ?
+        stored.retiring.filter(peer => peer.key === pending.ownerKey) : stored.retiring;
+    check(pending.role !== 'member' || recipients.length === 1, 'missing owner');
+    const notices = await Promise.all((stored.removedByOwner ? [] : recipients).map(async peer => ({
+        key: peer.key, address: await inbox(peer, peer.key)
+    })));
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        const guard = () => {
+            check(current(), 'exit cancelled');
+            cleaned();
+        };
+        const read = requestReader(guard, abort);
+        read(store.get(membershipKey), value => {
+            assertNetworkCurrent(pending, readDeviceNetwork(value));
+            check(!list.length && value.removedByOwner === stored.removedByOwner &&
+                sameDirectory(value.retiring, stored.retiring), 'members changed');
+            // Vault cleanup may have queued scoped withdrawals. A network
+            // departure supersedes those, including on an interrupted retry.
+            for (const peer of stored.retiring) {
+                store.delete(removalRange(peer.key));
+                store.delete(withdrawalKey(peer.key));
+            }
+            for (const { key, address } of notices) {
+                enqueue(store, key, '', address);
+            }
+            visitVaults(store, current, abort, (record, id, cursor) => {
+                discardLegacyVisibility(record);
+                revokeUploads(store, id, record);
+                record.peers = [];
+                delete record.copyGrants;
+                if (record.previous) cursor.update(record);
+                else cursor.delete();
+            }, guard);
+            store.delete(publishedKey);
+            store.put(finishNetworkExit(pending), membershipKey);
+        });
+    });
+}
+
 export async function devices(): Promise<Device[]> {
     const list = await transaction<Device[] | undefined>(devicesKey);
     if (list === undefined) return [];
     validateDeviceList(list);
     return list;
+}
+
+export async function recordLastSeen(edit: (devices: Device[]) => boolean) {
+    await transaction<Device[]>(devicesKey, (list = [], store) => {
+        validateDeviceList(list);
+        if (edit(list)) store.put(list, devicesKey);
+    });
 }
 
 export async function pairedDevice(key: string): Promise<Device | undefined> {
@@ -173,6 +387,9 @@ export async function saveDeviceLabel(device: Device, label: MemberLabel, curren
             Object.assign(paired, names);
         } else {
             if (label.kind === paired.kind) return;
+            // A display preference cannot change the protocol negotiated
+            // when this device joined the network.
+            check(!paired.networkId || (paired.kind !== 'headless' && label.kind !== 'headless'), 'fixed peer role');
             if (label.kind) paired.kind = label.kind;
             else delete paired.kind;
         }
@@ -198,9 +415,10 @@ export async function saveProposedName(device: Device, name: string, current: ()
     return changed;
 }
 
-export async function addDevice(device: Device, current: () => boolean, previous?: Device): Promise<Device> {
+export async function addDevice(device: Device, current: () => boolean, previous?: Device,
+    membership?: DeviceNetwork): Promise<Device> {
     const { key } = device;
-    let installed = device;
+    let installed = membership?.role === 'owner' && device.roster ? { ...device, admission: nonce() } : device;
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
         check(current(), 'stale pairing');
         validateDeviceList(list);
@@ -211,14 +429,30 @@ export async function addDevice(device: Device, current: () => boolean, previous
             check(previous.key === key && paired && paired.secret === previous.secret &&
                 paired.secret !== device.secret, 'stale pairing');
             const alias = memberAlias(paired);
-            if (alias) installed = { ...device, alias, name: alias };
-            revokeDeviceGrants(store, key, current, abort);
-            store.put(list.map(entry => entry === paired ? installed : entry), devicesKey);
-        } else {
-            check(!paired, 'invalid pairing');
-            store.put([...list, installed], devicesKey);
-        }
-        store.delete(removalRange(key));
+            if (alias) installed = { ...installed, alias, name: alias };
+        } else check(!paired, 'invalid pairing');
+        const read = requestReader(() => check(current(), 'stale pairing'), abort);
+        read(store.get(membershipKey), value => {
+            const stored = readDeviceNetwork(value);
+            if (!membership) {
+                check(legacyPeer(device) && list.every(legacyPeer) &&
+                    (value === undefined || (stored.phase === 'joined' && stored.role === 'legacy')), 'stale pairing');
+            } else {
+                assertNetworkCurrent(membership, stored);
+                check(device.networkId && device.ownerKey, 'missing network');
+                if (stored.phase === 'detached') {
+                    check(device.ownerKey === key && !list.length, 'invalid owner');
+                    store.put(joinDeviceNetwork(stored, device.networkId, device.ownerKey, 'member'), membershipKey);
+                } else {
+                    check(stored.networkId === device.networkId && key !== device.ownerKey, 'different-network');
+                    check(previous || list.length < 64, 'network full');
+                    store.put(changeMembers(stored, device.ownerKey), membershipKey);
+                }
+            }
+            if (paired) revokeGroupGrants(store, new Set([key]), current, abort);
+            store.put(paired ? list.map(entry => entry === paired ? installed : entry) : [...list, installed], devicesKey);
+            store.delete(removalRange(key));
+        });
     });
     return installed;
 }
@@ -235,27 +469,47 @@ export async function removeDevice(device: Device, current: () => boolean) {
 // Keep the grant scan and the pairing write in one transaction. Each cursor
 // step yields to the browser, so a lock during the scan must roll it all back.
 function visitVaults(store: IDBObjectStore, current: () => boolean, abort: AbortWrite,
-    visit: (record: VaultState, id: string, cursor: IDBCursorWithValue) => void) {
+    visit: (record: VaultState, id: string, cursor: IDBCursorWithValue) => void, done?: () => void) {
     const read = requestReader(() => check(current(), 'stale pairing'), abort);
     const range = IDBKeyRange.bound(['device-sync'], ['device-sync', []], false, true);
     read(store.openCursor(range), cursor => {
-        if (!cursor) return;
+        if (!cursor) return done?.();
         visit(cursor.value, (cursor.key as string[])[1], cursor);
         cursor.continue();
     });
 }
 
-function revokeDeviceGrants(store: IDBObjectStore, key: string, current: () => boolean, abort: AbortWrite) {
+function revokeGroupGrants(store: IDBObjectStore, keys: Set<string>, current: () => boolean, abort: AbortWrite) {
+    if (!keys.size) return;
+    for (const key of keys) store.delete(withdrawalKey(key));
     visitVaults(store, current, abort, (record, id, cursor) => {
-        if (!record.peers.some(p => p.key === key) && !record.copyGrants?.some(g => g.key === key) &&
-            !record.storageGrants?.some(g => g.key === key)) return;
+        if (!record.peers.some(p => keys.has(p.key)) && !record.copyGrants?.some(g => keys.has(g.key)) &&
+            !record.storageGrants?.some(g => keys.has(g.key))) return;
         discardLegacyVisibility(record);
-        revokeUploads(store, id, record, key);
-        record.peers = record.peers.filter(peer => peer.key !== key);
-        record.copyGrants = record.copyGrants?.filter(grant => grant.key !== key);
+        for (const key of keys) revokeUploads(store, id, record, key);
+        record.peers = record.peers.filter(peer => {
+            if (!keys.has(peer.key)) return true;
+            if (!peer.source) return false;
+            // The source left the network. Retain the stopped local branch
+            // for the same backup and confirmation flow as a withdrawn share.
+            peer.paused = peer.removed = true;
+            store.put(true, receivedStatusKey(id, peer.source));
+            notifyReportCommit(store, id);
+            return true;
+        });
+        record.copyGrants = record.copyGrants?.filter(grant => !keys.has(grant.key));
         if (record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) cursor.update(record);
         else cursor.delete();
     });
+}
+
+// Until a downloaded vault is unlocked, its root (and therefore scope) is
+// unknown. Keep the latest withdrawal per scope so an in-flight import can
+// compare against its pre-download snapshot, including across browser tabs.
+export const withdrawalKey = (key: string) => ['device-sync-withdrawal', key];
+export type Withdrawals = Map<string, string>;
+export async function withdrawals(key: string): Promise<Withdrawals> {
+    return await transaction<Withdrawals | undefined>(withdrawalKey(key)) ?? new Map();
 }
 
 // An empty scope means unpair. The inbound path never queues a reply notice
@@ -265,13 +519,35 @@ export async function withdraw(device: Device, scope: string, current: () => boo
     let fileId: string | undefined;
     const { key } = device;
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        validateDeviceList(list);
         check(current() && list.some(d => d.key === key && d.secret === device.secret), 'stale pairing');
         if (!scope) {
-            store.put(list.filter(d => d.key !== key), devicesKey);
-            store.delete(removalRange(key));
-            if (outgoing) enqueue(store, key, '', outgoing);
-            return revokeDeviceGrants(store, key, current, abort);
+            // Never infer authority from the supplied peer or optional wire
+            // metadata. Read the local role in the same write as the roster.
+            const read = requestReader(() => check(current(), 'stale pairing'), abort);
+            return read(store.get(membershipKey), value => {
+                const network = directoryNetwork(value, list);
+                if (network.role === 'member') {
+                    check(!outgoing && key === network.ownerKey, 'owner required');
+                    stageExit(store, network, list, true);
+                    return;
+                }
+                if (network.role === 'owner') {
+                    check(network.ownerKey && key !== network.ownerKey, 'invalid owner');
+                    store.put(changeMembers(network, network.ownerKey), membershipKey);
+                }
+                store.put(list.filter(d => d.key !== key), devicesKey);
+                store.delete(removalRange(key));
+                if (outgoing) enqueue(store, key, '', outgoing);
+                revokeGroupGrants(store, new Set([key]), current, abort);
+            });
         }
+        const marker = withdrawalKey(key);
+        const read = requestReader(() => check(current(), 'stale pairing'), abort);
+        read(store.get(marker), (history: Withdrawals = new Map()) => {
+            history.set(scope, nonce());
+            store.put(history, marker);
+        });
         visitVaults(store, current, abort, (record, id, cursor) => {
             const grant = record.peers.find(peer => peer.key === key && peer.secret === secret);
             const storage = record.storageGrants?.some(g => g.key === key && g.scope === scope);
@@ -280,9 +556,11 @@ export async function withdraw(device: Device, scope: string, current: () => boo
                 revokeUploads(store, id, record, key, grant ? undefined : scope);
                 if (grant) {
                     grant.paused = grant.removed = true;
+                    if (grant.source) store.put(true, receivedStatusKey(id, grant.source));
                     record.copyGrants = record.copyGrants?.filter(g => g.key !== key || !g.sync);
                 }
                 cursor.update(record);
+                notifyReportCommit(store, id);
             }
         });
     });
@@ -360,4 +638,12 @@ export async function clearRemoval(notice: Removal) {
     await transaction<Removal>(id, (current, store) => {
         if (current?.token === notice.token) store.delete(id);
     });
+}
+
+// A queued notice can be cancelled by re-enrollment or replaced by another
+// withdrawal while its transport is still negotiating. Read the committed
+// token immediately before dispatch, including for whole-network notices.
+export async function isCurrentRemoval(notice: Removal) {
+    const current = await transaction<Removal | undefined>(removalId(notice.key, notice.scope));
+    return current?.token === notice.token && current.expires > Date.now();
 }

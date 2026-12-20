@@ -2,9 +2,15 @@ import { check, encode, hash, Identity, isDigest, nonce } from '@keewebx/crypto'
 import { connect, normalizeDeviceName, Session } from './session';
 import { checkTurn, type DiscoveryMode, type Network, type PairTransport, type Route } from './transport';
 
-export interface Pair {
+export interface PairMembership {
+    readonly networkId?: string;
+    readonly ownerKey?: string;
+}
+export interface Pair extends PairMembership {
     key: string;
     secret: string;
+    /** Both endpoints support owner-managed membership. */
+    readonly roster?: true;
 }
 // Bind a scan to the device that issued the invitation. Two holders of a
 // copied QR code must never be able to pair with each other.
@@ -18,28 +24,51 @@ const pairingStepMs = 15000;
 // TURN includes candidates with the initial offer as well as the retry.
 // Each endpoint may spend up to 15 seconds gathering before it can signal.
 const bundledMs = 45000;
-export type PairFailure = 'relay' | 'peer' | 'timeout' | 'expired' | 'handshake' | 'interrupted';
+export type PairFailure = 'relay' | 'peer' | 'timeout' | 'expired' | 'handshake' | 'interrupted' | 'different-network';
 
 export function checkInvitationExpiry(expiry: number) {
     const remaining = expiry - Date.now();
     check(remaining > 0 && remaining <= invitationLifetimeMs, 'expired');
 }
 
-async function newInvitation(me: Identity) {
+interface Invitation {
+    version: 'kwx2' | 'kwx3';
+    networkId?: string;
+    expiry: number;
+    secret: string;
+    issuer: string;
+    role?: 'browser' | 'headless';
+}
+
+async function newInvitation(me: Identity, membership: PairMembership | undefined, headless: boolean) {
     const expiry = Date.now() + invitationLifetimeMs, secret = nonce();
-    return JSON.stringify(['kwx2', expiry, secret, await issuerTag(secret, expiry, me.publicKey)]);
+    const issuer = await issuerTag(secret, expiry, me.publicKey);
+    if (!membership) return JSON.stringify(['kwx2', expiry, secret, issuer]);
+    return JSON.stringify(['kwx3', expiry, secret, issuer, headless ? 'headless' : 'browser',
+        headless ? null : membership.networkId ?? nonce()]);
 }
 
 // Validate a scanned invitation locally before opening storage or discovery.
-export function parseInvitation(text: string) {
+export function parseInvitation(text: string): Invitation {
     check(text.length < 256, 'invitation');
     const parsed = JSON.parse(text);
-    check(Array.isArray(parsed) && parsed.length === 4, 'invitation');
-    const [version, expiry, secret, issuer] = parsed;
-    check(version === 'kwx2' && isDigest(secret) && isDigest(issuer), 'invitation');
+    check(Array.isArray(parsed), 'invitation');
+    const [version, expiry, secret, issuer, role, networkId] = parsed;
+    check((version === 'kwx2' && parsed.length === 4 || version === 'kwx3' && parsed.length === 6) &&
+        isDigest(secret) && isDigest(issuer), 'invitation');
     check(Number.isSafeInteger(expiry), 'invitation');
     checkInvitationExpiry(expiry);
-    return { version, expiry, secret, issuer };
+    if (version === 'kwx2') return { version, expiry, secret, issuer };
+    if (role === 'headless' && networkId === null) return { version, expiry, secret, issuer, role };
+    check(role === 'browser' && isDigest(networkId), 'invitation');
+    return { version, expiry, secret, issuer, role, networkId };
+}
+
+// Only the owner can add a device. Scanning a browser always means joining,
+// even if it advertises the same network. Legacy roles arrive at approval.
+function mayPair(current: PairMembership, local: string, scanning?: Invitation['role']) {
+    if (!current.networkId) return true;
+    return current.ownerKey === local && scanning !== 'browser';
 }
 
 type Purpose = 'pair' | 'pair-retry' | 'sync' | 'catalog' | 'notice' | 'revision' | 'enroll' | 'revoke' |
@@ -71,6 +100,8 @@ export async function route(secret: string, network: Network, purpose: Purpose):
 }
 
 export interface PairEvents {
+    /** An empty object means detached. Existing owners provide both fields. */
+    membership?: PairMembership;
     /** Negotiate the initial device label without changing saved invitations. */
     role?: 'headless' | 'browser';
     deviceName?: string;
@@ -91,18 +122,33 @@ export interface PairEvents {
 export async function pair(transport: PairTransport, me: Identity, scope: string, network: Network,
     invitation: string | undefined, events: PairEvents) {
     const issuing = invitation === undefined;
-    const offerHeadless = issuing && events.role === 'headless';
-    const detectHeadless = !issuing && events.role === 'browser';
+    const membership = events.membership && { ...events.membership };
+    const role = events.role ?? (membership ? 'browser' : undefined);
+    const offerHeadless = issuing && role === 'headless';
+    const detectHeadless = !issuing && role === 'browser';
+    if (membership) {
+        const detached = membership.networkId === undefined;
+        check(scope === 'device' && (role === 'browser' || offerHeadless && detached) &&
+            (detached ? membership.ownerKey === undefined : isDigest(membership.networkId)), 'invalid device membership');
+    }
     const deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     let proposedName: string | undefined;
     let kind: 'headless' | undefined;
-    const text = invitation ?? await newInvitation(me);
-    const { version, expiry, secret, issuer } = parseInvitation(text);
+    const text = invitation ?? await newInvitation(me, membership, offerHeadless);
+    const invited = parseInvitation(text);
+    const { version, expiry, secret, issuer } = invited;
+    const networked = version === 'kwx3';
+    check(!networked || membership, 'device membership required');
+    let networkId = invited.networkId;
     function current() {
         check(events.current(), 'expired');
         checkInvitationExpiry(expiry);
     }
     current();
+    if (membership && !mayPair(membership, me.publicKey, issuing ? undefined : invited.role)) {
+        events.failed('different-network');
+        return { stop() {}, accept: undefined };
+    }
     // Use a separate room so an unanswered offer cannot swallow the new negotiation.
     const [address, fallback] = await Promise.all([
         route(secret, network, 'pair'), route(secret, network, 'pair-retry')
@@ -211,7 +257,13 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
             const value = await hash(encode('paired', ...[remote, local].sort()).buffer);
             current();
             check(!finished, 'closed');
-            await events.paired({ key, secret: value }, kind, proposedName);
+            // A browser issuing an invitation owns the network. An unbound
+            // Headless node adopts the scanning browser as its owner.
+            const owner = issuing ? !offerHeadless : kind === 'headless';
+            const peer: Pair = { key, secret: value, ...(networkId && {
+                networkId, ownerKey: owner ? me.publicKey : key, ...(networked && { roster: true })
+            }) };
+            await events.paired(peer, kind, proposedName);
             current();
             check(!finished, 'closed');
             localSaved = true;
@@ -221,7 +273,9 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
         } catch { return fail('interrupted'); }
         await receipt();
     }
-    const context = JSON.stringify([scope, version, expiry, issuer]);
+    // Keep the original transcript for legacy peers and other pairing scopes.
+    const context = JSON.stringify([scope, version, expiry, issuer,
+        ...(networked ? [invited.role, invited.networkId ?? null] : [])]);
     function open(mode?: DiscoveryMode) {
         let negotiating = false, relaying = false;
         const attempt = connect(transport, mode ? fallback : address, me, context, undefined, {
@@ -285,12 +339,22 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                     return;
                 }
                 const identified = detectHeadless && attempt.liveCatalog && fields.length === 3 && fields[2] === 'headless';
-                check(!bytes && key && !remote && (fields.length === 2 || identified) && isDigest(fields[1]), 'pair');
+                check(!bytes && key && !remote && isDigest(fields[1]), 'pair');
                 check(issuing ? local && fields[0] === 'join' : !local && fields[0] === 'approve', 'approval');
+                if (issuing && networked) {
+                    check(fields.length === 3 && isDigest(fields[2]), 'network join');
+                    if (networkId && networkId !== fields[2]) return fail('different-network');
+                    networkId = fields[2];
+                } else check(fields.length === 2 || identified, 'pair');
                 if (identified) kind = 'headless';
                 remote = fields[1];
                 if (!issuing) {
                     try {
+                        if (networked) check(invited.role === (kind ?? 'browser'), 'unexpected device role');
+                        if (membership) {
+                            if (!mayPair(membership, me.publicKey, kind ?? 'browser')) return fail('different-network');
+                            networkId ??= membership.networkId ?? nonce();
+                        }
                         // A replacement can need an explicit user decision.
                         // Only the invitation deadline runs until that decision.
                         if (events.beforeJoin && !await events.beforeJoin(key, kind)) return fail('interrupted');
@@ -298,7 +362,12 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                         current();
                         watchStep();
                         local = nonce();
-                        await session.send(['join', local]);
+                        const join = ['join', local];
+                        if (networked) {
+                            check(networkId, 'missing device network');
+                            join.push(networkId);
+                        }
+                        await session.send(join);
                         if (finished) return;
                     } catch { return fail('interrupted'); }
                 }

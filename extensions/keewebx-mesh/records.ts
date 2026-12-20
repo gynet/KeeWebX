@@ -1,5 +1,11 @@
 import { fileRecords } from 'storage/file-records';
+import type { ShareSource } from '@keewebx/sync/catalog';
 import type { VaultState } from './store';
+
+// Read a small flag in the picker, not a full grant with merge snapshots.
+// Removing the local copy removes this index in the same file transaction.
+export const receivedStatusKey = (fileId: string, source: ShareSource) =>
+    fileRecords(fileId, 'received', source.id, source.owner).key();
 
 export const deviceKey = () => ['device-sync-key'];
 export const vaultStateKey = (fileId: string) => ['device-sync', fileId];

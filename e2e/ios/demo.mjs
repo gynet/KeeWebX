@@ -79,7 +79,7 @@ async function runDemo() {
     await activate(toggle);
     await visible('.device-sync__choices button');
     const actions = await driver.findElements(By.css('.device-sync__choices button strong'));
-    assert.deepEqual(await Promise.all(actions.map(action => action.getText())), ['Invite device', 'Join network']);
+    assert.deepEqual(await Promise.all(actions.map(action => action.getText())), ['Create network', 'Join existing network']);
     assert.equal(await driver.executeScript(`
         const panel = document.querySelector('.device-sync');
         return panel.scrollWidth <= panel.clientWidth &&

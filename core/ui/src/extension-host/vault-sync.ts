@@ -17,6 +17,8 @@ export const VaultDeviceStatus = vaultSync?.Status ?? hidden;
 export const PauseVaultSync = vaultSync?.Pause ?? hidden;
 export const useVaultSync = vaultSync?.useLifecycle ?? (() => false);
 export const useVaultSyncEnabled = vaultSync?.useEnabled ?? (() => false);
+const noWithdrawals = { ids: new Set<string>(), loading: false, error: false };
+export const useWithdrawnCopies = vaultSync?.useWithdrawnCopies ?? (() => noWithdrawals);
 export const useDeviceSelection = vaultSync?.useSelection ?? useReservedStorage;
 
 export const checkLocalFileChange: SyncContribution['beforeLink'] = vaultSync?.beforeLink ??

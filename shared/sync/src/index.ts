@@ -1,4 +1,5 @@
 export * from './catalog';
+export * from './peer-roster';
 export * from './exchange';
 export * from './replication';
 export * from './revision';

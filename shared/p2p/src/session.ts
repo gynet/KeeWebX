@@ -21,7 +21,8 @@ export interface Session {
     rename?(name: string): Promise<void>;
     /** Round-trip time in milliseconds, independent of application acknowledgements. */
     ping?(): Promise<number>;
-    send(fields: string[], bytes?: ArrayBuffer, beforeDispatch?: () => Promise<void>): Promise<void>;
+    /** A cancellation can discard an unsent frame. Already dispatched frames retain their sequence. */
+    send(fields: string[], bytes?: ArrayBuffer, beforeDispatch?: () => Promise<void>, signal?: AbortSignal): Promise<void>;
     close(): Promise<void>;
 }
 
@@ -160,23 +161,34 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
             if (namesAgreed) await session.send(['device-name', deviceName]);
         },
         get ping() { return channel.ping && ping; },
-        send(fields, bytes, beforeDispatch) {
+        send(fields, bytes, beforeDispatch, signal) {
             queue = queue.then(async () => {
                 guard();
                 check(established && (!bytes || bytes.byteLength <= maxBytes), 'not ready');
-                const seq = String(++sent);
+                if (signal?.aborted) return;
+                const seq = String(sent + 1);
                 const digest = bytes ? await hash(bytes) : '';
                 const tag = await me.sign(encode('message', transcript, me.publicKey, seq, fields, digest));
                 guard();
-                const authorize = beforeDispatch && (async () => {
-                    await beforeDispatch();
+                const cancelled = Symbol();
+                const authorize = (beforeDispatch || signal) && (async () => {
+                    if (beforeDispatch) await beforeDispatch();
                     guard();
+                    if (signal?.aborted) throw cancelled;
                 });
-                if (authorize) {
-                    await authorize();
-                    guard();
+                try {
+                    if (authorize) {
+                        await authorize();
+                        guard();
+                        if (signal?.aborted) return;
+                    }
+                    await channel.send(['data', seq, tag, ...fields], bytes ? new Uint8Array(bytes) : undefined, authorize);
+                    sent++;
+                } catch (error) {
+                    // Only our own pre-dispatch cancellation is recoverable.
+                    // A transport error can mean the frame already left.
+                    if (error !== cancelled) throw error;
                 }
-                await channel.send(['data', seq, tag, ...fields], bytes ? new Uint8Array(bytes) : undefined, authorize);
             });
             return queue;
         },

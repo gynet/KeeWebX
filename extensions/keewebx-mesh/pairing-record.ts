@@ -2,7 +2,7 @@ import type { Pair, PairFailure } from '@keewebx/p2p/pairing';
 import { deviceNames } from './member-state';
 import type { Device } from './store';
 
-export type PairingFailure = PairFailure | 'duplicate' | 'changed' | 'read-failed' | 'save-failed' | 'unconfirmed';
+export type PairingFailure = PairFailure | 'create-first' | 'duplicate' | 'changed' | 'read-failed' | 'save-failed' | 'unconfirmed';
 export type ConfirmReplacement = () => Promise<boolean>;
 
 export interface PairingStore {
@@ -71,14 +71,17 @@ export function pairingRecord(access: PairingAccess) {
             approved = { key, kind, previous: existing };
             return true;
         },
-        async save({ key, secret }: Pair, kind?: 'headless', proposed?: string) {
+        async save({ key, secret, networkId, ownerKey, roster }: Pair, kind?: 'headless', proposed?: string) {
             // An issuing browser never runs beforeJoin. A scanner must finish
             // checking exactly the peer and role that reached this step.
             const requiresApproval = scanning || kind === 'headless';
             const matches = approved?.key === key && approved.kind === kind;
             if (!access.current() || (requiresApproval && !matches)) throw Error('inactive pairing');
             const previous = approved?.previous;
-            const device = { key, secret, ...deviceNames('', proposed), ...(kind ? { kind } : {}) };
+            const device = {
+                key, secret, ...(networkId ? { networkId, ownerKey } : {}), ...(roster ? { roster } : {}),
+                ...deviceNames('', proposed), ...(kind ? { kind } : {})
+            };
             try {
                 await access.commit(device, () => access.current(), previous);
             } catch (error) {

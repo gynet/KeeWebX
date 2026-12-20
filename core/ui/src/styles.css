@@ -486,7 +486,7 @@ button {
     min-height: 44px;
     margin-top: auto;
 }
-.side__extensions + .side__foot { margin-top: 0; }
+.side__extensions + :is(.side__extensions, .side__foot) { margin-top: 0; }
 
 .list {
     width: var(--list-width, 352px);

@@ -3,8 +3,9 @@ import type { ReceivedVault } from 'app/extension-host/sync-contribution';
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { ownerTag, validName, type Offer } from '@keewebx/sync/catalog';
+import { validName, type Offer, type ShareSource } from '@keewebx/sync/catalog';
 import { matchOpenVaults } from './discovery';
+import { prepareImport } from './enrollment';
 import type { CatalogSession } from './peer-catalogs';
 import { getSessionAccess } from 'comp/app/session-access';
 import { t } from 'app/i18n';
@@ -66,6 +67,7 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     const epoch = access.epoch;
     // The host may replace its callback during a render while a copy is in flight.
     const receiver = useRef(receive);
+    const requested = useRef<{ offer: Offer; source: ShareSource } | undefined>(undefined);
     useLayoutEffect(() => { receiver.current = receive; }, [receive]);
     useLayoutEffect(() => {
         let active = true;
@@ -73,11 +75,15 @@ export function DeviceCatalog({ model, device, receive, publish }: {
             !document.hidden && navigator.onLine !== false && access.state === 'open' && access.isCurrent(epoch);
         const unsubscribe = sync.peerSessions.observe(device, {
             changed: setView,
-            received({ id, name }, bytes) {
-                void Promise.all([ownerTag(device, id), matchOpenVaults(model, device)]).then(([owner, opened]) => {
+            received(offer, bytes) {
+                if (requested.current?.offer !== offer) return;
+                const { source } = requested.current;
+                const { id, name } = offer;
+                requested.current = undefined;
+                void matchOpenVaults(model, device).then(opened => {
                     if (!current()) return;
                     if (opened.matches.has(id) || model.fileInfos.some(info => info.shareSource?.id === id)) return;
-                    receiver.current({ source: { id, owner }, name, bytes });
+                    receiver.current({ source, name, bytes });
                 }).catch(() => { if (current()) setError(true); });
             }
         });
@@ -106,7 +112,13 @@ export function DeviceCatalog({ model, device, receive, publish }: {
         publish(device.key, {
             device, view: view && matches ? { ...view, matches } : undefined,
             busy, error,
-            request: offer => { if (view) void run(() => view.request(offer)); },
+            request: offer => {
+                if (view) void run(async () => {
+                    const source = await prepareImport(device, offer.id);
+                    requested.current = { offer, source };
+                    await view.request(offer);
+                });
+            },
             cancel: () => view?.cancel()
         });
     }, [publish, device.key, device.secret, device.kind, matches, view, busy, error]);
@@ -114,8 +126,9 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     return null;
 }
 
-export function VaultSharing({ model, file, list, listings, offline, sharing }: {
+export function VaultSharing({ model, file, list, listings, offline, sharing, compact }: {
     model: AppModel; file: FileModel; list: Device[]; listings: Listings; offline: boolean;
+    compact?: boolean;
     sharing: NonNullable<ReturnType<typeof useVaultReport>['sharing']>;
 }) {
     const [busy, setBusy] = useState(false);
@@ -148,7 +161,8 @@ export function VaultSharing({ model, file, list, listings, offline, sharing }: 
     }
     return <div class="vault-sharing">
         <label class="cardlist__row">
-            <span>{t('Share with all members')}<small class="muted">{modes}</small></span>
+            {compact ? <span>{partial ? t('Partially shared') : all ? t('Shared') : t('Not shared')}</span> :
+                <span>{t('Share with all members')}<small class="muted">{modes}</small></span>}
             <input type="checkbox" aria-label={t('Share {} with all members', vaultDisplayName(model, file))}
                 checked={all} ref={input => { if (input) input.indeterminate = partial; }}
                 disabled={busy || (!all && blocked)}
@@ -165,8 +179,9 @@ export function VaultSharing({ model, file, list, listings, offline, sharing }: 
     </div>;
 }
 
-export function VaultOffers({ model, listings, browse, toggle }: {
-    model: AppModel; listings: Listings; browse: boolean; toggle(open: boolean): void;
+export function VaultOffers({ model, listings, browse, toggle, compact, withdrawn }: {
+    withdrawn: ReadonlySet<string>;
+    compact?: boolean; model: AppModel; listings: Listings; browse: boolean; toggle(open: boolean): void;
 }) {
     const offers = listings.flatMap(listing => {
         const { view } = listing;
@@ -180,7 +195,7 @@ export function VaultOffers({ model, listings, browse, toggle }: {
     return <>
         {listings.some(item => item.error) &&
             <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
-        {(offers.length > 0 || listings.some(item => item.device.kind !== 'headless')) &&
+        {(offers.length > 0 || (!compact && listings.some(item => item.device.kind !== 'headless'))) &&
             <details class="vault-offers" open={browse} onToggle={event => {
                 if (event.currentTarget.open !== browse) toggle(event.currentTarget.open);
             }}>
@@ -188,12 +203,13 @@ export function VaultOffers({ model, listings, browse, toggle }: {
                 {!offers.length && <small class="muted">{ready ? t('No vaults shared yet.') :
                     t('Keep both devices online and KeeWebX open.')}</small>}
                 {offers.map(({ listing, view, offer }) => {
-                    const stored = model.fileInfos.some(info => info.shareSource?.id === offer.id);
+                    const stored = model.fileInfos.find(info => info.shareSource?.id === offer.id);
                     return <article key={offer.id} class="vault-offer">
                         <span><strong>{offer.name}</strong>
                             <small class="muted">{t('Original owner · {}', deviceName(listing.device))}</small>
                         </span>
                         {view.matches.get(offer.id) === null ? <small>{t('Multiple local copies')}</small> :
+                            stored && withdrawn.has(stored.id) ? <small>{t('Delete the old copy under Pending cleanup before opening this vault again.')}</small> :
                             stored ? <small>{t('Saved in this browser. Unlock it from your vaults.')}</small> :
                             view.requested === offer ? <>
                                 <small role="status">{t('Opening shared vault…')}</small>
