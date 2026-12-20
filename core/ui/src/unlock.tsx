@@ -737,7 +737,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
 
     return (<>
         <form class="card kx-card unlock-card" onSubmit={event => passwordVisible ? unlock(event) : event.preventDefault()}>
-            <IconTile class="start__form-icon" name="file-lock" size={26} />
+            <Mark size={76} />
             <h1 class="card__title">{kdbxName(name)}</h1>
             <p class="card__sub">{sub}</p>
             {pane.kind === 'file' && !pane.received && !pane.match &&
