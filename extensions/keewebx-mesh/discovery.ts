@@ -49,6 +49,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     unreachable?(): void;
     heartbeat?(event: HeartbeatEvent): void;
     named?(name: string): Promise<void>;
+    reading?(id: string, file: FileModel): void;
     stored?(file: FileModel, head: string): void;
     listing(): void;
     deferred(ids: Set<string>): void;
@@ -95,9 +96,13 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             return visible.offers.filter(offer => visible.files.get(offer.id) === local.get(offer.id));
         },
         async read(offer) {
-            await verifyPeer();
             const file = local.get(offer.id);
-            check(file && clean(model, file), 'inactive');
+            check(file, 'inactive');
+            // The request is already in flight. Grant restoration may finish
+            // during the peer lookup, before any bytes have been read.
+            hooks.reading?.(offer.id, file);
+            await verifyPeer();
+            check(local.get(offer.id) === file && clean(model, file), 'inactive');
             const { bytes: snapshot, head, validate } = await readSharedCopy(model, file, () => {
                 check(current() && ownsVault(model, file) && file.name.replace(/\.kdbx$/i, '') === offer.name, 'no longer shared');
             });

@@ -1054,6 +1054,50 @@ test('a slow withdrawal holds only the affected peer until its old grant is gone
     } finally { held.resolve(); detach(); }
 });
 
+test('restoring a grant during a Headless read or after its receipt does not resend that version', async () => {
+    streaming = true;
+    installed = [{ ...device, kind: 'headless', roster: true }];
+    const file = { ...files[0], editSeq: 1 } as FileModel;
+    const grants = records.get(file.id)!.copyGrants!;
+    const { id, key } = grants[0];
+    // The device link can see a newly unlocked vault before the next runtime tick.
+    const sync = profile([]);
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const { hooks, refresh, withdraw } = catalogs[0];
+        ready(hooks);
+        const peers = sync.peerSessions;
+        const head = nonce();
+        hooks.reading!(id, file);
+        peers.track(file, grants);
+        expect(peers.confirmed(key, file, head)).toBe(false);
+        hooks.stored!(file, head);
+        peers.track(file, grants);
+        expect(peers.confirmed(key, file, head)).toBe(true);
+        expect(refresh).not.toHaveBeenCalled();
+
+        file.editSeq++;
+        peers.savedVersion(file);
+        peers.savedVersion(file);
+        expect(refresh.mock.calls).toEqual([[id]]);
+        hooks.reading!(id, file);
+        peers.closedVault(file);
+        expect(withdraw).toHaveBeenCalledWith(id);
+        peers.track(file, grants);
+        expect(refresh.mock.calls).toEqual([[id], [id]]);
+
+        hooks.reading!(id, file);
+        peers.restart(key);
+        clock.advance(2000);
+        await waitForCatalog(2);
+        ready(catalogs[1].hooks);
+        peers.track(file, grants);
+        expect(catalogs[1].refresh.mock.calls).toEqual([[id]]);
+    } finally { detach(); }
+});
+
 test('one Headless channel carries saves, wake probes and exact version receipts without an editor room', async () => {
     streaming = true;
     installed = [{ ...device, kind: 'headless' }];

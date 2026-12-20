@@ -20,6 +20,7 @@ interface Observer {
 interface CatalogLink extends PeerLink {
     device: Device;
     channel: Channel;
+    reads: Map<string, { file: FileModel; database: FileModel['db']; stamp: number }>;
     deferred?: Set<string>;
     awaitingUnlock?: string;
     refresh(id: string): void;
@@ -130,7 +131,12 @@ export class PeerCatalogs {
         this.saved.set(file, { stamp: file.editSeq, keys });
         for (const [key, id] of keys) {
             const link = this.roster.link(key);
-            if (link?.device.kind === 'headless' || previous?.keys.get(key) !== id) link?.refresh(id);
+            if (!link) continue;
+            // The first listing reads grants directly. The runtime can finish
+            // loading the same grant after Headless has requested its copy.
+            const read = link.reads.get(id);
+            if (read?.file === file && read.database === file.db && read.stamp === file.editSeq) continue;
+            if (link.device.kind === 'headless' || previous?.keys.get(key) !== id) link.refresh(id);
         }
     }
 
@@ -188,6 +194,7 @@ export class PeerCatalogs {
         let listed = false;
         let importTimeout: number | undefined;
         const queued = new Set<string>();
+        const reads: CatalogLink['reads'] = new Map();
         const refresh = (id: string) => {
             if (!current() || !link || (!listed && !link.channel.canWithdraw)) return;
             const { channel } = link;
@@ -200,6 +207,11 @@ export class PeerCatalogs {
             named: name => this.named(device, name, current),
             listing() { if (current()) listed = true; },
             deferred(ids) { if (current() && link) link.deferred = ids; },
+            reading: device.kind === 'headless' ? (id, file) => {
+                if (!current()) return;
+                queued.delete(id);
+                reads.set(id, { file, database: file.db, stamp: file.editSeq });
+            } : undefined,
             stored: device.kind === 'headless' ? (file, head) => {
                 if (!current()) return;
                 const receipts = this.receipts.get(file) ?? new Map<string, Confirmation>();
@@ -237,8 +249,9 @@ export class PeerCatalogs {
             closed: failed
         });
         link = {
-            device, channel, refresh,
+            device, channel, refresh, reads,
             withdraw(id) {
+                reads.delete(id);
                 queued.delete(id);
                 link?.deferred?.delete(id);
                 void channel.withdraw(id).catch(failed);
