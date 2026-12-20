@@ -6,7 +6,7 @@ import type { Device } from '../store';
 import { container } from './mesh-dom';
 
 const node: Device = { key: 'one', name: 'Archive', secret: 'first', kind: 'headless' };
-const laptop: Device = { key: 'two', name: 'Laptop', secret: 'second', kind: 'desktop' };
+const laptop: Device = { key: 'two', name: 'Laptop', secret: 'second', kind: 'desktop', roster: true };
 const online = new Set<string>();
 const unsubscribe = mock(() => {});
 const ownership = {
@@ -197,8 +197,18 @@ test('device options keep the destination count and unsaved rename local to the 
     expect(list.getElementsByTagName('input')).toHaveLength(0);
 });
 
+test('a retained backup pairing cannot be handed to another owner', async () => {
+    online.add(laptop.key);
+    await show({ owner: true });
+    expect(root.textContent).toContain('Paired with this device only');
+    await click('Device options for Laptop');
+    expect(button('Transfer ownership to Laptop')).toBeUndefined();
+    expect(root.textContent).toContain('Ownership transfer requires all paired devices to be Mesh members.');
+    expect(ownership.offer).not.toHaveBeenCalled();
+});
+
 test('the device list requires an explicit offer to an eligible device', async () => {
-    const options = { owner: true, justPaired: true };
+    const options = { owner: true, justPaired: true, list: [{ ...node, roster: true as const }, laptop] };
     online.add(node.key);
     await show(options);
     await click('Device options for Archive');

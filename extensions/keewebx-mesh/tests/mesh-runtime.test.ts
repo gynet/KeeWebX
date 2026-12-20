@@ -131,7 +131,7 @@ const saveProposedName = mock(async (_device: Device, _name: string, _current: (
 const scan = mock(async () => [...pending]);
 mock.module('../store', () => ({
     storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
-    createDeviceNetwork: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
+    createDeviceNetwork: mock(), upgradeHeadlessPairing: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'joined', revision: 1, networkId: nonce(), ownerKey: identity.publicKey, role: 'owner' }, devices: [] }),
     cacheDb: async () => ({}),
     state: async (id: string) => structuredClone(records.get(id)),

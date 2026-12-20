@@ -20,7 +20,7 @@ mock.module('storage', () => ({ Storage: {} }));
 mock.module('@keewebx/p2p/browser', () => ({ trystero: {} }));
 mock.module('../store', () => ({
     storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
-    createDeviceNetwork: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
+    createDeviceNetwork: mock(), upgradeHeadlessPairing: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'detached', revision: 0 }, devices: [] }),
     cacheDb: mock(), assertPaired: mock(),
     withdrawals: mock(), withdrawalKey: mock(), isCurrentRemoval: mock(),
