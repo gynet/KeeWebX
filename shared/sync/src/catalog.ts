@@ -355,7 +355,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         closed() { finish('closed'); }
     });
-    lifecycle.watchDiscovery(transport.discovery);
+    lifecycle.watchDiscovery(transport.discovery, session);
     return {
         get waitingForPeer() { return lifecycle.waitingForPeer; },
         get streaming() { return active && live(); },

@@ -32,6 +32,7 @@ export function normalizeDeviceVersion(value: unknown): string | undefined {
 }
 
 export interface Session {
+    readonly pendingLocalOffer?: boolean;
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
@@ -201,6 +202,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     }
     let queue = Promise.resolve();
     const session: Session = {
+        get pendingLocalOffer() { return !closed && !local && channel.pendingLocalOffer === true; },
         get liveCatalog() { return liveCatalog && established && !closed && channel.liveCatalog === true; },
         get interactiveCatalog() {
             return interactiveCatalog && established && !closed && channel.interactiveCatalog === true;

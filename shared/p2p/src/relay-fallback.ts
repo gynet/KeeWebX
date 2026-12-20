@@ -116,6 +116,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     }
     open(direct, false);
     return {
+        get pendingLocalOffer() { return !matched && !connected && active?.pendingLocalOffer === true; },
         get liveCatalog() { return connected && active?.liveCatalog === true; },
         get interactiveCatalog() { return connected && active?.interactiveCatalog === true; },
         get deviceNames() { return connected && active?.deviceNames === true; },

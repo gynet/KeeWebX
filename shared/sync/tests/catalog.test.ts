@@ -340,6 +340,55 @@ test('stopping before discovery ends the catalog wait immediately', async () => 
     receiver.stop();
 });
 
+test.each([false, true])('a slow direct answer survives early discovery refresh (TURN fallback %s)', async relay => {
+    jest.useFakeTimers();
+    const wire = link(), secret = nonce();
+    const [a, b] = await Promise.all([me(), me()]);
+    const owner = catalogHost(), guest = catalogHost();
+    const requestRelay = mock(async () => { throw Error('unexpected relay request'); });
+    const config = relay ? { ...network, requestRelay } : network;
+    const negotiating = mock(() => {});
+    const reserveEarlyRefresh = mock(() => true);
+    let pending = false;
+    const transport: PairTransport = {
+        discovery: { cooldownMs: () => 0, reserveEarlyRefresh },
+        open(...args) {
+            return { ...wire.transport.open(...args), get pendingLocalOffer() { return pending; } };
+        }
+    };
+    const browser = await catalog(transport, a, config, { key: b.publicKey, secret }, {
+        ...owner, role: 'browser', recovery: { silentAttempts: 0 }, negotiating
+    });
+    const node = await catalog(wire.transport, b, config, { key: a.publicKey, secret }, {
+        ...guest, role: 'headless', recovery: { silentAttempts: 0 }
+    });
+    try {
+        // The browser has sent its offer. Headless is still collecting its
+        // candidates when the browser's first discovery timer fires.
+        pending = true;
+        const [web, cli] = wire.endpoints;
+        cli.events.negotiating?.();
+        jest.advanceTimersByTime(5100);
+        expect(web.closed).toBe(false);
+        expect(browser.waitingForPeer).toBe(true);
+        expect(owner.state.ready).toBe(false);
+        expect(negotiating).not.toHaveBeenCalled();
+        expect(reserveEarlyRefresh).not.toHaveBeenCalled();
+        pending = false;
+        web.events.negotiating?.();
+        await wire.handshake();
+        expect(negotiating).toHaveBeenCalledTimes(1);
+        expect(owner.state.ready && guest.state.ready).toBe(true);
+        jest.advanceTimersByTime(90_000);
+        expect(wire.endpoints.every(side => !side.closed)).toBe(true);
+        expect(requestRelay).not.toHaveBeenCalled();
+    } finally {
+        browser.stop();
+        node.stop();
+        jest.useRealTimers();
+    }
+});
+
 test('catalog heartbeat runs on the existing channel at the selected cadence without a live listing', async () => {
     jest.useFakeTimers();
     const wire = link(), secret = nonce();

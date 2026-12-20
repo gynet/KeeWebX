@@ -69,6 +69,8 @@ export interface ChannelEvents {
     closed(error?: unknown): void;
 }
 export interface Channel {
+    /** A local offer is gathering candidates or awaiting an answer. It does not prove presence. */
+    readonly pendingLocalOffer?: boolean;
     /** Signal that a replacement connected, so discovery can discard the old offers. */
     readonly retireOffers?: () => void;
     /** True only after the current peer advertises live catalog support. */

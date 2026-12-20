@@ -119,6 +119,15 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: ()
         turn,
         rtcConfig,
         rtcPolyfill: RoomPeer,
+        get pendingLocalOffer() {
+            if (signal.aborted || reported) return false;
+            // Werift may still be gathering ICE inside setLocalDescription.
+            // Inspect the live state, not the completion of that promise.
+            for (const pc of peers) {
+                if (pc.signalingState === 'have-local-offer' && !pc.remoteDescription) return true;
+            }
+            return false;
+        },
         checkPeer(pc?: RTCPeerConnection) {
             if (pc) check(peers.has(pc), 'unexpected peer connection');
             verify(pc ? pc.getConfiguration() : rtcConfig);

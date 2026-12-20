@@ -1,3 +1,4 @@
+import type { Session } from '@keewebx/p2p/session';
 import type { DiscoveryPolicy, Network } from '@keewebx/p2p/transport';
 import { heartbeat, type HeartbeatEvent, type PeerRole } from './heartbeat';
 
@@ -12,6 +13,7 @@ export interface DiscoveryRecovery {
 // Renew that room at progressively wider intervals. The host staggers retries
 // across devices. No response is not evidence that a peer needs TURN.
 const earlyRefreshMs = 3000;
+const localOfferGraceMs = 10_000;
 const discoveryWindows = [30_000, 90_000, 240_000, 600_000];
 
 export interface PeerSessionEvents {
@@ -42,13 +44,14 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         try { events.timeout?.(); }
         finally { interrupt(); }
     }
-    function watchDiscovery(policy?: DiscoveryPolicy) {
+    function watchDiscovery(policy?: DiscoveryPolicy, session?: Pick<Session, 'pendingLocalOffer'>) {
         const recovery = events.recovery;
         if (!recovery || phase !== 'waiting' || timer !== undefined) return;
         const index = recovery.silentAttempts;
         const early = policy && index === 0 && recovery.firstDeadline === undefined;
         const now = Date.now();
         const deadline = Math.min(recovery.firstDeadline ?? Infinity, now + discoveryWindows[index]);
+        let graceUsed = false;
         const renew = () => {
             if (phase !== 'waiting') return;
             const remaining = deadline - Date.now();
@@ -57,6 +60,13 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
             // still win and cancel this timer without reopening any socket.
             if (cooldown > 0) {
                 timer = setTimeout(renew, Math.max(remaining, cooldown));
+                return;
+            }
+            // A slow answer can outlive either refresh deadline. Preserve the
+            // current offer once per room, without starting negotiation or TURN.
+            if (!graceUsed && session?.pendingLocalOffer) {
+                graceUsed = true;
+                timer = setTimeout(renew, localOfferGraceMs);
                 return;
             }
             if (remaining > 0) {

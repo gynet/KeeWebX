@@ -234,6 +234,68 @@ test('a matched peer cancels the early refresh and keeps its full TURN window', 
     expect(jest.getTimerCount()).toBe(0);
 });
 
+test('one unanswered offer delays early renewal once and preserves the original deadline', () => {
+    const recovery: DiscoveryRecovery = { silentAttempts: 0 };
+    const policy = { cooldownMs: () => 0, reserveEarlyRefresh: mock(() => true) };
+    const interrupted = mock(() => {});
+    const start = Date.now();
+    const session = peerSession(network, { recovery }, interrupted);
+    session.watchDiscovery(policy, { pendingLocalOffer: true });
+    jest.advanceTimersByTime(12_999);
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(policy.reserveEarlyRefresh).not.toHaveBeenCalled();
+    expect(session.waitingForPeer).toBe(true);
+    expect(session.ready).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(policy.reserveEarlyRefresh).toHaveBeenCalledTimes(1);
+    expect(recovery).toEqual({ silentAttempts: 0, firstDeadline: start + 30_000 });
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a late offer at the ordinary deadline gets one bounded grace period before backoff', () => {
+    const recovery: DiscoveryRecovery = { silentAttempts: 0 };
+    const policy = { cooldownMs: () => 0, reserveEarlyRefresh: mock(() => true) };
+    const interrupted = mock(() => {});
+    const first = peerSession(network, { recovery }, interrupted);
+    first.watchDiscovery(policy);
+    jest.advanceTimersByTime(3500);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    const replacement = peerSession(network, { recovery }, interrupted);
+    const channel = { pendingLocalOffer: false };
+    replacement.watchDiscovery(policy, channel);
+    jest.advanceTimersByTime(26_499);
+    channel.pendingLocalOffer = true;
+    jest.advanceTimersByTime(10_000);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(replacement.waitingForPeer).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(2);
+    expect(recovery.silentAttempts).toBe(1);
+    expect(recovery.firstDeadline).toBeUndefined();
+    expect(policy.reserveEarlyRefresh).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a rate limit during offer grace still blocks refresh and cannot grant a second grace period', () => {
+    const interrupted = mock(() => {});
+    let limitedUntil = 0;
+    const policy = {
+        cooldownMs: () => Math.max(0, limitedUntil - Date.now()),
+        reserveEarlyRefresh: mock(() => true)
+    };
+    const session = peerSession(network, { recovery: { silentAttempts: 0 } }, interrupted);
+    session.watchDiscovery(policy, { pendingLocalOffer: true });
+    jest.advanceTimersByTime(3000);
+    limitedUntil = Date.now() + 60_000;
+    jest.advanceTimersByTime(59_999);
+    expect(interrupted).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(policy.reserveEarlyRefresh).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
 test('a rate limit preserves the existing subscription and extends if the provider asks again', () => {
     let blockedUntil = Date.now() + 60_000;
     const policy = {

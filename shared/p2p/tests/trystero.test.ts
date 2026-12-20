@@ -193,20 +193,48 @@ test('a local offer is not evidence of discovery, and a remote description survi
         Object.defineProperty(peer, 'remoteDescription', { configurable: true, value: null });
         const signal = () => peer.dispatchEvent(new Event('signalingstatechange'));
         latest.fail('relay-failed');
+        expect(channel.pendingLocalOffer).toBe(false);
+        peer.signalingState = 'have-local-offer';
         signal();
         await Promise.resolve();
+        expect(channel.pendingLocalOffer).toBe(true);
         expect(log).toEqual([]);
         Object.defineProperty(peer, 'remoteDescription', { value: description() });
+        peer.signalingState = 'stable';
         signal();
         signal();
         await Promise.resolve();
         jest.advanceTimersByTime(5000);
         for (let i = 0; i < 8; i++) await Promise.resolve();
         expect(log).toEqual(['found']);
+        expect(channel.pendingLocalOffer).toBe(false);
         await channel.close();
     } finally {
         jest.useRealTimers();
     }
+});
+
+test('pending local offers belong only to live peer connections in their own room', async () => {
+    const first = trystero.open(address, events);
+    const room = latest;
+    const second = trystero.open({ ...address, room: nonce() }, events);
+    try {
+        const offer = () => {
+            const peer = new room.config.rtcPolyfill(room.config.rtcConfig);
+            Object.defineProperty(peer, 'remoteDescription', { value: null });
+            peer.signalingState = 'have-local-offer';
+            return peer;
+        };
+        const peer = offer();
+        expect(first.pendingLocalOffer).toBe(true);
+        expect(second.pendingLocalOffer).toBe(false);
+        peer.close();
+        expect(first.pendingLocalOffer).toBe(false);
+        offer();
+        const closing = first.close();
+        expect(first.pendingLocalOffer).toBe(false);
+        await closing;
+    } finally { await first.close(); await second.close(); }
 });
 
 test('both sides bundle ICE on retry using only the configured services, and only the scanner announces', async () => {
