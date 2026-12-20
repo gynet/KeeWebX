@@ -104,6 +104,12 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             },
             closed(error) {
                 if (!current()) return;
+                // ICE can break while the adapter advertises capabilities,
+                // before it hands the first channel binding to the session.
+                if (!relayed && matched && !connected && error instanceof ChannelInterrupted) {
+                    void fallback();
+                    return;
+                }
                 active = undefined;
                 fail(error);
             }

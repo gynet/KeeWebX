@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
 import { pair, route, type Pair } from '../src/pairing';
 import { connect } from '../src/session';
-import { createTurnGrant, type Network, type PairTransport, type TurnGrant } from '../src/transport';
+import { ChannelInterrupted, createTurnGrant, type Network, type PairTransport, type TurnGrant } from '../src/transport';
 import { link, me, network } from './link';
 
 beforeEach(() => { jest.useFakeTimers(); });
@@ -135,7 +135,7 @@ test.each(features)('relay fallback negotiates %s and keeps pings out of band', 
     }
 });
 
-test('a failed negotiation and a slower remote timeout converge in one new room, leaving a direct session alone', async () => {
+test.each(['peer failure', 'ICE interruption'])('%s and a slower remote timeout converge once without disturbing other sessions', async reason => {
     const grant = temporaryRelay();
     const request = mock(async () => grant);
     const direct = await editors(request);
@@ -146,8 +146,11 @@ test('a failed negotiation and a slower remote timeout converge in one new room,
         const [first, second] = wire.endpoints;
         first.events.negotiating!();
         second.events.negotiating!();
+        if (reason === 'ICE interruption') first.events.closed(new ChannelInterrupted('ICE interrupted'));
+        else first.events.unreachable!('peer');
+        // A second notification from the old channel must not start another fallback.
         first.events.unreachable!('peer');
-        first.events.unreachable!('peer');
+        first.events.closed(new ChannelInterrupted('ICE interrupted'));
         expect(request).toHaveBeenCalledTimes(1);
         jest.advanceTimersByTime(10_000);
         await wire.bothRelayed;
@@ -171,6 +174,42 @@ test('a failed negotiation and a slower remote timeout converge in one new room,
         expect(direct.wire.endpoints).toHaveLength(2);
     } finally {
         await Promise.all([...direct.sessions, ...catalog.sessions].map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test.each(['waiting', 'connected', 'canceled', 'unverified', 'closed'])('no relay request when direct channel is %s', async state => {
+    const request = mock(async () => { throw Error('unexpected relay request'); });
+    const { sessions, wire, failures } = await editors(request, 'catalog');
+    try {
+        const [first] = wire.endpoints;
+        if (state !== 'waiting') first.events.negotiating!();
+        if (state === 'connected') await wire.handshake();
+        if (state === 'canceled') await sessions[0].close();
+        const error = state === 'unverified' ? Error('direct route required') :
+            state === 'closed' ? undefined : new ChannelInterrupted('ICE interrupted');
+        first.events.closed(error);
+        jest.advanceTimersByTime(60_000);
+        expect(request).not.toHaveBeenCalled();
+        expect(failures).toEqual(state === 'canceled' ? [] : [error]);
+    } finally { await Promise.all(sessions.map(session => session.close())); }
+});
+
+test('a relay interruption before the handshake ends the attempt without requesting a second relay', async () => {
+    const grant = temporaryRelay();
+    const request = mock(async () => grant);
+    const { sessions, wire, failures } = await editors(request, 'catalog');
+    try {
+        for (const side of wire.endpoints) side.events.negotiating!();
+        jest.advanceTimersByTime(10_000);
+        await wire.bothRelayed;
+        const error = new ChannelInterrupted('ICE interrupted');
+        for (const side of wire.endpoints.slice(2)) side.events.closed(error);
+        jest.advanceTimersByTime(60_000);
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(failures).toEqual([error, error]);
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
         grant.revoke();
     }
 });

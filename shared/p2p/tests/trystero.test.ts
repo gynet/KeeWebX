@@ -279,11 +279,14 @@ test('a stalled discovery socket can recover without restarting an established R
     const active = await joined(stats(), { closed });
     const established = latest;
     jest.useFakeTimers();
+    jest.advanceTimersByTime(30_000);
     const report = mock<DiscoveryReporter>(() => {});
     const { transport } = rtcTransport(undefined, undefined, undefined, report);
     const waiting = transport.open({ ...address, room: nonce() }, events);
     try {
-        jest.advanceTimersByTime(105_000);
+        jest.advanceTimersByTime(4999);
+        expect(stalled.close).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
         expect(stalled.close).toHaveBeenCalledTimes(1);
         const replacement = sockets.current = createSocket();
         jest.advanceTimersByTime(15_000);

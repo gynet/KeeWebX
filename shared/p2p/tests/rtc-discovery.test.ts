@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, jest, mock, setSystemTime, test } from 'bun:test';
+import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import { createDiscoveryWatch, type DiscoveryReporter } from '../src/browser/rtc-discovery';
 
 const url = 'wss://relay.example/';
@@ -249,5 +250,106 @@ test('an opening socket waits and a rate-limited service keeps its budget across
     advance(90);
     expect(policy.reserveEarlyRefresh([url])).toBe(false);
     restart();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a room reopening after a network switch replaces only a reused OPEN socket that stopped replying', () => {
+    const stalled = relay(), responding = relay(other);
+    const { watch, report } = fixture(stalled, responding);
+    const first = watch([url, other], report);
+    stalled.receive('["EOSE","old"]');
+    responding.receive('["EOSE","old"]');
+    first(); // RTC is up. Other rooms still hold leases on both sockets.
+    advance(30);
+    const next = watch([url, other], report);
+    advance(4);
+    expect(stalled.close).not.toHaveBeenCalled();
+    responding.receive('["EVENT","new",{}]');
+    advance(1);
+    expect(stalled.close).toHaveBeenCalledTimes(1);
+    expect(responding.close).not.toHaveBeenCalled();
+    expect(report.mock.calls.slice(-2)).toEqual([['silent', 1], ['closed', 1]]);
+    next();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a new subscription on an existing waiter shares a single check and cannot close its replacement', () => {
+    const stalled = relay(), original = relay(other);
+    const { watch, sockets } = fixture(stalled, original);
+    const first = watch([url, other]);
+    advance(20);
+    const next = watch([url, other]);
+    advance(3);
+    const third = watch([url, other]);
+    const replacement = sockets[other] = relay(other);
+    advance(2);
+    expect(stalled.close).toHaveBeenCalledTimes(1);
+    expect(original.close).not.toHaveBeenCalled();
+    expect(replacement.close).not.toHaveBeenCalled();
+    third();
+    next();
+    first();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a stale socket check is cancelled on teardown, throttling or a suspended timer', () => {
+    jest.useRealTimers();
+    using clock = deadlineClock();
+    const socket = relay(), limited = relay(other);
+    const { watch } = fixture(socket, limited);
+    watch([url, other])();
+    clock.advance(30_000);
+    const stop = watch([url, other]);
+    limited.receive('["CLOSED","id","rate-limited: busy"]');
+    clock.sleep(120_000);
+    clock.advance(0);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(limited.close).not.toHaveBeenCalled();
+    socket.receive('["EOSE","late"]');
+    stop();
+    clock.advance(30_000);
+    const last = watch([url, other]);
+    clock.advance(1000);
+    last();
+    expect(clock.pendingCount).toBe(0);
+    clock.advance(10_000);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(limited.close).not.toHaveBeenCalled();
+});
+
+test('room churn after a stale socket cannot reset the per-service refresh budget', () => {
+    const first = relay();
+    const { watch, sockets } = fixture(first);
+    watch([url])();
+    advance(20);
+    const stop = watch([url]);
+    advance(5);
+    expect(first.close).toHaveBeenCalledTimes(1);
+    stop();
+    const replacement = sockets[url] = relay();
+    watch([url])();
+    advance(20);
+    const next = watch([url]);
+    advance(155);
+    expect(replacement.close).not.toHaveBeenCalled();
+    advance(15);
+    expect(replacement.close).toHaveBeenCalledTimes(1);
+    next();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a new socket on a rate-limited service keeps the cooldown even on reuse', () => {
+    const original = relay();
+    const { watch, sockets } = fixture(original);
+    const stop = watch([url]);
+    original.receive('["CLOSED","id","rate-limited: busy"]');
+    stop();
+    const next = sockets[url] = relay();
+    watch([url])();
+    advance(20);
+    const reuse = watch([url]);
+    advance(120);
+    expect(next.close).not.toHaveBeenCalled();
+    reuse();
     expect(jest.getTimerCount()).toBe(0);
 });

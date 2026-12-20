@@ -7,6 +7,7 @@ export type DiscoveryReporter = (event: DiscoveryEvent, relay: number) => void;
 const checkInterval = 15_000;
 const reportInterval = 60_000;
 const silenceLimit = 90_000;
+const subscriptionWait = 5000;
 const refreshInterval = 180_000;
 // Trystero backs off rejected announcements for up to fifteen minutes.
 const relayCooldown = 900_000;
@@ -32,13 +33,13 @@ function reply(data: unknown): Reply | undefined {
 // reporting window, even when it opens immediately after the old one closes.
 type Reports = WeakMap<WebSocket, Map<DiscoveryEvent, number>>;
 
-function watchRelay(reports: Reports, limited: (now: number) => void) {
+function watchRelay(reports: Reports, limited: (now: number) => void, reserveRefresh: (now: number) => boolean) {
     const rooms = new Map<{ report?: DiscoveryReporter }, number>();
     let socket: WebSocket | undefined;
     let lastMessage = 0;
     let silent = false;
     let limitedUntil = 0;
-    let retryAt = 0;
+    let replyDue = Infinity;
     let replacing = false;
 
     function report(event: DiscoveryEvent) {
@@ -65,6 +66,7 @@ function watchRelay(reports: Reports, limited: (now: number) => void) {
     function closed() { report('closed'); }
     function received(event: MessageEvent) {
         lastMessage = Date.now();
+        replyDue = Infinity;
         silent = false;
         const result = reply(event.data);
         if (!result) return;
@@ -78,6 +80,7 @@ function watchRelay(reports: Reports, limited: (now: number) => void) {
     }
     function observe(next?: WebSocket) {
         if (next === socket) return;
+        replyDue = Infinity;
         socket?.removeEventListener('open', opened);
         socket?.removeEventListener('close', closed);
         socket?.removeEventListener('message', received);
@@ -101,18 +104,34 @@ function watchRelay(reports: Reports, limited: (now: number) => void) {
     return {
         rooms, observe,
         get open() { return socket?.readyState === 1; },
-        check(now: number) {
-            if (!socket || replacing || now < limitedUntil || now - lastMessage <= silenceLimit ||
+        get replyDue() { return replyDue; },
+        // A network handoff can leave a pooled socket marked OPEN even
+        // though it can no longer carry data. A new room causes Trystero
+        // to send a subscription. Watch for any traffic, not a peer reply.
+        expectReply(now: number) {
+            if (socket?.readyState !== 1 || replacing || now < limitedUntil) return;
+            const openedAt = reports.get(socket)?.get('opened');
+            if (openedAt !== undefined && now - openedAt >= subscriptionWait) {
+                replyDue = Math.min(replyDue, now + subscriptionWait);
+            }
+        },
+        check(now: number, active: boolean) {
+            if (replyDue !== Infinity) {
+                if (now < replyDue) return;
+                const late = now - replyDue >= subscriptionWait;
+                replyDue = Infinity;
+                if (late) return; // Give queued messages a turn after sleep.
+            } else if (now - lastMessage <= silenceLimit) return;
+            if (!active || !socket || replacing || now < limitedUntil ||
                 (socket.readyState !== 0 && socket.readyState !== 1)) return;
             const stalled = socket;
             if (!silent) {
                 silent = true;
                 report('silent');
             }
-            if (now < retryAt || socket !== stalled || !silent) return;
+            if (socket !== stalled || !silent || !reserveRefresh(now)) return;
             // Leave the pooled client and all its subscriptions intact. Its
             // own close handler reopens just this socket and resubscribes.
-            retryAt = now + refreshInterval;
             try {
                 socket.close();
                 replacing = true;
@@ -130,6 +149,13 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
     // per-service deadlines so replacing a room cannot reset them.
     const limits = new Map<string, { until: number; delay: number; expires: number }>();
     const early = new Map<string, number>();
+    const refresh = new Map<string, number>();
+    function reserveRefresh(url: string, now: number) {
+        for (const [key, until] of refresh) if (until <= now) refresh.delete(key);
+        if (refresh.has(url) || now < (limits.get(url)?.expires ?? 0)) return false;
+        refresh.set(url, now + refreshInterval);
+        return true;
+    }
     function limited(url: string, now: number) {
         // The first rejection pauses renewals for a minute. Repeated limits
         // double that interval, while healthy subscriptions stay in place.
@@ -158,8 +184,24 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
             return true;
         }
     };
-    let timer: ReturnType<typeof setInterval> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let scheduled = Infinity;
     let lastTick = 0;
+    function schedule() {
+        let next = relays.size ? lastTick + checkInterval : Infinity;
+        for (const relay of relays.values()) next = Math.min(next, relay.replyDue);
+        if (next === scheduled) return;
+        clearTimeout(timer);
+        scheduled = next;
+        if (next === Infinity) return;
+        const handle = setTimeout(() => {
+            scheduled = Infinity;
+            scan(true);
+            schedule();
+        }, Math.max(0, next - Date.now())) as ReturnType<typeof setTimeout> & { unref?(): void };
+        handle.unref?.();
+        timer = handle;
+    }
     function scan(check: boolean) {
         const now = Date.now();
         // Give queued message events one turn after a suspended browser wakes.
@@ -175,7 +217,7 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
         }
         for (const [url, relay] of relays) {
             relay.observe(sockets.get(url));
-            if (active) relay.check(now);
+            if (check) relay.check(now, active);
         }
     }
     function watch(urls: readonly string[], report?: DiscoveryReporter) {
@@ -183,18 +225,16 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
         for (const [index, url] of urls.entries()) {
             let relay = relays.get(url);
             if (!relay) {
-                relay = watchRelay(reports, now => limited(url, now));
+                relay = watchRelay(reports, now => limited(url, now), now => reserveRefresh(url, now));
                 relays.set(url, relay);
             }
             if (!relay.rooms.has(room)) relay.rooms.set(room, index + 1);
         }
-        if (timer === undefined) {
-            lastTick = Date.now();
-            const handle = setInterval(() => scan(true), checkInterval) as ReturnType<typeof setInterval> & { unref?(): void };
-            handle.unref?.();
-            timer = handle;
-        }
+        const now = Date.now();
+        if (scheduled === Infinity) lastTick = now;
         scan(false);
+        for (const url of urls) relays.get(url)?.expectReply(now);
+        schedule();
         return () => {
             for (const url of urls) {
                 const relay = relays.get(url);
@@ -202,10 +242,7 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
                 relay.observe();
                 relays.delete(url);
             }
-            if (!relays.size) {
-                clearInterval(timer);
-                timer = undefined;
-            }
+            schedule();
         };
     }
     return { watch, policy };
