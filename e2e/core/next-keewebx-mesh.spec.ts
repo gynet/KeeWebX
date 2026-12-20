@@ -409,7 +409,8 @@ test('enabling uses the displayed services and changing them releases the old re
         await expect(saved).toHaveCount(0);
         await save.click();
         await expect(save).toBeDisabled();
-        await expect(saved).toBeVisible();
+        await expect(saved).toBeInViewport({ ratio: 1 });
+        await expect(save).toBeInViewport({ ratio: 1 });
         await expect.poll(() => server.clients.size).toBe(0);
         await button(p, 'Invite device Show QR code').click();
         await expect.poll(() => [...server.clients.keys()].map(ws => ws.url())).toEqual(['wss://next.example.test/']);

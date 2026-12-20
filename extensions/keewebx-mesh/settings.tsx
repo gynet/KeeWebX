@@ -364,7 +364,12 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
                     {draft ? t('Unsaved changes') : saved && <><Icon name="check" size={16} />{t('Connection settings saved')}</>}
                 </small>}
                 <div class="device-sync__actions">
-                    <button type="button" class="pill pill--primary" disabled={!draft} onClick={() => configure(enabled, draft)}>
+                    <button type="button" class="pill pill--primary" disabled={!draft} onClick={e => {
+                        const button = e.currentTarget;
+                        configure(enabled, draft);
+                        // Restoring the controls above the draft can push the confirmation off screen.
+                        requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
+                    }}>
                         {t('Save connection settings')}
                     </button>
                     <button type="button" class="link" onClick={() => editServices(serviceFields(defaultNetwork()))}>
