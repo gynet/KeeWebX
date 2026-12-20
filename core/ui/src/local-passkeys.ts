@@ -77,10 +77,35 @@ export function forgetLocalPasskey(model: AppModel, id: string, current: () => b
     });
 }
 
+// The first open publishes a new local vault before its initial browser
+// write settles. Never wait for, or save, a subsequent edit on its behalf.
+async function waitForImport(file: FileModel, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const db = file.db, seq = file.editSeq;
+    const pending = () => file.active && file.db === db && file.editSeq === seq &&
+        !file.storage && file.dirty && !file.modified && !file.syncError && !file.syncing;
+    if (!pending()) return;
+    await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+            file.off('change', changed);
+            signal.removeEventListener('abort', abort);
+        };
+        const abort = () => { cleanup(); reject(signal.reason); };
+        const changed = () => {
+            if (pending()) return;
+            cleanup();
+            resolve();
+        };
+        file.on('change', changed);
+        signal.addEventListener('abort', abort, { once: true });
+    });
+    if (file.editSeq !== seq || file.syncError) throw new Error('Save the vault successfully before enabling passkey unlock.');
+}
+
 /** Caller supplies a live mount predicate. Pending-operation tracking starts before the first await. */
 export async function enrollLocalPasskey(
-    model: AppModel, file: FileModel, password: string, keyFile: File | undefined, current: () => boolean,
-    runCeremony?: PasskeyCeremony
+    model: AppModel, file: FileModel, password: string, keyFile: File | { data: string } | undefined, current: () => boolean,
+    runCeremony?: PasskeyCeremony, setupSignal?: AbortSignal
 ): Promise<void> {
     requireSupport();
     const info = model.fileInfos.get(file.id);
@@ -103,6 +128,7 @@ export async function enrollLocalPasskey(
     let key: ArrayBuffer | undefined, candidate: Credentials | undefined;
     let input: ProtectedValue | undefined;
     try {
+        if (setupSignal) await waitForImport(file, setupSignal);
         await waitForCredentialChanges(credentials);
         check();
         const passwordHash = credentials.passwordHash, keyHash = credentials.keyFileHash;
@@ -113,7 +139,8 @@ export async function enrollLocalPasskey(
             }
         };
         if (!!keyHash !== !!keyFile) throw new Error('Provide the current key file when this vault requires one.');
-        if (keyFile) key = await keyFile.arrayBuffer();
+        if (keyFile) key = 'data' in keyFile
+            ? ByteUtils.arrayToBuffer(ByteUtils.base64ToBytes(keyFile.data)) : await keyFile.arrayBuffer();
         checkFactors();
         input = ProtectedValue.fromString(password);
         candidate = new Credentials(null);
@@ -124,10 +151,11 @@ export async function enrollLocalPasskey(
             !matches(passwordHash, candidate.passwordHash) || !matches(keyHash, candidate.keyFileHash)) {
             throw new Error('Wrong password or key file.');
         }
-        const guardedCeremony: PasskeyCeremony | undefined = runCeremony && ((stage, request) => {
+        const guardedCeremony: PasskeyCeremony = (stage, request) => {
             checkFactors();
-            return runCeremony(stage, () => { checkFactors(); return request(); });
-        });
+            if (!runCeremony) return request();
+            return runCeremony(stage, signal => { checkFactors(); return request(signal); });
+        };
         const result = await enablePasskeyForFile(file.id, file.name, password, guardedCeremony);
         checkFactors();
         persist(model, info, {

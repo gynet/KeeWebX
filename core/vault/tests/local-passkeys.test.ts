@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { ByteUtils, Credentials, CryptoEngine, Int64, Kdbx, ProtectedValue, VarDictionary } from 'kdbxweb';
 import type { AppModel } from 'models/app-model';
@@ -12,7 +13,7 @@ import { waitForPendingOperations } from '../../ui/src/pending-operations';
 const primitive = await import('comp/passkey/passkey-prf');
 let available = true;
 const prf = new Uint8Array(32).fill(71);
-const registration = () => ({ credentialId: new Uint8Array(16).fill(5), prfSalt: new Uint8Array(32).fill(19), prfOutput: prf.slice() });
+const registration = () => ({ credentialId: new Uint8Array(16).fill(5), prfSalt: new Uint8Array(32).fill(19) });
 let create = async () => registration();
 let evaluate = async () => prf.slice();
 const registered = mock(() => create());
@@ -93,6 +94,52 @@ describe('New local passkey operations', () => {
         const passed = h.open.mock.calls[0][0].password!;
         expect([...passed.value, ...passed.salt].every((b) => b === 0)).toBe(true);
     });
+    for (const outcome of ['saved', 'write failed', 'edited', 'aborted'] as const) {
+        test(`unlock setup waits for the first browser save (${outcome})`, async () => {
+            const h = await fixture();
+            const changes = new EventEmitter();
+            Object.assign(h.file, { dirty: true, editSeq: 1, on: changes.on.bind(changes), off: changes.off.bind(changes) });
+            const controller = new AbortController();
+            const operation = enrollLocalPasskey(h.model, h.file, 'master', undefined, keep, undefined, controller.signal);
+            expect(changes.listenerCount('change')).toBe(1);
+            expect(registered).not.toHaveBeenCalled();
+            if (outcome === 'aborted') controller.abort();
+            if (outcome === 'edited') h.file.editSeq++;
+            if (outcome === 'write failed') h.file.syncError = 'write failed';
+            else h.file.dirty = false;
+            changes.emit('change');
+            if (outcome === 'saved') {
+                await operation;
+                expect(registered).toHaveBeenCalledTimes(1);
+                expect(hasLocalPasskey(h.fi)).toBe(true);
+            } else {
+                await expect(operation).rejects.toThrow();
+                expect(registered).not.toHaveBeenCalled();
+                expect(hasLocalPasskeyData(h.fi)).toBe(false);
+            }
+            expect(changes.listenerCount('change')).toBe(0);
+        });
+    }
+    test('failed passkey verification cannot publish a local registration', async () => {
+        const h = await fixture();
+        evaluate = async () => { throw new DOMException('Canceled', 'NotAllowedError'); };
+        await expect(enrollLocalPasskey(h.model, h.file, 'master', undefined, keep)).rejects.toMatchObject({ name: 'NotAllowedError' });
+        expect(registered).toHaveBeenCalledTimes(1);
+        expect(evaluated).toHaveBeenCalledTimes(1);
+        expect(hasLocalPasskeyData(h.fi)).toBe(false);
+    });
+    test('changing the vault during verification cannot publish a credential', async () => {
+        const h = await fixture();
+        const entered = deferred<void>(), proof = deferred<Uint8Array>();
+        evaluate = () => { entered.resolve(); return proof.promise; };
+        const operation = enrollLocalPasskey(h.model, h.file, 'master', undefined, keep);
+        await entered.promise;
+        expect(hasLocalPasskeyData(h.fi)).toBe(false);
+        h.file.dirty = true;
+        proof.resolve(prf.slice());
+        await expect(operation).rejects.toThrow('Save the vault');
+        expect(hasLocalPasskeyData(h.fi)).toBe(false);
+    });
     test('key-file enrollment and unlock require the correct factor; no key bytes are persisted by enrollment', async () => {
         const h = await fixture('required');
         await expect(enrollLocalPasskey(h.model, h.file, 'master', undefined, keep)).rejects.toThrow('current key file');
@@ -100,6 +147,8 @@ describe('New local passkey operations', () => {
         await expect(enrollLocalPasskey(h.model, h.file, 'wrong', keyFile('required'), keep)).rejects.toThrow('Wrong password or key file');
         expect(registered).not.toHaveBeenCalled();
         await enrollLocalPasskey(h.model, h.file, 'master', keyFile('required'), keep);
+        expect(evaluated).toHaveBeenCalledTimes(1);
+        evaluated.mockClear();
         expect(h.fi.keyFileHash).toBeNull(); h.files.length = 0;
         await expect(unlockWithLocalPasskey(h.model, h.fi.id, null, keep)).rejects.toThrow('Select the key file');
         expect(evaluated).not.toHaveBeenCalled();

@@ -2,6 +2,8 @@
 import { Fragment, type MouseEventHandler } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ByteUtils, Consts } from 'kdbxweb';
+import type { FileModel } from 'models/file-model';
+import type { StartPasskeySetup } from './unlock-passkey-setup';
 import type { AppModel } from 'models/app-model';
 import { canOpenProvider } from 'comp/app/vault-policy';
 import { VaultApi } from 'comp/app/vault-api';
@@ -114,7 +116,7 @@ function toBase64(buf: ArrayBuffer): string {
 export function Unlock({ model, showForm = true, extensionRequest = false, onCancelExtensionRequest, onPasskeySetup, canOpen, onOpened, onCreating, onSettings, onExtensions, onMesh, received, consumed }: {
     onMesh?(trigger: HTMLButtonElement): void;
     received?: ReceivedVault; consumed?(): void;
-    model: AppModel; showForm?: boolean; extensionRequest?: boolean; onCancelExtensionRequest?(): void; onPasskeySetup(id: string): void;
+    model: AppModel; showForm?: boolean; extensionRequest?: boolean; onCancelExtensionRequest?(): void; onPasskeySetup: StartPasskeySetup;
     canOpen?(): boolean; onOpened?(): void; onCreating?(busy: boolean): void; onSettings?(): void;
     onExtensions?(trigger: HTMLButtonElement): void;
 }) {
@@ -508,10 +510,13 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                     <UnlockCard key={JSON.stringify(pane)} model={model} pane={pane} canOpen={canOpen} onBusyChange={setUnlocking} onOpened={onOpened} onUnlock={cancelFileRead}
                         onOpenLinked={file => selectPane({ kind: 'recent', file })}
                         onEditConnection={(url, auth) => selectPane({ kind: 'webdav', url, auth })}
-                        onCancel={() => { cancelFileRead(); setUnlocking(false); setPane({ kind: 'none' }); }} capturePasskeySetup={() => {
-                        const intent = setupIntent.current;
-                        return (id: string) => { if (setupIntent.current === intent) onPasskeySetup(id); };
-                    }} />
+                        onCancel={() => { cancelFileRead(); setUnlocking(false); setPane({ kind: 'none' }); }}
+                        capturePasskeySetup={() => {
+                            const intent = setupIntent.current;
+                            return (file, password, keyFile) => {
+                                if (setupIntent.current === intent) onPasskeySetup(file, password, keyFile);
+                            };
+                        }} />
                 )}
             </main>}
         </div>
@@ -525,7 +530,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
     onCancel(): void;
     onOpenLinked(file: RecentFile): void;
     onEditConnection(url: string, auth?: BrowserAuth): void;
-    onUnlock(): void; capturePasskeySetup(): (id: string) => void;
+    onUnlock(): void; capturePasskeySetup(): StartPasskeySetup;
     canOpen?(): boolean; onOpened?(): void;
 }) {
     const mounted = useRef(true);
@@ -624,7 +629,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
         }
     };
 
-    const finishUnlock = async (open: () => Promise<unknown>, navigateToSetup?: (id: string) => void) => {
+    const finishUnlock = async (open: () => Promise<unknown>, afterOpen?: (file: FileModel) => void) => {
         const access = getSessionAccess(model), epoch = access.epoch;
         opening.current = true;
         try {
@@ -661,7 +666,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
                 }
             }
             if (!current()) return;
-            navigateToSetup?.(file.id);
+            afterOpen?.(file);
             onOpened?.();
         } finally {
             opening.current = false;
@@ -672,10 +677,15 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
     const unlock = async (e: Event) => {
         e.preventDefault();
         if (busy || opening.current || readingKey || choosingLocalFile || !admission()) return;
+        if (setupAfterUnlock && info?.keyFileHash && !keyFile) {
+            setMessage(t('Provide the current key file when this vault requires one.'));
+            return;
+        }
         onUnlock();
         setBusy(true);
         setMessage('');
         try {
+            const setup = setupAfterUnlock ? capturePasskeySetup() : undefined;
             await finishUnlock(async () => {
                 const credentials = { password, canOpen: admission,
                     ...(keyFile && { keyFileData: keyFile.data, keyFileName: keyFile.name }) };
@@ -691,7 +701,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
                     result = await VaultApi.openWebDav({ url: pane.url, user: pane.user, pass: pane.pass, auth, ...credentials });
                 }
                 return (result as { openedFileId?: unknown })?.openedFileId;
-            }, setupAfterUnlock ? capturePasskeySetup() : undefined);
+            }, file => setup?.(file, password, keyFile ?? undefined));
         } catch (err) {
             if (!mounted.current) return;
             const msg = err instanceof Error ? err.message : String(err);
@@ -800,7 +810,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
                 onChange={checked => void chooseDestination(checked)} error={destinationError}
                 description={destinationName ? t('After unlocking, save changes to {}.', destinationName) : t('Select the same KDBX file to save changes directly to it.')} />}
             {passwordVisible && <button class="pill pill--primary pill--block unlock-card__action" id="unlock" disabled={busy || readingKey || choosingLocalFile}>
-                {busy ? t('Unlocking…') : t('Unlock with password')}
+                {busy ? t('Unlocking…') : setupAfterUnlock ? t('Unlock & set up passkey') : t('Unlock with password')}
             </button>}
             <LocalPasskeyUnlock model={model} id={pane.kind === 'recent' ? pane.file.id : undefined}
                 setupAfterUnlock={setupAfterUnlock} onSetupChange={setSetupAfterUnlock}

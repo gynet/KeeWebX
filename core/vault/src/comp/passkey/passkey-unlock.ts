@@ -89,7 +89,7 @@ export interface PasskeyEnableResult {
 }
 
 /** A UI may request a fresh user action for each native WebAuthn ceremony. */
-export type PasskeyCeremony = <T>(stage: 'create' | 'verify', request: () => Promise<T>) => Promise<T>;
+export type PasskeyCeremony = <T>(stage: 'create' | 'verify', request: (signal?: AbortSignal) => Promise<T>) => Promise<T>;
 
 /**
  * Register a fresh passkey for a given KDBX file and wrap its master
@@ -101,8 +101,7 @@ export type PasskeyCeremony = <T>(stage: 'create' | 'verify', request: () => Pro
  * Throws on:
  *   - browser / authenticator cancels (`NotAllowedError`)
  *   - missing PRF support (`registerPasskey` throws)
- *   - authenticator registered the credential but refused PRF at both
- *     create and get time (surfaces as an explicit error string)
+ *   - the new credential cannot reproduce the password on verification
  *
  * @param fileId - KDBX file id, used as HKDF salt for domain separation.
  * @param fileName - Human-visible passkey user name for the prompt UI.
@@ -116,45 +115,36 @@ export async function enablePasskeyForFile(
 ): Promise<PasskeyEnableResult> {
     const run: PasskeyCeremony = runCeremony ?? ((_stage, request) => request());
     const userId = randomBytes(USER_HANDLE_BYTES);
-    const registration = await run('create', () => registerPasskey({
-        rpName: PASSKEY_RP_NAME,
-        userName: fileName,
-        userId
+    const registration = await run('create', signal => registerPasskey({
+        rpName: PASSKEY_RP_NAME, userName: fileName, userId, signal
     }));
 
-    let prfOutput = registration.prfOutput;
-    if (!prfOutput) {
-        // Authenticator skipped create-time PRF evaluation. Per spec
-        // this is legal (e.g. older YubiKey firmware) — do a second
-        // get() with the same salt to materialize the bytes before we
-        // try to wrap anything.
-        prfOutput = await run('verify', () => evaluatePrf({
-            credentialId: registration.credentialId,
-            prfSalt: registration.prfSalt
-        }));
-    }
-
+    // A successful create alone does not prove that the provider can use
+    // this credential for unlock. Require one get for the exact credential.
+    let proof: Uint8Array | undefined, wrap: Uint8Array | undefined;
+    let passwordBytes: Uint8Array | undefined, recovered: Uint8Array | undefined;
     try {
-        const wrapKeyBytes = await deriveWrapKey(prfOutput, fileId);
-        try {
-            const passwordBytes = stringToUtf8Bytes(masterPasswordText);
-            try {
-                const aad = buildAad(fileId);
-                const wrapped = await wrapKey(passwordBytes, wrapKeyBytes, aad);
-                return {
-                    credentialIdBase64: bytesToBase64(registration.credentialId),
-                    prfSaltBase64: bytesToBase64(registration.prfSalt),
-                    wrappedKeyBase64: bytesToBase64(wrapped),
-                    createdDate: new Date()
-                };
-            } finally {
-                zeroBytes(passwordBytes);
-            }
-        } finally {
-            zeroBytes(wrapKeyBytes);
+        proof = await run('verify', signal => evaluatePrf({
+            credentialId: registration.credentialId, prfSalt: registration.prfSalt, signal
+        }));
+        wrap = await deriveWrapKey(proof, fileId);
+        const aad = buildAad(fileId);
+        passwordBytes = stringToUtf8Bytes(masterPasswordText);
+        const wrapped = await wrapKey(passwordBytes, wrap, aad);
+        recovered = await unwrapKey(wrapped, wrap, aad);
+        if (utf8BytesToString(recovered) !== masterPasswordText) {
+            throw new Error('Passkey verification failed. Your password still works.');
         }
+        return {
+            credentialIdBase64: bytesToBase64(registration.credentialId),
+            prfSaltBase64: bytesToBase64(registration.prfSalt),
+            wrappedKeyBase64: bytesToBase64(wrapped),
+            createdDate: new Date()
+        };
     } finally {
-        zeroBytes(prfOutput);
+        for (const bytes of [proof, wrap, passwordBytes, recovered]) {
+            if (bytes) zeroBytes(bytes);
+        }
     }
 }
 

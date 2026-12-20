@@ -41,9 +41,9 @@ const SECTIONS = [
 ] as const;
 export type SettingsSection = typeof SECTIONS[number][0];
 
-export function Settings({ onBack, model, onExtensions, hidden, initialSection = 'appearance', passkeyVaultId, credentialVaultId, onCloseVault }: {
+export function Settings({ onBack, model, onExtensions, hidden, initialSection = 'appearance', credentialVaultId, onCloseVault }: {
     onBack: () => void; model: AppModel; onExtensions: OpenExtensions; hidden?: boolean;
-    initialSection?: SettingsSection; passkeyVaultId?: string; credentialVaultId?: string; onCloseVault?(file: FileModel): void;
+    initialSection?: SettingsSection; credentialVaultId?: string; onCloseVault?(file: FileModel): void;
 }) {
     const [section, setSection] = useState<SettingsSection>(initialSection);
     const content = useRef<HTMLElement>(null);
@@ -59,7 +59,6 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
             target?.scrollIntoView({ block: 'start' }); target?.focus({ preventScroll: true });
         });
     };
-    useEffect(() => { if (passkeyVaultId) showPasskey(passkeyVaultId); }, [passkeyVaultId]);
     useEffect(() => {
         if (!credentialVaultId) return;
         select('database');

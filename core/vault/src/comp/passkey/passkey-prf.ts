@@ -13,7 +13,7 @@
  * left to TL; this file only exposes the primitives:
  *
  *   - `isPasskeyPrfSupported()` — cheap best-effort feature check
- *   - `registerPasskey()`       — create() with PRF eval=create hint
+ *   - `registerPasskey()`       — create() with PRF capability check
  *   - `evaluatePrf()`           — get() with PRF eval=get, returns 32 B
  *   - `wrapKey()` / `unwrapKey()` — AES-256-GCM wrap of a key by PRF output
  *
@@ -27,11 +27,8 @@
  *    supplied salt. That 32-byte output is exactly the size of an
  *    AES-256 key, so we use it directly as the key for wrap/unwrap.
  *
- * 2. Not all authenticators support PRF evaluation *at registration
- *    time* — some only support eval-at-get. When the create-time
- *    evaluation is absent, `registerPasskey` returns `prfOutput: null`
- *    and the caller must call `evaluatePrf` once with the same salt
- *    to materialize the key before it can wrap anything.
+ * 2. Ask for PRF support at registration and evaluate only in a fresh
+ *    assertion. This also works on providers that reject eval at create.
  *
  * 3. The `challenge` bytes passed to `navigator.credentials.create/get`
  *    are local-only — there is NO server to verify assertions because
@@ -126,6 +123,7 @@ export function isPasskeyPrfSupported(): boolean {
 
 /** Arguments for `registerPasskey`. */
 export interface RegisterPasskeyOptions {
+    signal?: AbortSignal;
     /** Human-visible name of the relying party (e.g. 'KeeWebX'). */
     rpName: string;
     /**
@@ -156,22 +154,11 @@ export interface RegisterPasskeyResult {
      * unwrapped — equivalent to losing the passkey.
      */
     prfSalt: Uint8Array;
-    /**
-     * 32-byte PRF output if the authenticator evaluated PRF at
-     * registration time; `null` if the authenticator enabled PRF
-     * (the strict check passed) but did not honor eval-at-create.
-     * In that case the caller must call `evaluatePrf` once with the
-     * same salt to materialize the bytes before wrapping anything.
-     *
-     * NOTE: as of #9 round 5 we throw `PasskeyPrfNotSupportedError`
-     * when `prf.enabled !== true`, so `null` here only signals the
-     * narrow eval-at-get-only case — never "PRF was refused".
-     */
-    prfOutput: Uint8Array | null;
 }
 
 /** Arguments for `evaluatePrf`. */
 export interface EvaluatePrfOptions {
+    signal?: AbortSignal;
     /** Previously-returned credentialId from `registerPasskey`. */
     credentialId: Uint8Array;
     /**
@@ -185,13 +172,19 @@ export interface EvaluatePrfOptions {
     rpId?: string;
 }
 
-/**
- * Register a new passkey for local database unlock, and attempt to
- * evaluate the PRF extension at create time.
- *
- * Throws on user cancel, WebAuthn failure, or missing PRF support.
- * Callers should catch and fall back to password-only unlock.
- */
+// Stop waiting even if the provider ignores the browser abort signal.
+// Never read extension results from a credential that arrives after cancel.
+function awaitCredential(operation: Promise<Credential | null>, signal?: AbortSignal) {
+    if (!signal) return operation;
+    return new Promise<Credential | null>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+        void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+}
+
+/** Register a credential with PRF support. Verification is a separate get. */
 export async function registerPasskey(
     opts: RegisterPasskeyOptions
 ): Promise<RegisterPasskeyResult> {
@@ -255,9 +248,10 @@ export async function registerPasskey(
     //   https://www.w3.org/TR/webauthn-3/#dom-publickeycredentialcreationoptions-hints
     (publicKey as unknown as { hints: string[] }).hints = ['client-device'];
 
-    const credential = (await navigator.credentials.create({
-        publicKey
-    })) as PublicKeyCredential | null;
+    opts.signal?.throwIfAborted();
+    const credential = await awaitCredential(navigator.credentials.create({
+        publicKey, signal: opts.signal
+    }), opts.signal) as PublicKeyCredential | null;
 
     if (!credential) {
         throw new Error('navigator.credentials.create returned null');
@@ -271,39 +265,8 @@ export async function registerPasskey(
         };
     };
 
-    // Strict PRF-enabled check. Per WebAuthn spec, when we pass
-    // `extensions.prf.eval` to create(), the authenticator can:
-    //
-    //   (a) Accept PRF: `prf.enabled === true`, optionally with
-    //       `prf.results.first` if it supports eval-at-create.
-    //   (b) Refuse PRF: `prf.enabled === false`, OR the `prf` field
-    //       is omitted entirely. The credential is signed and stored
-    //       on the authenticator but is *useless* for our wrap/unwrap
-    //       flow forever — no future get() call can recover PRF on a
-    //       credential that wasn't enabled at create() time.
-    //
-    // Before this strict check we silently fell through case (b) and
-    // tried to rescue with `evaluatePrf()` at the call site, which
-    // would also fail with the cryptic "did not return a PRF result"
-    // error AND leave a garbage credential persisted on FileInfo.
-    // We now throw fast, with an actionable message, BEFORE the
-    // caller has a chance to write anything to FileInfoModel.
-    if (clientExtensions.prf?.enabled !== true) {
-        const prfDump = JSON.stringify(clientExtensions.prf ?? null);
-        const allExt = JSON.stringify(clientExtensions);
-        const attachment = credential.authenticatorAttachment ?? 'unknown';
-        throw new PasskeyPrfNotSupportedError(
-            `${PRF_UNSUPPORTED_MESSAGE}\n\n` +
-            `authenticator: ${attachment}\n` +
-            `prf field: ${prfDump}\n` +
-            `all extensions: ${allExt}`
-        );
-    }
-
-    // prfOutput is always null from create — we no longer pass eval at
-    // create time. The caller (enablePasskeyForFile) will do a follow-up
-    // evaluatePrf() get() call to materialize the 32-byte PRF output.
-    return { credentialId, prfSalt, prfOutput: null };
+    if (clientExtensions.prf?.enabled !== true) throw new PasskeyPrfNotSupportedError();
+    return { credentialId, prfSalt };
 }
 
 /**
@@ -344,9 +307,10 @@ export async function evaluatePrf(opts: EvaluatePrfOptions): Promise<Uint8Array>
         } as unknown as AuthenticationExtensionsClientInputs
     };
 
-    const assertion = (await navigator.credentials.get({
-        publicKey
-    })) as PublicKeyCredential | null;
+    opts.signal?.throwIfAborted();
+    const assertion = await awaitCredential(navigator.credentials.get({
+        publicKey, signal: opts.signal
+    }), opts.signal) as PublicKeyCredential | null;
 
     if (!assertion) {
         throw new Error('navigator.credentials.get returned null');

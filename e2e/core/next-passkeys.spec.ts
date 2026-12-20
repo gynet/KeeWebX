@@ -43,6 +43,21 @@ async function infos(page: Page): Promise<any[]> {
     return page.evaluate(() => JSON.parse(localStorage.getItem('fileInfo') || '[]'));
 }
 async function record(page: Page, name = 'passkey-one') { return (await infos(page)).find((value) => value.name === name); }
+async function expectNoRegistration(page: Page, source: Fixture) {
+    const saved = await record(page, source.name);
+    expect(saved).toBeDefined();
+    for (const key of ['passkeyCredentialId', 'passkeyPrfSalt', 'passkeyWrappedKey', 'passkeyCreatedDate']) {
+        expect(saved[key]).toBeFalsy();
+    }
+}
+async function optInAtUnlock(page: Page) {
+    await unlockOptions(page);
+    const setup = page.getByRole('checkbox', { name: 'Set up passkey after unlocking', exact: true });
+    await expect(setup).not.toBeChecked();
+    await setup.check();
+    await expect(page.locator('#unlock')).toHaveAccessibleName('Unlock & set up passkey');
+    return setup;
+}
 async function passwordOpen(page: Page, source: Fixture) {
     await choosePasswordUnlock(page);
     await page.locator('#password').fill(password);
@@ -141,25 +156,154 @@ test('virtual PRF: fresh password verification, durable unlock, forget preserves
     await passwordOpen(page, source); await openSettings(page); await provesExport(page, source);
 });
 
-test('password unlock setup choice opens the selected passkey region without enrolling automatically', async ({ page, context }) => {
+test('virtual PRF: password unlock creates and verifies once before saving, without opening Settings', async ({ page, context }) => {
     const auth = await authenticator(context, page), source = await fixture();
     await page.locator('#open-file-input').setInputFiles(payload(source.bytes, `${source.name}.kdbx`));
-    await unlockOptions(page);
-    const setup = page.getByRole('checkbox', { name: 'Set up passkey after unlocking', exact: true });
-    await setup.check();
+    const setup = await optInAtUnlock(page);
     await choosePasswordUnlock(page);
     await page.locator('#password').fill('wrong password'); await page.locator('#unlock').click();
     await expect(page.locator('#unlock-error')).toBeVisible();
     await expect(setup).toBeChecked();
     await expect(page.getByRole('tab', { name: 'Database', exact: true })).toHaveCount(0);
     expect((await auth.credentials()).credentials).toHaveLength(0);
-    await choosePasswordUnlock(page);
+    await holdCeremony(page, 'get');
     await page.locator('#password').fill(password); await page.locator('#unlock').click();
-    await expect(page.getByRole('tab', { name: 'Database', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(section(page)).toBeVisible();
-    await expect(section(page)).toBeFocused();
-    expect((await auth.credentials()).credentials).toHaveLength(0);
-    expect((await record(page)).passkeyCredentialId).toBeFalsy();
+    await expect.poll(() => page.evaluate(() => !!(window as any).__passkeyHeld), { timeout }).toBe(true);
+    const created = (await auth.credentials()).credentials;
+    expect(created).toHaveLength(1);
+    await expectNoRegistration(page, source);
+    await releaseCeremony(page);
+    await expect.poll(async () => (await record(page)).passkeyCredentialId, { timeout }).toBe(created[0].credentialId);
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible({ timeout });
+    await expect(section(page)).toHaveCount(0);
+    await expect(page.getByRole('tablist', { name: 'Settings categories', exact: true })).toHaveCount(0);
+    await lock(page); await page.reload();
+    await choosePasskeyUnlock(page);
+    await page.getByRole('button', { name: 'Unlock with passkey', exact: true }).click();
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible({ timeout });
+});
+
+test('virtual PRF: setup on a recent vault uses the selected key file and still requires it next time', async ({ page, context }) => {
+    const auth = await authenticator(context, page), source = await fixture('passkey-recent', true);
+    await openFile(page, source);
+    await lock(page);
+    await optInAtUnlock(page);
+    await passwordOpen(page, source);
+    await expect.poll(async () => (await record(page, source.name)).passkeyCredentialId, { timeout }).toBeTruthy();
+    expect((await auth.credentials()).credentials).toHaveLength(1);
+    await lock(page); await page.reload();
+    await choosePasskeyUnlock(page);
+    const unlock = page.getByRole('button', { name: 'Unlock with passkey', exact: true });
+    await unlock.click();
+    await expect(page.locator('#unlock-error')).toContainText('Select the key file');
+    await page.locator('#unlock-key-file').setInputFiles(payload(source.key!, 'fixture.keyx'));
+    await unlock.click();
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible({ timeout });
+});
+
+for (const stage of ['create', 'verify'] as const) test(`cancellation at unlock (${stage}) keeps the vault usable without local registration`, async ({ page, context }) => {
+    const auth = await authenticator(context, page), source = await fixture();
+    await page.locator('#open-file-input').setInputFiles(payload(source.bytes, `${source.name}.kdbx`));
+    await optInAtUnlock(page);
+    await page.evaluate(stage => {
+        if (stage === 'create') {
+            navigator.credentials.create = async () => {
+                (window as any).__creationCanceled = true;
+                throw new DOMException('Simulated cancellation', 'AbortError');
+            };
+        } else {
+            navigator.credentials.get = async () => { throw new DOMException('Simulated refusal', 'NotAllowedError'); };
+        }
+    }, stage);
+    await page.locator('#password').fill(password); await page.locator('#unlock').click();
+    if (stage === 'create') {
+        await expect.poll(() => page.evaluate(() => !!(window as any).__creationCanceled), { timeout }).toBe(true);
+    } else {
+        await expect(page.getByRole('button', { name: 'Verify passkey', exact: true })).toBeVisible({ timeout });
+        await expectNoRegistration(page, source);
+        await page.getByRole('button', { name: 'Cancel passkey setup', exact: true }).click();
+    }
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible({ timeout });
+    await expect(section(page)).toHaveCount(0);
+    expect((await auth.credentials()).credentials).toHaveLength(stage === 'create' ? 0 : 1);
+    await expectNoRegistration(page, source);
+    await lock(page); await page.reload();
+    await expect(page.locator('#unlock')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Unlock with passkey', exact: true })).toHaveCount(0);
+    await passwordOpen(page, source);
+});
+
+test('narrow screen can resume creation with a tap after browser activation expires', async ({ page, context }) => {
+    const auth = await authenticator(context, page), source = await fixture();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#open-file-input').setInputFiles(payload(source.bytes, `${source.name}.kdbx`));
+    await optInAtUnlock(page);
+    await page.evaluate(() => {
+        const create = navigator.credentials.create.bind(navigator.credentials);
+        Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false } });
+        navigator.credentials.create = async () => {
+            navigator.credentials.create = create;
+            Reflect.deleteProperty(navigator, 'userActivation');
+            throw new DOMException('Simulated expired activation', 'NotAllowedError');
+        };
+    });
+    await page.locator('#password').fill(password);
+    await page.locator('#unlock').click();
+    const prompt = page.getByRole('dialog', { name: 'Local passkey unlock' });
+    await expect(prompt).toBeVisible();
+    await expect(prompt.locator('input')).toHaveCount(0);
+    expect(await prompt.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await prompt.getByRole('button', { name: 'Create passkey', exact: true }).click();
+    await expect.poll(async () => (await record(page))?.passkeyCredentialId, { timeout }).toBeTruthy();
+    expect((await auth.credentials()).credentials).toHaveLength(1);
+    await expect(prompt).toHaveCount(0);
+});
+
+test('cancel at unlock releases a stalled provider and ignores its late result', async ({ page, context }) => {
+    await authenticator(context, page);
+    const source = await fixture();
+    await page.locator('#open-file-input').setInputFiles(payload(source.bytes, `${source.name}.kdbx`));
+    await optInAtUnlock(page);
+    await holdCeremony(page, 'get');
+    await page.locator('#password').fill(password);
+    await page.locator('#unlock').click();
+    await expect.poll(() => page.evaluate(() => !!(window as any).__passkeyHeld), { timeout }).toBe(true);
+    await page.getByRole('button', { name: 'Cancel passkey setup', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Local passkey unlock' })).toHaveCount(0);
+    await lock(page);
+    await releaseCeremony(page);
+    await passwordOpen(page, source);
+    await expectNoRegistration(page, source);
+});
+
+test('virtual PRF: a verification retry at unlock uses the passkey already created', async ({ page, context }) => {
+    const auth = await authenticator(context, page), source = await fixture();
+    await page.locator('#open-file-input').setInputFiles(payload(source.bytes, `${source.name}.kdbx`));
+    await optInAtUnlock(page);
+    await page.evaluate(() => {
+        const get = navigator.credentials.get.bind(navigator.credentials);
+        navigator.credentials.get = async () => {
+            navigator.credentials.get = get;
+            throw new DOMException('Simulated need for a new gesture', 'NotAllowedError');
+        };
+    });
+    await page.locator('#password').fill(password); await page.locator('#unlock').click();
+    const verify = page.getByRole('button', { name: 'Verify passkey', exact: true });
+    await expect(verify).toBeVisible({ timeout });
+    const created = (await auth.credentials()).credentials;
+    expect(created).toHaveLength(1);
+    await expectNoRegistration(page, source);
+    await verify.click();
+    await expect.poll(async () => (await record(page)).passkeyCredentialId, { timeout }).toBe(created[0].credentialId);
+    expect((await auth.credentials()).credentials).toHaveLength(1);
+    await expect(verify).toHaveCount(0);
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible({ timeout });
+});
+
+test('Security settings links to the selected vault without automatic enrollment', async ({ page, context }) => {
+    const auth = await authenticator(context, page), source = await fixture();
+    await openFile(page, source);
+    await activateVaultUtility(page, 'Settings');
     await page.getByRole('tab', { name: 'Security', exact: true }).click();
     await page.getByRole('button', { name: `Set up or manage passkey unlock · ${source.name}`, exact: true }).click();
     await expect(page.getByRole('tab', { name: 'Database', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -168,21 +312,16 @@ test('password unlock setup choice opens the selected passkey region without enr
     await enroll(page, source);
     expect((await auth.credentials()).credentials).toHaveLength(1);
     await provesExport(page, source);
-    await lock(page); await page.reload();
-    await choosePasskeyUnlock(page);
-    await page.getByRole('button', { name: 'Unlock with passkey', exact: true }).click();
-    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible({ timeout });
 });
 
-for (const unlockSecond of [false, true]) test(`late setup-requested decrypt cannot open Settings after ${unlockSecond ? 'ordinary unlock of B' : 'selection of B without unlocking'}`, async ({ page, context }) => {
+for (const unlockSecond of [false, true]) test(`late setup-requested decrypt cannot enroll after ${unlockSecond ? 'ordinary unlock of B' : 'selection of B without unlocking'}`, async ({ page, context }) => {
     const auth = await authenticator(context, page);
     const first = await fixture('setup-race-a', false, 'Setup race entry A');
     const second = await fixture('setup-race-b', false, 'Setup race entry B');
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.locator('#open-file-input').setInputFiles(payload(first.bytes, `${first.name}.kdbx`));
-    await unlockOptions(page);
-    await page.getByRole('checkbox', { name: 'Set up passkey after unlocking', exact: true }).check();
+    await optInAtUnlock(page);
     // Delay only A's first real AES-CBC decrypt result; B uses the original crypto path.
     await page.evaluate(() => {
         const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
@@ -300,16 +439,12 @@ test('virtual PRF: saved credential waits for fresh verification; rejected get r
     const created = (await auth.credentials()).credentials;
     expect(created).toHaveLength(1);
     expect(await page.evaluate(() => (window as any).__verifyProbe.gets)).toBe(0);
-    for (const key of ['passkeyCredentialId', 'passkeyPrfSalt', 'passkeyWrappedKey', 'passkeyCreatedDate']) {
-        expect((await record(page))[key]).toBeFalsy();
-    }
+    await expectNoRegistration(page, source);
     await verify.click();
     await expect(section(page).getByRole('status')).toContainText('Your passkey was created, but encryption verification did not finish.');
     await expect(section(page).getByRole('status')).not.toContainText(/you (?:have )?cancel(?:ed|led)/i);
     await expect(verify).toBeEnabled();
-    for (const key of ['passkeyCredentialId', 'passkeyPrfSalt', 'passkeyWrappedKey', 'passkeyCreatedDate']) {
-        expect((await record(page))[key]).toBeFalsy();
-    }
+    await expectNoRegistration(page, source);
     expect((await auth.credentials()).credentials.map(value => value.credentialId)).toEqual(created.map(value => value.credentialId));
     await screenshot(page, 'post-create-verification-refused-retry');
     await verify.click();

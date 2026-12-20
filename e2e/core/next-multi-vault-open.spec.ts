@@ -480,7 +480,7 @@ test('a canceled WebDAV response cannot enter a later picker or publish a recent
     } finally { release(); await remote.close(); }
 });
 
-test('passkey setup targets B without enrolling, then recent passkey open preserves A and rejects canceled decrypt', async ({ page, context, browserName }) => {
+test('passkey setup enrolls only B at unlock, then recent passkey open preserves A and rejects canceled decrypt', async ({ page, context, browserName }) => {
     test.skip(browserName !== 'chromium', 'Chromium CDP virtual authenticator required');
     await page.addInitScript(() => {
         (window as any).__keewebx_passkey_capability_override = { prf: 'supported', reason: 'Virtual authenticator test',
@@ -499,24 +499,17 @@ test('passkey setup targets B without enrolling, then recent passkey open preser
     await selectKey(page, b.key!);
     await page.locator('.unlock-card__options > summary').click();
     await page.getByRole('checkbox', { name: 'Set up passkey after unlocking', exact: true }).check();
+    await expect(page.locator('#unlock')).toHaveAccessibleName('Unlock & set up passkey');
     await passwordOpen(page, b.password);
     await expect(picker(page)).toHaveCount(0);
-    const form = page.getByRole('form', { name: 'Database settings: B', exact: true });
-    const region = form.getByRole('region', { name: 'Local passkey unlock', exact: true });
-    await expect(region).toBeFocused();
-    expect((await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials).toHaveLength(0);
-    await region.getByLabel('Current master password', { exact: true }).fill(b.password);
-    await region.getByLabel('Current key file (if required)', { exact: true }).setInputFiles({
-        name: 'B.keyx', mimeType: 'application/octet-stream', buffer: Buffer.from(b.key!)
-    });
-    await region.getByRole('button', { name: 'Enable local passkey', exact: true }).click();
-    await expect(region.getByRole('status')).toContainText('Your passkey was created. Verify it to finish enabling encrypted unlock.');
-    await region.getByRole('button', { name: 'Verify passkey', exact: true }).click();
-    await expect(region.getByRole('status')).toContainText('Passkey unlock saved in this browser');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('fileInfo') || '[]')
+        .find((info: any) => info.name === 'B')?.passkeyCredentialId), { timeout: 30_000 }).toBeTruthy();
+    await expect(page.getByRole('tablist', { name: 'Settings categories', exact: true })).toHaveCount(0);
+    const created = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
+    expect(created).toHaveLength(1);
     const records = await page.evaluate(() => JSON.parse(localStorage.getItem('fileInfo') || '[]'));
     expect(records.find((info: any) => info.name === 'A').passkeyCredentialId).toBeFalsy();
-    expect(records.find((info: any) => info.name === 'B').passkeyCredentialId).toBeTruthy();
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    expect(records.find((info: any) => info.name === 'B').passkeyCredentialId).toBe(created[0].credentialId);
     await assertDraft(page);
     await activateVaultUtility(page, 'Lock');
     await expect(page.locator('.vault-row[data-vault="A"]')).toBeVisible();

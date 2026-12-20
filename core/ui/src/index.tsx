@@ -11,6 +11,7 @@ import { saveAndLock, startVault } from 'boot';
 import { ServiceWorkerClient } from 'comp/browser/service-worker-client';
 import { canUseAppUpdates } from 'comp/browser/app-update-policy';
 import { UpdateNotice } from './update-notice';
+import { useUnlockPasskeySetup } from './unlock-passkey-setup';
 import { Unlock } from './unlock';
 import { OpenVault, type ReceivedVault } from './extension-host/sync-contribution';
 import { Vault } from './vault';
@@ -58,7 +59,7 @@ function App({ model }: { model: AppModel }) {
     const [openingAnother, setOpeningAnother] = useState(false);
     const [closingFile, setClosingFile] = useState<FileModel | null>(null);
     const closeFile = (file: FileModel) => { if (access.state === 'open' && file.active) setClosingFile(file); };
-    const [passkeySettingsId, setPasskeySettingsId] = useState<string>();
+    const passkeySetup = useUnlockPasskeySetup(model);
     const [credentialSettingsId, setCredentialSettingsId] = useState<string>();
     const access = getSessionAccess(model);
     const [gate, setGate] = useState<{ epoch: number; ready: boolean; files: readonly RecoveryVault[];
@@ -141,7 +142,7 @@ function App({ model }: { model: AppModel }) {
     const finishClosed = (epoch: number) => {
         access.completeClose(epoch);
         access.resetClosedSession();
-        showUnlockView(); setPasskeySettingsId(undefined); setCredentialSettingsId(undefined);
+        showUnlockView(); setCredentialSettingsId(undefined);
         dialogs.current = [];
         reveal();
     };
@@ -217,7 +218,7 @@ function App({ model }: { model: AppModel }) {
 
     const commands = useVaultCommands(model, surface, {
         open: () => { setExtensionsRoute(undefined); setOpeningAnother(true); },
-        settings: () => { setExtensionsRoute(undefined); setPasskeySettingsId(undefined); setSettingsOpen(true); },
+        settings: () => { setExtensionsRoute(undefined); setSettingsOpen(true); },
         lock: () => void lock()
     });
 
@@ -254,7 +255,7 @@ function App({ model }: { model: AppModel }) {
     const openMesh = syncId && vaultSync?.canAccessDevices(model)
         ? (trigger: HTMLButtonElement) => openExtensions(syncId, trigger) : undefined;
     const settingsPage = showSettings && <Settings model={model} onCloseVault={closeFile}
-        hidden={showExtensions} passkeyVaultId={passkeySettingsId} credentialVaultId={credentialSettingsId}
+        hidden={showExtensions} credentialVaultId={credentialSettingsId}
         onExtensions={openExtensions} onBack={closeSettings} />;
     const extensionPage = showExtensions && <OpenVault.Provider value={copy => {
         if (gate || access.state !== 'open' || openingAnother || closingFile) return;
@@ -279,7 +280,7 @@ function App({ model }: { model: AppModel }) {
                         onMesh={openMesh}
                         onSettings={() => { if (model.settings.canOpenSettings) setSettingsOpen(true); }}
                         onExtensions={trigger => openExtensions('installed', trigger)}
-                        onPasskeySetup={(id) => { if (model.settings.canOpenSettings) { setCredentialSettingsId(undefined); setPasskeySettingsId(id); setSettingsOpen(true); } }}
+                        onPasskeySetup={passkeySetup.start}
                         extensionRequest={connect.requestsUnlock}
                         onCancelExtensionRequest={connect.cancelUnlock} />
                 </div>
@@ -313,19 +314,20 @@ function App({ model }: { model: AppModel }) {
         {!gate && <LocalFileLinkNotice model={model} />}
         <div class="app-workspace__body">
         {commands.content}
+        {!gate && passkeySetup.content}
         <RemoteKeyRecovery model={model} />
         <KeyChangeReminder model={model} version={version} enabled={model.settings.canOpenSettings && !gate && !openingAnother && !closingFile && !showSettings && !showExtensions}
             change={file => {
                 if (!model.settings.canOpenSettings || access.state !== 'open' || model.files.get(file.id) !== file || !file.active) return;
-                setPasskeySettingsId(undefined); setCredentialSettingsId(file.id); setSettingsOpen(true);
+                setCredentialSettingsId(file.id); setSettingsOpen(true);
             }} />
         {closingFile && <CloseVault key={closingFile.id} model={model} file={closingFile} close={() => {
             setClosingFile(null);
-            if (!model.files.hasOpenFiles()) { showUnlockView(); setPasskeySettingsId(undefined); setCredentialSettingsId(undefined); }
+            if (!model.files.hasOpenFiles()) { showUnlockView(); setCredentialSettingsId(undefined); }
         }} />}
         {openingAnother && <MultiVaultOpen model={model} received={received} consumed={() => setReceived(undefined)}
             close={() => { setOpeningAnother(false); setReceived(undefined); }}
-            setupPasskey={id => { setCredentialSettingsId(undefined); setPasskeySettingsId(id); setSettingsOpen(true); }} />}
+            setupPasskey={passkeySetup.start} />}
         <div hidden={showSettings || showExtensions || openingAnother}
             class={workspaceTheme ? 'community-workspace-theme' : undefined} style={{ height: '100%', ...workspaceTheme }}>
         <Vault
@@ -338,7 +340,6 @@ function App({ model }: { model: AppModel }) {
                 if (!model.settings.canOpenSettings) return;
                 settingsTrigger.current = trigger;
                 setCredentialSettingsId(undefined);
-                setPasskeySettingsId(undefined);
                 setSettingsOpen(true);
             }}
             onExtensions={trigger => openExtensions('installed', trigger)}

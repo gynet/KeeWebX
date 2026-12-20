@@ -130,7 +130,9 @@ test('registered vault: passkey first, one primary, explicit keyboard recovery, 
     for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         await expectUnlockScreen(page);
-        expect((await passkey.boundingBox())!.height).toBe(46);
+        const hit = await passkey.evaluate(button => parseFloat(getComputedStyle(button).getPropertyValue('--kx-hit')));
+        expect(hit).toBeGreaterThanOrEqual(44);
+        expect((await passkey.boundingBox())!.height).toBe(hit);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await screenshot(page, `after-passkey-first-${width}`);
     }

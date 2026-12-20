@@ -46,7 +46,7 @@ export function LocalPasskeyUnlock({ model, id, busy, setBusy, setMessage, onAtt
             <summary>{t('Unlock options')}</summary>
             <div class="unlock-card__extras">
                 {options}
-                {!hasLocalPasskeyData(info) ? <label class="passkey-setup-option">
+                {!hasLocalPasskeyData(info) ? model.settings.canOpenSettings && canUseLocalPasskeys() && <label class="passkey-setup-option">
                     <input type="checkbox" checked={setupAfterUnlock} disabled={busy}
                         onChange={(event) => onSetupChange(event.currentTarget.checked)} />
                     <span>{t('Set up passkey after unlocking')}</span>
