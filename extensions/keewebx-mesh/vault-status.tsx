@@ -14,17 +14,19 @@ import { hasPendingDrafts } from 'app/pending-drafts';
 import { hasSavedVersion, eligible, ownsVault, recoveryGuard } from './host';
 import { memberIcon, presence, type Presence } from './member-state';
 import {
-    backupState, confirmationDate, progressFor, vaultDeviceProgress, type BackupReceipt, type ConnectionState, type Receipt
+    backupState, confirmationDate, progressFor, receivedBackups, vaultDeviceProgress,
+    type BackupReceipt, type ConnectionState, type Receipt
 } from './progress';
 import { runtime } from './runtime';
-import { cacheDb, devices, state, type VaultState } from './store';
+import { isRosterMember } from './device-groups';
+import { cacheDb, devices, state, type Device, type VaultState } from './store';
 import { scope } from './enrollment';
 import { hasPublishedHistory } from './network/publication';
 import { queueReport, savedReport, unsavedReport, type StorageProgress } from './revisions/report';
 import { watchReport } from './revisions/report-changes';
 import { storageTargets, type StorageTarget } from './revisions/destinations';
 import { MissingFileError } from './revisions/transaction';
-import { offerId, ownerTag } from '@keewebx/sync/catalog';
+import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 
 interface Report {
     file: FileModel;
@@ -42,6 +44,8 @@ interface Report {
     reportVersion: number;
     head: string;
     previous: boolean;
+    incoming?: { source: ShareSource; owner: Device; directory: Device[] };
+    directoryVersion: string;
     sharing?: {
         source?: string;
         names: string[];
@@ -155,7 +159,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     const ready = hasSavedVersion(model, file) && !hasPendingDrafts(file.id);
     const linked = file.storage === linkedFileStorage;
     const revision = sync.receiptVersion(file);
-    const nameVersion = sync.deviceNameVersion;
+    const directoryVersion = sync.deviceListVersion;
     const { id: fileId, db: database, editSeq, syncDate, created } = file;
     const received = model.fileInfos.get(fileId)?.shareSource;
     const root = vaultRoot(file);
@@ -164,7 +168,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     useEffect(() => {
         let active = true;
         let stop: (() => void) | undefined;
-        const stamp = { file, fileId, database, editSeq, syncDate, revision, linked, ready, reportVersion };
+        const stamp = { file, fileId, database, editSeq, syncDate, revision, linked, ready, reportVersion, directoryVersion };
         async function read(): ReturnType<typeof savedReport> {
             const db = await cacheDb();
             if (active) stop = watchReport(db, fileId, () => refreshReport(n => n + 1));
@@ -191,6 +195,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
                 };
             });
             const saved = receipts?.contentHash ?? (bytes && await hash(bytes));
+            let incoming: Report['incoming'];
             const sharing: Report['sharing'] = { names: [], shared: new Set(), linked: new Set(), backups: new Map() };
             if (register && !received && !created) {
                 sharing.targets = await storageTargets(await cacheDb(), fileId, await scope(file), record, () => {
@@ -203,6 +208,11 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
                         if (received.owner !== await ownerTag(device, received.id) ||
                             received.id !== await offerId(device, root)) continue;
                         sharing.source = device.key;
+                        const link = record.peers.find(peer => peer.key === device.key);
+                        if (isRosterMember(device) && device.kind !== 'headless' && link?.source?.id === received.id &&
+                            link.source.owner === received.owner && !link.paused && !link.removed && !link.awaitingConsent) {
+                            incoming = { source: received, owner: device, directory };
+                        }
                     } else {
                         const id = await offerId(device, root);
                         const mode = shareMode(record, device.key, id);
@@ -221,7 +231,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
             const matches = saved !== undefined && saved === await sync.openedContentHash(file);
             const head = matches && bytes ? saved : '';
             const storage = matches ? receipts : undefined;
-            if (active) setReport({ ...stamp, peers, head, queued, storage, hasStorage, sharing, previous: !!record.previous });
+            if (active) setReport({ ...stamp, peers, head, queued, storage, hasStorage, incoming, sharing, previous: !!record.previous });
         }).catch(async error => {
             if (!active) return;
             if (error instanceof MissingFileError) {
@@ -239,7 +249,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
             if (active) setReport(fallback);
         });
         return () => { active = false; stop?.(); };
-    }, [sync, file, fileId, database, editSeq, syncDate, created, linked, ready, revision, nameVersion, received, root, reportVersion, register]);
+    }, [sync, file, fileId, database, editSeq, syncDate, created, linked, ready, revision, directoryVersion, received, root, reportVersion, register]);
     const record = report?.file === file && report.fileId === fileId && report.database === database ? report : undefined;
     const targets = record?.sharing?.targets;
     useLayoutEffect(() => targets && register?.(file, targets), [file, targets, register]);
@@ -257,14 +267,32 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         key, name, status: nodePresence(model, key),
         backup: backupState(ready, current, current && sync.peerSessions.confirmed(key, file, record.head))
     }));
+    // A node may report a stored snapshot while the owner is offline.
+    // Recheck live reports on each catalog update without rereading the file.
+    const incoming = record?.incoming;
+    if (incoming && received && incoming.source.id === received.id && incoming.source.owner === received.owner &&
+        record.directoryVersion === directoryVersion && sync.config.enabled) {
+        const offers = sync.offlineVaults.backups();
+        for (const { node, head } of receivedBackups(received.id, incoming.owner, incoming.directory, offers)) {
+            const status = nodePresence(model, node.key);
+            const comparable = current && !!record.head && status === 'online';
+            nodes.push({
+                key: node.key, name: deviceName(node), status,
+                backup: comparable && head !== record.head ? 'different' : backupState(ready, comparable, head === record.head)
+            });
+        }
+    }
     const names = record?.sharing?.names.join(', ');
     const published = usePublishedHistory(model, file);
     const withdrawn = received && peers.some(peer => peer.key === record?.sharing?.source && peer.removed);
+    const deviceProgress = vaultDeviceProgress(progress.selected, progress.confirmed, nodes);
+    const confirmations = t('Mesh · {} of {} confirmed',
+        String(deviceProgress.confirmedCount), String(deviceProgress.total));
     const direction = withdrawn ? t('Sharing stopped') : received ? t('Received') : names ? t('Shared') : published ? t('History shared') : '';
     const description = withdrawn ? t('The owner stopped sharing this vault. This local copy no longer receives updates.') :
         names ? received ? t('Received from {}', names) : t('Shared with {}', names) : direction;
     return {
-        ...progress, peers, nodes, deviceProgress: vaultDeviceProgress(progress.selected, progress.confirmed, nodes),
+        ...progress, peers, nodes, deviceProgress, confirmations,
         ready, current, queued, storage, hasStorage, direction, description, received, published,
         sharing: record?.sharing, previous: record?.previous, missing: record?.error === 'missing',
         error: record?.error === 'missing' ? t('The browser copy is missing. Save a separate copy before closing this vault.') :
@@ -294,6 +322,7 @@ function NodeBackup({ node, children }: { node: BackupReceipt; children?: Compon
         <strong>{name}</strong>
         <span>{statusLabel(status)}</span>
         <small>{backup === 'unsaved' ? t('Unsaved changes') :
+            backup === 'different' ? t('Backup is for a different version') :
             backup === 'confirmed' ? t('Backup confirmed for this version') : t('Backup not confirmed')}</small>
         {children}
     </div>;
@@ -386,7 +415,7 @@ function VaultStatus({ model, file }: { model: AppModel; file: FileModel }) {
         <summary>
             <Icon name={review ? 'exclamation-triangle' : 'sync-alt'} size={15} />
             <span role="status">{review ? t('Mesh · Review changes') :
-                waitingForDevice ? t('Mesh · Waiting for device') : t('Mesh · {} of {} confirmed', String(confirmedCount), String(total))}</span>
+                waitingForDevice ? t('Mesh · Waiting for device') : report.confirmations}</span>
         </summary>
         <div>
             <VaultDeviceRows model={model} file={file} report={report} />

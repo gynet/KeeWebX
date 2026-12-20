@@ -51,11 +51,18 @@ function resolve(state: Access, link: Link, grant: OfflineGrant): OfflineOffer |
 // the previous connection's picker entries or outstanding download.
 export class OfflineVaults {
     private readonly links = new Map<string, Link>();
+    // Directory refreshes reuse the verified grants. A new list, even with
+    // identical signatures, supplies fresh evidence from the current node.
+    private readonly unavailable = new WeakSet<OfflineGrant>();
 
     constructor(private readonly notify: () => void, private readonly permissions = offlinePermissions) {}
 
     offers(): readonly OfflineOffer[] {
         return [...this.links.values()].flatMap(link => link.active() ? link.visible : []);
+    }
+
+    backups(): readonly OfflineOffer[] {
+        return this.offers().filter(({ grant }) => !this.unavailable.has(grant));
     }
 
     private async refresh(link: Link) {
@@ -128,7 +135,9 @@ export class OfflineVaults {
                     requests: new Map(), backups: new Map(), visible: [], listed: [], revision: 0, writing: Promise.resolve()
                 };
                 link = self;
+                const previous = this.links.get(node.key);
                 this.links.set(node.key, self);
+                if (previous?.visible.length) this.notify();
                 this.reconcile(self, true);
             },
             message: async (fields, bytes) => {
@@ -144,15 +153,23 @@ export class OfflineVaults {
                 }
                 const request = link.requests.get(id);
                 if (!request) return;
-                if (kind === 'gone') return request.reject();
-                if (kind !== 'data' || fields.length !== 3 || head !== request.offer.grant.head || !bytes ||
-                    await hash(bytes) !== head) return request.reject();
-                const state = await this.permissions(node, false).catch(() => undefined);
+                const matches = kind === 'data' && fields.length === 3 && head === request.offer.grant.head &&
+                    bytes && await hash(bytes) === head;
+                const state = matches ? await this.permissions(node, false).catch(() => undefined) : undefined;
+                if (!link.active() || link.requests.get(id) !== request) return request.reject();
+                const listed = link.visible.find(item => item.grant.signature === request.offer.grant.signature);
+                if (!listed) return request.reject();
                 const offer = state && resolve(state, link, request.offer.grant);
-                if (!offer || offer.owner.secret !== request.offer.owner.secret ||
-                    !link.active() || link.requests.get(id) !== request ||
-                    !link.visible.some(item => item.grant.signature === request.offer.grant.signature)) return request.reject();
+                if (!bytes || !offer || offer.owner.secret !== request.offer.owner.secret) {
+                    request.reject();
+                    if (!this.unavailable.has(listed.grant)) {
+                        this.unavailable.add(listed.grant);
+                        this.notify();
+                    }
+                    return;
+                }
                 request.resolve(bytes);
+                if (this.unavailable.delete(listed.grant)) this.notify();
             },
             closed: () => {
                 if (!link) return;

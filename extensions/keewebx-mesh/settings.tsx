@@ -155,15 +155,13 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
             {report.current && sharing && !selected.length && !report.nodes.length && report.queued === undefined &&
                 <small class="muted">{t('Browser storage · Mesh off')}</small>}
             {sharing && selected.length > 0 &&
-                <small role="status">{mixed ? t('Two-way sync · {} confirmed out of {}', String(confirmed.length), String(selected.length)) :
+                <small role="status">{mixed ? report.confirmations :
                     t('{} selected · {} synced before · {} confirmed this version', String(selected.length), String(synced), String(confirmed.length))}</small>}
             <StorageStatus model={model} file={file} report={report} />
             <VaultDeviceRows model={model} file={file} report={report} />
-            {report.current && selected.length > 0 && <small class="muted">
-                {mixed ? t('{} synced before · {} awaiting confirmation · {} to review',
-                    String(synced), String(report.awaiting), String(report.reviewCount)) :
-                    t('Saved locally · Awaiting confirmation on {} · Review needed on {}',
-                        String(report.awaiting), String(report.reviewCount))}
+            {report.current && selected.length > 0 && !mixed && <small class="muted">
+                {t('Saved locally · Awaiting confirmation on {} · Review needed on {}',
+                    String(report.awaiting), String(report.reviewCount))}
             </small>}
             {report.current && report.review && <small class="muted">
                 {report.branchCount === undefined ? t('Unmerged version count unavailable') :

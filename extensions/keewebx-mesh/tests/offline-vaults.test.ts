@@ -129,6 +129,61 @@ test('a missing, mismatched or cancelled copy releases the request slot for a re
     expect(await retry).toEqual(bytes);
 });
 
+test('a negative reply removes only that backup from the evidence until a verified retry succeeds', async () => {
+    const { vaults, events, list, download, notify, offer } = await reader();
+    const other = await signOfflineGrant(author, { ...input, id: nonce(), sourceId: nonce(), name: 'Personal' });
+    await list(grant, other);
+    const entries = [offer, { node, owner, grant: other }];
+    for (const [fields, payload] of [
+        [['gone', id], undefined], [['data', id, nonce()], bytes], [data, new ArrayBuffer(1)], [data, undefined]
+    ] as const) {
+        notify.mockClear();
+        expect(vaults.backups()).toEqual(entries);
+        const failed = denied(download());
+        await events.message([...fields], payload);
+        await failed;
+        expect(vaults.offers()).toEqual(entries);
+        expect(vaults.backups()).toEqual(entries.slice(1));
+        expect(notify).toHaveBeenCalledTimes(1);
+        const retry = download();
+        await events.message(data, bytes);
+        expect(await retry).toEqual(bytes);
+        expect(vaults.backups()).toEqual(entries);
+        expect(notify).toHaveBeenCalledTimes(2);
+    }
+});
+
+test('only a new valid node list restores evidence after gone, not a local refresh or an unsolicited reply', async () => {
+    const { vaults, events, list, download, notify, offer } = await reader();
+    const failed = denied(download());
+    await events.message(['gone', id]);
+    await failed;
+    const refreshed = Promise.withResolvers<void>();
+    notify.mockImplementationOnce(() => refreshed.resolve());
+    vaults.changed();
+    await refreshed.promise;
+    await events.message(data, bytes);
+    await expect(list({ ...grant, head: nonce() })).rejects.toThrow('signature');
+    expect(vaults.backups()).toEqual([]);
+    expect(vaults.offers()).toEqual([offer]);
+    await list(grant);
+    expect(vaults.backups()).toEqual([offer]);
+    await list();
+    expect(vaults.backups()).toEqual([]);
+});
+
+test('a local cancellation and a late gone response do not disprove a listed backup', async () => {
+    const { vaults, events, download, notify, offer } = await reader();
+    const controller = new AbortController();
+    notify.mockClear();
+    const cancelled = denied(download(controller.signal));
+    controller.abort();
+    await cancelled;
+    await events.message(['gone', id]);
+    expect(vaults.backups()).toEqual([offer]);
+    expect(notify).not.toHaveBeenCalled();
+});
+
 test('withdrawal and replacement invalidate the old picker entry and its in-flight download', async () => {
     const { vaults, list, events, download } = await reader();
     const revoked = denied(download());
@@ -178,12 +233,14 @@ test('a local membership change cancels downloads without waiting for another no
     vaults.changed();
     await revoked;
     expect(vaults.offers()).toEqual([]);
+    expect(vaults.backups()).toEqual([]);
     const replacement = await signOfflineGrant(author, { ...input, roster: updated.signature });
     permissions.mockRejectedValueOnce(Error('Directory unavailable'));
     await list(replacement);
     expect(vaults.offers()).toEqual([]);
     await list(replacement);
     expect(vaults.offers()[0].grant).toEqual(replacement);
+    expect(vaults.backups()[0].grant).toEqual(replacement);
 });
 
 test('reconnecting while validating data isolates the new session from late replies and old close events', async () => {
@@ -195,6 +252,7 @@ test('reconnecting while validating data isolates the new session from late repl
     await checking.promise;
     const next = connect();
     expect(vaults.offers()).toEqual([]);
+    expect(vaults.backups()).toEqual([]);
     await next.list(grant);
     const fresh = download();
     read.resolve(access);
@@ -202,12 +260,14 @@ test('reconnecting while validating data isolates the new session from late repl
     await stale;
     events.closed();
     expect(vaults.offers()).toEqual([offer]);
+    expect(vaults.backups()).toEqual([offer]);
     await next.events.message(data, bytes);
     expect(await fresh).toEqual(bytes);
     const closing = denied(download());
     next.events.closed();
     await closing;
     expect(vaults.offers()).toEqual([]);
+    expect(vaults.backups()).toEqual([]);
 });
 
 test('backup-only keeps a confirmed snapshot for later sharing, but full withdrawal discards it', async () => {

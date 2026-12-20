@@ -1,5 +1,7 @@
 import type { Presence } from './member-state';
 import type { Device, Peer } from './store';
+import type { OfflineOffer } from './offline-vaults';
+import { isRosterMember, sameLink } from './device-groups';
 
 export type Receipt = Pick<Peer, 'name' | 'key' | 'head' | 'pendingHead' | 'paused' | 'removed' | 'confirmed'> &
     Pick<Device, 'kind' | 'reportedForm'> & { pending: boolean };
@@ -15,7 +17,25 @@ export interface BackupReceipt {
     key: string;
     name: string;
     status: Presence;
-    backup: ReturnType<typeof backupState>;
+    backup: ReturnType<typeof backupState> | 'different';
+}
+
+// The recipient never uploads this copy. Its evidence is the snapshot the
+// node currently offers to this browser, even when the picker hides an
+// already-open vault. The source and recipient use different offer IDs.
+export function receivedBackups(id: string, owner: Device, directory: readonly Device[], offers: readonly OfflineOffer[]) {
+    const reports = new Map<string, OfflineOffer>();
+    for (const offer of offers) {
+        const { grant } = offer;
+        if (grant.id === id && grant.owner === owner.key && grant.networkId === owner.networkId &&
+            sameLink(owner, offer.owner)) reports.set(grant.node, offer);
+    }
+    return directory.flatMap(node => {
+        const offer = reports.get(node.key);
+        if (!offer || node.kind !== 'headless' || !isRosterMember(node) || !sameLink(node, offer.node) ||
+            node.networkId !== owner.networkId || node.ownerKey !== owner.ownerKey) return [];
+        return [{ node, head: offer.grant.head }];
+    });
 }
 
 // Count devices, not sessions. A legacy node can also have a separate editor

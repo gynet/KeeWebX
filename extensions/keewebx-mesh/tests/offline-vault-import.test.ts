@@ -19,7 +19,10 @@ const backup: OfflineOffer = { owner, node, grant };
 const source = { id: grant.id, owner: 'owner-tag' };
 const bytes = new ArrayBuffer(64);
 const infos: Array<{ id: string; shareSource: typeof source }> = [];
-const model = { files: [], fileInfos: infos } as unknown as AppModel;
+const files: FileModel[] = [];
+const model = { files, fileInfos: Object.assign(infos, {
+    get: (id: string) => infos.find(info => info.id === id)
+}) } as unknown as AppModel;
 const matches = new Map<string, FileModel | null>();
 const observers = new Map<string, { changed(view?: CatalogSession): void }>();
 const invalidation = new Set<() => void>();
@@ -80,6 +83,7 @@ beforeEach(() => {
     sync.config = { enabled: true };
     offers = [backup];
     infos.length = 0;
+    files.length = 0;
     matches.clear();
     for (const fn of [download, prepare, request, receive]) fn.mockClear();
 });
@@ -156,6 +160,19 @@ test('open, ambiguous and already stored vaults are never offered for another im
     expect(root.textContent).toContain('Saved in this browser.');
     expect(root.getElementsByTagName('button')).toHaveLength(0);
     expect(download).not.toHaveBeenCalled();
+});
+
+test('an open received copy is not described as an empty share', async () => {
+    const file = { id: 'received' } as FileModel;
+    files.push(file);
+    infos.push({ id: file.id, shareSource: source });
+    matches.set(grant.id, file);
+    await show();
+    await act(() => observers.get(owner.key)!.changed({
+        ready: true, available: [], request, cancel() {}
+    }));
+    expect(root.textContent).toContain('No other vaults available.');
+    expect(root.textContent).not.toContain('No vaults shared yet.');
 });
 
 test('a lock, revoked access or a replaced owner or node link prevents listing a backup', async () => {

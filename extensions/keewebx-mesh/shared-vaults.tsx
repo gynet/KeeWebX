@@ -5,7 +5,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { validName, type Offer, type ShareSource } from '@keewebx/sync/catalog';
-import { groupDevices } from './device-groups';
+import { groupDevices, sameLink } from './device-groups';
 import { matchOpenVaults } from './discovery';
 import { prepareImport } from './enrollment';
 import type { OfflineOffer } from './offline-vaults';
@@ -254,11 +254,6 @@ interface OfferRow {
     via?: Device;
 }
 
-function sameLink(a: Device, b: Device) {
-    return a.key === b.key && a.secret === b.secret && a.admission === b.admission &&
-        a.networkId === b.networkId && a.ownerKey === b.ownerKey;
-}
-
 function availableVaults(listings: Listings, backups: readonly OfflineOffer[]) {
     const byId = new Map<string, OfferRow>();
     const byKey = new Map(listings.map(listing => [listing.device.key, listing]));
@@ -342,6 +337,7 @@ export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
     const { offers } = transfer;
     const ready = listings.some(item => item.view?.ready && (item.device.kind !== 'headless' || item.device.roster));
     const pending = !!transfer.pending || listings.some(item => item.busy || item.view?.requested);
+    const received = model.files.some(file => !!model.fileInfos.get(file.id)?.shareSource);
     return <>
         {listings.some(item => item.error) &&
             <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
@@ -350,8 +346,8 @@ export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
                 if (event.currentTarget.open !== browse) toggle(event.currentTarget.open);
             }}>
                 <summary>{t('Available vaults')} {offers.length > 0 && <span>({offers.length})</span>}</summary>
-                {!offers.length && <small class="muted">{ready ? t('No vaults shared yet.') :
-                    t('Keep both devices online and KeeWebX open.')}</small>}
+                {!offers.length && <small class="muted">{!ready ? t('Keep both devices online and KeeWebX open.') :
+                    received ? t('No other vaults available.') : t('No vaults shared yet.')}</small>}
                 {offers.map(({ listing, offer, backup, via }) => {
                     const stored = model.fileInfos.find(info => info.shareSource?.id === offer.id);
                     const requested = backup ? transfer.pending === backup.grant.signature : listing.view?.requested === offer;

@@ -1,5 +1,12 @@
 import type { Device } from './store';
 
+// Names and presence can change on the same binding. Rejoining cannot
+// carry a previous member's offers or confirmations across admissions.
+export function sameLink(a: Device, b: Device) {
+    return a.key === b.key && a.secret === b.secret && a.admission === b.admission &&
+        a.networkId === b.networkId && a.ownerKey === b.ownerKey;
+}
+
 // Legacy rows predate network identities. A missing membership beside a
 // modern directory must never silently grant peer-to-peer removal rights.
 export function legacyPeer(peer: Device) {
