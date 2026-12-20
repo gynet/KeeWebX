@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from 'ui-kit/mark';
 import { t } from 'app/i18n';
+import { connectionLog } from './connection-log';
 
 declare function require(module: '@keewebx/p2p/browser'): typeof import('@keewebx/p2p/browser');
 
@@ -25,6 +26,74 @@ export function useConnectionStatus() {
         ? t('{} · Transfers on unverified paths are paused.', label) : label };
 }
 
+function ConnectionLog() {
+    const [latest, setLatest] = useState('');
+    // Hold the exact text being reviewed or copied. A new event must never
+    // move a selection or change a manual copy while the user is reading it.
+    const [preview, setPreview] = useState('');
+    const [copyState, setCopyState] = useState<'copying' | 'copied' | 'manual'>();
+    const field = useRef<HTMLTextAreaElement>(null);
+    const request = useRef(0);
+    const refresh = useCallback(() => {
+        const text = connectionLog.summary();
+        setLatest(text);
+        if (!text) {
+            request.current++;
+            setPreview('');
+            setCopyState(undefined);
+        }
+        return text;
+    }, []);
+    useLayoutEffect(() => {
+        const stop = connectionLog.subscribe(refresh);
+        refresh();
+        return () => { request.current++; stop(); };
+    }, [refresh]);
+    useLayoutEffect(() => {
+        if (copyState !== 'manual') return;
+        field.current?.focus();
+        field.current?.select();
+    }, [copyState]);
+
+    async function copy() {
+        const text = preview || refresh();
+        if (!text || copyState === 'copying') return;
+        const current = ++request.current;
+        setCopyState('copying');
+        try {
+            await navigator.clipboard.writeText(text);
+            if (current === request.current) setCopyState('copied');
+        } catch {
+            if (current !== request.current) return;
+            setPreview(text);
+            setCopyState('manual');
+        }
+    }
+
+    function show(text: string) {
+        setPreview(text);
+        setCopyState(undefined);
+    }
+    return <div class="device-sync__connection-log">
+        <h3>{t('Connection log')}</h3>
+        <small class="muted">{t('Recent events in this tab (UTC). No vault or device names. Nothing is uploaded automatically.')}</small>
+        {!latest ? <small role="status">{t('No connection events yet.')}</small> : <>
+            <div class="device-sync__actions">
+                <button type="button" class="pill pill--tinted" disabled={copyState === 'copying'}
+                    onClick={() => void copy()}>{t('Copy log')}</button>
+                <button type="button" class="link" aria-expanded={!!preview} disabled={copyState === 'copying'}
+                    onClick={() => show(preview ? '' : refresh())}>{preview ? t('Hide log') : t('View log')}</button>
+                <button type="button" class="link" onClick={() => connectionLog.clear()}>{t('Clear log')}</button>
+            </div>
+            {copyState === 'copied' && <small role="status">{t('Diagnostics copied')}</small>}
+            {copyState === 'manual' && <small role="status">{t('Could not copy. Select the diagnostics text and copy it manually.')}</small>}
+            {preview && <textarea ref={field} rows={6} readOnly spellcheck={false} aria-label={t('Connection log')} value={preview} />}
+            {preview && preview !== latest && <button type="button" class="link" disabled={copyState === 'copying'}
+                onClick={() => show(refresh())}>{t('Refresh logs')}</button>}
+        </>}
+    </div>;
+}
+
 function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
     const { status, path } = useConnectionStatus();
     const discovery = {
@@ -42,14 +111,18 @@ function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
     return <>
         <dl class="device-sync__diagnostics">
             <dt>WebRTC</dt><dd>{status.webrtc ? t('Available') : t('Unavailable')}</dd>
-            <dt>{t('Device discovery')}</dt><dd>{discovery[status.discovery]}</dd>
+            <dt>{t('Discovery service')}</dt><dd>{discovery[status.discovery]}</dd>
             <dt>{t('Connection path')}</dt><dd>{path}</dd>
             {status.route !== 'idle' && <>
                 <dt>{t('Local ICE candidate')}</dt><dd>{status.local === 'unknown' ? t('Unknown') : status.local}</dd>
                 <dt>{t('Remote ICE candidate')}</dt><dd>{status.remote === 'unknown' ? t('Unknown') : status.remote}</dd>
             </>}
         </dl>
+        {status.discovery === 'online' && <small class="muted">
+            {t('For device status, check Connection path and Paired devices.')}
+        </small>}
         {status.failure && <small role="status">{failures[status.failure]}</small>}
+        <ConnectionLog />
     </>;
 }
 

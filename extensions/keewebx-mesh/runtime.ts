@@ -21,6 +21,7 @@ import { browserLabel, normalizeMemberName, type MemberLabel } from './member-st
 import { devicePairing, type DevicePairingEvents } from './device-pairing';
 import { selfName, saveSelfName } from './device-name';
 import { PeerCatalogs } from './peer-catalogs';
+import { connectionLog } from './connection-log';
 import { beginLeave, finishLeave, createDeviceNetwork, deviceDirectory, type DeviceDirectory,
     addDevice, assertPaired, pairedDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
     deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
@@ -891,6 +892,15 @@ class Runtime {
     }
     private tick = () => {
         if (!this.config.enabled || this.stopped || this.exiting) return;
+        if (!this.stopMonitoring && this.transport === browserTransport && !document.hidden &&
+            navigator.onLine !== false && canPairDevice(this.model)) {
+            const adapter = require('@keewebx/p2p/browser');
+            const discovery = adapter.onBrowserDiscovery((event, relay) =>
+                connectionLog.record(`discovery.${event}`, { relay }));
+            const route = adapter.onBrowserRoute(value => connectionLog.record(`webrtc.${value}`));
+            this.stopMonitoring = () => { discovery(); route(); };
+            connectionLog.record('web.started');
+        }
         for (const file of new Set([...this.loaded, ...this.loading.keys()])) {
             if (!this.active(file)) {
                 this.peerSessions.closedVault(file);
@@ -1000,21 +1010,27 @@ class Runtime {
             }
         });
     }
+    private stopMonitoring?: () => void;
     attach() {
         this.stopped = false;
         const suspend = () => { this.reset(); this.notify(); };
-        const resume = () => {
+        const resume = (event: Event) => {
+            if (this.stopMonitoring && event.type === 'visibilitychange') {
+                connectionLog.record(document.hidden ? 'web.hidden' : 'web.visible');
+            }
+            if (this.stopMonitoring && event.type === 'online') connectionLog.record('web.online');
             if (document.hidden) {
                 this.suspendTransfers();
                 this.notify();
                 return;
             }
-            this.peerSessions.wake();
+            this.peerSessions.wake(false, event.type === 'focus');
             this.tick();
         };
         const network = (navigator as Navigator & { connection?: EventTarget }).connection;
         const changed = () => {
             if (document.hidden || navigator.onLine === false) return;
+            if (this.stopMonitoring) connectionLog.record('web.network_changed');
             // A network switch can leave failed channels dormant without firing online.
             this.peerSessions.wake(true);
             this.wakeFailedLinks();
@@ -1037,13 +1053,19 @@ class Runtime {
         window.addEventListener('focus', resume);
         document.addEventListener('freeze', suspend);
         document.addEventListener('resume', resume);
-        window.addEventListener('offline', suspend);
+        const offline = () => {
+            if (this.stopMonitoring) connectionLog.record('web.offline');
+            suspend();
+        };
+        window.addEventListener('offline', offline);
         window.addEventListener('online', resume);
         document.addEventListener('visibilitychange', resume);
         const timer = setInterval(this.tick, 2000);
         this.tick();
         return () => {
             this.stopped = true;
+            this.stopMonitoring?.();
+            this.stopMonitoring = undefined;
             this.forgetTurn();
             this.reset();
             clearInterval(timer);
@@ -1055,7 +1077,7 @@ class Runtime {
             window.removeEventListener('focus', resume);
             document.removeEventListener('freeze', suspend);
             document.removeEventListener('resume', resume);
-            window.removeEventListener('offline', suspend);
+            window.removeEventListener('offline', offline);
             window.removeEventListener('online', resume);
             document.removeEventListener('visibilitychange', resume);
         };

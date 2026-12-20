@@ -52,6 +52,21 @@ test('the JSONL writer builds records solely from recognized events, reasons and
     expect(lines[3].elapsedMs).toBeGreaterThanOrEqual(lines[0].elapsedMs);
 });
 
+test('discovery stores only bounded numeric slots and separates subscription replies from peer status', () => {
+    const log = nodeDiagnostics(directory, true, () => {});
+    log('discovery.subscribed', { relay: 3 });
+    log('discovery.accepted', { relay: 1 });
+    log('discovery.rejected', { relay: 9 });
+    log('discovery.rate_limited', { relay: -1 });
+    log('discovery.silent', { relay: 0.5 });
+    log('discovery.idle', { durationMs: 30_000, peerSlot: 2 });
+    log('discovery.refresh', { peerSlot: Infinity });
+    const rows = entries();
+    expect(rows.map(row => row.relay)).toEqual([3, 1, undefined, undefined, undefined, undefined, undefined]);
+    expect(rows.map(row => row.peerSlot)).toEqual([undefined, undefined, undefined, undefined, undefined, 2, undefined]);
+    expect(rows.some(row => row.event === 'peer.online')).toBe(false);
+});
+
 test('rotation keeps a single previous log and starts a new private file before crossing 512 KiB', () => {
     const log = nodeDiagnostics(directory, true, () => {});
     writeFileSync(previous, 'earlier', { mode: 0o600 });

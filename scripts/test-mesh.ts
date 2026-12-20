@@ -12,7 +12,7 @@ function suites(workspace: string, ...names: string[]) {
 const modules = new Map([
     ['pairing', [
         ...suites(mesh, 'catalog-invitation', 'mesh-invitation', 'pairing-focus', 'pairing-record', 'device-pairing'),
-        ...suites('shared/p2p', 'pairing', 'device-names')
+        ...suites('shared/p2p', 'pairing', 'device-names', 'rtc-discovery')
     ]],
     ['members', [
         ...suites(mesh, 'member-state', 'members', 'mesh-tabs', 'device-name', 'device-versions', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
@@ -29,7 +29,7 @@ const modules = new Map([
     ]],
     ['sync', [
         ...suites('core/ui', 'sync-contribution'),
-        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'mesh-services'),
+        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'mesh-services', 'connection-log', 'network-diagnostics'),
         ...suites(sync, 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [

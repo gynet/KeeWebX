@@ -113,6 +113,8 @@ mock.module('@keewebx/sync/replication', () => ({
     }
 }));
 mock.module('@keewebx/p2p/browser', () => ({
+    onBrowserDiscovery: () => () => {},
+    onBrowserRoute: () => () => {},
     trystero: {
         open() {
             const room = Symbol();
@@ -547,10 +549,13 @@ test('foreground events refresh stale silent discovery once, without waking an a
     try {
         await waitForCatalog();
         const initial = catalogs[0];
-        clock.advance(44_999);
+        clock.advance(4999);
         browser.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
         expect(initial.stop).not.toHaveBeenCalled();
         clock.advance(1);
+        browser.dispatchEvent(new Event('focus'));
+        expect(initial.stop).not.toHaveBeenCalled();
         document.dispatchEvent(new Event('visibilitychange'));
         browser.dispatchEvent(new Event('pageshow'));
         browser.dispatchEvent(new Event('focus'));

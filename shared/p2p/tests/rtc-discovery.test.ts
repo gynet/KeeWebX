@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, expect, jest, mock, setSystemTime, test } from 'bun:test';
+import { createDiscoveryWatch, type DiscoveryReporter } from '../src/browser/rtc-discovery';
+
+const url = 'wss://relay.example/';
+const other = 'wss://other.example/';
+const advance = (seconds: number) => jest.advanceTimersByTime(seconds * 1000);
+
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(() => { jest.useRealTimers(); });
+
+function relay(address = url, state = 1) {
+    const socket = Object.assign(new EventTarget(), {
+        url: address, readyState: state,
+        open() { socket.readyState = 1; socket.dispatchEvent(new Event('open')); },
+        close: mock(() => { socket.readyState = 3; socket.dispatchEvent(new Event('close')); }),
+        receive(data: unknown) { socket.dispatchEvent(new MessageEvent('message', { data })); }
+    });
+    return socket;
+}
+
+function fixture(...initial: ReturnType<typeof relay>[]) {
+    const sockets = Object.fromEntries(initial.map(socket => [socket.url, socket]));
+    const watch = createDiscoveryWatch(() => sockets as unknown as Record<string, WebSocket>);
+    const report = mock<DiscoveryReporter>(() => {});
+    return { sockets, watch, report };
+}
+
+test('one timer observes shared URLs, protects active relays and releases the last waiter', () => {
+    const silent = relay(), healthy = relay(other), unrelated = relay('wss://unrelated.example/');
+    const { watch, sockets, report } = fixture(silent, healthy, unrelated);
+    const first = watch([url, other], report);
+    const second = watch([url], report);
+    expect(jest.getTimerCount()).toBe(1);
+    advance(90);
+    expect(silent.close).not.toHaveBeenCalled();
+    healthy.receive('["EOSE","subscription"]');
+    advance(15);
+    expect(silent.close).toHaveBeenCalledTimes(1);
+    expect(healthy.close).not.toHaveBeenCalled();
+    expect(unrelated.close).not.toHaveBeenCalled();
+    expect(report.mock.calls).toEqual([['opened', 1], ['opened', 2], ['subscribed', 2], ['silent', 1], ['closed', 1]]);
+    report.mockClear();
+    sockets[url] = relay();
+    advance(15);
+    expect(report.mock.calls).toEqual([['refresh', 1], ['opened', 1]]);
+    first();
+    first();
+    expect(jest.getTimerCount()).toBe(1);
+    second();
+    expect(jest.getTimerCount()).toBe(0);
+    sockets[url].receive('["CLOSED","topic","rate-limited: busy"]');
+    advance(300);
+    expect(report.mock.calls).toEqual([['refresh', 1], ['opened', 1]]);
+    expect(sockets[url].close).not.toHaveBeenCalled();
+});
+
+test('an offline peer causes no resets while its discovery service still responds', () => {
+    const socket = relay();
+    const { watch, report } = fixture(socket);
+    const stop = watch([url], report);
+    for (const data of ['["OK","x",true,""]', '["EVENT","topic",{"content":"rate-limited:"}]',
+        '["OK","x",false,"duplicate: rate-limited:"]', '["CLOSED",', new Uint8Array([0])]) {
+        advance(60);
+        socket.receive(data);
+    }
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(report.mock.calls).toEqual([['opened', 1], ['accepted', 1], ['rejected', 1]]);
+    stop();
+});
+
+test('only explicit rate limits produce one content-free warning per cooldown', () => {
+    const socket = relay();
+    const { watch, report } = fixture(socket);
+    const badListener = watch([url], () => { throw Error('diagnostics'); });
+    const stop = watch([url], report);
+    socket.receive('["OK","x",false,"rate-limited: private reason"]');
+    socket.receive('["CLOSED","y","rate-limited: slow down"]');
+    expect(report.mock.calls).toEqual([['rate_limited', 1]]);
+    advance(899);
+    expect(socket.close).not.toHaveBeenCalled();
+    socket.receive('["EOSE","topic"]');
+    advance(2);
+    socket.receive('["CLOSED","z","rate-limited: again"]');
+    expect(report.mock.calls).toEqual([['rate_limited', 1], ['subscribed', 1], ['rate_limited', 1]]);
+    stop();
+    badListener();
+});
+
+test('a stalled connecting socket is replaced once and a new socket gets its own grace period', () => {
+    const stuck = relay(url, 0);
+    const { watch, sockets, report } = fixture(stuck);
+    const stop = watch([url], report);
+    advance(105);
+    expect(stuck.close).toHaveBeenCalledTimes(1);
+    const next = sockets[url] = relay();
+    advance(120);
+    expect(next.close).not.toHaveBeenCalled();
+    stuck.receive('["CLOSED","stale","rate-limited: old"]');
+    advance(60);
+    expect(next.close).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls).toEqual([
+        ['silent', 1], ['closed', 1], ['refresh', 1], ['opened', 1], ['silent', 1], ['closed', 1]
+    ]);
+    stop();
+});
+
+test('reusing the same socket after a room restart preserves its cooldown and never invents another open', () => {
+    const socket = relay();
+    const { watch, report } = fixture(socket);
+    const stop = watch([url], report);
+    socket.receive('["CLOSED","topic","rate-limited: slow down"]');
+    stop();
+    advance(120);
+    const restart = watch([url], report);
+    advance(120);
+    expect(report.mock.calls).toEqual([['opened', 1], ['rate_limited', 1]]);
+    expect(socket.close).not.toHaveBeenCalled();
+    restart();
+});
+
+test('a suspended tab gets a chance to process queued responses before acting on elapsed time', () => {
+    const socket = relay();
+    const { watch } = fixture(socket);
+    const stop = watch([url]);
+    setSystemTime(Date.now() + 300_000);
+    advance(15);
+    socket.receive('["EOSE","subscription"]');
+    advance(90);
+    expect(socket.close).not.toHaveBeenCalled();
+    advance(15);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    stop();
+});
+
+test('a bare native relay URL matches a room and a failed close emits no refresh', () => {
+    const socket = relay('wss://relay.example');
+    socket.close.mockImplementation(() => { throw Error('closing'); });
+    const { watch, sockets, report } = fixture(socket);
+    const stop = watch([url], report);
+    advance(150);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    sockets[socket.url] = relay();
+    advance(15);
+    expect(report.mock.calls).toEqual([['opened', 1], ['silent', 1], ['opened', 1]]);
+    stop();
+});
+
+test('missing event APIs, closed sockets and normal vendor replacements are left alone', () => {
+    const socket = relay(url, 3);
+    const { watch, sockets, report } = fixture(socket);
+    const stop = watch([url], report);
+    advance(120);
+    expect(socket.close).not.toHaveBeenCalled();
+    const unobservable = sockets[url] = relay();
+    Object.defineProperty(unobservable, 'addEventListener', { value: undefined });
+    advance(120);
+    expect(unobservable.close).not.toHaveBeenCalled();
+    sockets[url] = relay();
+    advance(15);
+    expect(report.mock.calls).toEqual([['opened', 1]]);
+    stop();
+});
+
+test('only explicit protocol replies are counted, using each route’s first matching position', () => {
+    const socket = relay(url, 0);
+    const { watch, report } = fixture(socket);
+    const second = mock<DiscoveryReporter>(() => {});
+    const stop = watch([other, url, url], report);
+    const again = watch([other, url], report);
+    const another = watch([url, other], second);
+    for (const invalid of ['["OK","private",1,""]', '["CLOSED"]', '["EOSE",null]', '["OK","x",false,12]',
+        '["EVENT","private",{"content":"rate-limited:"}]', '["NOTICE","private"]']) socket.receive(invalid);
+    expect(report).not.toHaveBeenCalled();
+    socket.open();
+    for (let i = 0; i < 3; i++) {
+        socket.receive('["EOSE","private"]');
+        socket.receive('["OK","private",true,""]');
+        socket.receive('["OK","private",false,"private reason"]');
+        socket.receive('["CLOSED","private","closed by relay"]');
+    }
+    expect(report.mock.calls).toEqual([['opened', 2], ['subscribed', 2], ['accepted', 2], ['rejected', 2]]);
+    expect(second.mock.calls).toEqual([['opened', 1], ['subscribed', 1], ['accepted', 1], ['rejected', 1]]);
+    again();
+    another();
+    stop();
+    const restart = watch([url], report);
+    advance(59);
+    socket.receive('["OK","private",true,""]');
+    expect(report).toHaveBeenCalledTimes(4);
+    advance(1);
+    socket.receive('["OK","private",true,""]');
+    expect(report).toHaveBeenCalledTimes(5);
+    expect(report.mock.calls.at(-1)).toEqual(['accepted', 1]);
+    restart();
+});
+
+test('a replacement reports its first replies immediately and detaches the old socket', () => {
+    const socket = relay();
+    const { watch, sockets, report } = fixture(socket);
+    const stop = watch([url], report);
+    socket.receive('["EOSE","a"]');
+    socket.close();
+    sockets[url] = relay();
+    advance(15);
+    socket.receive('["OK","stale",true,""]');
+    sockets[url].receive('["EOSE","b"]');
+    expect(report.mock.calls).toEqual([
+        ['opened', 1], ['subscribed', 1], ['closed', 1], ['opened', 1], ['subscribed', 1]
+    ]);
+    stop();
+    sockets[url].close();
+    expect(report).toHaveBeenCalledTimes(5);
+});

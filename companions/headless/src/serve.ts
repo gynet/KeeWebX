@@ -1,7 +1,7 @@
 import type { Identity } from '@keewebx/crypto';
 import type { Pair } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { catalog, catalogTransferTimeoutMs, type CatalogRoster, type Offer } from '@keewebx/sync/catalog';
+import { catalog, catalogTransferTimeoutMs, type CatalogRoster, type DiscoveryRecovery, type Offer } from '@keewebx/sync/catalog';
 import type { waitForRetry } from '@keewebx/sync/retry';
 import { saveCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
@@ -29,7 +29,8 @@ export interface PeerOptions {
 // The queue belongs to a single authenticated session. Only a completed
 // readback can send a receipt or release the next item for processing.
 async function session({ transport, network = pairingNetwork(), local, peer, signal, current, store, log,
-    connectivity, diagnostic, deviceName, roster }: PeerOptions, restart: () => void) {
+    connectivity, diagnostic, deviceName, roster }: PeerOptions, restart: () => void,
+    recovery: DiscoveryRecovery & { wasOnline: boolean }) {
     const started = performance.now();
     const elapsed = () => performance.now() - started;
     const listed = Promise.withResolvers<boolean>();
@@ -37,7 +38,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     let waiting: ReturnType<typeof Promise.withResolvers<void>> | undefined;
     let pending: ReturnType<typeof Promise.withResolvers<ArrayBuffer | undefined>> | undefined;
     let confirming: ReturnType<typeof Promise.withResolvers<boolean>> | undefined;
-    let active = true, online = false, receivedList = false;
+    let active = true, online = false, idle = false, receivedList = false;
     let channel: Awaited<ReturnType<typeof catalog>> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let requestedAt = 0;
@@ -61,6 +62,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         // sockets bound to an old network need a new subscription.
         if (online) channel?.probe();
         else {
+            recovery.silentAttempts = 0;
             restart();
             stop();
         }
@@ -84,9 +86,14 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     try {
         try {
             channel = await catalog(transport, local, network, peer, {
-                role: 'headless', current: available, deviceName, deviceVersion: version, roster,
+                role: 'headless', current: available, deviceName, deviceVersion: version, roster, recovery,
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
+                },
+                idle() {
+                    idle = true;
+                    diagnostic?.('discovery.idle', { durationMs: elapsed() });
+                    stop();
                 },
                 timeout() {
                     diagnostic?.('discovery.timeout', { durationMs: elapsed() });
@@ -127,8 +134,10 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
             return false;
         }
         roster?.changes.addEventListener('change', refreshRoster);
-        if (!await listed.promise || !available()) return false;
+        if (!await listed.promise || !available()) return idle ? 'idle' as const : false;
         online = true;
+        if (recovery.wasOnline) diagnostic?.('discovery.reconnected', { durationMs: elapsed() });
+        recovery.wasOnline = true;
         diagnostic?.('peer.online', { durationMs: elapsed() });
         log('Peer online.');
         while (available()) {
@@ -187,6 +196,15 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     }
 }
 
+// A process-local ordinal separates simultaneous peers without persisting an
+// identifier or disclosing which account, device, or vault was involved.
+let nextPeerSlot = 0;
 export function servePeer(options: PeerOptions, wait?: typeof waitForRetry) {
-    return retrySession(options, 'discovery.retry', restart => session(options, restart), wait);
+    const { diagnostic } = options;
+    if (diagnostic) {
+        const peerSlot = ++nextPeerSlot;
+        options = { ...options, diagnostic: (event, details) => diagnostic(event, { ...details, peerSlot }) };
+    }
+    const recovery = { silentAttempts: 0, wasOnline: false };
+    return retrySession(options, 'discovery.retry', restart => session(options, restart, recovery), wait);
 }

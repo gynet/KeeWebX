@@ -1,5 +1,6 @@
 import { presenceStaleMs, type HeartbeatEvent, type PeerRole } from './heartbeat';
 import { backoffDelay } from './retry';
+import type { DiscoveryRecovery } from './peer-session';
 
 export type PeerPresence = 'online' | 'connecting' | 'disconnected';
 
@@ -10,7 +11,10 @@ export interface PeerLink {
 
 /** Callbacks belong to one attempt. A late callback cannot replace a newer link. */
 export interface PeerAttempt {
+    readonly recovery: DiscoveryRecovery;
+    readonly peerSlot: number;
     current(): boolean;
+    idle(): void;
     negotiating(): void;
     ready(): void;
     heartbeat(event: HeartbeatEvent): void;
@@ -26,6 +30,7 @@ export interface PeerRosterOptions<Member> {
     /** Only the initial ready event and acknowledged probes count. */
     seen?(member: Member, time: number): void;
     stopped?(key: string): void;
+    retry?(peerSlot: number, retryMs: number): void;
     now?(): number;
 }
 
@@ -40,6 +45,8 @@ interface Attempt<Link> {
 
 interface Entry<Member, Link> {
     member: Member;
+    peerSlot: number;
+    recovery: DiscoveryRecovery;
     failures: number;
     retryAt: number;
     lastWakeRestart?: number;
@@ -60,6 +67,7 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
     private nextScan = 0;
     private nextForegroundScan = 0;
     private lastTick?: number;
+    private nextPeerSlot = 0;
     private readonly staleAfter: number;
 
     constructor(private readonly options: PeerRosterOptions<Member>) {
@@ -82,7 +90,7 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         return attempt?.negotiating ? 'connecting' : 'disconnected';
     }
 
-    wake(networkChanged = false) {
+    wake(networkChanged = false, focusOnly = false) {
         const now = this.now();
         const slept = this.lastTick !== undefined && now - this.lastTick > this.staleAfter;
         this.lastTick = now;
@@ -103,10 +111,14 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             if (!slept) {
                 // Frequent network hints must not starve relay fallback.
                 if (attempt.negotiating) continue;
+                // A foreground return can restore a dropped subscription
+                // long before an established peer would be considered stale.
                 const since = networkChanged ? entry.lastWakeRestart : attempt.openedAt;
-                if (since !== undefined && now - since < this.staleAfter) continue;
+                const minimumAge = networkChanged || focusOnly ? this.staleAfter : scanDelay;
+                if (since !== undefined && now - since < minimumAge) continue;
             }
             entry.lastWakeRestart = now;
+            entry.recovery.silentAttempts = 0;
             this.restart(key);
         }
     }
@@ -178,7 +190,8 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             this.stop(entry);
         }
         for (const [key, member] of additions) {
-            this.entries.set(key, { member, failures: 0, retryAt: 0 });
+            this.entries.set(key, { member, peerSlot: ++this.nextPeerSlot, failures: 0, retryAt: 0,
+                recovery: { silentAttempts: 0 } });
         }
         if (changed || additions.size) this.options.changed();
     }
@@ -213,14 +226,20 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         const attempt: Attempt<Link> = { openedAt: this.now() };
         entry.attempt = attempt;
         const current = () => entry.attempt === attempt && allowed();
+        let idle = false;
         const failed = () => {
             if (entry.attempt !== attempt) return;
-            entry.retryAt = this.now() + backoffDelay(++entry.failures);
+            // The discovery window already backs off. Keep the gap between
+            // subscriptions short, even if the other device was away for days.
+            const retry = backoffDelay(idle ? 1 : ++entry.failures);
+            entry.retryAt = this.now() + retry;
             this.stop(entry);
+            this.options.retry?.(entry.peerSlot, retry);
         };
         try {
             const link = await open(entry.member, {
-                current, failed,
+                current, failed, recovery: entry.recovery, peerSlot: entry.peerSlot,
+                idle: () => { idle = true; },
                 negotiating: () => {
                     if (!current() || attempt.negotiating || attempt.seen !== undefined) return;
                     attempt.negotiating = true;

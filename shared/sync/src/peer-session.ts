@@ -1,15 +1,27 @@
 import type { Network } from '@keewebx/p2p/transport';
 import { heartbeat, type HeartbeatEvent, type PeerRole } from './heartbeat';
 
+/** Owned by one peer across attempts. No device identifiers or vault state. */
+export interface DiscoveryRecovery {
+    silentAttempts: number;
+}
+
+// A relay can acknowledge a subscription yet stop forwarding announcements.
+// Renew that room at progressively wider intervals. The host staggers retries
+// across devices. No response is not evidence that a peer needs TURN.
+const discoveryWindows = [30_000, 90_000, 240_000, 600_000];
+
 export interface PeerSessionEvents {
     role?: PeerRole;
+    recovery?: DiscoveryRecovery;
     negotiating?(): void;
+    idle?(): void;
     timeout?(): void;
     heartbeat?(event: HeartbeatEvent, latency?: number): void;
 }
 
-// Discovery may wait indefinitely for an offline peer. Once the peer answers,
-// the direct attempt and any relay fallback share one negotiation deadline.
+// Only resident device sessions opt in. Negotiation has its own deadline
+// that includes any TURN fallback. One-shot and passive listeners stay idle.
 export function peerSession(network: Network, events: PeerSessionEvents, interrupt: () => void) {
     let phase: 'waiting' | 'negotiating' | 'ready' | 'stopped' = 'waiting';
     let expiresAt = 0;
@@ -27,8 +39,21 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         try { events.timeout?.(); }
         finally { interrupt(); }
     }
+    function watchDiscovery() {
+        const recovery = events.recovery;
+        if (!recovery || phase !== 'waiting' || timer !== undefined) return;
+        const index = recovery.silentAttempts;
+        timer = setTimeout(() => {
+            if (phase !== 'waiting') return;
+            recovery.silentAttempts = Math.min(index + 1, discoveryWindows.length - 1);
+            stop();
+            try { events.idle?.(); }
+            finally { interrupt(); }
+        }, discoveryWindows[index]);
+    }
     function negotiating() {
         if (phase !== 'waiting') return;
+        clearTimeout(timer);
         phase = 'negotiating';
         const timeout = network.requestRelay ? 75_000 : 45_000;
         expiresAt = Date.now() + timeout;
@@ -44,6 +69,7 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         }
         clearTimeout(timer);
         phase = 'ready';
+        if (events.recovery) events.recovery.silentAttempts = 0;
         if (ping) monitor = heartbeat(ping, () => {
             stop();
             interrupt();
@@ -53,7 +79,7 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
     return {
         get waitingForPeer() { return phase === 'waiting'; },
         get ready() { return phase === 'ready'; },
-        negotiating, listed, stop,
+        watchDiscovery, negotiating, listed, stop,
         probe() { monitor?.probe(); }
     };
 }

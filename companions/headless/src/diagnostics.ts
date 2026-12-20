@@ -8,7 +8,9 @@ const events = [
     'profile.unpaired', 'membership.removed', 'membership.notice_retry',
     'storage.opened', 'storage.failed', 'pairing.started', 'pairing.paired', 'pairing.failed',
     'discovery.started', 'discovery.negotiating', 'discovery.unavailable', 'discovery.timeout',
-    'discovery.retry', 'discovery.idle', 'discovery.reconnected', 'discovery.rate_limited',
+    'discovery.retry', 'discovery.idle', 'discovery.reconnected', 'discovery.rate_limited', 'discovery.refresh',
+    'discovery.opened', 'discovery.closed', 'discovery.subscribed', 'discovery.accepted',
+    'discovery.rejected', 'discovery.silent',
     'webrtc.direct', 'webrtc.relay', 'relay.issued', 'relay.reused', 'relay.renewed',
     'relay.limited', 'relay.unavailable', 'peer.online', 'peer.offline', 'peer.sleep_gap',
     'peer.disconnected', 'peer.interrupted', 'heartbeat.sent', 'heartbeat.ack',
@@ -22,6 +24,8 @@ const reasons = [
 ] as const;
 
 interface Details {
+    relay?: number;
+    peerSlot?: number;
     durationMs?: number;
     retryMs?: number;
     expiresInMs?: number;
@@ -61,6 +65,10 @@ function timing(value?: number) {
     }
 }
 
+function slot(value: unknown, upper: number) {
+    if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= upper) return value;
+}
+
 /** Bind the writer only after opening the profile. An invalid or replaced profile must never receive logs. */
 export function nodeDiagnostics(directory: string, enabled: boolean, ensureCurrent: () => void): Diagnostic {
     if (!enabled) return () => {};
@@ -76,6 +84,7 @@ export function nodeDiagnostics(directory: string, enabled: boolean, ensureCurre
             const reason = details.reason;
             const line = JSON.stringify({
                 timestamp: new Date().toISOString(), elapsedMs: timing(performance.now() - started), event,
+                relay: slot(details.relay, 8), peerSlot: slot(details.peerSlot, 65535),
                 durationMs: timing(details.durationMs), retryMs: timing(details.retryMs),
                 expiresInMs: timing(details.expiresInMs), ttlSeconds: timing(details.ttlSeconds),
                 reason: reason && reasons.includes(reason) ? reason : undefined

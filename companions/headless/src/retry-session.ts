@@ -11,7 +11,7 @@ interface RetryOptions {
 // Independent sessions share backoff and wake handling, never their counters.
 // Each attempt decides whether a network change requires restarting its channel.
 export async function retrySession(options: RetryOptions, event: 'discovery.retry' | 'membership.notice_retry',
-    attempt: (restart: () => void, active: AbortSignal) => Promise<boolean>, wait = waitForRetry) {
+    attempt: (restart: () => void, active: AbortSignal) => Promise<boolean | 'idle'>, wait = waitForRetry) {
     const { current, signal, connectivity, diagnostic } = options;
     let failures = 0;
     while (!signal.aborted) {
@@ -21,11 +21,12 @@ export async function retrySession(options: RetryOptions, event: 'discovery.retr
         const retry = new AbortController();
         const restart = () => retry.abort();
         const waiting = AbortSignal.any([signal, retry.signal]);
-        const connected = await attempt(restart, waiting);
+        const result = await attempt(restart, waiting);
         if (signal.aborted) break;
         current();
         if (!retry.signal.aborted) {
-            failures = connected ? 1 : failures + 1;
+            // Idle discovery already has its own expanding renewal interval.
+            failures = result === false ? failures + 1 : 1;
             const retryMs = backoffDelay(failures);
             connectivity?.addEventListener('change', restart);
             try {

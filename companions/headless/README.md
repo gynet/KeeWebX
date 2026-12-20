@@ -2,15 +2,15 @@
 
 ## Install or upgrade
 
-Download the [Beta 7 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.7)
+Download the [Beta 9 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.9)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.7-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.7-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.7-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.7-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.9-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.9-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.9-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.9-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -20,7 +20,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.7-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.9-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 
@@ -80,17 +80,28 @@ for export and recovery instructions.
 
 ## Connection
 
-You can close the Mesh panel. Keep the app tab visible and the vault
-unlocked. Hiding the tab, locking the vault or closing the browser pauses
-delivery. The running node keeps listening. Return to the tab and unlock
-the vault to reconnect. Both devices need internet access for Mesh discovery,
-even on the same LAN.
+You can close the Mesh panel. Keep the app tab visible. Device discovery
+and presence work with the vault locked. Unlock an authorized vault to
+send updates. A hidden tab can pause delivery. Both devices need internet
+access for Mesh discovery, even on the same LAN.
 
 Each connected device checks the session independently. Headless waits
 15 seconds and the visible browser waits 25 seconds after the handshake
 and after each reply. A failed probe or 12 seconds without a reply triggers
 reconnection. Sleep can delay these checks. The node checks the connection
 again after a long pause or a network change.
+
+When discovery goes quiet, the app and node renew the subscription after
+30 seconds, then after 90 seconds, 4 minutes and at most every 10 minutes,
+with a small delay to stagger peers. Discovery silence alone never triggers
+TURN. A discovery service can accept a subscription without reaching the
+other device. Only a completed session or a heartbeat reply confirms presence.
+
+Compare the UTC events from **Mesh → Settings → Network diagnostics → Copy log**
+with the node's local `profile/diagnostics.jsonl`. The browser retains up to
+160 recent events from the last 30 minutes in the current tab. The number
+`relay` is the position in the local discovery list. `peerSlot` is a local
+counter. Compare times and events across devices, not these counters.
 
 For fallback, go to **Mesh** on [KeeWebX Beta](https://beta.keewebx.app/app)
 and allow **KeeWebX Relay (TURN)** when a direct connection fails.
@@ -102,6 +113,7 @@ a discovered peer can trigger a request for temporary relay access. Access
 lasts up to **2 hours in the browser** and **24 hours on Headless**. The
 node shares access across its sessions in memory. It requests a replacement
 only when a failed direct attempt needs one. Idle nodes do not renew access.
+
 Service limits apply. The terminal prints `Mesh connected via KeeWebX Relay.`
 when the node uses the relay.
 

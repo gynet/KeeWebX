@@ -91,13 +91,48 @@ async function fixture({ ping, stored, ...options }: FixtureOptions = {}) {
     };
 }
 
-test('idle discovery stays online, but a stalled negotiation and a discovery outage trigger retries', async () => {
+test('a silent node resubscribes without a vault, stops waiting on shutdown and reports only real recovery', async () => {
+    const events: string[] = [];
+    const server = await fixture({ diagnostic: event => events.push(event) });
+    try {
+        await server.listening;
+        const first = server.endpoints[0];
+        expect(first.closed).toBe(false);
+        const disconnect = await server.connect([], async () => { throw Error('unexpected read'); });
+        disconnect();
+        await server.pump(() => server.endpoints.length === 3);
+        expect(events).not.toContain('discovery.reconnected');
+        await server.connect([], async () => { throw Error('unexpected read'); });
+        expect(events.filter(event => event === 'discovery.reconnected')).toHaveLength(1);
+    } finally { await server.stop(); }
+});
+
+test('a silent startup renews discovery, then backs off without reporting fake connectivity', async () => {
     jest.useFakeTimers();
     const events: string[] = [];
     const server = await fixture({ diagnostic: event => events.push(event) });
     try {
         await server.listening;
-        jest.advanceTimersByTime(3_600_000);
+        await Promise.resolve();
+        jest.advanceTimersByTime(30_000);
+        jest.useRealTimers();
+        await server.pump(() => server.endpoints.length === 2);
+        expect(server.endpoints[0].closed).toBe(true);
+        expect(events).toEqual(['discovery.started', 'discovery.idle', 'discovery.retry', 'discovery.started']);
+        expect(server.logs).toEqual([]);
+    } finally {
+        jest.useRealTimers();
+        await server.stop();
+    }
+});
+
+test('a stalled negotiation and a discovery outage trigger independent retries', async () => {
+    jest.useFakeTimers();
+    const events: string[] = [];
+    const server = await fixture({ diagnostic: event => events.push(event) });
+    try {
+        await server.listening;
+        jest.advanceTimersByTime(29_999);
         jest.useRealTimers();
         await Bun.sleep(1);
         const first = server.endpoints[0];

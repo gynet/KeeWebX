@@ -1,6 +1,7 @@
 import { vaultRoot } from 'app/vault-sync-host';
 import { seedBase, syncGrant } from './enrollment';
-import { catalog, offerId, validName, type CatalogState, type HeartbeatEvent, type Offer } from '@keewebx/sync/catalog';
+import { catalog, offerId, validName, type CatalogState, type DiscoveryRecovery, type HeartbeatEvent,
+    type Offer } from '@keewebx/sync/catalog';
 import { check } from '@keewebx/crypto';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import type { FileModel } from 'models/file-model';
@@ -46,9 +47,12 @@ export async function listShared(model: AppModel, peer: Device) {
 export async function openCatalog(model: AppModel, transport: PairTransport, network: Network, device: Device, hooks: {
     current(): boolean;
     rosterChanged?(revoked: string[], removed: boolean): void;
+    recovery?: DiscoveryRecovery;
+    idle?(): void;
     negotiating?(): void;
-    unreachable?(): void;
-    heartbeat?(event: HeartbeatEvent): void;
+    unreachable?(reason: 'relay' | 'peer'): void;
+    timeout?(): void;
+    heartbeat?(event: HeartbeatEvent, durationMs?: number): void;
     named?(name: string): Promise<void>;
     versioned?(version: string): void;
     reading?(id: string, file: FileModel): void;
@@ -74,8 +78,8 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
         deviceName: selfName(), named: hooks.named,
         deviceVersion: RuntimeInfo.version, versioned: hooks.versioned,
         roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged),
-        negotiating: hooks.negotiating, unreachable: hooks.unreachable,
-        heartbeat: hooks.heartbeat,
+        recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
+        heartbeat: hooks.heartbeat, timeout: hooks.timeout,
         stored: hooks.stored && ((offer, head) => {
             const copy = sent.get(offer.id);
             sent.delete(offer.id);

@@ -218,3 +218,42 @@ test('repeated network hints preserve active negotiation and failed peers back o
     expect(roster.status(second.key)).toBe('connecting');
     expect(lost.stop).toHaveBeenCalledTimes(1);
 });
+
+test('foreground recovery renews waiting peers after five seconds and preserves negotiating and online peers', async () => {
+    const { roster, sessions, tick } = fixture();
+    await tick();
+    const [idle, negotiating] = sessions;
+    idle.events.recovery.silentAttempts = 2;
+    negotiating.events.negotiating();
+    await tick(4999);
+    roster.wake();
+    await tick(1);
+    expect(sessions).toHaveLength(2);
+    roster.wake();
+    await tick();
+    expect(sessions).toHaveLength(3);
+    expect(sessions[2].events.recovery.silentAttempts).toBe(0);
+    expect(sessions[2].events.peerSlot).toBe(idle.events.peerSlot);
+    expect(negotiating.stop).not.toHaveBeenCalled();
+    sessions[2].events.ready();
+    await tick(6000);
+    roster.wake();
+    await tick();
+    expect(sessions).toHaveLength(3);
+    expect(sessions[2].probe).toHaveBeenCalledTimes(1);
+    expect(negotiating.stop).not.toHaveBeenCalled();
+});
+
+test('long idle windows do not stack new service backoff on top of discovery renewal', async () => {
+    const { roster, sessions, tick } = fixture();
+    await tick();
+    for (let i = 0; i < 5; i++) {
+        const latest = sessions.filter(link => link.member.key === first.key).at(-1)!;
+        latest.events.idle();
+        latest.events.failed();
+        expect(roster.link(first.key)).toBeUndefined();
+        await tick(5000);
+        expect(roster.link(first.key)).toBeDefined();
+    }
+    expect(sessions[1].stop).not.toHaveBeenCalled();
+});

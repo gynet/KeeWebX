@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
 import { ChannelInterrupted, createTurnGrant, type ChannelEvents, type TurnGrant, type TurnKind } from '@keewebx/p2p/transport';
 import type { ActionReceiveContext, SendOptions } from 'trystero';
+import type { DiscoveryReporter } from '../src/browser/rtc-discovery';
 
 const address = { room: nonce(), secret: nonce(), relays: ['wss://example.org'], stun: ['stun:example.org'] };
 const description = () => ({ sdp: 'a=fingerprint:sha-256 ' + nonce().match(/../g)!.join(':') + '\r\n' });
@@ -96,7 +97,7 @@ mock.module('trystero', () => ({
     joinRoom: (config: Parameters<typeof room>[0]) => latest = room(config),
     getRelaySockets: () => sockets
 }));
-const { trystero, rtcDiagnostics, rtcTransport } = await import('../src/browser/trystero');
+const { trystero, rtcDiagnostics, rtcTransport, onBrowserDiscovery, onBrowserRoute } = await import('../src/browser/trystero');
 
 test('a constructor wrapper that bypasses the room guards cannot leave an active offer', () => {
     let unguarded: TestPeer | undefined;
@@ -232,6 +233,61 @@ function stats(local = 'host', remote = 'prflx') {
 const copy = ['data', '1', 'tag', 'copy', 'id'];
 const payload = new Uint8Array([1, 2, 3]);
 const events: ChannelEvents = { async connected() {}, async message() {}, closed() {} };
+
+test('a stalled discovery socket can recover without restarting an established RTC channel', async () => {
+    const createSocket = () => Object.assign(new EventTarget(), {
+        url: 'wss://example.org/', readyState: 1, close: mock(() => {})
+    });
+    const stalled = sockets.current = createSocket();
+    const closed = mock(() => {});
+    const active = await joined(stats(), { closed });
+    const established = latest;
+    jest.useFakeTimers();
+    const report = mock<DiscoveryReporter>(() => {});
+    const { transport } = rtcTransport(undefined, undefined, undefined, report);
+    const waiting = transport.open({ ...address, room: nonce() }, events);
+    try {
+        jest.advanceTimersByTime(105_000);
+        expect(stalled.close).toHaveBeenCalledTimes(1);
+        const replacement = sockets.current = createSocket();
+        jest.advanceTimersByTime(15_000);
+        expect(report.mock.calls).toEqual([['silent', 1], ['refresh', 1], ['opened', 1]]);
+        await latest.connection.setRemoteDescription({ type: 'offer', sdp: description().sdp });
+        jest.advanceTimersByTime(360_000);
+        expect(replacement.close).not.toHaveBeenCalled();
+        expect(established.leave).not.toHaveBeenCalled();
+        expect(closed).not.toHaveBeenCalled();
+        await active.send(copy, payload);
+        expect(established.sent).toHaveLength(1);
+    } finally {
+        await waiting.close();
+        jest.useRealTimers();
+        await active.close();
+        sockets = {};
+    }
+});
+
+test('browser discovery reports only relay ordinals on the default adapter and stops on unsubscribe', async () => {
+    const socket = sockets.current = Object.assign(new EventTarget(), { url: 'wss://example.org/', readyState: 1 });
+    const receive = (data: string) => socket.dispatchEvent(new MessageEvent('message', { data }));
+    const report = mock<DiscoveryReporter>(() => {});
+    const bad = onBrowserDiscovery(() => { throw Error('subscriber'); });
+    const stop = onBrowserDiscovery(report);
+    const browser = trystero.open({ ...address, relays: ['wss://other.example', ...address.relays] }, events);
+    try {
+        receive('["EOSE","private"]');
+        expect(report.mock.calls).toEqual([['opened', 2], ['subscribed', 2]]);
+        stop();
+        receive('["OK","private",true,""]');
+        expect(report).toHaveBeenCalledTimes(2);
+    } finally { stop(); bad(); await browser.close(); }
+    const unsubscribe = onBrowserDiscovery(report);
+    const custom = rtcTransport().transport.open(address, events);
+    try {
+        receive('["CLOSED","private","test"]');
+        expect(report).toHaveBeenCalledTimes(2);
+    } finally { unsubscribe(); await custom.close(); sockets = {}; }
+});
 
 test('a reopened room waits for a fresh offer before reporting negotiation', async () => {
     const { transport } = rtcTransport();
@@ -920,6 +976,33 @@ test('a hosted relay requires a verified local relay candidate, including during
             } finally { await channel.close(); }
         }
     } finally { turn.revoke(); }
+});
+
+test('browser route observers receive only established paths from the default adapter', async () => {
+    const turn = createTurnGrant({
+        kind: 'keewebx', url: 'turns:relay.example:443?transport=tcp', expiresAt: Date.now() + 60_000,
+        username: 'synthetic-username', credential: 'synthetic-credential'
+    });
+    const report = mock((_route: 'relay' | 'direct') => {});
+    const bad = onBrowserRoute(() => { throw Error('subscriber'); });
+    const stop = onBrowserRoute(report);
+    async function send(transport = trystero, grant?: TurnGrant) {
+        const channel = await joined(grant ? stats('relay') : stats(), {}, grant, transport);
+        try {
+            await channel.send(copy, payload);
+            await channel.send(copy, payload);
+        } finally { await channel.close(); }
+    }
+    try {
+        await send(rtcTransport().transport);
+        expect(report).not.toHaveBeenCalled();
+        await send();
+        await send(trystero, turn);
+        expect(report.mock.calls).toEqual([['direct'], ['relay']]);
+        stop();
+        await send();
+        expect(report).toHaveBeenCalledTimes(2);
+    } finally { stop(); bad(); turn.revoke(); }
 });
 
 test('direct path reporting waits for the first successful guarded send and cannot disrupt delivery', async () => {

@@ -106,7 +106,7 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
     const transport = createHeadlessTransport(() => {
         diagnostic('webrtc.relay');
         console.log('Mesh connected via KeeWebX Relay.');
-    }, () => diagnostic('webrtc.direct'));
+    }, () => diagnostic('webrtc.direct'), (event, relay) => diagnostic(`discovery.${event}`, { relay }));
     let devices = await profile.pairedDevices();
     if (!lstatSync(paths.store, { throwIfNoEntry: false })) initStore(paths.store);
     requireSeparateDirectories(paths.profile, paths.store);

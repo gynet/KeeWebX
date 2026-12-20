@@ -6,6 +6,58 @@ import { peerSession } from '../src/peer-session';
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
 
+for (const role of ['browser', 'headless'] as const) {
+    test(role + ' renews silent subscriptions after startup and loss with a capped backoff, never TURN', () => {
+        const recovery = { silentAttempts: 0 };
+        const interrupted = mock(() => {}), timeout = mock(() => {}), idle = mock(() => {});
+        const requestRelay = mock(async () => { throw Error('unexpected TURN request'); });
+        const start = () => {
+            const session = peerSession({ ...network, requestRelay }, { role, recovery, timeout, idle }, interrupted);
+            session.watchDiscovery();
+            return session;
+        };
+        for (const [index, seconds] of [30, 90, 240, 600, 600].entries()) {
+            const silent = start();
+            jest.advanceTimersByTime(seconds * 1000 - 1);
+            silent.watchDiscovery();
+            expect(interrupted).toHaveBeenCalledTimes(index);
+            jest.advanceTimersByTime(1);
+            expect(interrupted).toHaveBeenCalledTimes(index + 1);
+            expect(idle).toHaveBeenCalledTimes(index + 1);
+            expect(silent.waitingForPeer).toBe(false);
+            silent.negotiating();
+            expect(silent.listed()).toBe(false);
+        }
+        const live = start();
+        live.negotiating();
+        expect(live.listed()).toBe(true);
+        expect(recovery.silentAttempts).toBe(0);
+        jest.advanceTimersByTime(3_600_000);
+        expect(live.ready).toBe(true);
+        live.stop();
+        start();
+        jest.advanceTimersByTime(30_000);
+        expect(idle).toHaveBeenCalledTimes(6);
+        expect(timeout).not.toHaveBeenCalled();
+        expect(requestRelay).not.toHaveBeenCalled();
+        start().stop();
+        expect(jest.getTimerCount()).toBe(0);
+    });
+}
+
+test('the last second of recovery cannot truncate a new negotiation or delay its own timeout', () => {
+    const interrupted = mock(() => {});
+    const session = peerSession(network, { recovery: { silentAttempts: 0 } }, interrupted);
+    session.watchDiscovery();
+    jest.advanceTimersByTime(29_999);
+    session.negotiating();
+    jest.advanceTimersByTime(44_999);
+    expect(interrupted).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+});
+
 for (const relay of [false, true]) {
     test(`only a matched peer gets a single ${relay ? 75 : 45}s negotiation deadline`, () => {
         const requestRelay = mock(async () => { throw Error('unexpected relay request'); });

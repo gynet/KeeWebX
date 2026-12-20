@@ -4,6 +4,7 @@ import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import { catalogTransferTimeoutMs, type CatalogState, type Offer } from '@keewebx/sync/catalog';
 import { PeerRoster, type PeerAttempt, type PeerLink } from '@keewebx/sync/peer-roster';
 import { openCatalog } from './discovery';
+import { connectionLog } from './connection-log';
 import { LastSeen } from './last-seen';
 import { DeviceVersions } from './device-versions';
 import type { SessionPresence } from './member-state';
@@ -50,6 +51,7 @@ export class PeerCatalogs {
         private rosterChanged?: (revoked: string[], removed: boolean) => void) {
         this.roster = new PeerRoster<Device, CatalogLink>({
             role: 'browser', read: devices, changed: notify, connected,
+            retry: (peerSlot, retryMs) => connectionLog.record('discovery.retry', { peerSlot, retryMs }),
             // Aliases are editable. Pairing and backup capabilities are fixed at the handshake.
             samePair: (a, b) => a.secret === b.secret && (a.kind === 'headless') === (b.kind === 'headless'),
             seen: (device, time) => this.sightings.observe(device, time),
@@ -81,7 +83,7 @@ export class PeerCatalogs {
         this.sightings.forget(key);
         this.versions.forget(key);
     }
-    wake(networkChanged = false) { this.roster.wake(networkChanged); }
+    wake(networkChanged = false, focusOnly = false) { this.roster.wake(networkChanged, focusOnly); }
     rescan() { this.roster.rescan(); }
     reset() { this.roster.reset(); }
     relabel(key: string) { this.roster.invalidate(key); }
@@ -195,7 +197,10 @@ export class PeerCatalogs {
     private async open(model: AppModel, transport: PairTransport, network: Network,
         device: Device, attempt: PeerAttempt): Promise<CatalogLink> {
         const { key } = device;
-        const { current, failed } = attempt;
+        const { current, failed, peerSlot } = attempt;
+        const opened = performance.now();
+        const elapsed = () => ({ peerSlot, durationMs: performance.now() - opened });
+        connectionLog.record('discovery.started', { peerSlot });
         let link: CatalogLink | undefined;
         let listed = false;
         let importTimeout: number | undefined;
@@ -209,7 +214,28 @@ export class PeerCatalogs {
             else this.restart(key);
         };
         const channel = await openCatalog(model, transport, network, device, {
-            current, rosterChanged: this.rosterChanged, negotiating: attempt.negotiating, unreachable: failed, heartbeat: attempt.heartbeat,
+            recovery: attempt.recovery,
+            idle() {
+                if (current()) connectionLog.record('discovery.idle', elapsed());
+                attempt.idle();
+            },
+            current, rosterChanged: this.rosterChanged,
+            negotiating() {
+                if (current()) connectionLog.record('discovery.negotiating', elapsed());
+                attempt.negotiating();
+            },
+            timeout() {
+                if (current()) connectionLog.record('discovery.timeout', elapsed());
+            },
+            unreachable() {
+                if (current()) connectionLog.record('discovery.unavailable', elapsed());
+                failed();
+            },
+            heartbeat(event, durationMs) {
+                if (current()) connectionLog.record(event === 'sleep_gap' ? 'peer.sleep_gap' :
+                    `heartbeat.${event}`, { peerSlot, durationMs });
+                attempt.heartbeat(event);
+            },
             named: name => this.named(device, name, current),
             versioned: version => this.versions.reported(device, version, current),
             listing() { if (current()) listed = true; },
@@ -223,6 +249,7 @@ export class PeerCatalogs {
                 if (!current()) return;
                 const receipts = this.receipts.get(file) ?? new Map<string, Confirmation>();
                 receipts.set(key, { database: file.db, stamp: file.editSeq, head });
+                connectionLog.record('snapshot.confirmed', { peerSlot });
                 this.receipts.set(file, receipts);
                 this.notify();
             } : undefined,
@@ -241,7 +268,10 @@ export class PeerCatalogs {
                 }
                 link.view = { ...state, request: link.channel.request, cancel };
                 this.observers.get(key)?.changed(link.view);
-                if (becameReady) attempt.ready();
+                if (becameReady) {
+                    connectionLog.record('peer.online', elapsed());
+                    attempt.ready();
+                }
                 else this.notify();
                 if (state.ready) {
                     for (const id of queued) refresh(id);
@@ -253,7 +283,10 @@ export class PeerCatalogs {
                 link.awaitingUnlock = offer.id;
                 this.observers.get(key)?.received(offer, bytes);
             },
-            closed: failed
+            closed() {
+                if (current()) connectionLog.record(link?.view?.ready ? 'peer.disconnected' : 'peer.interrupted', elapsed());
+                failed();
+            }
         });
         link = {
             device, channel, refresh, reads,

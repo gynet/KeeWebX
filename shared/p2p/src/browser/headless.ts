@@ -2,6 +2,7 @@
 // globals in the CLI, or change what the browser adapter uses.
 import { RTCPeerConnection as Peer } from 'werift';
 import { rtcTransport } from './trystero';
+import type { DiscoveryReporter } from './rtc-discovery';
 
 class NativePeer extends Peer {
     override getConfiguration() {
@@ -26,6 +27,6 @@ class NativePeer extends Peer {
 export const headlessPeer = NativePeer as unknown as typeof RTCPeerConnection;
 export const { transport: headlessTransport } = rtcTransport(headlessPeer);
 
-export function createHeadlessTransport(onRelay: () => void, onDirect?: () => void) {
-    return rtcTransport(headlessPeer, onRelay, onDirect).transport;
+export function createHeadlessTransport(onRelay: () => void, onDirect?: () => void, onDiscovery?: DiscoveryReporter) {
+    return rtcTransport(headlessPeer, onRelay, onDirect, onDiscovery).transport;
 }

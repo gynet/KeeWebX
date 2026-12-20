@@ -2,17 +2,44 @@ import { getRelaySockets, joinRoom } from 'trystero';
 import { check, isDigest } from '@keewebx/crypto';
 import { ChannelInterrupted, maxBytes, type PairTransport, validateNetwork } from '../transport';
 import { createRtcDiagnostics } from './rtc-diagnostics';
+import { createDiscoveryWatch, type DiscoveryReporter } from './rtc-discovery';
 import { createRoomIce } from './rtc-config';
 import { createOfferHistory } from './rtc-offers';
 import { observeRoute } from './rtc-route';
 
-export function rtcTransport(implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void) {
+const watchDiscovery = createDiscoveryWatch(() => getRelaySockets());
+export type { DiscoveryReporter } from './rtc-discovery';
+
+function browserReports<Args extends unknown[]>() {
+    type Listener = (...args: Args) => void;
+    const listeners = new Set<Listener>();
+    return {
+        subscribe(report: Listener) {
+            listeners.add(report);
+            return () => { listeners.delete(report); };
+        },
+        emit(...args: Args) {
+            for (const listener of [...listeners]) {
+                try { listener(...args); } catch { /* Diagnostics cannot interrupt a session. */ }
+            }
+        }
+    };
+}
+
+const discovery = browserReports<Parameters<DiscoveryReporter>>();
+const routes = browserReports<[route: 'relay' | 'direct']>();
+export const onBrowserDiscovery = discovery.subscribe;
+export const onBrowserRoute = routes.subscribe;
+
+export function rtcTransport(implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void,
+    onDiscovery?: DiscoveryReporter) {
     const monitor = createRtcDiagnostics(() => typeof (implementation ?? globalThis.RTCPeerConnection) === 'function');
-    const transport: PairTransport = { open: roomOpener(monitor, implementation, onRelay, onDirect) };
+    const transport: PairTransport = { open: roomOpener(monitor, implementation, onRelay, onDirect, onDiscovery) };
     return { transport, diagnostics: monitor.diagnostics };
 }
 
-export const { transport: trystero, diagnostics: rtcDiagnostics } = rtcTransport();
+export const { transport: trystero, diagnostics: rtcDiagnostics } = rtcTransport(undefined,
+    () => routes.emit('relay'), () => routes.emit('direct'), discovery.emit);
 
 // Keep each capability a separate one-byte inline action. Trystero drops
 // unregistered inline actions, so older peers still receive the same hello.
@@ -36,7 +63,8 @@ function binding(description: RTCSessionDescription | null) {
 
 // Keep all vendor types, peer IDs, ICE configuration and SDP inside this adapter.
 function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
-    implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void): PairTransport['open'] {
+    implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void,
+    onDiscovery?: DiscoveryReporter): PairTransport['open'] {
     const offers = createOfferHistory();
     return function open(route, events, mode) {
         validateNetwork(route);
@@ -50,11 +78,20 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         let path: ReturnType<typeof observeRoute>;
         let queue = Promise.resolve();
         const history = offers(route.room);
-        const ice = createRoomIce(route, abort.signal, events.negotiating && (() => enqueue(async () => {
-            negotiating = true;
-            clearTimeout(relayCheck);
-            if (!target) events.negotiating?.();
-        })), implementation, history);
+        let stopDiscovery: (() => void) | undefined;
+        function discovered() {
+            stopDiscovery?.();
+            stopDiscovery = undefined;
+        }
+        const ice = createRoomIce(route, abort.signal, () => {
+            discovered();
+            if (!events.negotiating) return;
+            enqueue(async () => {
+                negotiating = true;
+                clearTimeout(relayCheck);
+                if (!target && !abort.signal.aborted) events.negotiating?.();
+            });
+        }, implementation, history);
         const { turn, rtcPolyfill, rtcConfig } = ice;
         const requireLocalRelay = turn?.kind === 'keewebx';
         // Only these two policies select one unambiguous path for all guarded sends.
@@ -81,9 +118,11 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             throw error;
         }
         const action = room.makeAction('sync');
-        const relays = new Set(route.relays.map(url => new URL(url).href));
+        const relays = route.relays.map(url => new URL(url).href);
+        stopDiscovery = watchDiscovery(relays, onDiscovery);
+        abort.signal.addEventListener('abort', discovered, { once: true });
         const online = () => Object.values(getRelaySockets()).some(socket =>
-            socket.readyState === 1 && relays.has(socket.url));
+            socket.readyState === 1 && relays.includes(socket.url));
         const diagnostics = monitor.open(online, abort.signal);
         function configurationCurrent() {
             if (abort.signal.aborted) return false;
@@ -181,6 +220,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const names = events.deviceNames === true ? capability('kwxName') : undefined;
         const versions = events.deviceVersions === true ? capability('kwxVersion') : undefined;
         room.onPeerJoin(({ peerId }) => enqueue(async () => {
+            discovered();
             check(!target, 'already connected');
             const peer = room.getPeers()[peerId];
             check(peer?.direct && peer.connection, 'direct channel required');

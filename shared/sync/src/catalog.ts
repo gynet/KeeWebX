@@ -3,6 +3,7 @@ import { type Pair, route } from '@keewebx/p2p/pairing';
 import { connect, type DeviceNameEvents } from '@keewebx/p2p/session';
 import { maxBytes, type Network, type PairTransport } from '@keewebx/p2p/transport';
 import { peerSession, type PeerSessionEvents } from './peer-session';
+export type { DiscoveryRecovery } from './peer-session';
 export { presenceStaleMs, type HeartbeatEvent, type PeerRole } from './heartbeat';
 
 export interface Offer { id: string; name: string }
@@ -349,6 +350,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         closed() { finish('closed'); }
     });
+    lifecycle.watchDiscovery();
     return {
         get waitingForPeer() { return lifecycle.waitingForPeer; },
         get streaming() { return active && live(); },
