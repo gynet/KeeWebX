@@ -2,7 +2,10 @@ import { expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import { interruptRecentWrites } from './recent-fixture';
 import { revisionFixture } from './revision-fixture';
-import { activateVaultUtility, backFromSyncPanel, expandDeviceOptions, expandVaultDetails, selectMeshTab } from './vault-utilities';
+import {
+    activateVaultUtility, backFromSyncPanel, closeVaultReceipts, expandDeviceOptions, expandVaultDetails,
+    openVaultReceipts, selectMeshTab
+} from './vault-utilities';
 import {
     addInvalidQueueRow, checkSaved, editEntry, historyRows, offlineEditor, openSettings, openSyncPanel,
     reopen, simulateOffline, stopControls
@@ -103,17 +106,27 @@ test('an offline tab cannot attribute a replacement file confirmation to its ope
     await writer.close();
     await backFromSyncPanel(page);
     await expect(page.locator('.entry-row').filter({ hasText: 'Travel' })).toBeVisible();
-    const status = page.locator('.vault-p2p');
+    async function inspectReceipt() {
+        const panel = await openVaultReceipts(page);
+        const receipt = panel.locator('.vault-device-row');
+        await receipt.locator('summary').click();
+        return receipt;
+    }
     const match = 'This version last confirmed';
     const different = 'Last confirmation was for a different version';
+    const status = await inspectReceipt();
     await expect(status.getByTitle(/Last confirmed/)).toHaveCount(1);
     await expect(status).not.toContainText(match);
     await expect(status).not.toContainText(different);
+    await closeVaultReceipts(page);
     await reopen(page, password, 'Saved in the other tab');
+    await inspectReceipt();
     await expect(status).toContainText(match);
     await expect(status).not.toContainText('Confirmed');
     await expect(status).toContainText('Waiting for the other device');
+    await closeVaultReceipts(page);
     await editEntry(page, 'Saved in the other tab', 'My next edit');
+    await inspectReceipt();
     await expect(status).toContainText(different);
     await expect(status).not.toContainText(match);
     await expect(status).not.toContainText('Confirmed');
@@ -176,11 +189,16 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
     await other.close();
 
     const member = page.locator('.device-sync__peer');
-    const status = page.locator('.vault-p2p');
     async function checkVault(name: string) {
+        const panel = await openVaultReceipts(page);
+        const status = panel.locator('.vault-device-row');
         await expect(status.locator('strong')).toHaveText(name);
+        await status.locator('summary').click();
+        await expect(status.locator('time')).toBeVisible();
         await expect(status.locator('time')).toHaveAttribute('datetime', confirmed);
         await expect(status).toContainText('This version last confirmed');
+        expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await closeVaultReceipts(page);
     }
     async function rename(from: string, value: string, expected: string) {
         await openSyncPanel(page, 'Devices');

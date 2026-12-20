@@ -1,4 +1,5 @@
 import { activateVaultUtility } from './vault-utilities';
+import { pickVault, vaultPicker } from './vault-picker';
 import { test, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -42,10 +43,8 @@ async function openBoth(page: Page, remote?: string) {
     await unlock(page); return { a, b };
 }
 async function scope(page: Page, name: string) {
-    const select = page.getByRole('combobox', { name: 'Vault filter', exact: true });
-    const label = `${name}.kdbx (vault ${name === 'A' ? 1 : 2})`;
-    if (await select.isVisible()) {
-        await select.selectOption({ label });
+    if (await vaultPicker(page).isVisible()) {
+        await pickVault(page, `${name}.kdbx`);
         return;
     }
     await browse(page);

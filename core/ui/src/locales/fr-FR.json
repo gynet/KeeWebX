@@ -962,7 +962,6 @@
   "Close {}": "Fermer {}",
   "Groups in {}": "Groupes dans {}",
   "Save all vaults and lock": "Enregistrer tous les coffres et verrouiller",
-  "Vault filter": "Filtre des coffres",
   "All open vaults": "Tous les coffres ouverts",
   "New entry vault": "Coffre de la nouvelle entrée",
   "Move to another vault…": "Déplacer vers un autre coffre…",
@@ -2005,5 +2004,11 @@
   "Show more versions": "Afficher plus de versions",
   "Changed fields · {}": "Champs modifiés · {}",
   "Only changed fields": "Champs modifiés uniquement",
-  "Move toolbar to sidebar": "Déplacer la barre d’outils dans la barre latérale"
+  "Move toolbar to sidebar": "Déplacer la barre d’outils dans la barre latérale",
+  "Backup": "Sauvegarde",
+  "Backup failed": "Échec de la sauvegarde",
+  "Backing up…": "Sauvegarde…",
+  "Backed up": "Sauvegardé",
+  "Backup pending": "Sauvegarde en attente",
+  "Sharing settings": "Paramètres de partage"
 }

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { activateVaultUtility, pressCommand } from './vault-utilities';
+import { vaultChoices, vaultPicker } from './vault-picker';
 
 const password = 'Disposable toolbar fixture';
 let source: Buffer;
@@ -30,7 +31,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         await page.setViewportSize(viewport);
         await page.goto('/next.html'); await unlock(page);
         const controls = page.locator('.entry-list-controls');
-        await expect(page.getByRole('combobox', { name: 'Vault filter', exact: true })).toHaveCount(0);
+        await expect(vaultPicker(page)).toHaveCount(0);
         await expect(controls.getByRole('button', { name: 'Password generator', exact: true })).toHaveCount(0);
         const measurements = await page.evaluate(() => {
             const bounds = (element: Element) => { const { x, y, width, height, bottom } = element.getBoundingClientRect(); return { x, y, width, height, bottom }; };
@@ -127,8 +128,17 @@ test('multiple vaults expose scope and retain visible rows on the shortest phone
     await dialog.locator('#open-file-input').setInputFiles({ name: 'Second.kdbx', mimeType: 'application/octet-stream', buffer: source });
     await dialog.locator('#password').fill(password); await dialog.locator('#unlock').click();
     await expect(dialog).toHaveCount(0);
-    const filter = page.getByRole('combobox', { name: 'Vault filter', exact: true });
-    await expect(filter).toBeVisible();
+    const filter = vaultPicker(page);
+    await expect(filter).toHaveText('All open vaults');
+    await filter.click();
+    const picker = page.getByRole('dialog', { name: 'Open vaults', exact: true });
+    await expect(picker).toBeVisible();
+    const sheet = (await picker.boundingBox())!;
+    expect(sheet.y + sheet.height).toBeCloseTo(568, 0);
+    await page.screenshot({ path: info.outputPath('vault-picker-mobile.png') });
+    await expect(vaultChoices(page).first()).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(filter).toBeFocused();
     await expect(page.getByRole('combobox', { name: 'New entry vault', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'New entry', exact: true })).toBeDisabled();
     const first = (await page.locator('.entry-row').first().boundingBox())!;
@@ -155,11 +165,31 @@ test('multiple vaults expose scope and retain visible rows on the shortest phone
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport({ ratio: 0.99 });
     await options.click();
-    const value = await filter.locator('option').nth(2).getAttribute('value');
-    await filter.selectOption(value!);
+    await filter.press('ArrowDown');
+    await expect(vaultChoices(page).first()).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(vaultChoices(page).last()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(filter).toHaveText('Second.kdbx');
     await expect(page.locator('.entry-row')).toHaveCount(6);
     await expect(page.getByRole('combobox', { name: 'New entry vault', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New entry', exact: true })).toBeEnabled();
+
+    // An open sheet becomes a popover on a wider display without changing scope.
+    await filter.click();
+    await expect(vaultChoices(page).last()).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect.poll(async () => (await picker.boundingBox())!.width).toBeLessThan(512);
+    await expect.poll(async () => Math.abs((await picker.boundingBox())!.x - (await filter.boundingBox())!.x)).toBeLessThan(1);
+    const title = (await filter.boundingBox())!;
+    const menu = (await picker.boundingBox())!;
+    expect(menu.y).toBeGreaterThanOrEqual(title.y + title.height);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(1024);
+    await page.screenshot({ path: info.outputPath('vault-picker-tablet.png') });
+    await page.mouse.click(2, 2);
+    await expect(picker).toHaveCount(0);
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveText('Second.kdbx');
 });
 
 test('sidebar generator respects configured restrictions', async ({ page }) => {

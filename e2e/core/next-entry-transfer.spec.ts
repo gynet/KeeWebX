@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { activateVaultUtility, openStartAutoSave } from './vault-utilities';
+import { vaultPicker } from './vault-picker';
 
 const proof = Buffer.from([0, 1, 128, 200, 255, 0, 42]);
 const historyProof = Buffer.from([255, 17, 0, 88]);
@@ -174,7 +175,7 @@ for (const touch of [false, true]) test.describe(touch ? '320px touch' : 'deskto
         page.once('dialog', async prompt => { prompts++; await prompt.accept(); });
         await apply(page, touch);
         expect(prompts).toBe(2);
-        if (!touch) await expect(page.getByRole('combobox', { name: 'Vault filter', exact: true }).locator('option:checked')).toHaveText('Destination.kdbx (vault 2)');
+        if (!touch) await expect(vaultPicker(page)).toHaveText('Destination.kdbx');
         await expect(page.locator('#entry-title')).toHaveText('Portable account');
         await expect(page.getByRole('status').filter({ hasText: 'Entry moved. Both vaults saved.' })).toBeInViewport({ timeout });
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);

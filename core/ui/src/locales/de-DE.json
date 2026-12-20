@@ -962,7 +962,6 @@
   "Close {}": "{} schließen",
   "Groups in {}": "Gruppen in {}",
   "Save all vaults and lock": "Alle Tresore speichern und sperren",
-  "Vault filter": "Tresorfilter",
   "All open vaults": "Alle geöffneten Tresore",
   "New entry vault": "Tresor für neuen Eintrag",
   "Move to another vault…": "In anderen Tresor verschieben…",
@@ -2005,5 +2004,11 @@
   "Show more versions": "Weitere Versionen anzeigen",
   "Changed fields · {}": "Geänderte Felder · {}",
   "Only changed fields": "Nur geänderte Felder",
-  "Move toolbar to sidebar": "Werkzeugleiste in die Seitenleiste verschieben"
+  "Move toolbar to sidebar": "Werkzeugleiste in die Seitenleiste verschieben",
+  "Backup": "Sicherung",
+  "Backup failed": "Sicherung fehlgeschlagen",
+  "Backing up…": "Sicherung läuft…",
+  "Backed up": "Gesichert",
+  "Backup pending": "Sicherung ausstehend",
+  "Sharing settings": "Freigabeeinstellungen"
 }

@@ -3,10 +3,9 @@ import { Icon } from 'ui-kit/mark';
 import './entry-list-controls.css';
 
 /** Presentation only: callers retain search, draft and session access guards. */
-export function EntryListControls({ scope, search, create, error, count, sort, color, options, templates }: {
+export function EntryListControls({ scope, search, error, count, sort, color, options, templates }: {
     scope?: ComponentChildren;
     search: ComponentChildren;
-    create: ComponentChildren;
     error?: ComponentChildren;
     count: string;
     sort: ComponentChildren;
@@ -16,7 +15,7 @@ export function EntryListControls({ scope, search, create, error, count, sort, c
 }) {
     return <div class="entry-list-controls">
         {scope && <div class="entry-list-controls__scope">{scope}</div>}
-        <div class="entry-list-controls__primary">{search}{create}</div>
+        <div class="entry-list-controls__primary">{search}</div>
         {error}
         {(sort || color) && <div class="entry-list-controls__filters">
             <div><Icon name="sort" size={16} />{sort}</div>

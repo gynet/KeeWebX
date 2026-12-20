@@ -1,0 +1,91 @@
+.vault-p2p {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--kx-space-1);
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 var(--kx-space-1);
+    min-height: 28px;
+    font-size: inherit;
+    font-weight: var(--kx-weight-label);
+    font-variant-numeric: tabular-nums;
+    background: transparent;
+    border: none;
+    border-radius: var(--kx-radius-sm);
+    color: var(--kx-muted);
+}
+.vault-p2p:hover, .vault-p2p[aria-expanded="true"] { background: var(--kx-hover); }
+.vault-p2p > span {
+    display: inline-flex;
+    gap: var(--kx-space-1);
+    align-items: center;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.vault-p2p__editors { color: var(--kx-link, var(--kx-acc)); }
+.vault-p2p__backup:not(:first-child) {
+    border-inline-start: 1px solid var(--kx-line);
+    margin-inline-start: var(--kx-space-1);
+    padding-inline-start: var(--kx-space-2);
+}
+.vault-p2p__backup[data-status="confirmed"] { color: var(--kx-ok); }
+.vault-p2p__backup[data-status="syncing"] { color: var(--kx-acc); }
+.vault-p2p > [data-status="review"] { color: var(--kx-warn); }
+.vault-p2p > [data-status="failed"] { color: var(--kx-error); }
+.vault-p2p__backup > span { white-space: nowrap; }
+.vault-p2p__backup > svg:last-child { display: none; }
+@container (width < 226px) {
+    .vault-p2p__backup:not(:first-child) > span { display: none; }
+    .vault-p2p__backup:not(:first-child) > svg:last-child { display: block; }
+}
+.vault-storage, .vault-report-error { font-size: inherit; overflow-wrap: anywhere; }
+.vault-report-error { color: var(--kx-error); }
+.vault-share {
+    display: inline-flex;
+    width: fit-content;
+    font-size: var(--kx-font-xs);
+    font-weight: var(--kx-weight-label);
+    padding: 3px var(--kx-space-2);
+    border-radius: var(--kx-radius-pill);
+    color: var(--kx-link, var(--kx-acc));
+    background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.vault-mesh-panel { --kx-dialog-width: 384px; }
+.vault-mesh-panel > header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--kx-space-2);
+    padding-inline-start: var(--kx-space-1);
+    margin-bottom: var(--kx-space-2);
+}
+.vault-mesh-panel h2 {
+    font-size: var(--kx-font-md);
+    margin: 0;
+    line-height: var(--kx-leading-tight);
+    overflow-wrap: anywhere;
+}
+.vault-mesh-panel h2 + .vault-share { margin-top: var(--kx-space-1); }
+.vault-mesh-panel > header button { flex: none; }
+.vault-mesh-panel__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--kx-space-1);
+    border-top: 1px solid var(--kx-divider);
+    padding-top: var(--kx-space-2);
+}
+.vault-mesh-panel__actions button,
+.vault-mesh-panel > .link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--kx-space-1);
+    min-height: var(--kx-hit);
+    font-size: var(--kx-font-sm);
+    color: var(--kx-link, var(--kx-acc));
+    border: none;
+    border-radius: var(--kx-radius-control);
+}
+.vault-mesh-panel__actions button { flex: 1 0 auto; background: var(--kx-soft); }
+.vault-mesh-panel > .link { width: 100%; color: var(--kx-muted); }
+.vault-mesh-panel__actions button:hover, .vault-mesh-panel > .link:hover { background: var(--kx-hover); }

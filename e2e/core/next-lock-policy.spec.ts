@@ -1,4 +1,5 @@
 import { activateVaultUtility } from './vault-utilities';
+import { pickVault } from './vault-picker';
 import { test, expect, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
@@ -41,8 +42,7 @@ async function pair(page: Page, autoSave = false, idleMinutes = 0) {
     return { a, b };
 }
 async function edit(page: Page, name: string, notes: string, fresh = false) {
-    const filter = page.getByRole('combobox', { name: 'Vault filter', exact: true });
-    await filter.selectOption((await filter.locator('option').filter({ hasText: `${name}.kdbx` }).getAttribute('value'))!);
+    await pickVault(page, `${name}.kdbx`);
     if (fresh) {
         await page.getByRole('button', { name: 'New entry', exact: true }).click();
         await editor(page).getByLabel('Title', { exact: true }).fill('New retained entry');

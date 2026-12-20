@@ -6,10 +6,12 @@ import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { themesPanel } from '@keewebx/themes';
 import { webDavPanel } from '@keewebx/webdav';
 import { bindPanel, createPanelRegistry } from './panel-contribution';
+import type { SyncVaultTarget } from './sync-contribution';
 import { vaultSync } from './vault-sync';
 
 export interface PanelContext {
     model: AppModel;
+    syncTarget?: SyncVaultTarget;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
     onBrowse(): void;
@@ -29,8 +31,8 @@ export function bundledVersion(version: string) {
 export const bundledPanels = createPanelRegistry([
     bind(webDavPanel, workspace),
     bind(linkedFilePanel, workspace),
-    ...(sync ? [bind(sync, ({ model, onManageLocalFile }) => ({
-        model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion)
+    ...(sync ? [bind(sync, ({ model, onManageLocalFile, syncTarget }) => ({
+        model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
     }))] : []),
     bind(connectPanel, ({ model, sessions, control }) => ({ model, sessions, control })),
     bind(themesPanel, ({ onBrowse }) => ({ onBrowse }))

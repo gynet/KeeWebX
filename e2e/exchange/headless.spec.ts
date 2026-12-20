@@ -75,7 +75,7 @@ test('the editor recovers two lost confirmations from a standalone SQLite receiv
         await resumeEditor(page, app, 'Latest');
         await goOnline(page);
         const confirmed = 'Storage receipts for this version · 1 of 1';
-        const home = page.locator('.vault-storage');
+        const home = page.locator('.list__vault .vault-storage');
         await expect(home).toBeVisible();
         await expect(home).toHaveText(confirmed);
         await openSyncPanel(page);

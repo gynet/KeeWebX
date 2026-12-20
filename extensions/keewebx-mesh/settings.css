@@ -1,3 +1,6 @@
+@import './vault-receipts.css';
+@import './vault-summary.css';
+
 .device-sync {
     --mesh-inset: var(--kx-space-4);
     container-type: inline-size;
@@ -338,21 +341,6 @@
 .vault-offer + .vault-offer { border-top: 1px solid var(--kx-divider); }
 .vault-offer > span:not(.kx-icon-tile) { min-width: 0; flex: 1 1 140px; }
 .vault-offer > button { min-width: 0; }
-.vault-share {
-    grid-column: 1 / -1;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    width: fit-content;
-    font-size: var(--kx-font-xs);
-    font-weight: var(--kx-weight-title);
-    padding: 3px 8px;
-    margin: 2px 6px 6px;
-    border-radius: 999px;
-    color: var(--kx-link, var(--kx-acc));
-    background: color-mix(in srgb, currentColor 9%, transparent);
-}
-.vault-share[data-direction="in"] svg { transform: rotate(180deg); }
 .vault-device-row {
     display: grid;
     grid-column: 1 / -1;
@@ -371,31 +359,9 @@
 .vault-receipt time::before { content: ' · '; }
 .vault-device-row + .vault-device-row { border-top: 1px solid var(--kx-line); }
 .vault-headless[data-backup="confirmed"] svg { color: var(--kx-ok); }
-.open-vaults__item > .vault-p2p { grid-column: 1 / -1; }
-.vault-p2p {
-    min-width: 0;
-    font-size: var(--kx-font-xs);
-    color: var(--kx-muted);
-    overflow-wrap: anywhere;
-    border-radius: var(--kx-radius-control);
-}
-.vault-p2p[open] { background: var(--kx-bg); }
-.side__content > .vault-p2p { margin: 0 6px 10px; }
-.vault-p2p summary {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-height: 32px;
-    padding: 0 6px;
-    cursor: pointer;
-    font-weight: var(--kx-weight-label);
-    color: var(--kx-link, var(--kx-acc));
-    border-radius: var(--kx-radius-control);
-}
-:is(.vault-p2p, .vault-links, .vault-offers) > summary { list-style: none; }
-:is(.vault-p2p, .vault-links, .vault-offers) > summary::-webkit-details-marker { display: none; }
-.vault-p2p summary:hover { background: var(--kx-bg); }
-:is(.vault-p2p, .vault-links, .vault-offers) > summary::after {
+:is(.vault-links, .vault-offers) > summary { list-style: none; }
+:is(.vault-links, .vault-offers) > summary::-webkit-details-marker { display: none; }
+:is(.vault-links, .vault-offers) > summary::after {
     content: "";
     flex: none;
     width: 6px;
@@ -405,23 +371,11 @@
     border-bottom: 1.5px solid;
     transform: rotate(45deg);
 }
-:is(.vault-p2p, .vault-links, .vault-offers)[open] > summary::after { transform: rotate(225deg); }
-.vault-p2p[data-status="confirmed"] summary { color: var(--kx-muted); }
-.vault-p2p[data-status="review"] summary { color: var(--kx-error); }
-.vault-p2p > div {
-    max-height: 35vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 0 var(--kx-space-2) var(--kx-space-1);
-}
-.vault-p2p .vault-device-row {
-    padding: var(--kx-space-2) 0;
-    border-top: 1px solid var(--kx-line);
-}
+:is(.vault-links, .vault-offers)[open] > summary::after { transform: rotate(225deg); }
 @media (pointer: coarse), (max-width: 760px) {
-    :is(.vault-p2p, .vault-links, .vault-offers) > summary, .device-sync .vault-offer > button { min-height: var(--kx-hit); }
+    :is(.vault-links, .vault-offers) > summary, .device-sync .vault-offer > button { min-height: var(--kx-hit); }
 }
-.vault-p2p button.link, .vault-file-link button.link {
+.vault-file-link button.link {
     display: block;
     padding: var(--kx-space-2) 0;
     text-align: start;
@@ -611,16 +565,6 @@
 }
 @media (pointer: fine) {
     .device-sync .device-sync__connection-log textarea { font-size: var(--kx-font-sm); }
-}
-
-/* The existing direction badge supplies the text and stays visible without
-   color. Preserve the separate selected-vault indicator on multi-vault lists. */
-.side:has(> .side__content > .vault-share) > .side__vault,
-.open-vaults__item:has(> .vault-share) > .open-vaults__select {
-    border-radius: var(--kx-radius-control);
-    background-color: color-mix(in srgb, var(--kx-acc) 8%, transparent);
-    outline: 1px solid color-mix(in srgb, var(--kx-acc) 22%, transparent);
-    outline-offset: -1px;
 }
 
 .device-sync__leave-preview small {

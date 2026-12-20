@@ -6,7 +6,7 @@
     padding: var(--kx-space-3) var(--kx-space-4) var(--kx-space-1);
 }
 .list__vault-text { flex: 1; min-width: 0; }
-.list__vault-text strong {
+.list__vault-text > strong {
     display: block;
     font-size: var(--kx-font-lg);
     line-height: var(--kx-leading-tight);
@@ -15,6 +15,20 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.list__vault-status {
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 var(--kx-space-1);
+    min-height: 22px;
+    font-size: var(--kx-font-xs);
+    line-height: var(--kx-leading-tight);
+    color: var(--kx-muted);
+}
+.list__vault-status > .sync { min-width: 0; min-height: 22px; gap: var(--kx-space-1); }
+.list__vault-status .sync > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.list__vault + .entry-list-controls { padding-top: var(--kx-space-2); }
 .entry-list-controls {
     --entry-tools-top: calc(var(--kx-hit) + var(--kx-space-1));
     flex: 0 0 auto;
@@ -26,7 +40,7 @@
 .entry-list-controls .search input { width: 100%; min-height: var(--kx-hit); padding: 0; }
 .entry-list-controls .search input::placeholder { color: var(--kx-muted); opacity: 1; }
 .entry-list-controls .search:focus-within { outline: var(--kx-outline); outline-offset: -2px; }
-.list__vault > .entry-list__create, .entry-list-controls__primary > .entry-list__create {
+.list__vault > .entry-list__create {
     flex: 0 0 var(--kx-hit);
     width: var(--kx-hit);
     height: var(--kx-hit);
@@ -144,7 +158,7 @@
 }
 @media (max-width: 760px) and (max-height: 440px) {
     .list__vault { padding-block: var(--kx-space-1); }
-    .list__vault-text strong { font-size: var(--kx-font-md); }
+    .list__vault-text > strong { font-size: var(--kx-font-md); }
     .entry-list-controls { scroll-padding-top: var(--kx-space-2); }
     .entry-list-controls__primary, .entry-list-controls__secondary > :is(.list__meta, .entry-list-controls__templates),
     .entry-list-controls .search-options > summary { position: static; }

@@ -21,7 +21,7 @@ function visible(selector) {
 
 function savedWithMesh() {
     return !document.hidden && document.querySelector('#sync-state.sync--saved')?.textContent.trim() === 'Saved in browser' &&
-        !document.querySelector('.device-sync, .vault-headless, .vault-p2p');
+        !document.querySelector('.device-sync, .vault-headless, .vault-p2p, .vault-sync-indicator, .vault-mesh-panel[open]');
 }
 
 async function checkpoint(name) {

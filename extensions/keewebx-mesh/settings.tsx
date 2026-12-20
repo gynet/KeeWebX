@@ -1,6 +1,6 @@
 import { vaultDisplayName } from 'app/vault-location';
 import { download } from './download';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { DeviceSetup } from './device-setup';
 import { NetworkDiagnostics } from './network-diagnostics';
 import { ConflictHistory } from './conflict-history';
@@ -17,7 +17,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { isStandalone } from 'comp/browser/standalone';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { OpenVault } from 'app/extension-host/sync-contribution';
+import { OpenVault, type SyncSettingsProps, type SyncVaultTarget } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { allowed, clean, eligible, recoveryGuard } from './host';
 import { useDeviceDirectory } from './use-device-directory';
@@ -63,17 +63,33 @@ function LinkedQueue({ model, file }: Props) {
 }
 
 type VaultProps = Props & {
+    initialSection?: SyncVaultTarget['section'];
     listings: Listings;
     list: Device[]; offline: boolean; register: ReturnType<typeof useStorageTargets>['register'];
 };
 
-function SyncVault({ model, file, list, offline, register, listings }: VaultProps) {
-    const [expanded, setExpanded] = useState(false);
+function SyncVault({ model, file, list, offline, register, listings, initialSection }: VaultProps) {
+    const [section, setSection] = useState(initialSection);
+    const expanded = section !== undefined;
+    const heading = useRef<HTMLHeadingElement>(null);
+    const history = useRef<HTMLElement>(null);
+    const focusPending = useRef(!!initialSection);
     const sync = runtime(model);
     const [error, setError] = useState(false);
     const [updating, setUpdating] = useState(false);
     const report = useVaultReport(model, file, register);
     const { selected, synced, confirmed, ready, sharing } = report;
+    // Let the initial receipts settle before revealing the destination. Later
+    // heartbeat, scroll and tab changes must never take focus back from the user.
+    const loaded = !!sharing || !!report.error;
+    useEffect(() => {
+        if (!focusPending.current || !loaded) return;
+        focusPending.current = false;
+        const target = history.current ?? heading.current;
+        if (!target?.getClientRects().length || document.activeElement?.matches('button, input, select, textarea, summary, a')) return;
+        target.scrollIntoView({ block: 'start' });
+        target.focus({ preventScroll: true });
+    }, [loaded]);
     const label = vaultDisplayName(model, file);
     const targets = list.flatMap(device => {
         const target = sharing?.targets?.get(device.key);
@@ -140,12 +156,12 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
         <div class="mesh-overview__vault">
             <IconTile name="database" size={20} />
             <div>
-                <h3>{label}</h3>
+                <h3 ref={heading} tabIndex={-1}>{label}</h3>
                 {subtitle && <small class={report.received ? 'vault-owner' : 'mesh-vault-state'}
                     data-confirmed={(!mixed && backupConfirmed) || undefined}>{subtitle}</small>}
             </div>
             <button class="link mesh-vault-toggle" type="button" aria-label={t('Vault details')} aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}><Icon name="chevron" /></button>
+                onClick={() => setSection(expanded ? undefined : 'sharing')}><Icon name="chevron" /></button>
         </div>
         {sync.config.enabled && sharing && <VaultSharing expanded={expanded} model={model} file={file} listings={listings}
             list={list} sharing={sharing} offline={offline} />}
@@ -192,6 +208,7 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
                 {t('Download previous encrypted copy')}
             </button>}
             {!report.missing && !file.created && <LocalVersionHistory model={model} file={file}
+                initialFocus={section === 'history' ? history : undefined}
                 devices={list} shared={!!report.received || selected.length > 0 || report.nodes.length > 0} />}
             {!report.missing && <ConflictHistory model={model} file={file} revision={sync.receiptVersion(file)} />}
         </>}
@@ -251,9 +268,7 @@ function DeviceListHelp({ retry }: { retry(): void }) {
     </Card>;
 }
 
-export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
-    model: AppModel; onManageLocalFile(): void; versionLabel: string;
-}) {
+export function MeshSettings({ model, onManageLocalFile, versionLabel, target }: SyncSettingsProps) {
     const [setupBusy, setSetupBusy] = useState(false);
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
@@ -273,7 +288,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
     }, []);
     const { listings, publish } = useListings(list);
     const [expanded, expand] = useState<boolean>();
-    const browse = expanded ?? (list.length === 1 || !!lastAdded);
+    const browse = expanded ?? ((!target && list.length === 1) || !!lastAdded);
     const [showSuccess, setShowSuccess] = useState(false);
     const latestDevice = lastAdded && list.find(device => device.key === lastAdded.key && device.secret === lastAdded.secret);
     const [error, setError] = useState(false);
@@ -432,6 +447,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
             {files.map(file => file.storage ?
                 <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
                 <SyncVault key={file.id} model={model} file={file} list={list} offline={offline}
+                    initialSection={target?.fileId === file.id ? target.section : undefined}
                     register={register} listings={listings} />)}
         </div>}
     </>;
@@ -441,7 +457,8 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
         {canManageDevices && !leaving && <OwnershipNotice ownership={sync.peerSessions.ownership} list={list}
             pending={pendingOwnership} />}
         {!(draft && networkOpen) && settingsError}
-        <MeshTabs setupBusy={setupBusy} devices={<div class="mesh-overview">{directory}</div>}
+        <MeshTabs setupBusy={setupBusy} initialTab={target ? 'vaults' : 'devices'}
+            devices={<div class="mesh-overview">{directory}</div>}
             vaults={vaults} settings={settings} />
     </div>;
 }

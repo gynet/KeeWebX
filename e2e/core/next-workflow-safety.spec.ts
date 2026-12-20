@@ -2,6 +2,7 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { activateVaultUtility } from './vault-utilities';
+import { pickVault } from './vault-picker';
 import { activateEntryAction, revealEntryAction } from '../entry-actions';
 import { activateDatabaseAction } from '../database-actions';
 
@@ -143,7 +144,7 @@ for (const width of [1280, 320]) test.describe(`Workflow safety at ${width}px`, 
     test('read-only notes cannot mutate through an already mounted draft; read and encrypted export remain available', async ({ page, browser }) => {
         const source = await fixture('Read only'), other = await fixture('Writable'); await upload(page, source, touch);
         await activateVaultUtility(page, 'Open another vault', { touch }); await upload(page, other, touch);
-        await page.getByRole('combobox', { name: 'Vault filter', exact: true }).selectOption({ label: 'All open vaults' });
+        await pickVault(page, 'All open vaults');
         await closeDrawer(page);
         await click(page.locator('[data-entry="Read only account"]'), touch);
         await click(page.getByRole('button', { name: 'Edit notes', exact: true }), touch);

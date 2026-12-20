@@ -1,3 +1,4 @@
+import type { RefObject } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
@@ -93,13 +94,14 @@ interface Props {
     file: FileModel;
     devices: readonly Device[];
     shared: boolean;
+    initialFocus?: RefObject<HTMLElement | null>;
 }
 
 async function localAuthor() {
     if (await hasDeviceProfile()) return (await deviceIdentity()).publicKey;
 }
 
-export function LocalVersionHistory({ model, file, devices, shared }: Props) {
+export function LocalVersionHistory({ model, file, devices, shared, initialFocus }: Props) {
     const access = getSessionAccess(model), epoch = access.epoch;
     const { id, db: database, editSeq, syncDate } = file;
     const sync = runtime(model);
@@ -107,7 +109,7 @@ export function LocalVersionHistory({ model, file, devices, shared }: Props) {
     const canRecover = sync.config.enabled && canCompare;
     const ready = canRecover && ownsVault(model, file);
     const [review, setReview] = useState<BranchReview>();
-    const [expanded, setExpanded] = useState(false);
+    const [expanded, setExpanded] = useState(!!initialFocus);
     const [view, setView] = useState<{ database: FileModel['db']; id: string; epoch: number; editSeq: number; status: Status }>();
 
     useEffect(() => {
@@ -200,18 +202,18 @@ export function LocalVersionHistory({ model, file, devices, shared }: Props) {
     }, [model, file, id, database, access, epoch, expanded, ready, canRecover, editSeq, syncDate, sync]);
     useEffect(() => setReview(undefined), [id, database, epoch, editSeq, ready]);
 
-    if (!view || view.database !== database || view.id !== id || view.epoch !== epoch || view.editSeq !== editSeq ||
-        !access.isCurrent(epoch) || (!shared && view.status === 'empty')) return null;
-    const { status } = view;
+    const status = view && view.database === database && view.id === id && view.epoch === epoch &&
+        view.editSeq === editSeq ? view.status : undefined;
+    if (!access.isCurrent(epoch) || (!initialFocus && (!status || (!shared && status === 'empty')))) return null;
     const data = typeof status !== 'string' ? status : undefined;
     const history = data?.history;
     return <><details class="vault-timeline" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-        <summary>{status === 'legacy' || history ? t('Local version history') : t('Version history')}</summary>
+        <summary ref={initialFocus}>{status === 'legacy' || history ? t('Local version history') : t('Version history')}</summary>
         {expanded && <>
             {(status === 'error' || data?.partial) &&
                 <p role="alert">{t('Local version history is unavailable. Check browser storage and try again.')}</p>}
             {status === 'empty' && <small>{t('New saved versions will appear here.')}</small>}
-            {(status === 'legacy' || status === 'activity') && <small role="status">{t('Loading…')}</small>}
+            {(!status || status === 'legacy' || status === 'activity') && <small role="status">{t('Loading…')}</small>}
             {data && <VaultTimeline model={model} file={file} vaultId={data.vaultId} activity={data.activity}
                 revisions={history?.revisions} devices={devices} self={data.self} canCompare={canCompare} />}
             {history && <div class="device-sync__history" role="status">

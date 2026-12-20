@@ -1,6 +1,7 @@
 import { choosePasswordUnlock, choosePasskeyUnlock } from './unlock-mode';
 import { activateDatabaseAction, revealDatabaseAction } from '../database-actions';
 import { activateVaultUtility } from './vault-utilities';
+import { pickVault, vaultChoices, vaultPicker } from './vault-picker';
 import { test, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -8,7 +9,6 @@ import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const entry = (page: Page) => page.locator('.entry-editor');
-const selector = (page: Page) => page.getByRole('combobox', { name: 'Vault filter', exact: true });
 const cards = (page: Page) => page.getByRole('region', { name: 'Open vaults', exact: true });
 const card = (page: Page, name: string) => cards(page).locator('.open-vaults__item').filter({ has: page.getByRole('button', { name: new RegExp(`^Close ${name}\\.kdbx`), includeHidden: true }) });
 const closeDialog = (page: Page) => page.locator('dialog.close-vault');
@@ -63,8 +63,7 @@ async function openBoth(page: Page, url?: string) {
     return { a, b };
 }
 async function switchTo(page: Page, name: string) {
-    const option = selector(page).locator('option').filter({ hasText: `${name}.kdbx` });
-    await selector(page).selectOption((await option.getAttribute('value'))!);
+    await pickVault(page, `${name}.kdbx`);
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page)).toContainText(`${name}-account-marker`);
 }
@@ -150,7 +149,7 @@ test('scoped switch/search/tag/group/trash and entry creation preserve independe
     await groupDialog.getByRole('button', { name: 'Create group', exact: true }).click();
     await expect(groupDialog).toHaveCount(0);
     await groupsDialog.getByRole('button', { name: 'Show entries', exact: true }).click();
-    await selector(page).selectOption('');
+    await pickVault(page, 'All open vaults');
     const target = page.getByRole('combobox', { name: 'New entry vault', exact: true });
     await target.selectOption((await target.locator('option').filter({ hasText: 'B.kdbx' }).getAttribute('value'))!);
     await page.getByRole('button', { name: 'New entry', exact: true }).click();
@@ -174,10 +173,10 @@ test('scoped switch/search/tag/group/trash and entry creation preserve independe
 test('invalid entry draft blocks switching and closing until corrected', async ({ page }) => {
     await openBoth(page); await edit(page, 'A', 'Keep invalid A draft');
     await entry(page).getByRole('button', { name: 'Add field', exact: true }).click();
-    const before = await selector(page).inputValue();
-    const option = selector(page).locator('option').filter({ hasText: 'B.kdbx' });
-    await selector(page).selectOption((await option.getAttribute('value'))!);
-    await expect(selector(page)).toHaveValue(before);
+    await expect(vaultPicker(page)).toHaveText('A.kdbx');
+    await pickVault(page, 'B.kdbx');
+    await expect(vaultPicker(page)).toHaveText('A.kdbx');
+    await expect(page.locator('.entry-list-controls').getByRole('alert')).toHaveText('Resolve the current draft before switching vaults.');
     await expect(entry(page).getByLabel('Notes', { exact: true })).toHaveValue('Keep invalid A draft');
     await close(page, 'A');
     await closeDialog(page).getByRole('button', { name: 'Save and close', exact: true }).click();
@@ -257,7 +256,7 @@ test('database close saves only B settings and preserves A settings draft and st
     await expect(aForm.getByRole('heading', { level: 3, name: 'A', exact: true })).toHaveText('A');
     await aForm.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(rows(page)).toHaveCount(1); await expect(rows(page)).toContainText('A-account-marker');
-    await expect(selector(page)).toHaveCount(0);
+    await expect(vaultPicker(page)).toHaveCount(0);
     await activateVaultUtility(page, 'Open another vault');
     await page.locator('.vault-row[data-vault="B renamed"]').click(); await unlock(page, b);
     await settings(page);
@@ -489,9 +488,11 @@ test('same-named vaults remain attributable in filtering, settings, export and c
         await page.goto('/next.html');
         await page.locator('#open-file-input').setInputFiles(payload(a.buffer, 'B')); await unlock(page, a);
         await add(page, b, remote.url);
-        const choices = await selector(page).locator('option').allTextContents();
-        expect(choices).toEqual(['All open vaults', 'B.kdbx (vault 1)', 'B.kdbx (vault 2)']);
-        await selector(page).selectOption({ label: 'B.kdbx (vault 2)' });
+        await vaultPicker(page).click();
+        const choices = vaultChoices(page);
+        await expect(choices).toHaveText(['All open vaults', 'B.kdbx (vault 1)', 'B.kdbx (vault 2)']);
+        await choices.nth(2).click();
+        await expect(vaultPicker(page)).toHaveText('B.kdbx (vault 2)');
         await expect(rows(page)).toHaveCount(1); await expect(rows(page)).toContainText('B-account-marker');
         await settings(page);
         await expect(page.getByRole('form', { name: 'Database settings: B (vault 1)', exact: true })).toBeVisible();

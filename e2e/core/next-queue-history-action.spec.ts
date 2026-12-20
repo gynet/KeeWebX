@@ -85,7 +85,7 @@ test('the owner explicitly shares the current branch and can add a later save af
         await page.getByText('Local version history', { exact: true }).click();
     };
     const share = page.getByRole('button', { name: 'Share branch history', exact: true });
-    const badge = page.locator('.vault-share');
+    const badge = page.locator('.list__vault .vault-share');
     const settings = page.locator('.device-sync__vault').getByText('History shared', { exact: true });
     await page.bringToFront();
     await reopen(page, app.password, 'Travel');

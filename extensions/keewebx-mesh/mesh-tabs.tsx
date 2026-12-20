@@ -8,10 +8,11 @@ type Tab = typeof tabs[number];
 
 interface Props extends Record<Tab, ComponentChildren> {
     setupBusy: boolean;
+    initialTab?: Tab;
 }
 
-export function MeshTabs({ setupBusy, ...panels }: Props) {
-    const [active, setActive] = useState<Tab>('devices');
+export function MeshTabs({ setupBusy, initialTab = 'devices', ...panels }: Props) {
+    const [active, setActive] = useState<Tab>(setupBusy ? 'devices' : initialTab);
     const id = useId();
     const labels = { devices: t('Devices'), vaults: t('Vaults'), settings: t('Settings') };
     return <>

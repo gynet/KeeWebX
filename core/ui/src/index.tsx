@@ -13,7 +13,7 @@ import { canUseAppUpdates } from 'comp/browser/app-update-policy';
 import { UpdateNotice } from './update-notice';
 import { useUnlockPasskeySetup } from './unlock-passkey-setup';
 import { Unlock } from './unlock';
-import { OpenVault, type ReceivedVault } from './extension-host/sync-contribution';
+import { OpenVault, type ReceivedVault, type SyncVaultTarget } from './extension-host/sync-contribution';
 import { Vault } from './vault';
 import { Settings } from './settings';
 import { useVaultVersion } from './vault-state';
@@ -54,7 +54,7 @@ Object.assign(window, { __KEEWEBX_BUILD_SHA__, __KEEWEBX_BUILD_SHA_SHORT__, __KE
 function App({ model }: { model: AppModel }) {
     const version = useVaultVersion(model);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [extensionsRoute, setExtensionsRoute] = useState<ExtensionRoute>();
+    const [extensionLaunch, setExtensionLaunch] = useState<{ route: ExtensionRoute; syncTarget?: SyncVaultTarget }>();
     const [received, setReceived] = useState<ReceivedVault>();
     const [openingAnother, setOpeningAnother] = useState(false);
     const [closingFile, setClosingFile] = useState<FileModel | null>(null);
@@ -74,13 +74,14 @@ function App({ model }: { model: AppModel }) {
     const preparation = useRef(0);
     const showUnlockView = useCallback(() => {
         settingsTrigger.current = undefined;
-        setExtensionsRoute(undefined);
+        setExtensionLaunch(undefined);
         setSettingsOpen(false);
     }, []);
-    const openExtensions = (route: ExtensionRoute, trigger?: HTMLElement) => {
+    const openExtensions = (route: ExtensionRoute, trigger?: HTMLElement, syncTarget?: SyncVaultTarget) => {
         if (!model.settings.canOpenSettings || access.state !== 'open') return;
+        if (syncTarget && !model.files.get(syncTarget.fileId)?.active) return;
         extensionTrigger.current = trigger;
-        setExtensionsRoute(route);
+        setExtensionLaunch({ route, syncTarget });
     };
     const restoreLauncher = (trigger: HTMLElement | undefined, fallback: string) => {
         requestAnimationFrame(() => {
@@ -91,8 +92,8 @@ function App({ model }: { model: AppModel }) {
         });
     };
     const closeExtensions = () => {
-        setExtensionsRoute(undefined);
-        restoreLauncher(extensionTrigger.current, extensionsRoute === syncId
+        setExtensionLaunch(undefined);
+        restoreLauncher(extensionTrigger.current, extensionLaunch?.route === syncId
             ? '#open-mesh, .mobile-toolbar__reveal'
             : '#open-extensions, .mobile-toolbar__browse, .mobile-toolbar__reveal');
         extensionTrigger.current = undefined;
@@ -217,8 +218,8 @@ function App({ model }: { model: AppModel }) {
     };
 
     const commands = useVaultCommands(model, surface, {
-        open: () => { setExtensionsRoute(undefined); setOpeningAnother(true); },
-        settings: () => { setExtensionsRoute(undefined); setSettingsOpen(true); },
+        open: () => { setExtensionLaunch(undefined); setOpeningAnother(true); },
+        settings: () => { setExtensionLaunch(undefined); setSettingsOpen(true); },
         lock: () => void lock()
     });
 
@@ -250,10 +251,10 @@ function App({ model }: { model: AppModel }) {
     useThemeStorageSync();
     const workspaceTheme = useWorkspaceTheme();
     const syncNotices = webDavSyncNotices(model);
-    const showExtensions = extensionsRoute !== undefined && model.settings.canOpenSettings;
+    const showExtensions = extensionLaunch !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
     const openMesh = syncId && vaultSync?.canAccessDevices(model)
-        ? (trigger: HTMLButtonElement) => openExtensions(syncId, trigger) : undefined;
+        ? (trigger: HTMLButtonElement, target?: SyncVaultTarget) => openExtensions(syncId, trigger, target) : undefined;
     const settingsPage = showSettings && <Settings model={model} onCloseVault={closeFile}
         hidden={showExtensions} credentialVaultId={credentialSettingsId}
         onExtensions={openExtensions} onBack={closeSettings} />;
@@ -262,7 +263,8 @@ function App({ model }: { model: AppModel }) {
         setReceived(copy);
         showUnlockView();
         if (model.files.hasOpenFiles()) setOpeningAnother(true);
-    }}><ExtensionsPage key={extensionsRoute} model={model} route={extensionsRoute}
+    }}><ExtensionsPage key={extensionLaunch.route} model={model} route={extensionLaunch.route}
+        syncTarget={extensionLaunch.syncTarget}
         onNavigate={route => openExtensions(route, extensionTrigger.current)}
         fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></OpenVault.Provider>;
     return (

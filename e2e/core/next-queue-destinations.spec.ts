@@ -7,7 +7,10 @@ import { relay } from './loopback-relay';
 import { connectDelivery } from './queue-delivery';
 import { configuredDevices } from './queue-target';
 import { revisionFixture } from './revision-fixture';
-import { backFromSyncPanel, expandDeviceOptions, expandMembers, expandVaultDetails, selectMeshTab } from './vault-utilities';
+import {
+    backFromSyncPanel, closeVaultReceipts, expandDeviceOptions, expandMembers, expandVaultDetails,
+    openVaultReceipts, selectMeshTab, vaultSummary
+} from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -62,7 +65,7 @@ test('an offline storage choice survives reload and stopping the destination kee
     if (!grantId) throw Error('Missing saved destination');
     const rows = () => historyRows({ other, target: { ...target, grantId } });
     await reopen(page, password, 'Travel');
-    const destination = page.locator('.vault-storage');
+    const destination = page.locator('.list__vault .vault-storage');
     await expect(destination).toHaveText('Storage destination selected');
     await context.setOffline(true);
     await editEntry(page, 'Travel', 'Offline edit');
@@ -116,7 +119,7 @@ test('storage receipts stay visible after delivery but never apply to a draft or
     const app = await offlineEditor(page);
     await reopen(page, app.password, 'Travel');
     await editEntry(page, 'Travel', 'First edit');
-    const destination = page.locator('.vault-storage');
+    const destination = page.locator('.list__vault .vault-storage');
     await expect(destination).toHaveText('Queued uploads · 1');
     const first = await checkSaved(app, 'First edit', 1);
     const { replay } = await connectDelivery(app);
@@ -206,14 +209,21 @@ test('a linked browser and a local Headless backup have independent controls', a
     await local.click();
     await expect(local).toBeChecked();
     await backFromSyncPanel(page);
-    const status = page.locator('.side__content > details.vault-p2p');
-    await expect(status.locator('summary')).toHaveText('Mesh · 0 of 1 confirmed');
-    await expect(status).toHaveJSProperty('open', false);
-    await expect(page.locator('.side__content > .vault-headless')).toHaveCount(0);
-    await status.locator('summary').click();
-    await expect(status.locator('strong')).toHaveText(['Laptop', 'Archive']);
-    await expect(status.locator('.vault-headless')).toContainText('Backup not confirmed');
+    await expect(vaultSummary(page)).toHaveAttribute('title', 'Mesh · 0 of 1 confirmed');
+    await expect(vaultSummary(page).locator('.vault-p2p__editors')).toHaveText('Mesh 0/1');
+    await expect(vaultSummary(page).locator('.vault-p2p__backup')).toHaveAttribute('data-status', 'waiting');
+    await expect(page.locator('.side :is(.vault-headless, .vault-p2p)')).toHaveCount(0);
+    const status = await openVaultReceipts(page);
+    const sync = status.locator('.vault-receipts[aria-label="Sync"]');
+    const backup = status.locator('.vault-receipts[aria-label="Backup"]');
+    await expect(sync.locator('h3')).toContainText('0/1');
+    await expect(sync.locator('.vault-device-row strong')).toHaveText(['Laptop']);
+    await expect(backup.locator('h3')).toContainText('0/1');
+    await expect(backup.locator('.vault-headless strong')).toHaveText(['Archive']);
+    await expect(backup.locator('.vault-receipts__mark')).toHaveAttribute('title', 'Backup not confirmed');
     await expect(status.getByRole('button', { name: 'Stop syncing this vault' })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('editor-and-backup.png') });
+    await closeVaultReceipts(page);
     await openSyncPanel(page);
     await share.click();
     await expect(share).not.toBeChecked();
@@ -278,16 +288,19 @@ test('a legacy Headless node has a fixed role and sharing alone never confirms a
     await expect(vault).not.toContainText('Browser storage · Mesh off');
     await expect(vault).not.toContainText('Waiting for the other device');
     await backFromSyncPanel(page);
-    const status = page.locator('.side__content > details.vault-p2p');
-    const summary = status.locator('summary');
-    await expect(summary).toHaveText('Mesh · Backups 0 of 1');
-    await expect(page.locator('.side__content > :is(.vault-headless, .vault-share)')).toHaveCount(0);
-    await expect(status).toHaveJSProperty('open', false);
+    await expect(vaultSummary(page)).toHaveAttribute('title', 'Mesh · Backups 0 of 1');
+    await expect(vaultSummary(page).locator('.vault-p2p__editors')).toHaveCount(0);
+    await expect(vaultSummary(page).locator('.vault-p2p__backup')).toHaveText('Backup pending');
+    await expect(page.locator('.side :is(.vault-headless, .vault-share, .vault-p2p)')).toHaveCount(0);
+    await expect(page.locator('.side__vault .vault-sync-indicator')).toHaveAttribute('data-status', 'waiting');
+    const status = await openVaultReceipts(page);
+    await expect(status.locator('.vault-receipts[aria-label="Sync"]')).toHaveCount(0);
     const backup = status.locator('.vault-headless');
-    await expect(backup).toBeHidden();
-    await summary.click();
     await expect(backup).toBeVisible();
     await expect(backup).toHaveAttribute('data-backup', 'unconfirmed');
-    await expect(status.locator('strong')).toHaveText(['Tablet']);
-    await expect(backup).toContainText('Backup not confirmed');
+    await expect(backup.locator('strong')).toHaveText(['Tablet']);
+    await expect(backup.locator('.vault-receipts__detail')).toBeHidden();
+    await backup.locator('summary').click();
+    await expect(backup.getByText('Backup not confirmed', { exact: true })).toBeVisible();
+    await closeVaultReceipts(page);
 });

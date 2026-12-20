@@ -8,10 +8,12 @@ import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { ExtensionManager } from './extension-manager';
 import type { CoreExtensionId, ExtensionRoute } from './installed-core';
 import { bundledPanels } from './bundled-panels';
+import type { SyncVaultTarget } from './sync-contribution';
 
 interface PageProps {
     model: AppModel;
     route: ExtensionRoute;
+    syncTarget?: SyncVaultTarget;
     fromSettings: boolean;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
@@ -35,7 +37,7 @@ function Workspace({ name, back, onBack, children }: {
     </div>;
 }
 
-export function ExtensionsPage({ model, route, fromSettings, sessions, control, onBack, onNavigate }: PageProps) {
+export function ExtensionsPage({ model, route, syncTarget, fromSettings, sessions, control, onBack, onNavigate }: PageProps) {
     const title = useRef<HTMLHeadingElement>(null);
     const [selection, setSelection] = useState<{ id: CoreExtensionId; trigger: HTMLButtonElement }>();
     const direct = bundledPanels.page(route);
@@ -62,7 +64,7 @@ export function ExtensionsPage({ model, route, fromSettings, sessions, control, 
         </div>}
         {page && <Workspace name={page.name} onBack={closePage}
             back={selection ? t('Back to extensions') : !fromSettings && !model.files.hasOpenFiles() ? t('Back') : back}>
-            {page.render({ model, sessions, control, onBrowse: () => onNavigate('browse'),
+            {page.render({ model, sessions, control, syncTarget, onBrowse: () => onNavigate('browse'),
                 onManageLocalFile: () => onNavigate(linkedFilePanel.extension.id) })}
         </Workspace>}
     </>;

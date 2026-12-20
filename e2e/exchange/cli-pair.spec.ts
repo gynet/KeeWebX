@@ -8,7 +8,10 @@ import { createInterface } from 'node:readline';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { openSyncPanel } from '../core/queue-editor';
-import { expandDeviceOptions, expandMembers, expandVaultDetails, selectMeshTab } from '../core/vault-utilities';
+import {
+    closeVaultReceipts, expandDeviceOptions, expandMembers, expandVaultDetails,
+    openVaultReceipts, selectMeshTab, vaultReceipts, vaultSummary
+} from '../core/vault-utilities';
 import { version as headlessVersion } from '../../companions/headless/package.json';
 
 const password = 'disposable fixture';
@@ -266,8 +269,7 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     const member = devices.locator('.device-sync__member-name strong');
     const status = devices.locator('.device-sync__member [data-presence]');
     const meshBackup = page.locator('.device-sync__vault .vault-headless');
-    const home = page.locator(':is(.side__content, .open-vaults__item)');
-    const panelStatus = home.locator(':scope > details.vault-p2p');
+    const panelStatus = vaultReceipts(page);
     const homeBackup = panelStatus.locator('.vault-headless');
     const backupOnly = page.getByRole('checkbox', { name: `Back up ${vaultName} only`, exact: true });
     async function confirmed(backup: Locator, name = deviceName) {
@@ -279,16 +281,12 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await expect(page.getByText('Waiting for the other device')).toHaveCount(0);
     }
     async function confirmedAtHome(initial = false) {
-        const summary = panelStatus.locator('summary');
-        await expect(summary).toHaveText('Mesh · Backups 1 of 1', { timeout: 30_000 });
-        await expect(home.locator(':scope > .vault-headless, :scope > .vault-share')).toHaveCount(0);
-        if (initial) await expect(panelStatus).toHaveJSProperty('open', false);
-        if (!await panelStatus.evaluate(el => (el as HTMLDetailsElement).open)) {
-            await expect(homeBackup).toBeHidden();
-            await summary.click();
-        }
+        await expect(vaultSummary(page)).toHaveAttribute('title', 'Mesh · Backups 1 of 1', { timeout: 30_000 });
+        await expect(page.locator('.side :is(.vault-headless, .vault-share, .vault-p2p)')).toHaveCount(0);
+        if (initial) await expect(panelStatus).toBeHidden();
+        if (!await panelStatus.isVisible()) await openVaultReceipts(page);
         await confirmed(homeBackup);
-        await expect(panelStatus.locator('strong')).toHaveText([deviceName]);
+        await expect(panelStatus.locator('.vault-device-row strong')).toHaveText([deviceName]);
     }
     async function online(node: ReturnType<typeof startNode>) {
         await expandMembers(page);
@@ -429,11 +427,8 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const second = cli.start();
     await second.online();
     await second.snapshot('unchanged');
-    // On phones the vault sidebar is a drawer. Keep it open during the
-    // heartbeat checks, then close it to edit without opening Mesh.
-    const browse = page.getByRole('button', { name: 'Browse vault', exact: true });
-    const mobile = await browse.isVisible();
-    if (mobile) await browse.click();
+    // The active vault exposes backup receipts with the phone drawer closed.
+    const mobile = await page.getByRole('button', { name: 'Browse vault', exact: true }).isVisible();
     await confirmedAtHome(true);
     checkInitialExport();
     cli.checkBackup();
@@ -454,7 +449,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
         cli.checkBackup();
     }
     // Editing and saving with the settings panel closed must deliver exactly one new revision.
-    if (mobile) await browse.click();
+    await closeVaultReceipts(page);
     const beforeEdit = await cli.directSession('restored');
     await page.getByRole('button', { name: 'New entry', exact: true }).click();
     const editor = page.locator('.entry-editor');
@@ -466,10 +461,9 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(localSave).toHaveText('Saved in browser', { timeout: 30_000 });
     await second.snapshot('saved');
     await expect(devices).toHaveCount(0);
-    if (mobile) await browse.click();
     await confirmedAtHome();
     const checkEditedExport = await cli.verifyExport(title);
-    if (mobile) await browse.click();
+    await closeVaultReceipts(page);
     await cli.expectDeliverySince(beforeEdit);
     cli.checkBackup(2);
 

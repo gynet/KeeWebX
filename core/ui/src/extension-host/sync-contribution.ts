@@ -2,6 +2,7 @@ import { createContext, type ComponentType } from 'preact';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { defineCoreExtensions, type CoreExtension, type PackagedExtension } from 'vault/extension-host/registry';
+import type { SyncStatus } from 'ui-kit/sync-status';
 import type { PanelContribution } from './panel-contribution';
 
 export interface ReceivedVault {
@@ -17,13 +18,38 @@ export const OpenVault = createContext<((copy?: ReceivedVault) => void) | undefi
 type Workspace = { model: AppModel };
 type Vault = Workspace & { file: FileModel };
 
+/** A one-shot destination in an already open vault. Names need not be unique. */
+export interface SyncVaultTarget {
+    readonly fileId: string;
+    readonly section: 'sharing' | 'history';
+}
+
+/** Only presentation data leaves the provider. Hidden vaults keep their
+ * indicators up to date without mounting a second report or dialog. */
+export interface SyncIndicator {
+    readonly status: SyncStatus;
+    readonly label: string;
+}
+
+export type SyncStatusProps = Vault & {
+    active: boolean;
+    onIndicator(file: FileModel, indicator: SyncIndicator | undefined): void;
+    onOpen?(trigger: HTMLButtonElement, target: SyncVaultTarget): void;
+};
+
+export type SyncSettingsProps = Workspace & {
+    onManageLocalFile(): void;
+    versionLabel: string;
+    target?: SyncVaultTarget;
+};
+
 // Internal contract for trusted, bundled UI. The public SDK never receives app models.
 export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> extends PanelContribution<
-    Workspace & { onManageLocalFile(): void; versionLabel: string }, PackagedExtension<'sync'> & { readonly id: Id }
+    SyncSettingsProps, PackagedExtension<'sync'> & { readonly id: Id }
 > {
     Notice: ComponentType<Workspace>;
     Conflicts: ComponentType<Workspace>;
-    Status: ComponentType<Vault>;
+    Status: ComponentType<SyncStatusProps>;
     Pause: ComponentType<Vault>;
     /** Mount only at the app root. Own the runtime until the workspace unmounts. */
     useLifecycle(model: AppModel): boolean;

@@ -1,0 +1,74 @@
+.vault-receipts {
+    min-width: 0;
+    color: var(--kx-text);
+}
+.vault-receipts + .vault-receipts { margin-block-start: var(--kx-space-3); }
+.vault-receipts > h3 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--kx-space-2);
+    font-size: var(--kx-font-sm);
+    font-weight: var(--kx-weight-title);
+    line-height: var(--kx-leading);
+    margin: 0;
+    padding: var(--kx-space-1);
+    border-bottom: 1px solid var(--kx-divider);
+}
+.vault-receipts > h3 > span {
+    color: var(--kx-muted);
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--kx-weight-label);
+}
+.vault-receipts > details.vault-device-row {
+    display: block;
+    padding: 0;
+    border-top: none;
+}
+.vault-receipts > details.vault-device-row + details { border-top: 1px solid var(--kx-divider); }
+.vault-receipts > details > summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--kx-hit);
+    gap: var(--kx-space-2);
+    padding: var(--kx-space-1);
+    cursor: pointer;
+    color: var(--kx-muted);
+    border-radius: var(--kx-radius-sm);
+    list-style: none;
+}
+.vault-receipts > details > summary::-webkit-details-marker { display: none; }
+.vault-receipts > details > summary:focus-visible {
+    outline: var(--kx-outline);
+    outline-offset: -2px;
+}
+@media (hover: hover) {
+    .vault-receipts > details > summary:hover { background: var(--kx-hover); }
+}
+.vault-receipts > details > summary strong {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--kx-font-ui);
+    font-weight: var(--kx-weight-label);
+}
+.vault-receipts__presence { max-width: 38%; }
+.vault-receipts [data-presence="online"] .vault-receipts__presence { color: var(--kx-ok); }
+.vault-receipts [data-presence="connecting"] .vault-receipts__presence { color: var(--kx-acc); }
+.vault-receipts > details:not([open]) > summary :is(strong, .vault-receipts__presence) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.vault-receipts .vault-device-row summary svg { color: inherit; }
+.vault-receipts [data-receipt="confirmed"] .vault-receipts__mark { color: var(--kx-ok); }
+.vault-receipts [data-receipt="syncing"] .vault-receipts__mark { color: var(--kx-acc); }
+.vault-receipts [data-receipt="review"] .vault-receipts__mark { color: var(--kx-warn); }
+.vault-receipts [data-receipt="failed"] .vault-receipts__mark { color: var(--kx-error); }
+.vault-receipts > details[open] > summary > svg:last-child { transform: rotate(180deg); }
+.vault-receipts__detail {
+    display: grid;
+    gap: var(--kx-space-1);
+    padding: 0 var(--kx-space-1) var(--kx-space-2) calc(var(--kx-space-1) + 16px + var(--kx-space-2));
+}
+.vault-receipts__detail small { font-size: inherit; }
+.vault-receipts__detail button { justify-self: start; min-height: var(--kx-hit); }

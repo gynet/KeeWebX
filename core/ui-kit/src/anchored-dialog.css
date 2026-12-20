@@ -1,0 +1,37 @@
+.kx-anchored-dialog {
+    --edge: var(--kx-space-2);
+    --width: min(var(--kx-dialog-width, 360px), var(--viewport-width) - 2 * var(--edge));
+    --top: clamp(var(--viewport-top) + var(--edge), var(--anchor-y) + var(--edge),
+        var(--viewport-top) + var(--viewport-height) / 2);
+    position: fixed;
+    inset: auto;
+    top: var(--top);
+    left: clamp(var(--viewport-left) + var(--edge), var(--anchor-x),
+        var(--viewport-left) + var(--viewport-width) - var(--width) - var(--edge));
+    margin: 0;
+    box-sizing: border-box;
+    width: var(--width);
+    max-width: none;
+    max-height: min(34rem, var(--viewport-top) + var(--viewport-height) - var(--top) - var(--edge));
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--kx-space-3);
+    border: 1px solid var(--kx-line);
+    border-radius: var(--kx-radius-card);
+    color: var(--kx-text);
+    text-align: start;
+}
+@media (min-width: 761px) {
+    .kx-anchored-dialog::backdrop { background: transparent; }
+}
+@media (max-width: 760px) {
+    .kx-anchored-dialog {
+        top: auto;
+        bottom: calc(100% - var(--viewport-top) - var(--viewport-height));
+        left: var(--viewport-left);
+        width: var(--viewport-width);
+        max-height: min(80dvh, var(--viewport-height) - var(--edge));
+        border-radius: var(--kx-radius-card) var(--kx-radius-card) 0 0;
+        padding-bottom: max(var(--kx-space-3), env(safe-area-inset-bottom));
+    }
+}

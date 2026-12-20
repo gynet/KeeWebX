@@ -19,6 +19,24 @@ export async function backFromSyncPanel(page: Page) {
     await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
 }
 
+export const vaultSummary = (page: Page) => page.locator('.list__vault button.vault-p2p');
+export const vaultReceipts = (page: Page) => page.locator('.list__vault dialog.vault-mesh-panel');
+
+export async function openVaultReceipts(page: Page) {
+    const dialog = vaultReceipts(page);
+    await expect(dialog).toBeHidden();
+    await vaultSummary(page).click();
+    await expect(dialog).toBeVisible();
+    return dialog;
+}
+
+export async function closeVaultReceipts(page: Page) {
+    const dialog = vaultReceipts(page);
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+}
+
 export async function selectMeshTab(page: Page, name: 'Devices' | 'Vaults' | 'Settings') {
     const mesh = page.getByRole('main', { name: 'Mesh', exact: true });
     const tab = mesh.getByRole('tab', { name, exact: true });

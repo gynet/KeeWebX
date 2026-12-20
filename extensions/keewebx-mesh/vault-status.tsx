@@ -8,6 +8,9 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { vaultDisplayName } from 'app/vault-location';
 import { hash } from '@keewebx/crypto';
 import { Icon } from 'ui-kit/mark';
+import { syncStatusIcons } from 'ui-kit/sync-status';
+import { AnchoredDialog } from 'ui-kit/anchored-dialog';
+import type { SyncStatusProps, SyncIndicator } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { PauseVaultSync } from './vault-sync-method';
 import { hasPendingDrafts } from 'app/pending-drafts';
@@ -340,16 +343,29 @@ function backupLabel(state: BackupReceipt['backup']) {
     }
 }
 
-function NodeBackup({ node, children }: { node: BackupReceipt; children?: ComponentChildren }) {
-    const { name, status, backup } = node;
-    return <div class="vault-device-row vault-headless" role="status" data-presence={status}
-        data-backup={backupConfirmed(backup) ? 'confirmed' : backup}>
-        <Icon name="server" size={16} />
-        <strong>{name}</strong>
-        <span>{statusLabel(status)}</span>
-        <small>{backupLabel(backup)}</small>
-        {children}
-    </div>;
+function DeviceRow({ compact, status, name, icon, receipt, message, backup, children }: {
+    compact: boolean; status: Presence; name: string; icon: string; receipt: ConnectionState;
+    message: string; backup?: BackupReceipt['backup']; children: ComponentChildren;
+}) {
+    const row = {
+        'data-presence': status,
+        'data-backup': backup && (backupConfirmed(backup) ? 'confirmed' : backup),
+        class: backup ? 'vault-device-row vault-headless' : 'vault-device-row'
+    };
+    const identity = <><Icon name={icon} size={16} /><strong title={name}>{name}</strong></>;
+    const presence = statusLabel(status);
+    if (!compact) return <div {...row} role="status">{identity}<span>{presence}</span>{children}</div>;
+    return <details {...row} data-receipt={receipt}>
+        <summary>
+            {identity}
+            <span class="vault-receipts__presence" title={presence}>{presence}</span>
+            <span class="vault-receipts__mark" role="img" aria-label={message} title={message}>
+                <Icon name={syncStatusIcons[receipt]} />
+            </span>
+            <Icon name="chevron-down" size={13} />
+        </summary>
+        <div class="vault-receipts__detail">{children}</div>
+    </details>;
 }
 
 function ReceiptLine({ message, date, current, lastVersion }: {
@@ -376,105 +392,190 @@ function ReceiptLine({ message, date, current, lastVersion }: {
     </>;
 }
 
-export function DeviceReceipt({ model, file, peer, status, confirmed, ready, lastVersion, originalOwner }: {
+export function DeviceReceipt({ model, file, peer, status, confirmed, ready, lastVersion, originalOwner, row }: {
     model: AppModel; file: FileModel; peer: Receipt; status: ConnectionState | undefined;
     confirmed: boolean; ready: boolean; lastVersion?: 'same' | 'different'; originalOwner?: boolean;
+    row?: 'compact' | 'full';
 }) {
     const sync = runtime(model);
+    const connection = nodePresence(model, peer.key);
     const isCurrent = confirmed && sync.config.enabled && ready && !peer.removed && !peer.paused && status !== 'review';
     const message = peer.removed ? t('Sync stopped on the other device') : peer.paused ? t('Paused') : status === 'review' ? t('Review changes in the vault') :
         !sync.config.enabled ? t('Paused') : !ready ? t('Unsaved changes') :
         isCurrent ? t('Confirmed') :
         status === 'failed' ? t('Vault sync interrupted') : status === 'syncing' ? t('Syncing…') :
-        nodePresence(model, peer.key) === 'online' ? t('Waiting for vault confirmation') : t('Waiting for the other device');
-    return <>
+        connection === 'online' ? t('Waiting for vault confirmation') : t('Waiting for the other device');
+    const details = <>
         <ReceiptLine message={originalOwner ? t('Original owner · {}', message) : message}
             date={confirmationDate(peer.confirmed)} current={isCurrent} lastVersion={lastVersion} />
         {status === 'failed' && ready && !peer.pending && !peer.removed && !peer.paused && <button type="button" class="link"
             onClick={() => sync.retryFailed(file, peer)}>{t('Retry connection')}</button>}
     </>;
+    if (!row) return details;
+    const receipt = isCurrent ? 'confirmed' : status === 'review' ? 'review' :
+        ready && (status === 'syncing' || status === 'failed') ? status : 'waiting';
+    return <DeviceRow compact={row === 'compact'} status={connection} name={deviceName(peer)}
+        icon={memberIcon(peer.kind, peer.reportedForm)} receipt={receipt} message={message}>
+        {details}
+    </DeviceRow>;
 }
 
-function BrowserRow({ model, device, children }: {
-    model: AppModel; device: Pick<Device, 'key' | 'name' | 'kind' | 'reportedForm'>; children: ComponentChildren;
+function ReceiptGroup({ title, count, total, children }: {
+    title: string; count: number; total: number; children: ComponentChildren;
 }) {
-    const status = nodePresence(model, device.key);
-    return <div class="vault-device-row" role="status" data-presence={status}>
-        <Icon name={memberIcon(device.kind, device.reportedForm)} size={16} />
-        <strong>{deviceName(device)}</strong>
-        <span>{statusLabel(status)}</span>
+    if (!total) return null;
+    return <section class="vault-receipts" aria-label={title}>
+        <h3>{title}<span>{count}/{total}</span></h3>
         {children}
-    </div>;
+    </section>;
 }
 
-// The sidebar and the vault panel show the same receipts. An active link
-// belongs here, outside the controls for connecting separate copies.
-export function VaultDeviceRows({ model, file, report }: {
-    model: AppModel; file: FileModel; report: ReturnType<typeof useVaultReport>;
+// Both surfaces render the same report. A node's backup can never count
+// towards editor confirmations, even if it also has a legacy editor link.
+export function VaultDeviceRows({ model, file, report, compact = false }: {
+    model: AppModel; file: FileModel; report: ReturnType<typeof useVaultReport>; compact?: boolean;
 }) {
-    const { states, lastVersion, confirmed, ready, deviceProgress: { peers, backups, members } } = report;
-    const receipt = (peer: Receipt) => <DeviceReceipt model={model} file={file} peer={peer} status={states.get(peer)}
+    const { states, lastVersion, confirmed, ready, deviceProgress } = report;
+    const { peers, backups, members, confirmedCount, total, confirmedBackups } = deviceProgress;
+    const receipt = (peer: Receipt, nested = false) => <DeviceReceipt key={peer.key} model={model} file={file} peer={peer}
+        row={nested ? undefined : compact ? 'compact' : 'full'} status={states.get(peer)}
         originalOwner={backups.length > 0 && peer.key === report.sharing?.source}
         lastVersion={lastVersion.get(peer)} confirmed={confirmed.includes(peer)} ready={ready} />;
-    return <>
-        {peers.map(peer => <BrowserRow key={peer.key} model={model} device={peer}>{receipt(peer)}</BrowserRow>)}
+    const editors = <>
+        {peers.map(peer => receipt(peer))}
         {members.map(member => {
-            const message = !ready ? t('Unsaved changes') : member.version === 'same' ? t('Confirmed') :
+            const current = ready && member.version === 'same';
+            const message = !ready ? t('Unsaved changes') : current ? t('Confirmed') :
                 member.version === 'different' ? undefined : t('Waiting for vault confirmation');
-            return <BrowserRow key={member.key} model={model} device={member}>
-                <ReceiptLine message={message} date={member.date} current={member.version === 'same'} lastVersion={member.version} />
-            </BrowserRow>;
+            return <DeviceRow key={member.key} compact={compact} name={deviceName(member)} status={nodePresence(model, member.key)}
+                icon={memberIcon(member.kind, member.reportedForm)} receipt={current ? 'confirmed' : 'waiting'}
+                message={message ?? t('Last confirmation was for a different version')}>
+                <ReceiptLine message={message} date={member.date} current={current} lastVersion={member.version} />
+            </DeviceRow>;
         })}
+    </>;
+    const nodes = backups.map(({ node, peer }) => {
+        const review = peer && states.get(peer) === 'review';
+        const state = review ? 'review' : backupConfirmed(node.backup) ? 'confirmed' :
+            node.backup === 'sending' ? 'syncing' : node.backup === 'failed' ? 'failed' : 'waiting';
+        const label = backupLabel(node.backup);
+        return <DeviceRow key={node.key} compact={compact} name={node.name} status={node.status} icon="server"
+            backup={node.backup} receipt={state} message={review ? t('Review changes in the vault') : label}>
+            <small>{label}</small>
+            {peer && receipt(peer, true)}
+        </DeviceRow>;
+    });
+    if (compact) return <>
+        <ReceiptGroup title={t('Sync')} count={confirmedCount} total={total}>{editors}</ReceiptGroup>
+        <ReceiptGroup title={t('Backup')} count={confirmedBackups} total={backups.length}>{nodes}</ReceiptGroup>
+    </>;
+    return <>
+        {editors}
         {report.confirmations && backups.length > 1 && <small role="status">{report.backupConfirmations}</small>}
-        {backups.map(({ node, peer }) => <NodeBackup key={node.key} node={node}>
-            {peer && receipt(peer)}
-        </NodeBackup>)}
+        {nodes}
     </>;
 }
 
-function VaultStatus({ model, file }: { model: AppModel; file: FileModel }) {
-    // A remote update replaces file.db and briefly removes the disclosure
-    // while the new report loads. Keep the user's choice with this vault.
-    const [expanded, setExpanded] = useState(false);
-    const report = useVaultReport(model, file);
-    const { review, queued, hasStorage, storage, error, waiting,
-        direction, description, received, nodes, published } = report;
-    if (error) return <small role="status">{error}</small>;
-    const hasBackup = nodes.length > 0 && !received;
-    const label = hasBackup ? published ? t('History shared') : '' : direction;
-    const badge = label ? <span class="vault-share" data-direction={received ? 'in' : 'out'} title={hasBackup ? label : description}>
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 13 13 3M4 3h9v9" />
-        </svg>
-        {label}
-    </span> : null;
-    // An empty outbox alone says nothing about delivery of the open version.
-    const receipts = storage && t('Storage receipts for this version · {} of {}',
-        String(storage.confirmed), String(storage.total));
-    const destination = hasStorage && <small class="vault-storage" role="status" title={queued ? receipts : undefined}>
-        {queued ? t('Queued uploads · {}', String(queued)) : receipts ?? t('Storage destination selected')}
-    </small>;
-    const overview = <>{badge}{destination}</>;
-    const { peers, members, total, confirmedCount, confirmedBackups } = report.deviceProgress;
-    if (!total && !nodes.length) return overview;
-    const waitingForDevice = !nodes.length && !members.length && waiting &&
+type VaultReport = ReturnType<typeof useVaultReport>;
+
+// A completed backup and a completed exchange are separate facts. The
+// one-icon navigation view surfaces the most important outstanding work.
+function summarize(model: AppModel, report: VaultReport) {
+    const { nodes, states, waiting, review, deviceProgress } = report;
+    const { total, confirmedCount, confirmedBackups, members, peers } = deviceProgress;
+    const editing = [...states.values()];
+    const editors = review ? 'review' : editing.includes('failed') ? 'failed' :
+        editing.includes('syncing') ? 'syncing' : total && confirmedCount === total ? 'confirmed' : 'waiting';
+    const backup = nodes.some(node => node.backup === 'failed') ? 'failed' :
+        nodes.some(node => node.backup === 'sending') ? 'syncing' :
+        confirmedBackups === nodes.length ? 'confirmed' : 'waiting';
+    const absent = total > 0 && !nodes.length && !members.length && waiting &&
         !peers.some(peer => nodePresence(model, peer.key) === 'online');
-    const complete = total ? confirmedCount === total : confirmedBackups === nodes.length;
-    const status = review ? 'review' : complete ? 'confirmed' : 'waiting';
-    return <>{overview}<details class="vault-p2p" data-status={status}
-        open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-        <summary>
-            <Icon name={review ? 'exclamation-triangle' : total ? 'sync-alt' : 'server'} size={15} />
-            <span role="status">{review ? t('Mesh · Review changes') :
-                waitingForDevice ? t('Mesh · Waiting for device') : report.confirmations ?? report.backupConfirmations}</span>
-        </summary>
-        <div>
-            <VaultDeviceRows model={model} file={file} report={report} />
-            <PauseVaultSync model={model} file={file} />
-        </div>
-    </details></>;
+    const status = total || review ? editors : backup;
+    const label = review ? t('Mesh · Review changes') : absent && editors === 'waiting' ? t('Mesh · Waiting for device') :
+        report.confirmations ?? report.backupConfirmations;
+    const priorities: ConnectionState[] = ['review', 'failed', 'syncing', 'waiting', 'confirmed'];
+    const overall = priorities.find(value => value === status || value === backup)!;
+    const accessible = [label, total && report.backupConfirmations].filter(Boolean).join(' · ');
+    const indicator: SyncIndicator | undefined = report.error ? { status: 'failed', label: report.error } :
+        label ? { label: accessible, status: overall } : undefined;
+    return { status, backup, label, indicator } as const;
 }
 
-export function VaultDeviceStatus({ model, file }: { model: AppModel; file: FileModel }) {
-    return eligible(model, file) ? <VaultStatus key={file.id} model={model} file={file} /> : null;
+function StorageSummary({ report }: { report: VaultReport }) {
+    const { hasStorage, queued, storage } = report;
+    if (!hasStorage) return null;
+    const receipts = storage && t('Storage receipts for this version · {} of {}',
+        String(storage.confirmed), String(storage.total));
+    const text = queued ? t('Queued uploads · {}', String(queued)) : receipts ?? t('Storage destination selected');
+    return <small class="vault-storage" role="status" title={queued ? receipts ?? text : text}>{text}</small>;
+}
+
+function VaultStatus({ model, file, active, onIndicator, onOpen }: SyncStatusProps) {
+    const [anchor, setAnchor] = useState<HTMLButtonElement>();
+    const report = useVaultReport(model, file);
+    const { direction, description, received, nodes, review, deviceProgress: { total, confirmedCount, confirmedBackups } } = report;
+    const { status, backup, label, indicator } = summarize(model, report);
+    useLayoutEffect(() => {
+        onIndicator(file, indicator);
+    }, [file, onIndicator, indicator?.status, indicator?.label]);
+    useLayoutEffect(() => () => onIndicator(file, undefined), [file, onIndicator]);
+    useLayoutEffect(() => {
+        if (!active || !label || report.error) setAnchor(undefined);
+    }, [active, label, report.error]);
+    if (!active) return null;
+    if (report.error) return <small class="vault-report-error" role="status">{report.error}</small>;
+
+    const badge = direction && <span class="vault-share" data-direction={received ? 'in' : 'out'}
+        title={description}>{direction}</span>;
+    const storage = <StorageSummary report={report} />;
+    if (!label || !indicator) return <>{badge}{storage}</>;
+    const backupText = backup === 'failed' ? t('Backup failed') : backup === 'syncing' ? t('Backing up…') :
+        backup === 'confirmed' ? t('Backed up') : t('Backup pending');
+    const accessible = [indicator.label, direction].filter(Boolean).join(' · ');
+    const open = (section: 'sharing' | 'history') => {
+        if (!anchor) return;
+        setAnchor(undefined);
+        onOpen?.(anchor, { fileId: file.id, section });
+    };
+    return <>
+        <button type="button" class="vault-p2p" data-status={status} aria-haspopup="dialog"
+            aria-expanded={!!anchor} title={label} aria-label={accessible} onClick={event => setAnchor(event.currentTarget)}>
+            {(!!total || review) && <span class="vault-p2p__editors" data-status={status}>
+                <Icon name={status === 'waiting' ? 'sync-alt' : syncStatusIcons[status]} size={14} />
+                {review ? t('Review changes') : status === 'failed' ? t('Sync failed') :
+                    status === 'syncing' ? t('Syncing…') : `Mesh ${confirmedCount}/${total}`}
+            </span>}
+            {!!nodes.length && <span class="vault-p2p__backup" data-status={backup} title={backupText}>
+                <Icon name="server" size={15} />
+                <span>{nodes.length > 1 ? `${confirmedBackups}/${nodes.length}` : backupText}</span>
+                <Icon name={syncStatusIcons[backup]} size={13} />
+            </span>}
+            <Icon name="chevron-down" size={12} />
+        </button>
+        {storage}
+        {anchor && <AnchoredDialog anchor={anchor} label={t('Mesh')} className="vault-mesh-panel"
+            onClose={() => setAnchor(undefined)}>
+            <header>
+                <div><h2>{vaultDisplayName(model, file)}</h2>{badge}</div>
+                <button type="button" class="round" aria-label={t('Close')} onClick={() => setAnchor(undefined)}>
+                    <Icon name="times" />
+                </button>
+            </header>
+            <VaultDeviceRows model={model} file={file} report={report} compact />
+            {onOpen && <div class="vault-mesh-panel__actions">
+                {!file.created && <button type="button" onClick={() => open('history')}>
+                    <Icon name="clock" />{t('Version history')}
+                </button>}
+                <button type="button" onClick={() => open('sharing')}>
+                    <Icon name="cog" />{t('Sharing settings')}
+                </button>
+            </div>}
+            <PauseVaultSync model={model} file={file} />
+        </AnchoredDialog>}
+    </>;
+}
+
+export function VaultDeviceStatus(props: SyncStatusProps) {
+    return eligible(props.model, props.file) ? <VaultStatus key={props.file.id} {...props} /> : null;
 }

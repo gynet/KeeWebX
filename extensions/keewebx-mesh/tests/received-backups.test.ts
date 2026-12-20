@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { h, render } from 'preact';
+import { h, render, type ComponentChildren } from 'preact';
 import { act } from 'preact/test-utils';
 import { hash } from '@keewebx/crypto';
 import { offerId, ownerTag } from '@keewebx/sync/catalog';
@@ -26,7 +26,7 @@ const backup: OfflineOffer = {
 };
 const otherVersion = { ...backup, grant: { ...backup.grant, head: await hash(new ArrayBuffer(32)) } };
 let localVault: VaultState | undefined;
-const model = { fileInfos: { get: () => ({ shareSource: localVault ? undefined : source }) } } as unknown as AppModel;
+const model = { files: [file], fileInfos: { get: () => ({ shareSource: localVault ? undefined : source }) } } as unknown as AppModel;
 const stored = new Set<string>();
 let peer: Peer;
 let directory: Device[];
@@ -80,6 +80,9 @@ spyOn(await import('../revisions/report'), 'unsavedReport').mockImplementation(a
     record: { peers: [peer] }
 }));
 spyOn(await import('../revisions/report-changes'), 'watchReport').mockReturnValue(() => {});
+mock.module('ui-kit/anchored-dialog', () => ({
+    AnchoredDialog: ({ children }: { children: ComponentChildren }) => h('dialog', {}, children)
+}));
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text)
@@ -107,11 +110,14 @@ beforeEach(() => {
 });
 afterEach(() => act(() => render(null, root)));
 
-async function show() {
-    await act(() => render(h(VaultDeviceStatus, { model, file }), root));
+const onIndicator = mock();
+async function show(active = true) {
+    await act(() => render(h(VaultDeviceStatus, { model, file, active, onIndicator }), root));
     // Wait for the last asynchronous lookup in useVaultReport without a fixed delay.
-    await act(() => reportReady.promise);
+    await act(async () => { await reportReady.promise; });
     expect(root.textContent).not.toContain('Could not update sync data');
+    const trigger = summaryButton();
+    if (trigger && !root.getElementsByTagName('dialog').length) await act(() => trigger.click());
 }
 
 async function changeDirectory(devices: Device[]) {
@@ -121,13 +127,34 @@ async function changeDirectory(devices: Device[]) {
     await show();
 }
 
+function summaryButton() {
+    return Array.from(root.getElementsByTagName('button')).find(button => button.getAttribute('aria-haspopup') === 'dialog');
+}
+
 function summary() {
-    return root.getElementsByTagName('summary')[0]?.textContent;
+    return summaryButton()?.getAttribute('title');
 }
 
 function status() {
-    return root.getElementsByTagName('details')[0]?.getAttribute('data-status');
+    return summaryButton()?.getAttribute('data-status');
 }
+
+test('inactive vaults keep just an indicator and never inherit an open dialog', async () => {
+    online.add(owner.key);
+    await show(false);
+    expect(root.textContent).toBe('');
+    expect(onIndicator).toHaveBeenLastCalledWith(file, { status: 'confirmed', label: 'Mesh · 1 of 1 confirmed · Mesh · Backups 1 of 1' });
+    await show();
+    expect(root.getElementsByTagName('dialog')).toHaveLength(1);
+    online.delete(node.key);
+    await show();
+    expect(status()).toBe('confirmed');
+    expect(onIndicator).toHaveBeenLastCalledWith(file, expect.objectContaining({ status: 'waiting' }));
+    await show(false);
+    expect(root.textContent).toBe('');
+    await act(() => render(null, root));
+    expect(onIndicator).toHaveBeenLastCalledWith(file, undefined);
+});
 
 test('a backup-only vault has a backup summary and no editor count', async () => {
     localVault = { peers: [], copyGrants: [{ key: node.key, id: await offerId(node, vault) }] };
@@ -327,16 +354,18 @@ test('a member backup is independent of sync with the vault owner', async () => 
     memberBackups.set(node.key, 'sending');
     await show();
     expect(root.textContent).toContain('Backing up your version…');
+    expect(onIndicator).toHaveBeenLastCalledWith(file, expect.objectContaining({ status: 'syncing' }));
     expect(summary()).toBe('Mesh · 0 of 1 confirmed');
     memberBackups.set(node.key, 'failed');
     await show();
     expect(root.textContent).toContain('Could not back up your version');
+    expect(onIndicator).toHaveBeenLastCalledWith(file, expect.objectContaining({ status: 'failed' }));
     expect(summary()).toBe('Mesh · 0 of 1 confirmed');
 
     memberBackups.set(node.key, 'stored');
     await show();
     expect(root.textContent).toContain('Your version is backed up');
-    const row = Array.from(root.getElementsByTagName('div')).find(div => div.hasAttribute('data-backup'));
+    const row = Array.from(root.getElementsByTagName('details')).find(item => item.hasAttribute('data-backup'));
     expect(row?.getAttribute('data-backup')).toBe('confirmed');
     expect(root.textContent).toContain('Original owner · Waiting for the other device');
     expect(root.textContent).not.toContain('Backup confirmed for this version');
@@ -488,11 +517,74 @@ test('only nodes offering this vault count toward backups, even with identical d
     offers = [backup, other, backup];
     await show();
     expect(summary()).toBe('Mesh · 0 of 1 confirmed');
-    expect(root.textContent).toContain('Mesh · Backups 1 of 2');
+    expect(summaryButton()?.getAttribute('aria-label')).toContain('Mesh · Backups 1 of 2');
     expect(root.textContent).toContain('Backup confirmed for this version');
     expect(root.textContent).toContain('The vault owner’s backup differs from your version');
     offers = [backup, { ...other, grant: { ...other.grant, head } }];
     await show();
     expect(summary()).toBe('Mesh · 0 of 1 confirmed');
-    expect(root.textContent).toContain('Mesh · Backups 2 of 2');
+    expect(summaryButton()?.getAttribute('aria-label')).toContain('Mesh · Backups 2 of 2');
+});
+
+async function compactRows() {
+    const { VaultDeviceRows, useVaultReport } = await import('../vault-status');
+    function Compact() {
+        return h(VaultDeviceRows, { model, file, report: useVaultReport(model, file), compact: true });
+    }
+    const refresh = () => act(() => render(h(Compact, {}), root));
+    await refresh();
+    await act(() => reportReady.promise);
+    return {
+        refresh,
+        groups: () => Array.from(root.getElementsByTagName('section'), group => [
+            group.getAttribute('aria-label'), group.getElementsByTagName('h3')[0].getElementsByTagName('span')[0].textContent
+        ]),
+        rows: () => Array.from(root.getElementsByTagName('details'), row => {
+            const line = row.getElementsByTagName('summary')[0];
+            const mark = Array.from(line.getElementsByTagName('span')).find(el => el.getAttribute('role') === 'img');
+            expect(mark?.getAttribute('aria-label')).toBeTruthy();
+            expect(line.getElementsByTagName('time')).toHaveLength(0);
+            return [line.getElementsByTagName('strong')[0].textContent, row.getAttribute('data-presence'),
+                row.getAttribute('data-receipt'), mark?.getAttribute('aria-label')];
+        })
+    };
+}
+
+test('compact rows separate online state, shared editor confirmations and node receipts', async () => {
+    directory = [owner, node, laptop];
+    reports = [{ device: laptop, head, confirmed: 123 }];
+    online.add(owner.key);
+    ownerConfirmed = false;
+    offers = [otherVersion];
+    memberBackups.set(node.key, 'sending');
+    const view = await compactRows();
+    expect(view.groups()).toEqual([['Sync', '1/2'], ['Backup', '0/1']]);
+    expect(view.rows()).toEqual([
+        [owner.name, 'online', 'waiting', 'Waiting for vault confirmation'],
+        [laptop.name, 'disconnected', 'confirmed', 'Confirmed'],
+        [node.name, 'online', 'syncing', 'Backing up your version…']
+    ]);
+    expect(root.getElementsByTagName('time')).toHaveLength(2);
+    ownerConfirmed = true;
+    memberBackups.set(node.key, 'failed');
+    await view.refresh();
+    expect(view.groups()).toEqual([['Sync', '2/2'], ['Backup', '0/1']]);
+    expect(view.rows()[2]).toEqual([node.name, 'online', 'failed', 'Could not back up your version']);
+    memberBackups.set(node.key, 'stored');
+    await view.refresh();
+    expect(view.groups()).toEqual([['Sync', '2/2'], ['Backup', '1/1']]);
+    expect(view.rows()[2]).toEqual([node.name, 'online', 'confirmed', 'Your version is backed up']);
+});
+
+test('a node with a legacy conflict has one expandable row and no empty editor group', async () => {
+    localVault = {
+        peers: [{ key: node.key, secret: 'node-link', name: node.name, pending: bytes, pendingHead: head }],
+        copyGrants: [{ key: node.key, id: await offerId(node, vault), sync: true }]
+    };
+    stored.add(node.key);
+    const view = await compactRows();
+    expect(view.groups()).toEqual([['Backup', '1/1']]);
+    expect(view.rows()).toEqual([[node.name, 'online', 'review', 'Review changes in the vault']]);
+    expect(root.textContent).toContain('Backup confirmed for this version');
+    expect(root.textContent).toContain('Review changes in the vault');
 });
