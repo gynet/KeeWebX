@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork } from '../services';
+import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork, suggestedDiscoveryRelay } from '../services';
 
 test('first start, storage denial and corrupt settings cannot enable public services', () => {
     const paused = { enabled: false, network: defaultNetwork() };
@@ -62,4 +62,17 @@ test('discovery and STUN reject ambiguous numeric hosts on input and preference 
     }
     const input = { relays: 'wss://192.0.2.4:443/relay\nwss://[::1]/test', stun: 'stun:127.0.0.1:3478' };
     expect(serviceFields(parseServices(input))).toEqual(input);
+});
+
+test('the two-service preset gets a suggestion without rewriting browser preferences or STUN', () => {
+    const old = { relays: ['wss://relay.damus.io', 'wss://nos.lol'], stun: [] };
+    const previous = JSON.stringify({ enabled: true, network: old });
+    const { network } = readPreferences(() => previous);
+    const suggestion = suggestedDiscoveryRelay(network);
+    expect(suggestion).toBe('wss://relay.primal.net');
+    expect(network).toEqual(old);
+    for (const relays of [defaultNetwork().relays, [...old.relays].reverse(), [old.relays[0]],
+        [old.relays[0], 'wss://custom.example']]) {
+        expect(suggestedDiscoveryRelay({ relays, stun: [] })).toBeUndefined();
+    }
 });

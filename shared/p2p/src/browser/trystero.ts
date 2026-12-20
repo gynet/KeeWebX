@@ -7,7 +7,7 @@ import { createRoomIce } from './rtc-config';
 import { createOfferHistory } from './rtc-offers';
 import { observeRoute } from './rtc-route';
 
-const watchDiscovery = createDiscoveryWatch(() => getRelaySockets());
+const { watch: watchDiscovery, policy: discoveryPolicy } = createDiscoveryWatch(() => getRelaySockets());
 export type { DiscoveryReporter } from './rtc-discovery';
 
 function browserReports<Args extends unknown[]>() {
@@ -34,7 +34,10 @@ export const onBrowserRoute = routes.subscribe;
 export function rtcTransport(implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void,
     onDiscovery?: DiscoveryReporter) {
     const monitor = createRtcDiagnostics(() => typeof (implementation ?? globalThis.RTCPeerConnection) === 'function');
-    const transport: PairTransport = { open: roomOpener(monitor, implementation, onRelay, onDirect, onDiscovery) };
+    const transport: PairTransport = {
+        discovery: discoveryPolicy,
+        open: roomOpener(monitor, implementation, onRelay, onDirect, onDiscovery)
+    };
     return { transport, diagnostics: monitor.diagnostics };
 }
 

@@ -5,15 +5,27 @@ export {
     type TurnGrant, type TurnInput, type TurnKind
 } from './turn';
 
+/** A pooled discovery service shares its retry budget across device sessions. */
+export interface DiscoveryPolicy {
+    cooldownMs(relays: readonly string[]): number;
+    reserveEarlyRefresh(relays: readonly string[]): boolean;
+}
+
 /** One confidential, ordered, reliable channel. Callbacks run serially, after open returns.
  * Bindings identify the actual two endpoints of this channel, independently of signalling.
  * Never substitute a routing ID or a value supplied in a message for a channel binding.
  */
 export interface PairTransport {
+    readonly discovery?: DiscoveryPolicy;
     open(route: Route, events: ChannelEvents, mode?: DiscoveryMode): Channel;
 }
 // On retry send one complete offer/answer. A passive listener only responds to a retry.
 export type DiscoveryMode = 'bundled' | 'passive';
+/** Return a fresh list so an edited browser preference cannot change the preset. */
+export function defaultDiscoveryRelays() {
+    return ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+}
+
 export interface Network {
     relays: string[];
     stun: string[];

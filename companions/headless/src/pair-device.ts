@@ -1,5 +1,5 @@
 import { pair, type PairFailure } from '@keewebx/p2p/pairing';
-import type { Network, PairTransport } from '@keewebx/p2p/transport';
+import { defaultDiscoveryRelays, type Network, type PairTransport } from '@keewebx/p2p/transport';
 import type { pairTerminal } from './pair-terminal';
 import type { openProfile } from './profile';
 
@@ -9,7 +9,7 @@ type Outcome = 'paired' | 'cancelled' | 'save-failed' | 'unconfirmed' | PairFail
 // a callback for requesting a temporary relay after direct negotiation fails.
 export function pairingNetwork(): Network {
     return {
-        relays: ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'],
+        relays: defaultDiscoveryRelays(),
         stun: ['stun:stun.l.google.com:19302']
     };
 }

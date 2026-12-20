@@ -257,3 +257,24 @@ test('long idle windows do not stack new service backoff on top of discovery ren
     }
     expect(sessions[1].stop).not.toHaveBeenCalled();
 });
+
+test('a dropped live session gets one quick reconnect and repeated flaps preserve backoff', async () => {
+    const { sessions, roster, tick } = fixture();
+    await tick();
+    const [link, other] = sessions;
+    link.events.ready();
+    link.events.failed();
+    expect(roster.status(first.key)).toBe('disconnected');
+    await tick(299);
+    expect(sessions).toHaveLength(2);
+    await tick(501);
+    expect(sessions).toHaveLength(3);
+    const next = sessions[2];
+    next.events.ready();
+    next.events.failed();
+    await tick(2999);
+    expect(sessions).toHaveLength(3);
+    await tick(2001);
+    expect(sessions).toHaveLength(4);
+    expect(other.stop).not.toHaveBeenCalled();
+});

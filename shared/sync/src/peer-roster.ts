@@ -1,5 +1,5 @@
 import { presenceStaleMs, type HeartbeatEvent, type PeerRole } from './heartbeat';
-import { backoffDelay } from './retry';
+import { createPeerRetry } from './retry';
 import type { DiscoveryRecovery } from './peer-session';
 
 export type PeerPresence = 'online' | 'connecting' | 'disconnected';
@@ -49,6 +49,7 @@ interface Entry<Member, Link> {
     recovery: DiscoveryRecovery;
     failures: number;
     retryAt: number;
+    retryDelay: ReturnType<typeof createPeerRetry>;
     lastWakeRestart?: number;
     attempt?: Attempt<Link>;
 }
@@ -119,6 +120,7 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             }
             entry.lastWakeRestart = now;
             entry.recovery.silentAttempts = 0;
+            entry.recovery.firstDeadline = undefined;
             this.restart(key);
         }
     }
@@ -191,7 +193,7 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         }
         for (const [key, member] of additions) {
             this.entries.set(key, { member, peerSlot: ++this.nextPeerSlot, failures: 0, retryAt: 0,
-                recovery: { silentAttempts: 0 } });
+                retryDelay: createPeerRetry(), recovery: { silentAttempts: 0 } });
         }
         if (changed || additions.size) this.options.changed();
     }
@@ -231,7 +233,8 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             if (entry.attempt !== attempt) return;
             // The discovery window already backs off. Keep the gap between
             // subscriptions short, even if the other device was away for days.
-            const retry = backoffDelay(idle ? 1 : ++entry.failures);
+            const reason = idle ? 'idle' : attempt.seen !== undefined ? 'disconnected' : 'failure';
+            const retry = entry.retryDelay(reason, idle ? 1 : ++entry.failures, this.now());
             entry.retryAt = this.now() + retry;
             this.stop(entry);
             this.options.retry?.(entry.peerSlot, retry);

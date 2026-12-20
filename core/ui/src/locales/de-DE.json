@@ -1644,6 +1644,8 @@
   "Stop syncing {} with all devices and storage destinations?": "Synchronisierung von {} mit allen Geräten und Speicherzielen beenden?",
   "This cancels queued uploads and clears local storage receipts. Saved files, version history and device pairings are kept.": "Ausstehende Uploads werden abgebrochen und lokale Speicherbestätigungen gelöscht. Gespeicherte Dateien, der Versionsverlauf und die Gerätekopplungen bleiben erhalten.",
   "Manage this vault’s sync method after unlocking.": "Nach dem Entsperren können Sie die Synchronisierung dieses Tresors verwalten.",
+  "This browser uses an older discovery list. An additional relay can help devices find each other.": "Dieser Browser verwendet eine ältere Liste für die Gerätesuche. Ein zusätzliches Relay kann Geräten helfen, einander zu finden.",
+  "Add {}": "{} hinzufügen",
   "Restore defaults": "Standardwerte wiederherstellen",
   "Save your changes to use these settings for sync.": "Speichern Sie Ihre Änderungen, um diese Einstellungen für die Synchronisierung zu verwenden.",
   "Save connection settings": "Verbindungseinstellungen speichern",

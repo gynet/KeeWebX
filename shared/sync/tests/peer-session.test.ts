@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, mock, setSystemTime, test } from 'bun:test';
 import { network } from '../../p2p/tests/link';
 import { presenceStaleMs } from '../src/catalog';
-import { peerSession } from '../src/peer-session';
+import { peerSession, type DiscoveryRecovery } from '../src/peer-session';
 
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
@@ -183,3 +183,92 @@ for (const role of ['browser', 'headless'] as const) {
         expect(jest.getTimerCount()).toBe(0);
     });
 }
+
+for (const role of ['browser', 'headless'] as const) {
+    test(role + ' takes one early refresh and preserves the original silent deadline', () => {
+        const recovery: DiscoveryRecovery = { silentAttempts: 0 };
+        const policy = { cooldownMs: () => 0, reserveEarlyRefresh: mock(() => true) };
+        const idle = mock(() => {}), interrupted = mock(() => {});
+        const requestRelay = mock(async () => { throw Error('unexpected TURN request'); });
+        const start = () => {
+            const session = peerSession({ ...network, requestRelay }, { role, recovery, idle }, interrupted);
+            session.watchDiscovery(policy);
+            return session;
+        };
+        const original = start();
+        jest.advanceTimersByTime(2999);
+        expect(original.waitingForPeer).toBe(true);
+        jest.advanceTimersByTime(1);
+        expect(interrupted).toHaveBeenCalledTimes(1);
+        expect(idle).toHaveBeenCalledTimes(1);
+        expect(recovery.silentAttempts).toBe(0);
+        jest.advanceTimersByTime(750);
+        start();
+        jest.advanceTimersByTime(26_249);
+        expect(idle).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(1);
+        expect(idle).toHaveBeenCalledTimes(2);
+        expect(recovery.silentAttempts).toBe(1);
+        start();
+        jest.advanceTimersByTime(90_000);
+        expect(interrupted).toHaveBeenCalledTimes(3);
+        expect(policy.reserveEarlyRefresh).toHaveBeenCalledTimes(1);
+        expect(requestRelay).not.toHaveBeenCalled();
+        expect(jest.getTimerCount()).toBe(0);
+    });
+}
+
+test('a matched peer cancels the early refresh and keeps its full TURN window', () => {
+    const policy = { cooldownMs: () => 0, reserveEarlyRefresh: mock(() => true) };
+    const interrupted = mock(() => {});
+    const session = peerSession({ ...network, requestRelay: async () => { throw Error(); } },
+        { recovery: { silentAttempts: 0 } }, interrupted);
+    session.watchDiscovery(policy);
+    jest.advanceTimersByTime(2999);
+    session.negotiating();
+    jest.advanceTimersByTime(74_999);
+    expect(policy.reserveEarlyRefresh).not.toHaveBeenCalled();
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(session.listed()).toBe(true);
+    session.stop();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a rate limit preserves the existing subscription and extends if the provider asks again', () => {
+    let blockedUntil = Date.now() + 60_000;
+    const policy = {
+        cooldownMs: () => Math.max(0, blockedUntil - Date.now()),
+        reserveEarlyRefresh: mock(() => true)
+    };
+    const interrupted = mock(() => {});
+    const session = peerSession(network, { recovery: { silentAttempts: 0 } }, interrupted);
+    session.watchDiscovery(policy);
+    jest.advanceTimersByTime(59_000);
+    blockedUntil += 60_000;
+    jest.advanceTimersByTime(60_999);
+    expect(session.waitingForPeer).toBe(true);
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(policy.reserveEarlyRefresh).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a denied early refresh retains the regular deadline and a stopped listener stays stopped', () => {
+    const policy = { cooldownMs: () => 0, reserveEarlyRefresh: mock(() => false) };
+    const interrupted = mock(() => {});
+    const start = () => {
+        const session = peerSession(network, { recovery: { silentAttempts: 0 } }, interrupted);
+        session.watchDiscovery(policy);
+        return session;
+    };
+    const active = start();
+    const cancelled = start();
+    jest.advanceTimersByTime(3000);
+    cancelled.stop();
+    jest.advanceTimersByTime(26_999);
+    expect(active.waitingForPeer).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+});

@@ -37,6 +37,7 @@ declare function require(module: '@keewebx/p2p/browser'): typeof import('@keeweb
 declare function require(module: './revisions/publisher'): typeof import('./revisions/publisher');
 declare function require(module: './network/host'): typeof import('./network/host');
 const browserTransport: PairTransport = {
+    get discovery() { return require('@keewebx/p2p/browser').trystero.discovery; },
     open: (...args) => require('@keewebx/p2p/browser').trystero.open(...args)
 };
 

@@ -63,6 +63,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         if (online) channel?.probe();
         else {
             recovery.silentAttempts = 0;
+            recovery.firstDeadline = undefined;
             restart();
             stop();
         }

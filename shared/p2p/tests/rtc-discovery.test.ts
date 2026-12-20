@@ -20,9 +20,9 @@ function relay(address = url, state = 1) {
 
 function fixture(...initial: ReturnType<typeof relay>[]) {
     const sockets = Object.fromEntries(initial.map(socket => [socket.url, socket]));
-    const watch = createDiscoveryWatch(() => sockets as unknown as Record<string, WebSocket>);
+    const { watch, policy } = createDiscoveryWatch(() => sockets as unknown as Record<string, WebSocket>);
     const report = mock<DiscoveryReporter>(() => {});
-    return { sockets, watch, report };
+    return { sockets, watch, policy, report };
 }
 
 test('one timer observes shared URLs, protects active relays and releases the last waiter', () => {
@@ -210,4 +210,44 @@ test('a replacement reports its first replies immediately and detaches the old s
     stop();
     sockets[url].close();
     expect(report).toHaveBeenCalledTimes(5);
+});
+
+test('one early refresh is shared by overlapping rooms and survives socket replacement', () => {
+    const { watch, sockets, policy } = fixture(relay(), relay(other));
+    const first = watch([url]), second = watch([url, other]);
+    expect(policy.reserveEarlyRefresh(['wss://relay.example'])).toBe(true);
+    expect(policy.reserveEarlyRefresh([other, url])).toBe(false);
+    expect(policy.reserveEarlyRefresh([other])).toBe(true);
+    first();
+    second();
+    sockets[url] = relay();
+    const next = watch([url]);
+    advance(59);
+    expect(policy.reserveEarlyRefresh([url])).toBe(false);
+    advance(1);
+    expect(policy.reserveEarlyRefresh([url])).toBe(true);
+    next();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('an opening socket waits and a rate-limited service keeps its budget across room teardown', () => {
+    const slow = relay(url, 0);
+    const { watch, sockets, policy } = fixture(slow, relay(other));
+    const stop = watch([url, other]);
+    expect(policy.reserveEarlyRefresh([url])).toBe(false);
+    slow.open();
+    slow.receive('["CLOSED","id","rate-limited: example"]');
+    stop();
+    sockets[url] = relay();
+    const restart = watch([url, other]);
+    expect(policy.cooldownMs(['wss://relay.example'])).toBe(60_000);
+    sockets[url].receive('["OK","id",false,"rate-limited: example"]');
+    expect(policy.cooldownMs([url, other])).toBe(120_000);
+    expect(policy.cooldownMs([other])).toBe(0);
+    expect(policy.reserveEarlyRefresh([url, other])).toBe(false);
+    expect(policy.reserveEarlyRefresh([other])).toBe(true);
+    advance(90);
+    expect(policy.reserveEarlyRefresh([url])).toBe(false);
+    restart();
+    expect(jest.getTimerCount()).toBe(0);
 });

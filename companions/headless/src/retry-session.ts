@@ -1,4 +1,4 @@
-import { backoffDelay, waitForRetry } from '@keewebx/sync/retry';
+import { createPeerRetry, waitForRetry } from '@keewebx/sync/retry';
 import type { Diagnostic } from './diagnostics';
 
 interface RetryOptions {
@@ -13,6 +13,7 @@ interface RetryOptions {
 export async function retrySession(options: RetryOptions, event: 'discovery.retry' | 'membership.notice_retry',
     attempt: (restart: () => void, active: AbortSignal) => Promise<boolean | 'idle'>, wait = waitForRetry) {
     const { current, signal, connectivity, diagnostic } = options;
+    const retryDelay = createPeerRetry();
     let failures = 0;
     while (!signal.aborted) {
         current();
@@ -27,7 +28,8 @@ export async function retrySession(options: RetryOptions, event: 'discovery.retr
         if (!retry.signal.aborted) {
             // Idle discovery already has its own expanding renewal interval.
             failures = result === false ? failures + 1 : 1;
-            const retryMs = backoffDelay(failures);
+            const reason = result === 'idle' ? 'idle' : result ? 'disconnected' : 'failure';
+            const retryMs = retryDelay(reason, failures);
             connectivity?.addEventListener('change', restart);
             try {
                 diagnostic?.(event, { retryMs });

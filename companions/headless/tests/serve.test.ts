@@ -17,11 +17,12 @@ const offer = () => ({ id: nonce(), name: 'Private fixture' });
 
 type FixtureOptions = Pick<Parameters<typeof servePeer>[0], 'store' | 'diagnostic' | 'connectivity'> & {
     current?(): void;
+    discovery?: PairTransport['discovery'];
     ping?(): Promise<number>;
     stored?(offer: Offer, head: string): void;
 };
 
-async function fixture({ ping, stored, ...options }: FixtureOptions = {}) {
+async function fixture({ ping, stored, discovery, ...options }: FixtureOptions = {}) {
     const wire = link();
     const [local, browser] = await Promise.all([me(), me()]);
     const secret = nonce();
@@ -30,6 +31,7 @@ async function fixture({ ping, stored, ...options }: FixtureOptions = {}) {
     const retries: number[] = [];
     const logs: string[] = [];
     const transport: PairTransport = {
+        discovery,
         open(...args) {
             const channel = wire.transport.open(...args);
             listening.resolve();
@@ -164,7 +166,8 @@ test('presence alone can reconnect without requesting shared files', async () =>
         disconnect();
         await server.connect([offer()], read);
         expect(server.retries).toHaveLength(1);
-        expect(server.retries[0]).toBeGreaterThan(0);
+        expect(server.retries[0]).toBeGreaterThanOrEqual(300);
+        expect(server.retries[0]).toBeLessThan(800);
         expect(reads).toBe(0);
     } finally { await server.stop(); }
     expect(await server.result).toBeUndefined();
@@ -414,4 +417,27 @@ test('disconnecting during a write invalidates the commit guard before a retry',
         await server.stop();
     }
     expect(await server.result).toBeUndefined();
+});
+
+test('Headless spends a single early renewal without a second service backoff', async () => {
+    jest.useFakeTimers();
+    const events: string[] = [];
+    const server = await fixture({
+        discovery: { cooldownMs: () => 0, reserveEarlyRefresh: () => true },
+        diagnostic: event => events.push(event)
+    });
+    try {
+        await server.listening;
+        await Promise.resolve();
+        jest.advanceTimersByTime(3000);
+        jest.useRealTimers();
+        await server.pump(() => server.endpoints.length === 2);
+        expect(server.retries).toHaveLength(1);
+        expect(server.retries[0]).toBeGreaterThanOrEqual(300);
+        expect(server.retries[0]).toBeLessThan(800);
+        expect(events).toEqual(['discovery.started', 'discovery.idle', 'discovery.retry', 'discovery.started']);
+    } finally {
+        jest.useRealTimers();
+        await server.stop();
+    }
 });

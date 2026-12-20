@@ -1,14 +1,17 @@
-import type { Network } from '@keewebx/p2p/transport';
+import type { DiscoveryPolicy, Network } from '@keewebx/p2p/transport';
 import { heartbeat, type HeartbeatEvent, type PeerRole } from './heartbeat';
 
 /** Owned by one peer across attempts. No device identifiers or vault state. */
 export interface DiscoveryRecovery {
     silentAttempts: number;
+    /** Keep the ordinary first deadline across a single early renewal. */
+    firstDeadline?: number;
 }
 
 // A relay can acknowledge a subscription yet stop forwarding announcements.
 // Renew that room at progressively wider intervals. The host staggers retries
 // across devices. No response is not evidence that a peer needs TURN.
+const earlyRefreshMs = 3000;
 const discoveryWindows = [30_000, 90_000, 240_000, 600_000];
 
 export interface PeerSessionEvents {
@@ -39,22 +42,44 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         try { events.timeout?.(); }
         finally { interrupt(); }
     }
-    function watchDiscovery() {
+    function watchDiscovery(policy?: DiscoveryPolicy) {
         const recovery = events.recovery;
         if (!recovery || phase !== 'waiting' || timer !== undefined) return;
         const index = recovery.silentAttempts;
-        timer = setTimeout(() => {
+        const early = policy && index === 0 && recovery.firstDeadline === undefined;
+        const now = Date.now();
+        const deadline = Math.min(recovery.firstDeadline ?? Infinity, now + discoveryWindows[index]);
+        const renew = () => {
             if (phase !== 'waiting') return;
-            recovery.silentAttempts = Math.min(index + 1, discoveryWindows.length - 1);
+            const remaining = deadline - Date.now();
+            const cooldown = policy?.cooldownMs(network.relays) ?? 0;
+            // Keep listening throughout a rate limit. A real negotiation can
+            // still win and cancel this timer without reopening any socket.
+            if (cooldown > 0) {
+                timer = setTimeout(renew, Math.max(remaining, cooldown));
+                return;
+            }
+            if (remaining > 0) {
+                if (!early || !policy.reserveEarlyRefresh(network.relays)) {
+                    timer = setTimeout(renew, remaining);
+                    return;
+                }
+                recovery.firstDeadline = deadline;
+            } else {
+                recovery.firstDeadline = undefined;
+                recovery.silentAttempts = Math.min(index + 1, discoveryWindows.length - 1);
+            }
             stop();
             try { events.idle?.(); }
             finally { interrupt(); }
-        }, discoveryWindows[index]);
+        };
+        timer = setTimeout(renew, early ? earlyRefreshMs : Math.max(0, deadline - now));
     }
     function negotiating() {
         if (phase !== 'waiting') return;
         clearTimeout(timer);
         phase = 'negotiating';
+        if (events.recovery) events.recovery.firstDeadline = undefined;
         const timeout = network.requestRelay ? 75_000 : 45_000;
         expiresAt = Date.now() + timeout;
         timer = setTimeout(expire, timeout);
@@ -69,7 +94,10 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         }
         clearTimeout(timer);
         phase = 'ready';
-        if (events.recovery) events.recovery.silentAttempts = 0;
+        if (events.recovery) {
+            events.recovery.silentAttempts = 0;
+            events.recovery.firstDeadline = undefined;
+        }
         if (ping) monitor = heartbeat(ping, () => {
             stop();
             interrupt();

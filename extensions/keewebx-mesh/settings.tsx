@@ -22,7 +22,7 @@ import { t } from 'app/i18n';
 import { allowed, clean, eligible, recoveryGuard } from './host';
 import { usePairedDevices } from './paired-devices';
 import { runtime } from './runtime';
-import { defaultNetwork, parseServices, serviceFields } from './services';
+import { defaultNetwork, parseServices, serviceFields, suggestedDiscoveryRelay } from './services';
 import { type Device, state } from './store';
 import { Icon } from 'ui-kit/mark';
 import { Card, IconTile } from 'ui-kit/components';
@@ -253,10 +253,12 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
     const [draft, setDraft] = useState<ReturnType<typeof serviceFields>>();
     const fields = draft ?? serviceFields(network);
     useEffect(() => sync.subscribe(() => repaint(n => n + 1)), [sync]);
-    function configure(on: boolean, apply = on) {
+    const suggestedRelay = enabled && canPair && !draft && !grant && !pairing && !sync.pairingActive &&
+        suggestedDiscoveryRelay(network);
+    function configure(on: boolean, apply = on, values = fields) {
         try {
             // Enabling always uses the visible addresses. Pausing must work even with an invalid draft.
-            sync.configure(on, apply ? parseServices(fields) : network);
+            sync.configure(on, apply ? parseServices(values) : network);
             if (apply) setDraft(undefined);
             setError(false);
         } catch { setError(true); repaint(n => n + 1); }
@@ -317,6 +319,13 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
         </label>
         {sync.temporaryPause ? <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p> :
             !enabled && list.length > 0 && <small role="status" class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
+        {suggestedRelay && <small class="muted">
+            {t('This browser uses an older discovery list. An additional relay can help devices find each other.')}
+            {' '}<button type="button" class="link" onClick={() => configure(true, true,
+                serviceFields({ ...network, relays: [...network.relays, suggestedRelay] }))}>
+                {t('Add {}', new URL(suggestedRelay).hostname)}
+            </button>
+        </small>}
         {draft && enabled && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
     </div>;
     const directory = <>

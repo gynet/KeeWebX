@@ -91,11 +91,18 @@ and after each reply. A failed probe or 12 seconds without a reply triggers
 reconnection. Sleep can delay these checks. The node checks the connection
 again after a long pause or a network change.
 
-When discovery goes quiet, the app and node renew the subscription after
-30 seconds, then after 90 seconds, 4 minutes and at most every 10 minutes,
-with a small delay to stagger peers. Discovery silence alone never triggers
-TURN. A discovery service can accept a subscription without reaching the
-other device. Only a completed session or a heartbeat reply confirms presence.
+When discovery goes quiet, a paired device can refresh its subscription
+after 3 seconds. All peers in the same running client share one early
+refresh per discovery service per minute. The ordinary renewal still runs
+around 30 seconds from the start, then after 90 seconds, 4 minutes and
+at most every 10 minutes. An explicit rate limit pauses renewals and
+disables the early refresh for 15 minutes. A working session keeps its path.
+
+Both devices need a common discovery service that forwards their messages.
+A subscription receipt alone cannot confirm presence or trigger TURN.
+An older browser may have saved only two of the three current discovery
+services. Review the addresses in **Mesh → Settings → Advanced settings**.
+Changing discovery services keeps your pairing and backups.
 
 Compare the UTC events from **Mesh → Settings → Network diagnostics → Copy log**
 with the node's local `profile/diagnostics.jsonl`. The browser retains up to
