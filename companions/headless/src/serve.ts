@@ -6,6 +6,7 @@ import type { waitForRetry } from '@keewebx/sync/retry';
 import { saveCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
 import { storageError } from './errors';
+import { KdbxBackupError, type KdbxBackup } from './kdbx-backups';
 import { pairingNetwork } from './pair-device';
 import { retrySession } from './retry-session';
 import type { HeadlessStore } from './store';
@@ -22,6 +23,7 @@ export interface PeerOptions {
     roster?: CatalogRoster & { changes: EventTarget; admitted(): boolean };
     current(): void;
     store?: HeadlessStore;
+    backup?: KdbxBackup;
     diagnostic?: Diagnostic;
     log(message: string): void;
 }
@@ -29,8 +31,8 @@ export interface PeerOptions {
 // The queue belongs to a single authenticated session. Only a completed
 // readback can send a receipt or release the next item for processing.
 async function session({ transport, network = pairingNetwork(), local, peer, signal, current, store, log,
-    connectivity, diagnostic, deviceName, roster }: PeerOptions, restart: () => void,
-    recovery: DiscoveryRecovery & { wasOnline: boolean }) {
+    connectivity, diagnostic, deviceName, roster, backup }: PeerOptions, restart: () => void,
+    recovery: DiscoveryRecovery & { wasOnline: boolean }, deferred: Set<string>) {
     const started = performance.now();
     const elapsed = () => performance.now() - started;
     const listed = Promise.withResolvers<boolean>();
@@ -119,7 +121,20 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
                     }
                     if (state.ready && !receivedList) {
                         receivedList = true;
-                        if (store) offers.push(...state.available);
+                        if (store) {
+                            // The wire allows only one outstanding receipt. Do not
+                            // let a blocked export starve the peer's other vaults.
+                            const queue = new Map(state.available.map(item => [item.id, item]));
+                            for (const id of deferred) {
+                                const item = queue.get(id);
+                                if (!item) deferred.delete(id);
+                                else {
+                                    queue.delete(id);
+                                    queue.set(id, item);
+                                }
+                            }
+                            offers.push(...queue.values());
+                        }
                         listed.resolve(true);
                     }
                 },
@@ -163,11 +178,21 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
             try {
                 const result = await saveCatalogCopy(store, local, peer, offer, bytes, () => {
                     if (!available()) throw Error('Session closed');
-                });
+                }, backup);
+                deferred.delete(offer.id);
                 diagnostic?.(`snapshot.${result}`, { durationMs: duration() });
                 log(result === 'saved' ? 'Snapshot saved.' : 'Snapshot unchanged.');
             } catch (error) {
                 if (!active) break;
+                if (error instanceof KdbxBackupError) {
+                    // The database is durable. Withhold the receipt and retry
+                    // this peer with backoff without taking other peers offline.
+                    log('Stored in SQLite. KDBX file update failed (' + error.code + '). Retrying.');
+                    // Rotate failures even if more than one export is blocked.
+                    deferred.delete(offer.id);
+                    deferred.add(offer.id);
+                    return false;
+                }
                 diagnostic?.('snapshot.failed', { reason: storageError(error).code, durationMs: duration() });
                 throw error;
             }
@@ -207,5 +232,6 @@ export function servePeer(options: PeerOptions, wait?: typeof waitForRetry) {
         options = { ...options, diagnostic: (event, details) => diagnostic(event, { ...details, peerSlot }) };
     }
     const recovery = { silentAttempts: 0, wasOnline: false };
-    return retrySession(options, 'discovery.retry', restart => session(options, restart, recovery), wait);
+    const deferred = new Set<string>();
+    return retrySession(options, 'discovery.retry', restart => session(options, restart, recovery, deferred), wait);
 }

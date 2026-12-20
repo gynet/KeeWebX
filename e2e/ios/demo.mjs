@@ -74,6 +74,9 @@ async function runDemo() {
     const pairing = By.xpath("//button[normalize-space(.)='Pair a device']");
     await activate(await driver.wait(until.elementLocated(pairing), 10000));
     const toggle = await visible('.device-sync__toggle input');
+    const tabs = await driver.findElements(By.css('[role="tablist"][aria-label="Mesh"] [role="tab"]'));
+    assert.deepEqual(await Promise.all(tabs.map(tab => tab.getText())), ['Devices', 'Vaults', 'Settings']);
+    assert.equal(await tabs[0].getAttribute('aria-selected'), 'true');
     assert.equal(await toggle.isSelected(), false);
     assert.match(await (await visible('.device-sync__toggle')).getText(), /Enable device sync/);
     await activate(toggle);

@@ -1,25 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openSavedEditor, openSettings, openSyncPanel, reopen, simulateOffline } from './queue-editor';
 import { configuredDevices } from './queue-target';
-import { expandMembers } from './vault-utilities';
+import { selectMeshTab } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
-async function expectCollapsedDevices(page: Page) {
-    const members = page.getByRole('region', { name: 'Paired devices' });
-    const toggle = members.getByRole('button', { name: /^Paired devices/ });
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(members.getByText('0 of 2 online', { exact: true })).toBeVisible();
-    await expect(members.locator('.device-sync__peer').filter({ visible: true })).toHaveCount(0);
-    return members;
-}
-
 async function expectOfflineDevices(page: Page) {
-    const members = await expectCollapsedDevices(page);
-    await expandMembers(page);
+    const panel = await selectMeshTab(page, 'Devices');
+    const members = panel.getByRole('region', { name: 'Paired devices' });
+    await expect(members.getByRole('button', { name: /^Paired devices/ })).toHaveAttribute('aria-expanded', 'true');
     await expect(members.getByText('Studio', { exact: true })).toBeVisible();
     await expect(members.getByText('Tablet', { exact: true })).toBeVisible();
-    await expect(members.locator('.device-sync__member-kind')).toHaveText(['Headless node', 'Headless node']);
+    await expect(members.getByText('Headless node', { exact: true })).toHaveCount(2);
     await expect(members.getByRole('combobox', { includeHidden: true })).toHaveCount(0);
     await expect(members).toContainText('0 of 2 online');
     return members;
@@ -29,6 +21,7 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     await simulateOffline(page);
     const { db, enabled } = await openSettings(page);
     await enabled.check();
+    await selectMeshTab(page, 'Devices');
     const empty = page.getByText('No paired devices in this browser profile.');
     await expect(empty).toBeVisible();
     await expect(page.locator('.device-sync__devices')).toHaveCount(0);
@@ -40,8 +33,13 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     const members = await expectOfflineDevices(page);
     await expect(empty).toHaveCount(0);
     await expect(page.getByText('Missing a device?')).toHaveCount(0);
-    await members.getByRole('button', { name: /^Paired devices/ }).click();
-    await expectCollapsedDevices(page);
+    const toggle = members.getByRole('button', { name: /^Paired devices/ });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(members.getByText('0 of 2 online', { exact: true })).toBeVisible();
+    await expect(members.locator('.device-sync__peer').filter({ visible: true })).toHaveCount(0);
+    await toggle.click();
+    await expectOfflineDevices(page);
 });
 
 test('a Home Screen app can recheck local devices without enabling sync or pairing again', async ({ page }) => {
@@ -63,7 +61,7 @@ test('a Home Screen app can recheck local devices without enabling sync or pairi
             return get.call(this, key);
         };
     });
-    await openSyncPanel(page);
+    await openSyncPanel(page, 'Devices');
     await expect(enabled).not.toBeChecked();
     await page.getByText('Missing a device?', { exact: true }).click();
     await expect(page.getByText('Installed app on ' + new URL(page.url()).host)).toBeVisible();
@@ -89,9 +87,11 @@ test('a locked vault and a separately imported copy both retain the browser devi
         name: 'Tasks.kdbx', mimeType: 'application/octet-stream', buffer: Buffer.from(await db.save())
     });
     await openSavedEditor(page, password, 'Travel');
-    await openSyncPanel(page);
+    await openSyncPanel(page, 'Devices');
     await expectOfflineDevices(page);
-    await expect(page.locator('.device-sync__vault')).toHaveCount(1);
+    const vaults = await selectMeshTab(page, 'Vaults');
+    await expect(vaults.locator('.device-sync__vault')).toHaveCount(1);
+    await expect(vaults.locator('.device-sync__vault')).toBeVisible();
     await expect(page.getByText('No paired devices in this browser profile.')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
 });
@@ -117,7 +117,7 @@ test('a lost browser storage connection after unlocking recovers the saved Headl
             return request;
         };
     });
-    await openSyncPanel(page);
+    await openSyncPanel(page, 'Devices');
     await expectOfflineDevices(page);
     await expect(page.locator('.device-sync [role="alert"]')).toHaveCount(0);
 });

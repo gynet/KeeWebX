@@ -46,5 +46,6 @@ export * from './network-admission-exchange';
 export { memberSecret } from './network-discovery';
 
 export * from './device-network';
-export * from './device-roster';
+export { issueDeviceRoster, newerRoster, verifyDeviceRoster, type DeviceRoster, type RosterDevice } from './device-roster';
+export * from './owner-transfer';
 export * from './roster-delivery';

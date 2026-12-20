@@ -1,5 +1,5 @@
 import { assertNetworkCurrent, beginNetworkExit, changeMembers, finishNetworkExit, joinDeviceNetwork, newerRoster,
-    readDeviceNetwork, type DeviceNetwork } from '@keewebx/mesh';
+    readDeviceNetwork, applyOwnerTransfer, verifyTransfer, type DeviceNetwork, type OwnerTransfer } from '@keewebx/mesh';
 import type { PublishedRoster } from './roster-delivery';
 import type { ShareSource } from '@keewebx/sync/catalog';
 import { withdrawnByOwner } from './withdrawal-state';
@@ -146,6 +146,7 @@ export async function update(id: string, edit: VaultEdit, expected?: ArrayBuffer
 export interface Device extends Pair, DeviceNames {
     lastSeen?: number;
     reportedVersion?: string;
+    reportedMeshVersion?: string;
     admission?: string;
     /** A paired Headless node or a browser with an optional local display label. */
     kind?: MemberKind;
@@ -173,6 +174,7 @@ export interface DeviceDirectory {
     network: DeviceNetwork;
     devices: Device[];
     rosterVersion?: number;
+    pendingOwnership?: string;
 }
 
 function sameDirectory(list: readonly Device[], expected: readonly Device[]) {
@@ -210,12 +212,15 @@ export async function deviceDirectory({ includeRosterVersion = false } = {}): Pr
             }
             directory = { network, devices: list };
             if (includeRosterVersion && network.phase === 'joined' && network.ownerKey) {
-                read(store.get(publishedKey), (snapshot?: PublishedRoster) => {
+                read(store.get(publishedKey), (snapshot?: StoredRoster) => {
                     const roster = snapshot?.roster;
                     if (roster && roster.networkId === network.networkId && roster.ownerKey === network.ownerKey &&
                         Number.isSafeInteger(roster.version) && roster.version > 0 &&
                         (network.role !== 'owner' || roster.version === network.revision)) {
                         directory.rosterVersion = roster.version;
+                        if (network.role === 'member' && snapshot && (snapshot.pendingOffer || snapshot.awaitingReceipt)) {
+                            directory.pendingOwnership = network.ownerKey;
+                        }
                     }
                 });
             }
@@ -239,8 +244,68 @@ export async function createDeviceNetwork(current: () => boolean) {
     });
 }
 
+export interface CommittedTransfer {
+    transfer: OwnerTransfer;
+    /** Only the issuing device can finish delivering its own introductions. */
+    prior?: PublishedRoster;
+}
+export interface StoredRoster extends PublishedRoster {
+    transfers?: CommittedTransfer[];
+    awaitingReceipt?: string;
+    pendingOffer?: { id: string; peerKey: string; expiresAt: number };
+}
+
 export async function storedRoster() {
-    return transaction<PublishedRoster | undefined>(publishedKey);
+    return transaction<StoredRoster | undefined>(publishedKey);
+}
+
+/** Record consent before sending it. Recovery on a new link can either
+ * replay the committed handoff or withdraw the original offer atomically.
+ * A timeout alone cannot decide which of the two happened. */
+export async function updatePendingOffer(directory: DeviceDirectory, snapshot: StoredRoster, peer: Device,
+    id: string, action: 'record' | 'withdraw', current: () => boolean, expiresAt?: number) {
+    check(isDigest(id), 'invalid offer');
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        const membership = store.get(membershipKey);
+        const read = requestReader(() => check(current(), 'stale session'), abort);
+        read(store.get(publishedKey), (saved?: StoredRoster) => {
+            const network = readDeviceNetwork(membership.result);
+            assertNetworkCurrent(directory.network, network);
+            check(network.phase === 'joined' && saved && saved.roster.signature === snapshot.roster.signature &&
+                saved.roster.ownerKey === network.ownerKey && sameDirectory(list, directory.devices) &&
+                list.some(device => device.key === peer.key && device.secret === peer.secret) &&
+                (network.role === 'owner' || peer.key === network.ownerKey), 'stale offer');
+            const pending = saved.pendingOffer;
+            if (action === 'withdraw') {
+                if (pending?.id !== id || pending.peerKey !== peer.key) return;
+                delete saved.pendingOffer;
+            } else {
+                if (pending?.id === id && pending.peerKey === peer.key) return;
+                check(!saved.awaitingReceipt && (!pending || (network.role === 'owner' && pending.expiresAt <= Date.now())) &&
+                    pending?.id === snapshot.pendingOffer?.id, 'another offer is pending');
+                check(expiresAt !== undefined && Number.isSafeInteger(expiresAt), 'missing deadline');
+                saved.pendingOffer = { id, peerKey: peer.key, expiresAt };
+            }
+            store.put(saved, publishedKey);
+        });
+    });
+}
+
+/** Only the selected successor can acknowledge its durable installation.
+ * This receipt clears the outbox. It never changes either device's role. */
+export async function acknowledgeOwnership(peer: Device, id: string, current: () => boolean) {
+    let acknowledged = false;
+    await transaction<StoredRoster | undefined>(publishedKey, (stored, store, abort) => {
+        if (!stored || stored.awaitingReceipt !== id || stored.roster.ownerKey !== peer.key) return;
+        const read = requestReader(() => check(current(), 'stale session'), abort);
+        read(store.get(devicesKey), (list: Device[]) => {
+            check(list.some(device => device.key === peer.key && device.secret === peer.secret), 'stale pairing');
+            delete stored.awaitingReceipt;
+            store.put(stored, publishedKey);
+            acknowledged = true;
+        });
+    });
+    return acknowledged;
 }
 
 interface PendingExit {
@@ -299,11 +364,88 @@ export async function storeRoster(directory: DeviceDirectory, previous: Publishe
             } else {
                 check(membership.role === 'owner' && snapshot.roster.version === membership.revision, 'stale owner');
             }
-            store.put(snapshot, publishedKey);
+            store.put({ ...snapshot, ...(value?.transfers && { transfers: value.transfers }),
+                ...(value?.pendingOffer && value.roster.signature === snapshot.roster.signature &&
+                    { pendingOffer: value.pendingOffer }),
+                ...(value?.awaitingReceipt && { awaitingReceipt: value.awaitingReceipt }) }, publishedKey);
             saved = true;
         });
     });
     return saved;
+}
+
+/** A role change is one directory transaction. In particular, a signature
+ * held in memory cannot be forwarded until demotion has committed to disk. */
+export async function commitOwnership(directory: DeviceDirectory, previous: StoredRoster | undefined,
+    localKey: string, value: OwnerTransfer, current: () => boolean, introductions?: { key: string; secret: string }[]) {
+    const { network, devices } = directory;
+    check(network.phase === 'joined' && network.ownerKey, 'missing network owner');
+    const transfer = await verifyTransfer(value, { networkId: network.networkId, ownerKey: network.ownerKey },
+        previous?.roster);
+    const { next, offer } = transfer;
+    const issuing = network.role === 'owner';
+    const takingOver = localKey === next.ownerKey;
+    check(issuing === (network.ownerKey === localKey), 'invalid owner');
+    if (issuing || takingOver) {
+        check(previous?.roster.signature === offer.previousSignature &&
+            (!issuing || network.revision === offer.previousVersion), 'stale transfer');
+    }
+    const result = applyOwnerTransfer(localKey, devices, previous?.roster, transfer, introductions);
+    if (!result) return;
+    const revoked = devices.filter(old => !result.devices.some(item => item.key === old.key && item.secret === old.secret));
+    let committed = false;
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        const membership = store.get(membershipKey);
+        const read = requestReader(() => check(current(), 'stale transfer'), abort);
+        read(store.get(publishedKey), (saved?: StoredRoster) => {
+            assertNetworkCurrent(network, readDeviceNetwork(membership.result));
+            check(saved?.roster.signature === previous?.roster.signature && sameDirectory(list, devices), 'members changed');
+            if (issuing || takingOver) {
+                check(saved?.pendingOffer?.id === offer.id && saved.pendingOffer.peerKey ===
+                    (issuing ? offer.to : offer.from), 'offer no longer pending');
+            }
+            // The successor cannot reissue introductions between inherited members.
+            // Keep the old cursor until the former owner supplies every missing link.
+            // The directory excludes self, the roster excludes the owner.
+            if (!result.removed && result.devices.length !== next.members.length) return;
+            committed = true;
+            if (result.removed) {
+                stageExit(store, network, list, true);
+                return;
+            }
+            const updated: Device[] = result.devices.map(peer => {
+                const old = list.find(item => item.key === peer.key && item.secret === peer.secret);
+                // Aliases, heartbeats and edits to display labels may have
+                // arrived during verification. Read them from the write snapshot.
+                if (old) {
+                    const retained = { ...old, ownerKey: next.ownerKey };
+                    if (peer.admission) retained.admission = peer.admission;
+                    else delete retained.admission;
+                    return retained;
+                }
+                return { ...peer, ...deviceNames('', peer.proposedName) };
+            });
+            validateDeviceList(updated);
+            if (revoked.length) {
+                for (const peer of revoked) store.delete(removalRange(peer.key));
+                revokeGroupGrants(store, new Set(revoked.map(peer => peer.key)), current, abort);
+            }
+            const change: CommittedTransfer = { transfer };
+            if (issuing && saved) {
+                change.prior = { roster: saved.roster, tickets: saved.tickets, inherited: saved.inherited };
+            }
+            const snapshot: StoredRoster = {
+                roster: next, tickets: [], transfers: [...(saved?.transfers ?? []), change],
+                ...(issuing && { awaitingReceipt: offer.id }),
+                ...(takingOver && { inherited: next.members.map(member => member.admission) })
+            };
+            store.put(readDeviceNetwork({ ...network, role: takingOver ? 'owner' : 'member', ownerKey: next.ownerKey,
+                revision: Math.max(network.revision + 1, next.version) }), membershipKey);
+            store.put(updated, devicesKey);
+            store.put(snapshot, publishedKey);
+        });
+    });
+    if (committed) return { revoked: revoked.map(peer => peer.key), removed: result.removed };
 }
 
 // Quarantine the old roster before deleting anything. A reload can continue
@@ -312,6 +454,14 @@ export async function beginLeave(directory: DeviceDirectory, current: () => bool
     let pending!: DeviceNetwork;
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
         const read = requestReader(() => check(current(), 'exit cancelled'), abort);
+        // Once evicted there is no connection left to deliver a receipt.
+        // Review and cleanup must still be possible for that former member.
+        if (directory.network.phase === 'joined') {
+            read(store.get(publishedKey), (snapshot?: StoredRoster) => {
+                check(!snapshot?.awaitingReceipt && !(directory.network.role === 'member' && snapshot?.pendingOffer),
+                    'ownership transfer pending');
+            });
+        }
         read(store.get(membershipKey), value => {
             const network = readDeviceNetwork(value);
             assertNetworkCurrent(directory.network, network);

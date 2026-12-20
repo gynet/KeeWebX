@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { checkSaved, editEntry, reopen, stopControls } from './queue-editor';
+import { backFromSyncPanel } from './vault-utilities';
 import { revisionFixture } from './revision-fixture';
 import {
     completeFrom, forkEditors, localVersion, openCommonVersion, reviewBranches, showBranches, thirdBranch,
@@ -50,7 +51,7 @@ test('two offline editors retain their own version and queue after a fork, repla
             await verifyCopy(first, left, all, []);
             await verifyCopy(second, right, all, [right]);
 
-            await peer.getByRole('button', { name: 'Back to vault', exact: true }).click();
+            await backFromSyncPanel(peer);
             await editEntry(peer, 'Second branch', 'Second branch continued');
             await expect(peer.getByText('Queued uploads · 2', { exact: true }).first()).toBeVisible();
             const next = await localVersion(second);

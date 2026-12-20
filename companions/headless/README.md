@@ -2,15 +2,15 @@
 
 ## Install or upgrade
 
-Download the [Beta 9 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.9)
+Download the [Beta 10 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.10)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.9-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.9-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.9-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.9-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.10-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.10-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.10-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.10-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -20,7 +20,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.9-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.10-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 
@@ -64,12 +64,21 @@ remain available. Run `unpair` before adding the node to another network.
 ## Confirm a backup
 
 Headless receives encrypted KDBX copies when you reconnect, change sharing
-or save an updated vault. It reads each copy back and compares the bytes
-before sending a receipt. The terminal prints `Snapshot saved.` for a new
-copy or `Snapshot unchanged.` when the current copy already matches.
+or save an updated vault. It verifies each copy in SQLite and keeps the
+revision history. The terminal prints `Snapshot saved.` for a new revision
+or `Snapshot unchanged.` when the latest revision already matches.
+
+**Automatic KDBX files** are enabled by default starting in Beta 10.
+Look in `~/keewebx-db/backups/` or in `backups/` under your configured `dir`.
+Each shared vault gets a standalone `.kdbx` on its next sync, even if
+nothing changed. Open a copy with the vault's original password and any
+other required factors. See [file locations and recovery](STORAGE.md#automatic-kdbx-files)
+for older configurations, duplicate names and local edits.
 
 **Online** indicates a live connection. **Backup confirmed for this version**
-means the browser received a receipt for the current saved version. If you see
+means the browser received a receipt for the current saved version.
+With automatic files enabled, Headless waits for the KDBX file to be
+current before sending that receipt. If you see
 **Unsaved changes**, save first. If **Backup not confirmed** persists, check
 sharing, reconnect and wait for the receipt. Use the current Beta on both
 ends for live updates and receipts.
@@ -131,16 +140,30 @@ when the node uses the relay.
 ```
 
 This forgets all local pairings for the configured profile. It keeps the
-device identity and stored copies. Remove the device in the other browser
-before pairing again. The next start displays a new QR code.
+device identity, SQLite history and KDBX files. Remove the device in the
+other browser before pairing again. The next start displays a new QR code.
 
 ## Optional settings
 
-No configuration file is required. To keep everything in one place, run
-`./keewebx-headless start --dir ~/KeeWebX`. Use the same directory with
-`unpair`. This creates `profile/` and `store/` under that directory and
-ignores the settings file. To make it the default, put
-`{ "dir": "~/KeeWebX" }` in `~/.keewebx-headless.json` and run `start`.
+No configuration file is required. To keep settings and data together,
+create `~/keewebx-db/config.json` in a new directory or one that already
+contains your `profile/` and `store/` folders. Keep any existing options.
+
+```json
+{"dir":"."}
+```
+
+```sh
+./keewebx-headless start --config "$HOME/keewebx-db/config.json"
+```
+
+The dot resolves to the directory containing the settings file.
+`profile/`, `store/` and `backups/` are siblings. Keep the internal
+`store/config.json` intact. Changing `dir` does not move existing data.
+Use the same `--config` for restarts and `unpair`.
+
+Alternatively, `./keewebx-headless start --dir ~/KeeWebX` uses the same
+layout under `~/KeeWebX` and ignores settings files.
 
 ### Name this node
 
@@ -169,9 +192,11 @@ to reuse a profile created with a custom path in Beta 1, use
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
+| `dir` | Omitted | Common parent for `profile/`, `store/` and `backups/`. Omit `profile` and `store` when using this option. |
 | `name` | `Headless` | Suggested device name, 1 to 50 characters |
 | `profile` | `~/.keewebx-headless` | Device identity and saved pairings |
 | `store` | `~/.keewebx-headless-store` | Encrypted snapshots and local history |
+| `kdbxBackups` | `true` | Set to `false` and restart to stop updating standalone files. SQLite history continues and existing files stay in place. |
 | `invitationFile` | Omitted | Also write the first invitation to a new file for import |
 | `relay` | `true` | Set to `false` to use direct connections only |
 | `stun` | Mesh default | Optional array of STUN URLs for direct connection discovery |
@@ -193,6 +218,7 @@ Records include a UTC timestamp, event name, elapsed time and, where relevant,
 durations, retry delays, relay lifetimes or a fixed reason. For example,
 `heartbeat.ack` records a reply, `webrtc.direct` and `webrtc.relay` show
 the path used, and `snapshot.confirmed` records a receipt sent by the node.
+`kdbx.updated`, `kdbx.current` and `kdbx.failed` report the standalone file result.
 Logs omit device identifiers, addresses, file paths, vault contents, invitation
 codes and relay credentials. If logging fails, the node disables logging for
 that run and continues.

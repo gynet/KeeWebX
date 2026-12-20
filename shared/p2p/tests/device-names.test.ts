@@ -17,14 +17,16 @@ test('display versions accept bounded releases, prereleases and build identifier
 
 async function versionPeers(ends: DeviceNameEvents[], paired = true) {
     const wire = link(), address = await route(nonce(), network, 'catalog');
+    const frames: string[][] = [];
     const transport: PairTransport = {
         open(address, events) {
-            return {
-                ...wire.transport.open(address, events),
-                get deviceVersions() {
-                    return wire.endpoints.some(other => other.events !== events && other.events.deviceVersions === true);
-                }
+            const channel = wire.transport.open(address, events);
+            const send = channel.send;
+            channel.send = (frame, ...args) => {
+                if (frame[0] === 'data') frames.push(frame.slice(3));
+                return send(frame, ...args);
             };
+            return channel;
         }
     };
     const keys = await Promise.all([me(), me()]);
@@ -33,7 +35,7 @@ async function versionPeers(ends: DeviceNameEvents[], paired = true) {
         ...ends[i], check() {}, async ready() {}, async message(fields) { messages.push(fields); }, closed() {}
     }));
     return {
-        wire, sessions, messages,
+        wire, sessions, messages, frames,
         async [Symbol.asyncDispose]() { await Promise.all(sessions.map(session => session.close())); }
     };
 }
@@ -57,34 +59,86 @@ test('paired browsers and nodes exchange one version each and leave the catalog 
     expect(messages).toEqual([['listed']]);
 });
 
+test('component versions extend a single proven version frame independently of ownership transfer', async () => {
+    const seen: [string, string | undefined][] = [];
+    const versioned = (app: string, component?: string) => { seen.push([app, component]); };
+    await using pair = await versionPeers([
+        { deviceVersion: '0.5.0-beta.8', componentVersion: '0.1.0', versioned },
+        { deviceVersion: '0.5.0', versioned }
+    ]);
+    expect(pair.sessions.some(session => session.componentVersions)).toBe(false);
+    await pair.wire.handshake();
+    expect(pair.sessions.every(session => session.componentVersions && !session.ownerTransfer)).toBe(true);
+    expect(pair.frames).toEqual([['device-version', '0.5.0-beta.8', '0.1.0'], ['device-version', '0.5.0']]);
+    expect(seen).toEqual([['0.5.0-beta.8', '0.1.0'], ['0.5.0', undefined]]);
+    await pair.sessions[0].send(['device-version', '0.6.0', '0.2.0']);
+    await pair.wire.drain();
+    expect(seen).toHaveLength(2);
+    expect(pair.messages).toEqual([]);
+});
+
+test('an app-only version peer gets exactly one original two-field report and no extra sequence number', async () => {
+    await using pair = await versionPeers([
+        { deviceVersion: '0.5.0-beta.8', componentVersion: '0.1.0' },
+        { deviceVersion: '0.5.0-beta.7' }
+    ]);
+    await pair.wire.handshake();
+    expect(pair.sessions.every(session => session.deviceVersions && !session.componentVersions)).toBe(true);
+    expect(pair.frames).toEqual([['device-version', '0.5.0-beta.8'], ['device-version', '0.5.0-beta.7']]);
+    await pair.sessions[0].send(['listed']);
+    expect(pair.wire.queue[0].frame[1]).toBe('2');
+    await pair.wire.drain();
+    expect(pair.messages).toEqual([['listed']]);
+});
+
 test.each(['legacy', 'unpaired'])('a %s connection receives no version message or extra sequence number', async mode => {
-    const capable = { deviceVersion: '0.5.0-beta.7' };
+    const capable = { deviceVersion: '0.5.0-beta.7', componentVersion: '0.1.0' };
     await using pair = await versionPeers([capable, mode === 'legacy' ? {} : capable], mode !== 'unpaired');
     await pair.wire.handshake();
-    expect(pair.sessions.every(session => !session.deviceVersions)).toBe(true);
-    if (mode === 'unpaired') expect(pair.wire.endpoints.some(endpoint => endpoint.events.deviceVersions)).toBe(false);
+    expect(pair.frames).toEqual([]);
+    expect(pair.sessions.every(session => !session.deviceVersions && !session.componentVersions)).toBe(true);
+    if (mode === 'unpaired') {
+        expect(pair.wire.endpoints.some(({ events }) => events.deviceVersions || events.componentVersions)).toBe(false);
+    }
     await pair.sessions[0].send(['listed']);
     expect(pair.wire.queue[0].frame[1]).toBe('1');
     await pair.wire.drain();
     expect(pair.messages).toEqual([['listed']]);
 });
 
-test('a receiver can omit its own version and ignore malformed optional metadata without disconnecting', async () => {
+test('a late capability cannot make an unnegotiated component report replace the original version', async () => {
     const seen: string[] = [];
+    await using pair = await versionPeers([{ versioned(app) { seen.push(app); } }, { versioned() {} }]);
+    const remote = pair.wire.endpoints[1].events;
+    remote.componentVersions = false;
+    await pair.wire.handshake();
+    remote.componentVersions = true;
+    expect(pair.sessions[0].componentVersions).toBe(false);
+    await pair.sessions[1].send(['device-version', '1.2.3', '0.1.0']);
+    await pair.sessions[1].send(['device-version', '2.0.0']);
+    await pair.wire.drain();
+    expect(seen).toEqual(['2.0.0']);
+});
+
+test('invalid optional component metadata preserves the app version without disconnecting', async () => {
+    const seen: [string, string | undefined][] = [];
+    const versioned = (app: string, component?: string) => { seen.push([app, component]); };
     await using pair = await versionPeers([
-        { deviceVersion: '0.5.0', versioned(version) { seen.push(version); } },
-        { deviceVersion: 'bad', versioned(version) { seen.push(version); } }
+        { deviceVersion: '0.5.0', componentVersion: 'bad', versioned },
+        { deviceVersion: 'bad', componentVersion: '0.1.0', versioned }
     ]);
     await pair.wire.handshake();
-    expect(seen).toEqual(['0.5.0']);
+    expect(pair.frames).toEqual([['device-version', '0.5.0']]);
+    expect(seen).toEqual([['0.5.0', undefined]]);
     const sender = pair.sessions[1];
     await sender.send(['device-version', '1.2.3\n']);
-    await sender.send(['device-version', '1.2.3', 'extra']);
-    await sender.send(['device-version', '1.2.3'], new ArrayBuffer(1));
-    await sender.send(['device-version', '1.2.3']);
+    await sender.send(['device-version', '1.2.1', '0.1.0', 'extra']);
+    await sender.send(['device-version', '1.2.2'], new ArrayBuffer(1));
+    await sender.send(['device-version', '1.2.3', 'invalid']);
+    await sender.send(['device-version', '1.2.4', '0.1.0']);
     await sender.send(['listed']);
     await pair.wire.drain();
-    expect(seen).toEqual(['0.5.0', '1.2.3']);
+    expect(seen).toEqual([['0.5.0', undefined], ['1.2.3', undefined]]);
     expect(pair.messages).toEqual([['listed']]);
 });
 

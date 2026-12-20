@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nonce } from '@keewebx/crypto';
 import { me } from '../../../shared/p2p/tests/link';
@@ -82,6 +82,26 @@ test('unattended first start explains how to obtain an invitation before discove
     expect(error).toContain('invitationFile');
     expect(opened).toBe(0);
     expect(diagnostics()).toContainEqual(expect.objectContaining({ event: 'pairing.failed', reason: 'terminal' }));
+});
+
+test('standalone backups default to keewebx-db, follow dir, and opt out without moving stored data', () => {
+    const file = join(root, 'config.json');
+    const selected = () => nodeConfig(['--config', file]);
+    writeFileSync(file, '{}');
+    expect(selected()).toMatchObject({
+        backups: join(homedir(), 'keewebx-db', 'backups'),
+        profile: join(homedir(), '.keewebx-headless'), store: join(homedir(), '.keewebx-headless-store')
+    });
+    expect(nodeConfig(['--dir', root]).backups).toBe(join(root, 'backups'));
+    writeFileSync(file, JSON.stringify({ store: '~/keewebx-db' }));
+    expect(selected().backups).toBe(join(homedir(), 'keewebx-db-backups'));
+    writeFileSync(file, JSON.stringify({ dir: '.' }));
+    const settings = selected();
+    expect(settings.backups).toBe(join(root, 'backups'));
+    writeFileSync(file, JSON.stringify({ dir: '.', kdbxBackups: false }));
+    expect(selected()).toEqual({ ...settings, backups: undefined });
+    writeFileSync(file, JSON.stringify({ dir: '.', kdbxBackups: 'false' }));
+    expect(selected).toThrow('boolean');
 });
 
 test('a configured name is a trimmed display label and a fresh profile has a generic default', () => {

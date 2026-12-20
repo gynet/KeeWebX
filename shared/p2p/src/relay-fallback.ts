@@ -74,6 +74,8 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             interactiveCatalog: events.interactiveCatalog,
             deviceNames: events.deviceNames,
             deviceVersions: events.deviceVersions,
+            componentVersions: events.componentVersions,
+            ownerTransfer: events.ownerTransfer,
             negotiating() {
                 if (!current() || relayed || matched || connected) return;
                 matched = true;
@@ -118,6 +120,8 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         get interactiveCatalog() { return connected && active?.interactiveCatalog === true; },
         get deviceNames() { return connected && active?.deviceNames === true; },
         get deviceVersions() { return connected && active?.deviceVersions === true; },
+        get componentVersions() { return connected && active?.componentVersions === true; },
+        get ownerTransfer() { return connected && active?.ownerTransfer === true; },
         get ping() { return active?.ping && ping; },
         async send(frame, bytes, beforeDispatch) {
             if (!active || !connected) throw new ChannelInterrupted('channel unavailable');

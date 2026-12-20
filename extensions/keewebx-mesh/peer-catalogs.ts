@@ -7,6 +7,7 @@ import { openCatalog } from './discovery';
 import { connectionLog } from './connection-log';
 import { LastSeen } from './last-seen';
 import { DeviceVersions } from './device-versions';
+import { OwnershipExchange } from './ownership';
 import type { SessionPresence } from './member-state';
 import { devices, recordDeviceActivity, type Device, type VaultState } from './store';
 
@@ -40,6 +41,11 @@ interface Confirmation {
 // connection to its offers, file receipts and optional UI observers.
 export class PeerCatalogs {
     private readonly roster: PeerRoster<Device, CatalogLink>;
+    readonly ownership = new OwnershipExchange(peer => {
+        const active = this.roster.link(peer.key);
+        return !!active && active.device.secret === peer.secret && this.status(peer.key) === 'online' &&
+            active.channel.canTransferOwnership === true;
+    }, key => this.refreshRoster(key), () => this.notify());
     private readonly sightings = new LastSeen(recordDeviceActivity);
     private readonly versions = new DeviceVersions(recordDeviceActivity, () => this.notify());
     private observers = new Map<string, Observer>();
@@ -56,19 +62,23 @@ export class PeerCatalogs {
             samePair: (a, b) => a.secret === b.secret && (a.kind === 'headless') === (b.kind === 'headless'),
             seen: (device, time) => this.sightings.observe(device, time),
             stopped: key => {
+                this.ownership.disconnected(key);
                 this.sightings.flush();
                 this.observers.get(key)?.changed();
             }
         });
     }
 
+    private refreshRoster(key: string) {
+        const link = this.roster.link(key);
+        if (!link?.device.roster) return;
+        void link.channel.refreshRoster().catch(() => {
+            if (this.roster.link(key) === link) this.restart(key);
+        });
+    }
+
     broadcastRoster() {
-        for (const link of this.roster.links()) {
-            if (!link.device.roster) continue;
-            void link.channel.refreshRoster().catch(() => {
-                if (this.roster.link(link.device.key) === link) this.restart(link.device.key);
-            });
-        }
+        for (const link of this.roster.links()) this.refreshRoster(link.device.key);
     }
 
     rename(name: string) {
@@ -79,13 +89,19 @@ export class PeerCatalogs {
     lastSeen(device: Device) { return this.sightings.get(device); }
     onLastSeen(listener: () => void) { return this.sightings.subscribe(listener); }
     version(device: Device) { return this.versions.get(device); }
+    meshVersion(device: Device) { return this.versions.meshVersion(device); }
     forgetActivity(key?: string) {
         this.sightings.forget(key);
         this.versions.forget(key);
     }
     wake(networkChanged = false, focusOnly = false) { this.roster.wake(networkChanged, focusOnly); }
     rescan() { this.roster.rescan(); }
-    reset() { this.roster.reset(); }
+    reset() {
+        this.roster.reset();
+        // A reset can follow a commit in another tab. The directory will
+        // restore outstanding decisions and receipts for the next session.
+        this.ownership.reset();
+    }
     relabel(key: string) { this.roster.invalidate(key); }
     restart(key: string) { this.roster.restart(key); }
     hold(key: string) { return this.roster.hold(key); }
@@ -219,6 +235,7 @@ export class PeerCatalogs {
                 if (current()) connectionLog.record('discovery.idle', elapsed());
                 attempt.idle();
             },
+            ownership: this.ownership, refreshRoster: () => this.refreshRoster(key),
             current, rosterChanged: this.rosterChanged,
             negotiating() {
                 if (current()) connectionLog.record('discovery.negotiating', elapsed());
@@ -237,7 +254,7 @@ export class PeerCatalogs {
                 attempt.heartbeat(event);
             },
             named: name => this.named(device, name, current),
-            versioned: version => this.versions.reported(device, version, current),
+            versioned: (version, meshVersion) => this.versions.reported(device, version, current, meshVersion),
             listing() { if (current()) listed = true; },
             deferred(ids) { if (current() && link) link.deferred = ids; },
             reading: device.kind === 'headless' ? (id, file) => {

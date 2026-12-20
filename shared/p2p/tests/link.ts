@@ -12,9 +12,13 @@ export function link() {
         open(address, events, mode) {
             const entry: typeof endpoints[number] = { events, address, mode, closed: false };
             endpoints.push(entry);
+            const peer = () => endpoints.find(e => e !== entry && !e.closed && e.address.room === address.room);
             return {
+                get deviceVersions() { return !entry.closed && peer()?.events.deviceVersions === true; },
+                get componentVersions() { return !entry.closed && peer()?.events.componentVersions === true; },
+                get ownerTransfer() { return !entry.closed && peer()?.events.ownerTransfer === true; },
                 async send(frame, bytes) {
-                    const other = endpoints.find(e => e !== entry && !e.closed && e.address.room === address.room);
+                    const other = peer();
                     if (entry.closed || !other) throw Error('disconnected');
                     queue.push({ receiver: other.events, frame: [...frame], bytes: bytes?.slice() });
                 },

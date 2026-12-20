@@ -4,18 +4,38 @@ import { maxBytes } from '@keewebx/p2p/transport';
 import { ownerTag, type Offer } from '@keewebx/sync/catalog';
 import { revisionGraph, signRevision } from '@keewebx/sync/revision';
 import { StorageError } from './errors';
+import type { KdbxBackup } from './kdbx-backups';
 import type { HeadlessStore } from './store';
+
+type Delivery = 'saved' | 'unchanged';
+const deliveries = new WeakMap<HeadlessStore, Map<string, Promise<Delivery>>>();
 
 // A catalog transfer carries an encrypted copy without the sender's revision
 // graph. Record a local observation under the paired owner's opaque offer ID.
 export async function saveCatalogCopy(store: HeadlessStore, local: Identity, peer: Pair, offer: Offer,
-    bytes: ArrayBuffer, current: () => void): Promise<'saved' | 'unchanged'> {
+    bytes: ArrayBuffer, current: () => void, backup?: KdbxBackup): Promise<Delivery> {
     current();
     if (!isDigest(offer.id) || !bytes.byteLength || bytes.byteLength > maxBytes) {
         throw new StorageError('invalid-snapshot');
     }
     const copy = bytes.slice(0);
-    const vaultId = await ownerTag(peer, offer.id);
+    const { name, id } = offer;
+    const key = peer.key;
+    // Register before the first await. A replacement session can arrive
+    // while the previous transfer is still resolving its owner or flushing.
+    const lane = key + '/' + id;
+    const queue = deliveries.get(store) ?? new Map<string, Promise<Delivery>>();
+    deliveries.set(store, queue);
+    const run = async () => persist(store, local, await ownerTag(peer, id), name, copy, current, backup);
+    const previous = queue.get(lane);
+    const pending = previous ? previous.then(run, run) : run();
+    queue.set(lane, pending);
+    try { return await pending; }
+    finally { if (queue.get(lane) === pending) queue.delete(lane); }
+}
+
+async function persist(store: HeadlessStore, local: Identity, vaultId: string, name: string, copy: ArrayBuffer,
+    current: () => void, backup?: KdbxBackup): Promise<Delivery> {
     current();
     const graph = await revisionGraph(vaultId, await store.list(vaultId), current);
     if (graph.missing.length) throw new StorageError('incomplete');
@@ -32,11 +52,17 @@ export async function saveCatalogCopy(store: HeadlessStore, local: Identity, pee
     }
 
     const [head] = graph.heads;
-    if (head && await matches(head)) return 'unchanged';
-    const revision = await signRevision(local, { vaultId, parents: graph.heads, timestamp: Date.now() }, copy);
+    const unchanged = head && await matches(head);
+    if (!unchanged) {
+        const revision = await signRevision(local, { vaultId, parents: graph.heads, timestamp: Date.now() }, copy);
+        current();
+        await store.putIfAbsent({ revision, bytes: copy }, current);
+        current();
+        if (!await matches(revision.revisionId)) throw new StorageError('integrity');
+    }
+    // A retry after a crash may already be in SQLite but missing on disk.
+    await backup?.({ vaultId, name, bytes: copy, current,
+        known: hash => graph.revisions.some(revision => revision.contentHash === hash) });
     current();
-    await store.putIfAbsent({ revision, bytes: copy }, current);
-    current();
-    if (!await matches(revision.revisionId)) throw new StorageError('integrity');
-    return 'saved';
+    return unchanged ? 'unchanged' : 'saved';
 }

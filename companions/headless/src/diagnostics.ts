@@ -16,7 +16,7 @@ const events = [
     'peer.disconnected', 'peer.interrupted', 'heartbeat.sent', 'heartbeat.ack',
     'heartbeat.timeout', 'heartbeat.failed', 'snapshot.requested', 'snapshot.declined',
     'snapshot.timeout', 'snapshot.saved', 'snapshot.unchanged', 'snapshot.failed',
-    'snapshot.confirmed', 'snapshot.confirmation_failed'
+    'snapshot.confirmed', 'snapshot.confirmation_failed', 'kdbx.updated', 'kdbx.current', 'kdbx.failed'
 ] as const;
 const reasons = [
     ...storageErrorCodes, 'relay', 'peer', 'timeout', 'expired', 'handshake', 'interrupted',

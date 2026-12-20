@@ -1,10 +1,12 @@
 import { afterAll, expect, mock, test } from 'bun:test';
 import { IoBrowserCache } from 'storage/io-browser-cache';
 import { Logger } from 'util/logger';
-import { nonce } from '@keewebx/crypto';
-import { joinDeviceNetwork, readDeviceNetwork } from '@keewebx/mesh';
+import { generateIdentity, identity, nonce } from '@keewebx/crypto';
+import { acceptTransfer, authorizeTransfer, joinDeviceNetwork, makeTransferOffer, readDeviceNetwork } from '@keewebx/mesh';
 import type { Device, Removal, VaultState } from '../store';
 import { deviceNames, memberAlias, type MemberLabel } from '../member-state';
+import { publishRoster, receiveRoster, rosterMessage } from '../roster-delivery';
+import { OwnershipExchange } from '../ownership';
 import { watchReport } from '../revisions/report-changes';
 import { requestReader } from '../revisions/transaction';
 import { vaultStateKey } from '../records';
@@ -15,8 +17,10 @@ const io = new IoBrowserCache({ cacheName: 'files', logger: new Logger('test', u
 mock.module('storage', () => ({ Storage: { cache: { io } } }));
 const { addDevice, devices, pairedDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
     clearRemoval, deviceDirectory, grantSecret, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
-    storedRoster, withdrawals } = await import('../store');
+    storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity } =
+    await import('../store');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
+const { rosterSync } = await import('../roster-sync');
 
 // Only prefix ranges are used for scanning grant records and clearing queues.
 const originalRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
@@ -41,8 +45,8 @@ function profile(...initial: Device[]) {
     const db = {
         vaults: new Map<string, VaultState>(),
         deleted: [] as string[][],
-        join(role: 'owner' | 'member', ownerKey: string) {
-            const network = joinDeviceNetwork(readDeviceNetwork(undefined), nonce(), ownerKey, role);
+        join(role: 'owner' | 'member', ownerKey: string, networkId = nonce()) {
+            const network = joinDeviceNetwork(readDeviceNetwork(undefined), networkId, ownerKey, role);
             data.set(JSON.stringify(['device-sync-membership', 1]), network);
             return network;
         },
@@ -433,7 +437,7 @@ test('a member leaving voluntarily notifies only the owner and can retry a faile
     expect(db.notices()).toHaveLength(1);
 });
 
-for (const role of ['owner', 'legacy']) {
+for (const role of ['owner', 'legacy'] as const) {
     test(role + ' departure notifies all direct pairings once and rejects a stale directory', async () => {
         const db = profile(member, otherMember);
         if (role === 'owner') db.join('owner', owner.key);
@@ -464,6 +468,233 @@ test('a late roster cannot revive a removed sibling, evict the local member or r
     })).rejects.toThrow('missing owner');
     expect(await deviceDirectory()).toEqual({ network, devices: [owner] });
     expect(await storedRoster()).toEqual(issued);
+});
+
+async function ownershipChange(view: 'owner' | 'successor' | 'member') {
+    const signer = async () => identity(await generateIdentity());
+    const [issuer, successor, observer, backup] = await Promise.all([signer(), signer(), signer(), signer()]);
+    const pin = { networkId: nonce(), ownerKey: issuer.publicKey };
+    const device = (key: string, kind: Device['kind'], name: string): Device => ({
+        ...pin, key, kind, roster: true, admission: nonce(), secret: nonce(), ...deviceNames('', name)
+    });
+    const phone = device(successor.publicKey, 'mobile', 'Phone');
+    const laptop = device(observer.publicKey, 'desktop', 'Laptop');
+    const node = device(backup.publicKey, 'headless', 'Archive');
+    const members = [phone, laptop, node];
+    const published = await publishRoster(issuer, pin.networkId, 1, members);
+    const { roster } = published;
+    const former = { key: pin.ownerKey, admission: nonce(), name: 'Original' };
+    const offer = makeTransferOffer(roster, phone.key, former, 1_000);
+    const next = await acceptTransfer(successor, roster, offer, 1_001);
+    const transfer = await authorizeTransfer(issuer, roster, offer, next, 1_002);
+
+    // Use the same public roster in all three profiles. Only the issuer
+    // stores the complete set of introductions for the old directory.
+    const recipient = view === 'owner' ? undefined : view === 'successor' ? phone : laptop;
+    const localKey = recipient?.key ?? pin.ownerKey;
+    let list = members;
+    if (recipient) {
+        const direct: Device = { ...pin, key: pin.ownerKey, roster: true, secret: recipient.secret, ...deviceNames('', former.name) };
+        const received = await receiveRoster(pin, localKey, direct, [direct], undefined, rosterMessage(published, recipient));
+        list = received!.devices;
+    }
+    const db = profile(...list);
+    db.join(recipient ? 'member' : 'owner', pin.ownerKey, pin.networkId);
+    const directory = await deviceDirectory();
+    const original = recipient ? { roster, tickets: [] } : published;
+    const previous = view === 'member' ? original : { ...original,
+        pendingOffer: { id: offer.id, peerKey: view === 'owner' ? offer.to : offer.from, expiresAt: offer.expiresAt } };
+    expect(await storeRoster(directory, undefined, previous, current, recipient ? { devices: list, removed: false } : undefined))
+        .toBe(true);
+    const contact = list[0];
+    db.vaults.set('local', {
+        peers: [{ key: contact.key, name: contact.name, secret: nonce(), grantId: nonce(), scope: nonce(), confirmed: 25 }],
+        copyGrants: [{ key: contact.key, id: nonce(), sync: true }],
+        storageGrants: [{ key: node.key, grantId: nonce(), scope: nonce(), membershipDigest: nonce() }],
+        previous: new Uint8Array([1, 2, 3]).buffer
+    });
+    const vaults = structuredClone(db.vaults);
+    const commit = () => commitOwnership(directory, previous, localKey, transfer, current);
+    return { db, directory, previous, localKey, transfer, commit, contact, vaults, issuer, successor, observer, published, members };
+}
+
+for (const view of ['owner', 'successor', 'member'] as const) {
+    test(view + ' preserves concurrent labels, presence, versions and vault grants during transfer', async () => {
+        const { db, previous, transfer, commit, contact, vaults } = await ownershipChange(view);
+        await saveDeviceLabel(contact, { name: 'Personal' }, current);
+        await recordDeviceActivity(list => {
+            const active = list.find(device => device.key === contact.key)!;
+            active.lastSeen = 1_003;
+            active.reportedVersion = '0.5.0-beta.7';
+            active.reportedMeshVersion = '0.1.0';
+            return true;
+        });
+        const before = await devices();
+        expect(await commit()).toEqual({ removed: false, revoked: [] });
+        const { next } = transfer;
+        const reloaded = await deviceDirectory({ includeRosterVersion: true });
+        expect(reloaded.network).toEqual({ phase: 'joined', networkId: next.networkId, revision: next.version,
+            ownerKey: next.ownerKey, role: view === 'successor' ? 'owner' : 'member' });
+        expect(reloaded.rosterVersion).toBe(next.version);
+        expect(reloaded.devices.find(device => device.key === contact.key)).toMatchObject({
+            alias: 'Personal', lastSeen: 1_003, reportedVersion: '0.5.0-beta.7', reportedMeshVersion: '0.1.0'
+        });
+        expect(reloaded.devices).toHaveLength(before.length);
+        for (const device of before) {
+            const updated = reloaded.devices.find(peer => peer.key === device.key)!;
+            const expected = { ...device, ownerKey: next.ownerKey };
+            if (device.key === next.ownerKey) delete expected.admission;
+            else expected.admission = next.members.find(member => member.key === device.key)!.admission;
+            expect(updated).toStrictEqual(expected);
+        }
+        const saved = await storedRoster();
+        expect(saved?.roster).toEqual(next);
+        expect(saved?.tickets).toEqual([]);
+        expect(saved?.awaitingReceipt).toBe(view === 'owner' ? transfer.offer.id : undefined);
+        expect(saved?.transfers).toEqual([{ transfer, ...(view === 'owner' && {
+            prior: { roster: previous.roster, tickets: previous.tickets }
+        }) }]);
+        expect(saved?.inherited).toEqual(view === 'successor' ? next.members.map(member => member.admission) : undefined);
+        expect(db.vaults).toEqual(vaults);
+        expect(db.notices()).toEqual([]);
+        expect(db.deleted).toEqual([]);
+        await expect(commit()).rejects.toThrow('membership changed');
+        expect(await storedRoster()).toEqual(saved);
+    });
+}
+
+test('a forwarded handoff waits for the former owner to supply a missing sibling link', async () => {
+    const { observer, previous, transfer, directory, published, members } = await ownershipChange('member');
+    const [phone, laptop, archive] = members;
+    // The laptop learned the public roster from the phone, but went offline
+    // before the former owner could introduce it to the archive.
+    const partial = directory.devices.filter(peer => peer.key !== archive.key);
+    const db = profile(...partial);
+    db.join('member', transfer.offer.from, transfer.offer.networkId);
+    const before = await deviceDirectory();
+    expect(await storeRoster(before, undefined, previous, current, { devices: partial, removed: false })).toBe(true);
+    const ownership = new OwnershipExchange(current, () => {}, () => {});
+    const changed = mock(() => {});
+    const link = (key: string) => rosterSync(observer, partial.find(peer => peer.key === key)!, current, changed, ownership)!;
+    const forwarded = { ownership: 'commit', transfer };
+    await link(phone.key).receive(JSON.stringify(forwarded), true);
+    expect(changed).not.toHaveBeenCalled();
+    expect(await deviceDirectory()).toEqual(before);
+    expect(await storedRoster()).toEqual(previous);
+
+    const direct = link(transfer.offer.from);
+    expect(JSON.parse((await direct.send(true))!).ownerKey).toBe(transfer.offer.from);
+    const { introductions } = JSON.parse(rosterMessage(published, laptop));
+    await direct.receive(JSON.stringify({ ...forwarded, introductions }), true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect((await storedRoster())?.roster).toEqual(transfer.next);
+    const installed = await deviceDirectory();
+    expect(installed.network.ownerKey).toBe(phone.key);
+    expect(installed.devices).toHaveLength(3);
+    const expected = directory.devices.find(peer => peer.key === archive.key)!;
+    expect(installed.devices.find(peer => peer.key === archive.key)).toEqual({ ...expected, ownerKey: phone.key });
+});
+
+test('a newer roster in another tab wins even when the membership revision and links are unchanged', async () => {
+    const { issuer, members, published, directory, previous, commit, db, vaults } = await ownershipChange('successor');
+    const { roster } = await publishRoster(issuer, published.roster.networkId, 2, members, published);
+    const newer = { roster, tickets: [] };
+    expect(await storeRoster(directory, previous, newer, current, { devices: directory.devices, removed: false })).toBe(true);
+    await expect(commit()).rejects.toThrow('members changed');
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(await storedRoster()).toEqual(newer);
+    expect(db.vaults).toEqual(vaults);
+});
+
+test('a late introduction in the same roster cannot be lost to a stale ownership commit', async () => {
+    const { db, directory, previous, localKey, transfer, vaults } = await ownershipChange('member');
+    // The other tab learned the public roster before the direct introduction.
+    const stale = { ...directory, devices: directory.devices.filter(device => device.kind !== 'headless') };
+    await expect(commitOwnership(stale, previous, localKey, transfer, current)).rejects.toThrow('members changed');
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(await storedRoster()).toEqual(previous);
+    expect(db.vaults).toEqual(vaults);
+    expect(db.deleted).toEqual([]);
+});
+
+test('a failed ownership write rolls back the directory, role, roster and forwarding record together', async () => {
+    const { db, directory, previous, commit, vaults } = await ownershipChange('owner');
+    db.failCommit();
+    await expect(commit()).rejects.toThrow();
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(await storedRoster()).toEqual(previous);
+    expect(db.vaults).toEqual(vaults);
+    expect(db.deleted).toEqual([]);
+    expect(await commit()).toEqual({ removed: false, revoked: [] });
+    expect((await storedRoster())?.transfers).toHaveLength(1);
+});
+
+test('only a committed receipt from the current successor enables voluntary departure', async () => {
+    const { db, commit, transfer, vaults } = await ownershipChange('owner');
+    await commit();
+    const directory = await deviceDirectory();
+    const { id, to } = transfer.offer;
+    const successor = directory.devices.find(device => device.key === to)!;
+    const other = directory.devices.find(device => device.key !== to)!;
+    const saved = await storedRoster();
+    expect(saved?.awaitingReceipt).toBe(id);
+    await expect(beginLeave(directory, current)).rejects.toThrow('ownership transfer pending');
+    expect(await acknowledgeOwnership(other, id, current)).toBe(false);
+    expect(await acknowledgeOwnership(successor, nonce(), current)).toBe(false);
+    await expect(acknowledgeOwnership({ ...successor, secret: nonce() }, id, current)).rejects.toThrow('stale pairing');
+    await expect(acknowledgeOwnership(successor, id, () => false)).rejects.toThrow('stale session');
+    db.failCommit();
+    await expect(acknowledgeOwnership(successor, id, current)).rejects.toThrow();
+    expect(await storedRoster()).toEqual(saved);
+    expect(await acknowledgeOwnership(successor, id, current)).toBe(true);
+    expect(await acknowledgeOwnership(successor, id, current)).toBe(false);
+    const confirmed = await storedRoster();
+    expect(confirmed?.awaitingReceipt).toBeUndefined();
+    expect(confirmed?.transfers).toEqual(saved?.transfers);
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(db.vaults).toEqual(vaults);
+    expect((await beginLeave(directory, current)).phase).toBe('leaving');
+});
+
+for (const via of ['owner notice', 'signed roster']) {
+    test(via + ' allows a removed former owner to finish cleanup even if the receipt never arrived', async () => {
+        const { db, commit, transfer, vaults, successor } = await ownershipChange('owner');
+        await commit();
+        const directory = await deviceDirectory();
+        const saved = await storedRoster();
+        expect(saved?.awaitingReceipt).toBe(transfer.offer.id);
+        if (via === 'owner notice') {
+            const active = directory.devices.find(device => device.key === successor.publicKey)!;
+            await withdraw(active, '', current);
+        } else {
+            const { networkId, version } = transfer.next;
+            const updated = await publishRoster(successor, networkId, version + 1, []);
+            expect(await storeRoster(directory, saved, updated, current, { devices: [], removed: true })).toBe(true);
+        }
+        const reloaded = await deviceDirectory();
+        expect(reloaded.network.phase).toBe('leaving');
+        expect(reloaded.devices).toEqual([]);
+        const pending = await beginLeave(reloaded, current);
+        expect(db.vaults).toEqual(vaults);
+        await finishLeave(pending, current, cleaned);
+        expect((await deviceDirectory()).network.phase).toBe('detached');
+        expect(await storedRoster()).toBeUndefined();
+        expect(db.notices()).toEqual([]);
+    });
+}
+
+test('an invalid authorization, mismatched local role or cancelled session cannot change ownership', async () => {
+    const { db, directory, previous, localKey, transfer, vaults } = await ownershipChange('owner');
+    const writes = db.writes();
+    const invalid = { ...transfer, signature: transfer.next.signature };
+    await expect(commitOwnership(directory, previous, localKey, invalid, current)).rejects.toThrow('signature');
+    await expect(commitOwnership(directory, previous, transfer.offer.to, transfer, current)).rejects.toThrow('invalid owner');
+    await expect(commitOwnership(directory, previous, localKey, transfer, () => false)).rejects.toThrow('stale transfer');
+    expect(db.writes()).toBe(writes);
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(await storedRoster()).toEqual(previous);
+    expect(db.vaults).toEqual(vaults);
+    expect(db.notices()).toEqual([]);
 });
 
 async function grantWrite(edit: (store: IDBObjectStore, read: ReturnType<typeof requestReader>) => void) {
@@ -528,4 +759,136 @@ test('a withdrawal before first unlock preserves the copy but disables only its 
     expect((await withdrawals(peer.key)).has(scope)).toBe(true);
     await withdraw(peer, '', current);
     expect((await withdrawals(peer.key)).size).toBe(0);
+});
+
+test('a tab opened before acceptance cannot leave while another tab is awaiting the owner decision', async () => {
+    const { db, directory, contact, previous, transfer, vaults } = await ownershipChange('successor');
+    const { id, from } = transfer.offer;
+    await updatePendingOffer(directory, previous, contact, id, 'withdraw', current);
+    const tab = await deviceDirectory({ includeRosterVersion: true });
+    const snapshot = (await storedRoster())!;
+    expect(tab.pendingOwnership).toBeUndefined();
+    const expiresAt = Date.now() + 60_000;
+    const record = () => updatePendingOffer(directory, snapshot, contact, id, 'record', current, expiresAt);
+    db.failCommit();
+    await expect(record()).rejects.toThrow();
+    expect(await storedRoster()).toEqual(snapshot);
+    await record();
+    await record();
+    await expect(updatePendingOffer(tab, snapshot, contact, nonce(), 'record', current, expiresAt))
+        .rejects.toThrow('another offer is pending');
+    await expect(beginLeave(tab, current)).rejects.toThrow('ownership transfer pending');
+    expect((await deviceDirectory({ includeRosterVersion: true })).pendingOwnership).toBe(from);
+    expect((await storedRoster())?.pendingOffer).toEqual({ id, peerKey: from, expiresAt });
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(db.vaults).toEqual(vaults);
+});
+
+test('an early recovery request or a second tab cannot replace a live offer', async () => {
+    const { issuer, contact, directory, previous } = await ownershipChange('owner');
+    const id = nonce();
+    const expiresAt = Date.now() + 60_000;
+    await updatePendingOffer(directory, previous, contact, id, 'record', current, expiresAt);
+    const active = (await storedRoster())!;
+    expect(active.pendingOffer).toEqual({ id, peerKey: contact.key, expiresAt });
+    await expect(updatePendingOffer(directory, active, contact, nonce(), 'record', current, expiresAt))
+        .rejects.toThrow('another offer is pending');
+    const sender = new OwnershipExchange(current, () => {}, () => {});
+    const link = rosterSync(issuer, contact, current, cleaned, sender)!;
+    await link.receive(JSON.stringify({ ownership: 'sync', ownerKey: issuer.publicKey,
+        version: active.roster.version, resolving: id }), true);
+    expect(JSON.parse((await link.send(true))!).ownership).toBe('sync');
+    expect(await storedRoster()).toEqual(active);
+});
+
+// The two profiles have distinct IndexedDB snapshots and the same pairing.
+// Switch the cache only between completed operations. Both links are fresh,
+// with no in-memory offer left over from the interrupted confirmation.
+async function interruptedOwnership() {
+    const { issuer, successor, contact, published, members, transfer, db, vaults } = await ownershipChange('successor');
+    const { from, to, networkId, id } = transfer.offer;
+    const recipientDb = io.db!;
+    const recipient = new OwnershipExchange(current, () => {}, () => {});
+    const recipientLink = rosterSync(successor, contact, current, cleaned, recipient)!;
+    const phone = members.find(device => device.key === to)!;
+    const source = profile(...members);
+    source.join('owner', from, networkId);
+    const issuerDb = io.db!;
+    const directory = await deviceDirectory();
+    const pending = { ...published, pendingOffer: { id, peerKey: to, expiresAt: transfer.offer.expiresAt } };
+    expect(await storeRoster(directory, undefined, pending, current)).toBe(true);
+    const commit = () => commitOwnership(directory, pending, from, transfer, current);
+    const sender = new OwnershipExchange(current, () => {}, () => {});
+    const senderLink = rosterSync(issuer, phone, current, cleaned, sender)!;
+    async function reconnect() {
+        io.db = recipientDb;
+        const query = (await recipientLink.send(true))!;
+        expect(JSON.parse(query)).toMatchObject({ ownership: 'sync', ownerKey: from, resolving: id });
+        expect(recipient.state).toEqual({ kind: 'accepted', peerKey: from });
+        io.db = issuerDb;
+        await senderLink.receive(query, true);
+        return (await senderLink.send(true))!;
+    }
+    return { issuerDb, recipientDb, sender, recipient, senderLink, recipientLink, transfer, commit, reconnect, db, vaults };
+}
+
+test('recovery withdraws an uncommitted offer before replying and a delayed owner commit cannot revive it', async () => {
+    const { recipientDb, recipient, recipientLink, transfer, commit, reconnect, db, vaults } = await interruptedOwnership();
+    const { from, id, expiresAt } = transfer.offer;
+    const answer = await reconnect();
+    expect(JSON.parse(answer)).toEqual({ ownership: 'withdrawn', id });
+    expect((await storedRoster())?.pendingOffer).toBeUndefined();
+    await expect(commit()).rejects.toThrow('offer no longer pending');
+    expect((await deviceDirectory()).network).toMatchObject({ role: 'owner', ownerKey: from });
+    expect((await storedRoster())?.transfers).toBeUndefined();
+
+    io.db = recipientDb;
+    await recipientLink.receive(JSON.stringify({ ownership: 'withdrawn', id: nonce() }), true);
+    expect((await storedRoster())?.pendingOffer).toEqual({ id, peerKey: from, expiresAt });
+    db.failCommit();
+    await expect(recipientLink.receive(answer, true)).rejects.toThrow();
+    expect(recipient.state?.kind).toBe('accepted');
+    expect((await storedRoster())?.pendingOffer).toEqual({ id, peerKey: from, expiresAt });
+    await recipientLink.receive(answer, true);
+    expect(recipient.state).toEqual({ kind: 'declined', peerKey: from });
+    expect((await storedRoster())?.pendingOffer).toBeUndefined();
+    await expect(recipientLink.receive(JSON.stringify({ ownership: 'commit', transfer }), true))
+        .rejects.toThrow('offer no longer pending');
+    const restored = await deviceDirectory({ includeRosterVersion: true });
+    expect(restored.pendingOwnership).toBeUndefined();
+    expect(restored.network).toMatchObject({ role: 'member', ownerKey: from });
+    expect(db.vaults).toEqual(vaults);
+    expect((await beginLeave(restored, current)).phase).toBe('leaving');
+});
+
+test('a reconnect after owner demotion replays the committed decision and returns a durable successor receipt', async () => {
+    const { issuerDb, recipientDb, sender, recipient, senderLink, recipientLink,
+        transfer, commit, reconnect, db, vaults } = await interruptedOwnership();
+    const { id, from, to } = transfer.offer;
+    expect(await commit()).toEqual({ revoked: [], removed: false });
+    const answer = await reconnect();
+    expect(JSON.parse(answer)).toMatchObject({ ownership: 'commit', transfer });
+    expect(sender.state).toEqual({ kind: 'accepted', peerKey: to });
+    expect((await storedRoster())?.awaitingReceipt).toBe(id);
+    await expect(beginLeave(await deviceDirectory(), current)).rejects.toThrow('ownership transfer pending');
+
+    io.db = recipientDb;
+    await recipientLink.receive(answer, true);
+    expect(recipient.state).toEqual({ kind: 'complete', peerKey: from });
+    expect((await deviceDirectory()).network).toMatchObject({ role: 'owner', ownerKey: to });
+    const installed = await storedRoster();
+    expect(installed?.pendingOffer).toBeUndefined();
+    expect(installed?.roster).toEqual(transfer.next);
+    expect(installed?.transfers).toEqual([{ transfer }]);
+    expect(db.vaults).toEqual(vaults);
+    const receipt = (await recipientLink.send(true))!;
+    expect(JSON.parse(receipt)).toMatchObject({ ownership: 'sync', ownerKey: to, receipt: id });
+
+    io.db = issuerDb;
+    await senderLink.receive(receipt, true);
+    expect(sender.state).toEqual({ kind: 'complete', peerKey: to });
+    expect((await storedRoster())?.awaitingReceipt).toBeUndefined();
+    const restored = await deviceDirectory({ includeRosterVersion: true });
+    expect(restored.pendingOwnership).toBeUndefined();
+    expect(restored.network).toMatchObject({ role: 'member', ownerKey: to });
 });

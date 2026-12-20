@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { networkAdmission } from '../../extensions/keewebx-mesh/tests/revision-admission-fixture';
 import { openSettings, openSyncPanel, reopen } from '../core/queue-editor';
 import { revisionFixture } from '../core/revision-fixture';
-import { expandMembers } from '../core/vault-utilities';
+import { expandDeviceOptions, expandVaultDetails, selectMeshTab } from '../core/vault-utilities';
 
 declare global {
     interface Window { networkAdmission: typeof networkAdmission }
@@ -36,6 +36,7 @@ async function compareCodes(panels: Locator[]) {
 }
 
 async function pairEditors(owner: Page, guest: Page) {
+    await Promise.all([owner, guest].map(page => selectMeshTab(page, 'Devices')));
     await owner.getByRole('button', { name: 'Create network', exact: true }).click();
     await expect(guest.getByRole('button', { name: /^Join existing network/ })).toBeVisible();
     await owner.getByRole('button', { name: 'Invite device Show QR code' }).click();
@@ -44,12 +45,16 @@ async function pairEditors(owner: Page, guest: Page) {
     await compareCodes([owner, guest].map(page => page.locator('.device-sync__pair')));
     await owner.getByRole('button', { name: 'Codes match. Pair devices' }).click();
     const remove = (page: Page) => page.getByRole('button', { name: 'Remove device', exact: true });
-    await expect(guest.getByRole('button', { name: 'Leave network', exact: true })).toBeVisible({ timeout: 30_000 });
-    await Promise.all([owner, guest].map(expandMembers));
-    await expect(remove(owner)).toBeVisible({ timeout: 30_000 });
-    await expect(guest.locator('.device-sync__peer')).toHaveCount(1);
+    await Promise.all([owner, guest].map(async page => {
+        await expect(page.locator('.device-sync__peer')).toHaveCount(1, { timeout: 30_000 });
+        await expandDeviceOptions(page);
+    }));
+    await expect(remove(owner)).toBeVisible();
     await expect(remove(guest)).toHaveCount(0);
-    await expect(guest.getByRole('button', { name: 'Add device', exact: true, includeHidden: true })).toHaveCount(0);
+    await expect(owner.getByRole('button', { name: /^Invite device/ })).toBeVisible({ timeout: 30_000 });
+    await expect(guest.getByRole('button', { name: /^(Invite device|Add Headless)/, includeHidden: true })).toHaveCount(0);
+    await selectMeshTab(guest, 'Settings');
+    await expect(guest.getByRole('button', { name: 'Leave network', exact: true })).toBeVisible();
 }
 
 function repairButton(page: Page) {
@@ -57,6 +62,7 @@ function repairButton(page: Page) {
 }
 
 async function openCatalog(page: Page) {
+    await selectMeshTab(page, 'Settings');
     await page.getByText('Advanced settings', { exact: true }).click();
     await page.getByText('Shared history catalog', { exact: true }).click();
 }
@@ -80,7 +86,7 @@ async function joinCatalog(owner: Page, guest: Page, password: string) {
     // Resume the same invitation on both sides. Neither editor can finish alone.
     await Promise.all(pages.map(async (page, index) => {
         await reopen(page, password, 'Travel');
-        await openSyncPanel(page);
+        await openSyncPanel(page, 'Settings');
         await openCatalog(page);
         await expect(finish[index]).toBeEnabled();
     }));
@@ -138,16 +144,18 @@ test('two editors repair missing KDBX history from settings without changing the
         await Promise.all(pages.map(async page => {
             await page.bringToFront();
             await reopen(page, password, 'Travel');
-            await openSyncPanel(page);
+            await openSyncPanel(page, 'Settings');
             await openCatalog(page);
             await expect(repairButton(page)).toBeVisible();
             await expect(repairButton(page)).toBeEnabled();
         }));
         console.log('PASS repair action available on both editors after restart');
-        await owner.getByText('Local version history', { exact: true }).click();
+        const vault = await expandVaultDetails(owner, 'Tasks');
+        await vault.getByText('Local version history', { exact: true }).click();
         await owner.getByRole('button', { name: 'Share branch history', exact: true }).click();
         await expect(owner.getByText('Versions available for repair · 3', { exact: true })).toBeVisible();
-        console.log('PASS owner prepared three versions from local history in settings');
+        console.log('PASS owner prepared three versions from local vault history');
+        await selectMeshTab(owner, 'Settings');
         const repair = async (expected: number) => {
             await Promise.all(pages.map(page => repairButton(page).click()));
             await Promise.all(pages.map(page => expect(page.getByText(

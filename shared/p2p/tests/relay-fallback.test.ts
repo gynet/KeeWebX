@@ -70,27 +70,35 @@ test('absent peers, discovery failures and successful direct sessions never requ
     } finally { await Promise.all(sessions.map(session => session.close())); }
 });
 
-test.each(['liveCatalog', 'interactiveCatalog', 'deviceVersions'] as const)('relay fallback negotiates %s and keeps pings out of band', async feature => {
+const features = ['liveCatalog', 'interactiveCatalog', 'deviceVersions', 'componentVersions', 'ownerTransfer'] as const;
+test.each(features)('relay fallback negotiates %s and keeps pings out of band', async feature => {
     const grant = temporaryRelay();
     const wire = observedLink();
     const room = await route(nonce(), { ...network, requestRelay: async () => grant }, 'catalog');
     const reply = Promise.withResolvers<number>();
     const ping = mock(() => reply.promise);
+    const reportsVersion = feature === 'deviceVersions' || feature === 'componentVersions';
     const transport: PairTransport = {
         open(address, events, mode) {
             const channel = wire.transport.open(address, events, mode);
-            return address.turn ? { ...channel, [feature]: true, ping } : channel;
+            return address.turn ? {
+                ...channel, deviceVersions: reportsVersion, componentVersions: feature === 'componentVersions',
+                [feature]: true, ping
+            } : channel;
         }
     };
     const keys = await Promise.all([me(), me()]);
     const received: string[][] = [];
     const versions: string[] = [];
+    const components: (string | undefined)[] = [];
     const ready: boolean[] = [];
     const sessions = keys.map((key, i) =>
         connect(transport, room, key, 'catalog', keys[1 - i].publicKey, {
             [feature]: true, check() {}, closed() {},
-            ...(feature === 'deviceVersions' && {
-                deviceVersion: '0.5.0-beta.' + (i + 1), versioned(version: string) { versions[i] = version; }
+            ...(reportsVersion && {
+                deviceVersion: '0.5.0-beta.' + (i + 1),
+                componentVersion: '0.1.' + i,
+                versioned(version: string, component?: string) { versions[i] = version; components[i] = component; }
             }),
             async ready() { ready.push(sessions[i][feature] === true); },
             async message(fields) { received.push(fields); }
@@ -107,7 +115,8 @@ test.each(['liveCatalog', 'interactiveCatalog', 'deviceVersions'] as const)('rel
         expect(ping).not.toHaveBeenCalled();
         await wire.handshake();
         expect(ready).toEqual([true, true]);
-        expect(versions).toEqual(feature === 'deviceVersions' ? ['0.5.0-beta.2', '0.5.0-beta.1'] : []);
+        expect(versions).toEqual(reportsVersion ? ['0.5.0-beta.2', '0.5.0-beta.1'] : []);
+        expect(components).toEqual(feature === 'componentVersions' ? ['0.1.1', '0.1.0'] : reportsVersion ? [undefined, undefined] : []);
         const pending = session.ping!();
         await session.send(['listing']);
         await wire.drain();

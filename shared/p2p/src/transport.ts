@@ -51,6 +51,10 @@ export interface ChannelEvents {
     deviceNames?: boolean;
     /** A capability flag only. The actual client version belongs to the paired session. */
     deviceVersions?: boolean;
+    /** Accept the optional component field on the existing device version message. */
+    componentVersions?: boolean;
+    /** Supports ownership transfer in a paired roster. This is not an authorization. */
+    ownerTransfer?: boolean;
     negotiating?(): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     connected(localBinding: string, remoteBinding: string): Promise<void>;
@@ -65,6 +69,8 @@ export interface Channel {
     readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
     readonly deviceVersions?: boolean;
+    readonly componentVersions?: boolean;
+    readonly ownerTransfer?: boolean;
     /** Transport round-trip time in milliseconds. Does not acknowledge application messages. */
     ping?(): Promise<number>;
     /** Sessions check after signing. A buffering transport must recheck after

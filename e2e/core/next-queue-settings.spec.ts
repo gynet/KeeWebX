@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import { interruptRecentWrites } from './recent-fixture';
 import { revisionFixture } from './revision-fixture';
-import { activateVaultUtility, expandMembers } from './vault-utilities';
+import { activateVaultUtility, backFromSyncPanel, expandDeviceOptions, expandVaultDetails, selectMeshTab } from './vault-utilities';
 import {
     addInvalidQueueRow, checkSaved, editEntry, historyRows, offlineEditor, openSettings, openSyncPanel,
     reopen, simulateOffline, stopControls
@@ -101,7 +101,7 @@ test('an offline tab cannot attribute a replacement file confirmation to its ope
     await page.bringToFront();
     await expect(vault).toContainText('1 selected · 1 synced before · 0 confirmed this version');
     await writer.close();
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await backFromSyncPanel(page);
     await expect(page.locator('.entry-row').filter({ hasText: 'Travel' })).toBeVisible();
     const status = page.locator('.vault-p2p');
     const match = 'Last confirmation matches this saved version';
@@ -128,21 +128,25 @@ test('the local device name follows the vault owner across offline reloads', { t
     const owner = vault.locator('.vault-owner');
     const name = 'Office'.repeat(8);
     await expect(owner).toHaveText(['Original owner · Desktop browser (This device)']);
+    await selectMeshTab(page, 'Settings');
     await self.getByRole('button', { name: 'Rename this device' }).click();
     const field = self.getByLabel('This device name', { exact: true });
     await expect(field).toHaveValue('');
     await field.fill(' ' + name + ' ');
     await self.getByRole('button', { name: 'Save name' }).click();
     await expect(self.locator('strong')).toHaveText(name);
-    await expect(owner).toHaveText(['Original owner · ' + name + ' (This device)']);
     expect(await self.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await selectMeshTab(page, 'Vaults');
+    await expect(owner).toHaveText(['Original owner · ' + name + ' (This device)']);
     await reopen(page, password, 'Travel');
     await openSyncPanel(page);
-    await expect(self.locator('strong')).toHaveText(name);
     await expect(owner).toHaveText(['Original owner · ' + name + ' (This device)']);
+    await selectMeshTab(page, 'Settings');
+    await expect(self.locator('strong')).toHaveText(name);
     await self.getByRole('button', { name: 'Rename this device' }).click();
     await field.fill('');
     await self.getByRole('button', { name: 'Save name' }).click();
+    await selectMeshTab(page, 'Vaults');
     await expect(owner).toHaveText(['Original owner · Desktop browser (This device)']);
 });
 
@@ -179,8 +183,8 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
         await expect(status).toContainText('Last confirmation matches this saved version');
     }
     async function rename(from: string, value: string, expected: string) {
-        await openSyncPanel(page);
-        await expandMembers(page);
+        await openSyncPanel(page, 'Devices');
+        await expandDeviceOptions(page, from);
         const edit = member.getByRole('button', { name: 'Rename ' + from, exact: true });
         await expect(edit).toBeVisible();
         await edit.click();
@@ -191,13 +195,14 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
         const type = member.getByLabel('Device type for ' + expected, { exact: true });
         await expect(type).toHaveValue('mobile');
         await expect(type.locator('option[value="headless"]')).toHaveCount(0);
+        expect(await member.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await expandVaultDetails(page, 'Tasks');
         const links = vault.locator('details.vault-links');
         await expect(links).toHaveJSProperty('open', false);
         await links.locator('summary').click();
         await expect(links.getByRole('checkbox', { name: 'Sync Tasks with ' + expected, exact: true })).toBeChecked();
         await expect(vault.locator('.vault-owner')).toHaveText(['Original owner · Desktop browser (This device)']);
-        expect(await member.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-        await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+        await backFromSyncPanel(page);
         await checkVault(expected);
         await reopen(page, password, 'Travel');
         await checkVault(expected);
@@ -263,7 +268,7 @@ test('ordinary saves while offline persist the exact files and link the next edi
         const enabled = await openSyncPanel(page);
         await enabled.uncheck();
         await enabled.check();
-        await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+        await backFromSyncPanel(page);
         const second = await edit('Travel A', 'Travel B', 2);
         expect(second.parents).toEqual([first.id]);
         expect(second.tasks).toEqual([first.id, second.id].sort());
@@ -362,7 +367,7 @@ test('stopping a vault with an unsaved edit leaves it pending for a final local 
     await expect(panel).not.toContainText('Queued uploads');
     await stopSync(true);
     await expect(stop).toHaveCount(0);
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await backFromSyncPanel(page);
     await expect(page.locator('#sync-state')).toHaveClass(/sync--pending/);
     await activateVaultUtility(page, 'Lock');
     await expect(page.locator('#password')).toBeVisible();
@@ -375,7 +380,6 @@ test('stopping a vault with an unsaved edit leaves it pending for a final local 
 test('stopping one vault cancels its queue while keeping its local file and versions across restart', { tag: '@queue-smoke' }, async ({ page }) => {
     const app = await offlineEditor(page);
     const { panel, stop, stopSync } = stopControls(page);
-    const back = page.getByRole('button', { name: 'Back to vault', exact: true });
 
     await reopen(page, app.password, 'Travel');
     await editEntry(page, 'Travel', 'Copied once');
@@ -386,7 +390,7 @@ test('stopping one vault cancels its queue while keeping its local file and vers
     await openSyncPanel(page);
     await expect(panel).toContainText('Queued uploads · 0');
     await expect(stop).toBeEnabled();
-    await back.click();
+    await backFromSyncPanel(page);
     await editEntry(page, 'Copied once', 'Keep locally');
     await expect(page.getByText('Queued uploads · 1', { exact: true }).first()).toBeVisible();
     const second = await checkSaved(app, 'Keep locally', 2);

@@ -1,12 +1,14 @@
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { spawn, spawnSync } from 'node:child_process';
 import EventEmitter from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 import { openSyncPanel } from '../core/queue-editor';
-import { expandMembers } from '../core/vault-utilities';
+import { expandDeviceOptions, expandMembers, expandVaultDetails, selectMeshTab } from '../core/vault-utilities';
 import { version as headlessVersion } from '../../companions/headless/package.json';
 
 const password = 'disposable fixture';
@@ -114,12 +116,39 @@ function startNode(executable: string, config: string) {
     };
 }
 
+async function verifyKdbx(directory: string, title?: string) {
+    function readCopy() {
+        const files = readdirSync(directory, { withFileTypes: true }).filter(file => /\.kdbx$/i.test(file.name));
+        if (files.length !== 1 || !files[0].isFile() || !files[0].name.includes(vaultName)) {
+            throw Error('Expected one standalone KDBX named for the shared vault');
+        }
+        return { name: files[0].name, bytes: readFileSync(join(directory, files[0].name)) };
+    }
+    const copy = readCopy();
+    kdbx.CryptoEngine.setArgon2Impl(argon2);
+    const credentials = new kdbx.Credentials(kdbx.ProtectedValue.fromString(password));
+    const db = await kdbx.Kdbx.load(Uint8Array.from(copy.bytes).buffer, credentials)
+        .catch(() => { throw Error('Could not reopen the standalone KDBX with the original vault password'); });
+    const entries = db.groups.flatMap(group => [...group.allEntries()]);
+    if (db.meta.name !== vaultName || entries.length !== (title === undefined ? 0 : 1) ||
+        (title !== undefined && entries[0].fields.get('Title') !== title)) {
+        throw Error('Unexpected contents in the standalone KDBX');
+    }
+    // Keep filenames, bytes and decrypted fields out of assertion reports.
+    return function checkUnchanged() {
+        const current = readCopy();
+        if (current.name !== copy.name || !current.bytes.equals(copy.bytes)) {
+            throw Error('The standalone KDBX changed without a new revision');
+        }
+    };
+}
+
 function nodeFixture(executable: string, root: string) {
     const profile = join(root, 'profile');
     const store = join(root, 'store');
     const invitationFile = join(root, 'invite.kwx-pair');
     const config = join(root, 'node.json');
-    writeFileSync(config, JSON.stringify({ profile, store, invitationFile }), { mode: 0o600, flag: 'wx' });
+    writeFileSync(config, JSON.stringify({ dir: root, invitationFile }), { mode: 0o600, flag: 'wx' });
     function run(...args: string[]) {
         const result = spawnSync(executable, args, {
             stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8',
@@ -131,6 +160,9 @@ function nodeFixture(executable: string, root: string) {
     let node: ReturnType<typeof startNode> | undefined;
     return {
         invitationFile,
+        verifyExport(title?: string) {
+            return verifyKdbx(join(root, 'backups'), title);
+        },
         start() {
             if (node) throw Error('The previous node is still running');
             node = startNode(executable, config);
@@ -217,13 +249,14 @@ test.beforeEach(async ({ page }) => {
     await page.getByLabel('Confirm password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Create vault', exact: true }).click();
     await expect(page.locator('#sync-state')).toHaveText('Up to date', { timeout: 30_000 });
-    const enabled = await openSyncPanel(page);
+    const enabled = await openSyncPanel(page, 'Settings');
     await enabled.check();
     const self = page.locator('.device-sync__self');
     await self.getByRole('button', { name: 'Rename this device', exact: true }).click();
     await self.getByLabel('This device name', { exact: true }).fill(browserName);
     await self.getByRole('button', { name: 'Save name', exact: true }).click();
     await expect(self.locator('strong')).toHaveText(browserName);
+    await selectMeshTab(page, 'Devices');
 });
 
 function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
@@ -286,8 +319,9 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     async function pair(mode: 'new' | 'switch-apps' | 'replace') {
         if (mode !== 'replace') {
             await page.getByRole('button', { name: 'Create network', exact: true }).click();
-            await expect(page.getByRole('button', { name: /^Add Headless/ })).toBeVisible();
         }
+        const add = panel.getByRole('button', { name: /^Add Headless/ });
+        await expect(add).toBeVisible();
         const node = cli.start();
         await node.invitation(cli.invitationFile);
         await panel.locator('input[type=file]:not([capture])').setInputFiles(cli.invitationFile);
@@ -299,8 +333,10 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
             await member.waitFor({ timeout: 45_000 });
         };
         await Promise.all([node.confirm(code), browser()]);
-        // The pairing form stays mounted until the final receipt.
-        await expect(panel).toHaveCount(0, { timeout: 15_000 });
+        // The owner can invite another device once the final receipt arrives.
+        await expect(comparison).toHaveCount(0, { timeout: 15_000 });
+        await expect(add).toBeVisible();
+        await expect(panel.getByRole('button', { name: /^Invite device/ })).toBeVisible();
         await expect(member).toHaveText([mode === 'replace' ? localAlias : deviceName]);
         await online(node);
         cli.checkDevices(1);
@@ -318,6 +354,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     cli.checkEmpty();
     const kind = devices.getByText('Headless node', { exact: true });
     await expect(kind).toBeVisible();
+    await expandDeviceOptions(page, deviceName);
     await expect(devices.getByRole('combobox')).toHaveCount(0);
     await expect(devices.getByText('v' + headlessVersion, { exact: true })).toBeVisible();
     await expect(devices.locator('.vault-sharing, .vault-offers')).toHaveCount(0);
@@ -333,15 +370,15 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(page.locator('.device-sync')).toHaveCount(0);
     await expect(homeBackup).toHaveCount(0);
     cli.checkEmpty();
-    await openSyncPanel(page);
-    await expandMembers(page);
+    await openSyncPanel(page, 'Settings');
+    await expect(page.locator('.device-sync__self strong')).toHaveText(browserName);
+    await online(first);
     await member.waitFor({ timeout: 15_000 });
     await expect(member).toHaveText(deviceName);
-    await expect(page.locator('.device-sync__self strong')).toHaveText(browserName);
     await expect(kind).toBeVisible();
     await expect(devices.getByText('v' + headlessVersion, { exact: true })).toBeVisible();
+    await expandVaultDetails(page, vaultName);
     await expect(page.getByRole('group', { name: 'Storage destinations' })).toHaveCount(0);
-    await online(first);
     await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
@@ -349,12 +386,14 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await share.click();
     await expect(share).toBeChecked();
     await first.snapshot('saved');
-    await online(first);
     await confirmed(meshBackup);
+    await online(first);
+    const checkInitialExport = await cli.verifyExport();
     await cli.expectDeliverySince(beforeShare);
     await cli.stop();
     cli.checkBackup();
-    await expect(status).toHaveText(/^(Not connected|Connecting…)$/, { timeout: 45_000 });
+    await expect(status).toHaveAttribute('data-presence', /^(disconnected|connecting)$/, { timeout: 45_000 });
+    await expect(status).toHaveText('Offline');
     await expect(devices.getByText('0 of 1 online', { exact: true })).toBeVisible();
 
     // A fresh app session must resume the saved grant before Mesh is ever opened.
@@ -376,6 +415,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const mobile = await browse.isVisible();
     if (mobile) await browse.click();
     await confirmed(homeBackup);
+    checkInitialExport();
     cli.checkBackup();
 
     if (process.env.KEEWEBX_TEST_SUSPEND === '1') {
@@ -390,6 +430,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
             await expect(homeBackup).not.toHaveAttribute('data-presence', 'online');
         });
         await confirmed(homeBackup);
+        checkInitialExport();
         cli.checkBackup();
     }
     // Editing and saving with the settings panel closed must deliver exactly one new revision.
@@ -407,15 +448,17 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(devices).toHaveCount(0);
     if (mobile) await browse.click();
     await confirmed(homeBackup);
+    const checkEditedExport = await cli.verifyExport(title);
     if (mobile) await browse.click();
     await cli.expectDeliverySince(beforeEdit);
     cli.checkBackup(2);
 
-    await openSyncPanel(page);
+    await openSyncPanel(page, 'Devices');
     await online(second);
-    await confirmed(meshBackup);
     await expect(kind).toBeVisible();
     await expect(member).toHaveText(deviceName);
+    await expandVaultDetails(page, vaultName);
+    await confirmed(meshBackup);
     await expect(share).toBeVisible();
     await expect(share).toBeChecked();
     expect(invitationStamp()).toBe(before);
@@ -426,16 +469,19 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await cli.stop();
     cli.checkDevices(0);
     cli.checkBackup(2);
+    checkEditedExport();
 });
 
 test('a one-sided unpair can be repaired from the locked start screen without restoring old sharing', async ({ page, cli }) => {
     const { pair, online, devices, member, share, meshBackup, confirmed, expectLockedProfile } =
         meshPanel(page, cli);
     const first = await pair('switch-apps');
+    await expandDeviceOptions(page, deviceName);
     await devices.getByRole('button', { name: 'Rename ' + deviceName, exact: true }).click();
     await devices.getByLabel('Device name', { exact: true }).fill(localAlias);
     await devices.getByRole('button', { name: 'Save name', exact: true }).click();
     await expect(member).toHaveText([localAlias]);
+    await expandVaultDetails(page, vaultName);
     await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await share.click();
@@ -455,9 +501,9 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
     await expandMembers(page);
     await expectLockedProfile();
-    await page.getByRole('button', { name: 'Add device', exact: true }).click();
     const second = await pair('replace');
     await expectLockedProfile();
+    await expandDeviceOptions(page, localAlias);
     await expect(devices.getByRole('button', { name: 'Remove device' })).toHaveCount(1);
     const beforeReload = await cli.directSession('empty');
 
@@ -465,9 +511,10 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     await page.locator('#password').fill(password);
     await page.locator('#unlock').click();
     await cli.directSession('empty', beforeReload);
-    await openSyncPanel(page);
+    await openSyncPanel(page, 'Devices');
     await online(second);
     await expect(member).toHaveText([localAlias]);
+    await expandVaultDetails(page, vaultName);
     await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
@@ -485,17 +532,20 @@ test('a one-sided unpair can be repaired from the locked start screen without re
 test('offline Headless receives owner removal on restart and keeps the backup without reconnecting', async ({ page, cli }) => {
     const { pair, devices, member, share, meshBackup, confirmed } = meshPanel(page, cli);
     const first = await pair('new');
+    await expandVaultDetails(page, vaultName);
     await share.click();
     await expect(share).toBeChecked();
     await first.snapshot('saved');
     await confirmed(meshBackup);
     await cli.stop();
     cli.checkBackup();
+    await expandDeviceOptions(page, deviceName);
     await expect(devices.getByText('0 of 1 online', { exact: true })).toBeVisible({ timeout: 45_000 });
 
     page.once('dialog', dialog => dialog.accept());
     await devices.getByRole('button', { name: 'Remove device', exact: true }).click();
     await expect(member).toHaveCount(0);
+    await expandVaultDetails(page, vaultName);
     await expect(meshBackup).toHaveCount(0);
     cli.checkDevices(1);
 

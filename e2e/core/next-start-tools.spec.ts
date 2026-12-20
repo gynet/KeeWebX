@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectMeshTab } from './vault-utilities';
 
 for (const width of [320, 390, 1280]) test(`vault actions and direct utilities at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -33,17 +34,20 @@ for (const width of [320, 390, 1280]) test(`vault actions and direct utilities a
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await side.getByRole('button', { name: 'Pair a device' }).click();
+    const pair = side.getByRole('button', { name: 'Pair a device', exact: true });
+    await pair.click();
+    const mesh = page.getByRole('main', { name: 'Mesh', exact: true });
+    await expect(mesh.getByRole('tab', { selected: true })).toHaveAccessibleName('Devices');
     await expect(page.getByText(/Devices connect directly by default/)).toBeVisible();
-    const toggle = page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
+    const toggle = mesh.getByRole('checkbox', { name: 'Enable device sync', exact: true });
     await expect(toggle).toBeVisible();
     await expect(toggle).not.toBeChecked();
-    const state = page.locator('.device-sync__toggle > .muted');
-    if (width === 320) await expect(state).toBeHidden();
-    else await expect(state).toBeVisible();
-    await expect(page.locator('.device-sync')).not.toContainText('P2P');
-    const network = page.locator('details.device-sync__network');
-    const diagnostics = page.locator('details.device-sync__network-report summary');
+    await expect(mesh.locator('.device-sync__toggle > .muted')).toHaveCount(0);
+    await expect(mesh.locator('.device-sync')).not.toContainText('P2P');
+    await expect(mesh.getByText('Advanced settings', { exact: true })).toBeHidden();
+    const settings = await selectMeshTab(page, 'Settings');
+    const network = settings.locator('details.device-sync__network');
+    const diagnostics = settings.locator('details.device-sync__network-report summary');
     await expect(diagnostics).toBeVisible();
     await expect(diagnostics).toHaveText('Network diagnostics');
     await expect(network).toBeVisible();
@@ -55,6 +59,8 @@ for (const width of [320, 390, 1280]) test(`vault actions and direct utilities a
     await expect(network.getByLabel('Device discovery relays (wss://)')).toBeVisible();
     await expect(network.getByText(/Both can see your IP address and connection times/)).toBeVisible();
     await expect(network.locator('textarea')).toHaveCount(2);
+    await mesh.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(pair).toBeFocused();
 });
 
 test('a previous generator close cannot cancel the next dialog', async ({ page }) => {

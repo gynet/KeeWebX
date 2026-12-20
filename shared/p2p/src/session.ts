@@ -6,7 +6,8 @@ export interface DeviceNameEvents {
     deviceName?: string;
     named?(name: string): void | Promise<void>;
     deviceVersion?: string;
-    versioned?(version: string): void | Promise<void>;
+    componentVersion?: string;
+    versioned?(version: string, componentVersion?: string): void | Promise<void>;
 }
 
 export function normalizeDeviceName(value: string): string {
@@ -35,6 +36,8 @@ export interface Session {
     readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
     readonly deviceVersions?: boolean;
+    readonly componentVersions?: boolean;
+    readonly ownerTransfer?: boolean;
     rename?(name: string): Promise<void>;
     /** Round-trip time in milliseconds, independent of application acknowledgements. */
     ping?(): Promise<number>;
@@ -51,6 +54,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         check(): void;
         liveCatalog?: boolean;
         interactiveCatalog?: boolean;
+        ownerTransfer?: boolean;
         negotiating?: ChannelEvents['negotiating'];
         relaying?(): void;
         unreachable?: ChannelEvents['unreachable'];
@@ -83,14 +87,20 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     let deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     const deviceNames = deviceName !== undefined || events.named !== undefined;
     const deviceVersion = normalizeDeviceVersion(events.deviceVersion);
+    const componentVersion = normalizeDeviceVersion(events.componentVersion);
     const deviceVersions = !!peer && (deviceVersion !== undefined || events.versioned !== undefined);
-    let versionsAgreed = false, versionReceived = false;
+    const componentVersions = deviceVersions && (componentVersion !== undefined || events.versioned !== undefined);
+    const ownerTransfer = !!peer && events.ownerTransfer === true;
+    let versionsAgreed = false, componentsAgreed = false, versionReceived = false;
     let namesAgreed = false;
+    let transferAgreed = false;
     channel = openChannel(transport, route, {
         liveCatalog,
         interactiveCatalog,
         deviceNames,
         deviceVersions,
+        componentVersions,
+        ownerTransfer,
         negotiating: events.negotiating && (() => {
             if (!closed && !local) events.negotiating?.();
         }),
@@ -130,12 +140,18 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 // pinned peer yet and must wait for both approvals instead.
                 namesAgreed = deviceNames && channel.deviceNames === true;
                 versionsAgreed = deviceVersions && channel.deviceVersions === true;
+                componentsAgreed = versionsAgreed && componentVersions && channel.componentVersions === true;
+                transferAgreed = ownerTransfer && channel.ownerTransfer === true;
                 if (peer && namesAgreed && deviceName) {
                     await session.send(['device-name', deviceName]);
                     guard();
                 }
                 if (versionsAgreed && deviceVersion) {
-                    await session.send(['device-version', deviceVersion]);
+                    // Older peers require exactly two fields. Even when both
+                    // sides support the extension, send just one version frame.
+                    const report = ['device-version', deviceVersion];
+                    if (componentsAgreed && componentVersion) report.push(componentVersion);
+                    await session.send(report);
                     guard();
                 }
                 return events.ready(other, transcript.slice(0, 10).toUpperCase());
@@ -154,11 +170,12 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 return;
             }
             if (peer && fields[0] === 'device-version') {
-                if (!versionsAgreed || versionReceived || payload || fields.length !== 2) return;
+                if (!versionsAgreed || versionReceived || payload) return;
+                if (fields.length !== 2 && !(componentsAgreed && fields.length === 3)) return;
                 const version = normalizeDeviceVersion(fields[1]);
                 if (version) {
                     versionReceived = true;
-                    await events.versioned?.(version);
+                    await events.versioned?.(version, normalizeDeviceVersion(fields[2]));
                 }
                 return;
             }
@@ -190,6 +207,8 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         },
         get deviceNames() { return namesAgreed && !closed; },
         get deviceVersions() { return versionsAgreed && !closed; },
+        get componentVersions() { return componentsAgreed && !closed; },
+        get ownerTransfer() { return transferAgreed && !closed; },
         async rename(name) {
             guard();
             if (!peer || !deviceNames) return;

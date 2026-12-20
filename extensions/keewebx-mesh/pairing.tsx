@@ -50,26 +50,7 @@ interface Props {
     onBusy?(busy: boolean): void;
 }
 
-export function Pairing({ additional, model, owner, onCreate, onPaired, onStart, onBusy }: Props & { additional: boolean }) {
-    const [adding, setAdding] = useState(false);
-    // A refreshed list can gain its first row between the local commit
-    // and the peer's final receipt. Keep the handshake mounted until then.
-    return <>
-        {additional && <button type="button" class="pill pill--primary device-sync__add" aria-expanded={adding}
-            onClick={() => setAdding(!adding)}>
-            <Icon name={adding ? 'times' : 'plus'} size={17} />{t('Add device')}
-        </button>}
-        {(!additional || adding) && <PairingSession model={model} owner={owner} onCreate={onCreate} onBusy={onBusy}
-            onStart={() => { setAdding(true); onStart(); }}
-            onPaired={device => {
-                setAdding(false);
-                onPaired(device);
-            }} />}
-    </>;
-}
-
-// Closing the panel unmounts this session and stops its camera and handshake.
-function PairingSession({ model, owner, onCreate, onPaired, onStart, onBusy }: Props) {
+export function Pairing({ model, owner, onCreate, onPaired, onStart, onBusy }: Props) {
     const sync = runtime(model);
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
@@ -251,7 +232,7 @@ function PairingSession({ model, owner, onCreate, onPaired, onStart, onBusy }: P
     return <div class="device-sync__pair" data-awaiting-foreground={awaitingForeground || undefined}>
         {!busy && <>
             <div class="device-sync__choices">
-                {owner ? <button type="button" class="pill" onClick={() => void start()}>
+                {owner ? <button type="button" class="pill pill--primary" onClick={() => void start()}>
                     <Icon name="qrcode" size={24} />
                     <strong>{t('Invite device')}</strong>
                     <small>{t('Show QR code')}</small>

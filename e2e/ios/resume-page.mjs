@@ -37,7 +37,7 @@ try {
     const toggle = await visible('.device-sync__toggle input');
     if (!toggle.checked) activateControl(toggle);
     await visible('.device-sync__choices button');
-    activateControl(await visible('.extensions-page [aria-label="Back to vault"]'));
+    activateControl(await visible('main:has([role="tablist"][aria-label="Mesh"]) button[aria-label="Back"]'));
 
     stage = 'import';
     await visible('#open-file');

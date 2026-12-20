@@ -2,11 +2,16 @@ import { expect, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { revisionFixture } from './revision-fixture';
-import { activateVaultUtility, openStartAutoSave } from './vault-utilities';
+import {
+    activateVaultUtility, backFromSyncPanel, expandVaultDetails, openMeshFromExtensions, openStartAutoSave, selectMeshTab
+} from './vault-utilities';
 
-export async function openSyncPanel(page: Page) {
-    await activateVaultUtility(page, 'Extensions');
-    await page.getByRole('button', { name: 'Mesh', exact: true }).filter({ visible: true }).click();
+// Queue fixtures normally inspect the Tasks vault. A specific tab also works
+// for device management and linked files, which have no Mesh details button.
+export async function openSyncPanel(page: Page, tab?: Parameters<typeof selectMeshTab>[1]) {
+    await openMeshFromExtensions(page);
+    if (tab) await selectMeshTab(page, tab);
+    else await expandVaultDetails(page, 'Tasks');
     return page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
 }
 
@@ -214,7 +219,7 @@ export function stopControls(page: Page) {
 }
 
 export async function removeFromSyncPanel(page: Page) {
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await backFromSyncPanel(page);
     await activateVaultUtility(page, 'Lock');
     await expect(page.locator('#password')).toBeVisible();
     const remove = page.getByRole('button', { name: 'Remove Tasks.kdbx from this browser', exact: true });

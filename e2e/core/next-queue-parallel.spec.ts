@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { checkSaved, editEntry, reopen, stopControls, type OfflineEditor } from './queue-editor';
+import { backFromSyncPanel } from './vault-utilities';
 import { completeFrom, forkEditors, mergeDialog, reviewBranches, showBranches, thirdBranch, verifyCopy } from './queue-forks';
 
 test.use({ serviceWorkers: 'block' });
@@ -91,7 +92,7 @@ test('matching independent merges become parents only on the next edit and the p
             await expect(panel).toContainText(nextEditNotice);
             await unchanged();
 
-            await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+            await backFromSyncPanel(page);
             await editEntry(page, 'First branch', 'After both merges');
             await expect(page.getByText('Queued uploads · 4', { exact: true }).first()).toBeVisible();
             const next = await checkSaved(first, 'After both merges', 6);
@@ -142,7 +143,7 @@ test('stopping a vault before or after confirming matching merges keeps both par
                 await expect(panel).toContainText(nextEditNotice);
                 await verifyCopy(editor, current, versions, []);
 
-                await tab.getByRole('button', { name: 'Back to vault', exact: true }).click();
+                await backFromSyncPanel(tab);
                 await editEntry(tab, 'First branch', title);
                 await expect(tab.locator('#sync-state')).toHaveText('Saved in browser');
                 const next = await checkSaved(editor, title, 6);
@@ -216,7 +217,7 @@ test('different independent merges remain separate with only cancellation availa
 async function editAfterComparison(page: Page, editor: OfflineEditor, title: string, tasks: number) {
     await compareResults(page, editor, 'confirm');
     await expect(stopControls(page).panel).toContainText(nextEditNotice);
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await backFromSyncPanel(page);
     await editEntry(page, 'First branch', title);
     await expect(page.getByText('Queued uploads · ' + tasks, { exact: true }).first()).toBeVisible();
     const version = await checkSaved(editor, title, 6);
@@ -283,7 +284,7 @@ test('an extra edit after matching merges still lets both editors review the lat
             const { first, second, versions, localTasks, peerTasks, localTitle, peerTitle, left, right } =
                 await concurrentEdits(page, peer);
             const title = 'Second local edit';
-            await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+            await backFromSyncPanel(page);
             await editEntry(page, localTitle, title);
             await expect(page.getByText('Queued uploads · 5', { exact: true }).first()).toBeVisible();
             const next = await checkSaved(first, title, 7);

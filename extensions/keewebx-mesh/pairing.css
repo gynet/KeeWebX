@@ -7,10 +7,6 @@
     cursor: pointer;
 }
 .device-sync__toggle > span:first-child { margin-inline-end: auto; }
-.device-sync__toggle > .muted { font-size: var(--kx-font-sm); }
-@container (max-width: 320px) {
-    .device-sync__toggle > .muted { display: none; }
-}
 
 .device-sync__summary {
     display: flex;
@@ -31,11 +27,6 @@
     line-height: var(--kx-leading-tight);
 }
 .device-sync__summary > .device-sync__pair { width: 100%; gap: var(--kx-space-2); }
-.device-sync .device-sync__add {
-    min-height: var(--kx-hit);
-    gap: var(--kx-space-1);
-    font-size: var(--kx-font-ui);
-}
 .device-sync__choices {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -58,13 +49,18 @@
     text-align: start;
     line-height: var(--kx-leading-tight);
 }
-.device-sync__choices button.pill:is(:hover, :focus-visible) {
+.device-sync__choices button.pill:not(.pill--primary):is(:hover, :focus-visible) {
     border-color: var(--kx-acc);
     background: var(--kx-hover);
 }
 .device-sync__choices svg { margin-bottom: var(--kx-space-2); color: var(--kx-acc); }
 .device-sync__choices strong { text-wrap: balance; }
 .device-sync__choices small { font-weight: 400; color: var(--kx-muted); }
+.device-sync__choices button.pill--primary {
+    background: var(--kx-acc);
+    color: var(--kx-acc-text);
+}
+.device-sync__choices .pill--primary :is(svg, small) { color: inherit; }
 .device-sync__options button.link {
     display: flex;
     align-items: center;

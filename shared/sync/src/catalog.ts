@@ -15,8 +15,10 @@ export interface CatalogState {
 }
 
 export interface CatalogRoster {
-    send(): Promise<string | undefined>;
-    receive(message: string): Promise<void>;
+    /** Protocol support only. The host still validates identity, authority and contents. */
+    ownerTransfer?: boolean;
+    send(canTransferOwnership: boolean): Promise<string | undefined>;
+    receive(message: string, canTransferOwnership: boolean): Promise<void>;
 }
 
 const maxRosterBytes = 64 * 1024;
@@ -92,6 +94,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const interactive = events.interactive === true;
     const backup = interactive ? undefined : events;
     const roster = peer.roster === true ? events.roster : undefined;
+    const canTransferOwnership = () => active && session.ownerTransfer === true && events.current();
     let rosterReady = false;
     let lastRoster: string | undefined;
     let rosterQueue = Promise.resolve();
@@ -125,7 +128,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         if (!roster || !rosterReady) return Promise.resolve();
         const sent = rosterQueue.then(async () => {
             guard();
-            const message = await roster.send();
+            const message = await roster.send(canTransferOwnership());
             guard();
             if (!message || message === lastRoster) return;
             check(message.length <= maxRosterBytes, 'roster size');
@@ -241,7 +244,9 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         deviceName: events.deviceName,
         named: events.named,
         deviceVersion: events.deviceVersion,
+        componentVersion: events.componentVersion,
         versioned: events.versioned,
+        ownerTransfer: roster?.ownerTransfer === true,
         liveCatalog: !!(backup?.offered || backup?.stored),
         interactiveCatalog: interactive,
         negotiating: lifecycle.negotiating,
@@ -267,7 +272,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
             if (kind === 'roster') {
                 check(roster && fields.length === 1 && bytes && bytes.byteLength > 0 &&
                     bytes.byteLength <= maxRosterBytes, 'invalid roster');
-                await roster.receive(rosterDecoder.decode(bytes));
+                await roster.receive(rosterDecoder.decode(bytes), canTransferOwnership());
                 return;
             }
             if (kind === 'withdraw') {
@@ -355,6 +360,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         get waitingForPeer() { return lifecycle.waitingForPeer; },
         get streaming() { return active && live(); },
         get canWithdraw() { return active && revocable; },
+        get canTransferOwnership() { return canTransferOwnership(); },
         probe: lifecycle.probe,
         async rename(name: string) {
             guard();

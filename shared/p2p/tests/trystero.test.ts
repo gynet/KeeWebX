@@ -68,9 +68,10 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
             receive: (ctx: Partial<ActionReceiveContext>) => admit({ peerId: 'a', ...ctx })
         };
     }
-    const live = capability(), picker = capability(), names = capability(), versions = capability();
+    const live = capability(), picker = capability(), names = capability();
+    const deviceVersions = capability(), componentVersions = capability(), ownerTransfer = capability();
     return {
-        peer, ice, sent, action, connection, live, picker, names, versions,
+        peer, ice, sent, action, connection, live, picker, names, deviceVersions, componentVersions, ownerTransfer,
         ping: mock(async (_target: string) => 23),
         feature: live.message, admitFeature: live.receive,
         receive: (ctx: Partial<ActionReceiveContext>) => receive({ peerId: 'a', ...ctx }),
@@ -85,7 +86,9 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
                 case 'kwxLive': return live;
                 case 'kwxPicker': return picker;
                 case 'kwxName': return names;
-                case 'kwxVersion': return versions;
+                case 'kwxVersion': return deviceVersions;
+                case 'kwxVersion2': return componentVersions;
+                case 'kwxTransfer': return ownerTransfer;
                 default: return action;
             }
         }
@@ -422,24 +425,30 @@ test('name support is separate from live catalog support and never broadcasts an
     } finally { await channel.close(); }
 });
 
-test('client version support announces just a capability to the selected peer', async () => {
-    const channel = await joined(stats(), { deviceVersions: true });
+const independentFeatures = ['deviceVersions', 'componentVersions', 'ownerTransfer'] as const;
+test.each(independentFeatures)('%s announces just its own capability to the selected peer', async feature => {
+    const channel = await joined(stats(), { [feature]: true });
+    const announcement = latest[feature];
+    const others = independentFeatures.filter(name => name !== feature);
     try {
-        expect(latest.versions.send).toHaveBeenCalledTimes(1);
-        expect(latest.versions.send.mock.calls[0][0]).toBe('1');
-        expect(latest.versions.send.mock.calls[0][1].target).toBe('a');
+        expect(announcement.send).toHaveBeenCalledTimes(1);
+        expect(announcement.send.mock.calls[0][0]).toBe('1');
+        expect(announcement.send.mock.calls[0][1].target).toBe('a');
+        for (const other of others) expect(latest[other].send).not.toHaveBeenCalled();
         expect(latest.names.send).not.toHaveBeenCalled();
-        latest.versions.message('1', 'b');
-        latest.versions.message('2');
+        announcement.message('1', 'b');
+        announcement.message('1', 'a', copy);
+        announcement.message('2');
         await Bun.sleep(0);
-        expect(channel.deviceVersions).toBe(false);
-        latest.versions.message('1');
+        expect(channel[feature]).toBe(false);
+        announcement.message('1');
         await Bun.sleep(0);
-        expect(channel.deviceVersions).toBe(true);
+        expect(channel[feature]).toBe(true);
+        for (const other of others) expect(channel[other]).toBe(false);
         expect(channel.deviceNames).toBe(false);
         expect(latest.sent).toHaveLength(0);
     } finally { await channel.close(); }
-    expect(channel.deviceVersions).toBe(false);
+    expect(channel[feature]).toBe(false);
 });
 
 test('a pending ping never delays delivery or writes and does not imply live catalog support', async () => {

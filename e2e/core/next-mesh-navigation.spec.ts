@@ -5,7 +5,7 @@ import type { DeviceNetwork } from '../../shared/mesh/src';
 import { openSettings, openSyncPanel, simulateOffline } from './queue-editor';
 import { configuredDevices } from './queue-target';
 import { revisionFixture } from './revision-fixture';
-import { activateVaultUtility, expandMembers } from './vault-utilities';
+import { activateVaultUtility, backFromSyncPanel, openMeshFromExtensions } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -34,18 +34,24 @@ async function seedLastSeen(other: Page) {
     return new Date(at).toISOString();
 }
 
-async function openMesh(page: Page) {
-    const launch = button(page, 'Mesh');
-    await expect(launch).toHaveCount(1);
-    await launch.click();
+async function expectMeshHome(page: Page) {
     const overview = page.getByRole('main', { name: 'Mesh', exact: true });
     await expect(overview.getByRole('heading', { level: 1, name: 'Mesh' })).toBeFocused();
+    await expect(page.locator('.device-sync')).toHaveCount(1);
     await expect(overview.locator('.device-sync')).toBeVisible();
     await expect(overview.getByRole('tablist').getByRole('tab')).toHaveText([...tabs]);
     await expect(overview.getByRole('tab', { selected: true })).toHaveAccessibleName('Devices');
+    await expect(overview.getByRole('tabpanel')).toHaveAccessibleName('Devices');
     await expect(page.getByRole('navigation', { name: 'Extension views' })).toHaveCount(0);
     expect(await overview.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     return overview;
+}
+
+async function openMesh(page: Page, entry = 'Mesh') {
+    const launch = button(page, entry);
+    await expect(launch).toHaveCount(1);
+    await launch.click();
+    return expectMeshHome(page);
 }
 
 async function checkSyncToggle(page: Page, checked: boolean) {
@@ -97,27 +103,30 @@ test('the start screen opens all Mesh tabs even before sync or a vault is config
     await button(page, 'Back').click();
     await expect(shortcut).toBeFocused();
     await page.reload();
-    await button(page, 'Pair a device').click();
-    await expect(toggle).toBeChecked();
+    await openMesh(page, 'Pair a device');
+    await checkSyncToggle(page, true);
     await toggle.uncheck();
-    await button(page, 'Back to vault').click();
+    await button(page, 'Back').click();
     await expect(shortcut).toBeVisible();
-    await expect(button(page, 'Pair a device')).toBeVisible();
+    await expect(button(page, 'Pair a device')).toBeFocused();
 });
 
-async function openWithHeadless(page: Page, role: 'owner' | 'legacy') {
+async function openWithHeadless(page: Page, role: 'owner' | 'member' | 'legacy') {
     await page.setViewportSize({ width: 320, height: 568 });
     await simulateOffline(page);
     await page.goto('/next.html');
-    await button(page, 'Pair a device').click();
+    await openMesh(page, 'Pair a device');
     await page.getByRole('checkbox', { name: 'Enable device sync', exact: true }).check();
     if (role === 'owner') {
         await button(page, 'Create network').click();
+        await expect(page.getByRole('button', { name: /^Invite device/ })).toBeVisible();
+        await expect(page.getByRole('button', { name: /^Add Headless/ })).toBeVisible();
+        await tab(page, 'Settings').click();
         await expect(button(page, 'Dissolve network')).toBeVisible();
     }
-    await button(page, 'Back to vault').click();
+    await button(page, 'Back').click();
 
-    // Install just a synthetic device, without creating or unlocking a vault.
+    // Seed a synthetic directory without creating or unlocking a vault.
     const other = await page.context().newPage();
     await revisionFixture('storage', new URL(page.url()).origin)(other);
     await other.evaluate(async role => {
@@ -126,11 +135,22 @@ async function openWithHeadless(page: Page, role: 'owner' | 'legacy') {
         try {
             const key = ['device-sync-membership', 1];
             const [network] = await cache.values(IDBKeyRange.only(key)) as (DeviceNetwork | undefined)[];
-            if ((role === 'owner' && network?.role !== 'owner') || (role === 'legacy' && network)) {
+            if (role === 'owner' ? network?.role !== 'owner' : !!network) {
                 throw Error('Unexpected network in fixture');
             }
             const peer = { key: (await signer()).publicKey, secret: nonce(), name: 'Headless', kind: 'headless' };
+            const ownerKey = role === 'member' ? (await signer()).publicKey : undefined;
             await cache.edit(store => {
+                if (ownerKey) {
+                    const membership = { phase: 'joined', role: 'member', networkId: nonce(), ownerKey, revision: 1 } as const;
+                    const common = { ownerKey, networkId: membership.networkId, roster: true };
+                    store.put(membership, key);
+                    store.add([
+                        { ...peer, ...common, admission: nonce() },
+                        { key: ownerKey, name: 'Laptop', secret: nonce(), ...common, admission: nonce() }
+                    ], ['device-sync-devices', 1]);
+                    return;
+                }
                 const device = network ? { ...peer, ownerKey: network.ownerKey, networkId: network.networkId,
                     roster: true, admission: nonce() } : peer;
                 store.add([device], ['device-sync-devices', 1]);
@@ -143,7 +163,7 @@ async function openWithHeadless(page: Page, role: 'owner' | 'legacy') {
     const overview = await openMesh(page);
     const members = overview.getByRole('region', { name: 'Paired devices', exact: true });
     await expect(members.getByRole('button', { name: /^Paired devices/ })).toHaveAttribute('aria-expanded', 'true');
-    await expect(members).toContainText('0 of 1 online');
+    await expect(members).toContainText(role === 'member' ? '0 of 2 online' : '0 of 1 online');
     await expect(members.getByText('Headless', { exact: true })).toBeVisible();
     await expect(members.getByRole('combobox')).toHaveCount(0);
     await expect(overview.getByRole('region', { name: 'Vaults', exact: true })).toHaveCount(0);
@@ -164,27 +184,36 @@ async function checkHeadlessSettings(page: Page, exit: 'Dissolve network' | 'Lea
     await expect(page.getByText('Headless', { exact: true })).toBeVisible();
 }
 
-test('a phone owner can add devices alongside Headless without opening a vault', async ({ page }) => {
+test('an owner sees both invitation actions above paired devices without opening a vault', async ({ page }) => {
     const members = await openWithHeadless(page, 'owner');
-    const add = button(page, 'Add device');
     const invite = page.getByRole('button', { name: /^Invite device/ });
     const headless = page.getByRole('button', { name: /^Add Headless/ });
     await expect(page.getByText('Network owner', { exact: true })).toBeVisible();
     await expect(page.locator('.device-sync__role').getByText('This device', { exact: true })).toBeVisible();
-    await expect(add.or(members).first()).toHaveAccessibleName('Add device');
-    await expect(add).toBeInViewport({ ratio: 1 });
-    await expect(add).toHaveAttribute('aria-expanded', 'false');
-    await add.click();
+    await expect(button(page, 'Add device')).toHaveCount(0);
+    await expect(invite.or(members).first()).toHaveAccessibleName(/^Invite device/);
+    await expect(invite).toBeInViewport({ ratio: 1 });
+    await expect(headless).toBeInViewport({ ratio: 1 });
+    await expect(invite).toBeEnabled();
+    await expect(headless).toBeEnabled();
+    await button(page, 'Back').click();
+    await button(page, 'Extensions').click();
+    await openMesh(page);
+    await expect(invite).toBeInViewport({ ratio: 1 });
+    await expect(headless).toBeInViewport({ ratio: 1 });
+    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    const enabled = page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
+    await enabled.uncheck();
+    await expect(invite.or(headless)).toHaveCount(0);
+    await expect(page.getByText('Enable device sync to invite another device.', { exact: true })).toBeVisible();
+    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    await enabled.check();
     await expect(invite).toBeVisible();
     await expect(headless).toBeVisible();
     await checkEmptyVaults(page);
     await checkHeadlessSettings(page, 'Dissolve network');
-    await expect(add).toHaveAttribute('aria-expanded', 'true');
     await expect(invite).toBeVisible();
     await expect(headless).toBeVisible();
-    await add.click();
-    await expect(add).toHaveAttribute('aria-expanded', 'false');
-    await expect(invite.or(headless)).toHaveCount(0);
 
     // A foreground refresh can lose access to membership while the last good
     // roster is still on screen. Restore reads on the manual retry click.
@@ -202,11 +231,21 @@ test('a phone owner can add devices alongside Headless without opening a vault',
     const retry = page.getByRole('alert').getByRole('button', { name: 'Try again', exact: true });
     await expect(retry).toBeVisible();
     await expect(members.getByText('Headless', { exact: true })).toBeVisible();
-    await expect(add).toHaveCount(0);
+    await expect(invite.or(headless)).toHaveCount(0);
     await retry.click();
     await expect(retry).toHaveCount(0);
     await expect(members.getByText('Headless', { exact: true })).toBeVisible();
-    await expect(add).toBeVisible();
+    await expect(invite).toBeVisible();
+    await expect(headless).toBeVisible();
+});
+
+test('a member sees who can invite devices instead of owner controls', async ({ page }) => {
+    const members = await openWithHeadless(page, 'member');
+    await expect(page.locator('.device-sync__role').getByText('Laptop', { exact: true })).toBeVisible();
+    await expect(page.getByText('Only the network owner can add devices.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(Add device|Invite device|Add Headless)/ })).toHaveCount(0);
+    await expect(members.getByText('Laptop', { exact: true })).toBeVisible();
+    await checkHeadlessSettings(page, 'Leave network');
 });
 
 test('a phone with a legacy Headless pairing explains why it cannot invite devices', async ({ page }) => {
@@ -240,9 +279,50 @@ test('the phone sidebar keeps Extensions accessible and distinguishes package ve
         await expect(row).toHaveAccessibleDescription(new RegExp('^' + version.replaceAll('.', '\\.') + ' '));
     }
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await list.getByRole('button', { name: 'Mesh', exact: true }).click();
-    const detail = page.locator('.extensions__detail-heading');
-    await expect(detail).toContainText(versions.get('Mesh') + ' · Bundled with KeeWebX ');
+    const listing = list.getByRole('button', { name: 'Mesh', exact: true });
+    await expect(listing.locator('strong')).toHaveText('Mesh · Private Device Network');
+    await expect(listing).toContainText('Your vaults stay on your devices.');
+    await expect(listing).not.toHaveAttribute('aria-pressed');
+    await listing.click();
+    const mesh = await expectMeshHome(page);
+    await checkSyncToggle(page, false);
+    await tab(page, 'Settings').click();
+    const settings = mesh.getByRole('tabpanel', { name: 'Settings', exact: true });
+    await expect(settings).toContainText(versions.get('Mesh') + ' · Bundled with KeeWebX ');
+    const headless = settings.getByRole('complementary', { name: 'KeeWebX Headless' });
+    await expect(headless).toBeVisible();
+    const download = headless.getByRole('link', { name: 'Download Headless' });
+    const guide = headless.getByRole('link', { name: 'Setup guide' });
+    const release = (await download.getAttribute('href'))?.match(/^https:\/\/github\.com\/gynet\/KeeWebX\/releases\/tag\/(v[\w.-]+)$/);
+    expect(release).toBeTruthy();
+    await expect(guide).toHaveAttribute('href', 'https://github.com/gynet/KeeWebX/blob/' + release![1] + '/companions/headless/README.md');
+    expect(await headless.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await button(page, 'Back to extensions').click();
+    await expect(listing).toBeFocused();
+    await expect(button(page, 'Installed')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.device-sync')).toHaveCount(0);
+    await button(page, 'Back to vault').click();
+    await expect(button(page, 'Browse vault')).toBeVisible();
+});
+
+test('Mesh returns through the installed list to the original Settings tab', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await simulateOffline(page);
+    await page.goto('/next.html');
+    await button(page, 'Settings').click();
+    const saving = page.getByRole('tab', { name: 'Saving and content', exact: true });
+    await saving.click();
+    const shortcut = button(page, 'WebDAV settings');
+    await shortcut.click();
+    await button(page, 'Back to extensions').click();
+    const listing = button(page, 'Mesh');
+    await listing.click();
+    await expectMeshHome(page);
+    await button(page, 'Back to extensions').click();
+    await expect(listing).toBeFocused();
+    await button(page, 'Back to Settings').click();
+    await expect(saving).toHaveAttribute('aria-selected', 'true');
+    await expect(shortcut).toBeFocused();
 });
 
 test('the phone toolbar promotes Mesh and keeps Settings in More only while sync is enabled', async ({ page, hasTouch }) => {
@@ -250,7 +330,7 @@ test('the phone toolbar promotes Mesh and keeps Settings in More only while sync
     await simulateOffline(page);
     const { enabled } = await openSettings(page);
     await enabled.check();
-    await button(page, 'Back to vault').click();
+    await backFromSyncPanel(page);
     const toolbar = page.getByRole('group', { name: 'Vault tools', exact: true });
     const mesh = toolbar.getByRole('button', { name: 'Mesh', exact: true });
     const more = toolbar.getByRole('button', { name: 'More', exact: true });
@@ -264,7 +344,7 @@ test('the phone toolbar promotes Mesh and keeps Settings in More only while sync
     await button(page, 'Hide toolbar').click();
     await expect(toolbar).toHaveCount(0);
     await activateVaultUtility(page, 'Mesh', { touch: hasTouch });
-    await expect(page.getByRole('heading', { level: 1, name: 'Mesh', exact: true })).toBeFocused();
+    await expectMeshHome(page);
     await button(page, 'Back to vault').click();
     await expect(mesh).toBeFocused();
 
@@ -273,9 +353,9 @@ test('the phone toolbar promotes Mesh and keeps Settings in More only while sync
     await button(page, 'Back to vault').click();
     await expect(more).toBeFocused();
     await expect(more).toHaveAttribute('aria-expanded', 'false');
-    await openSyncPanel(page);
+    await openSyncPanel(page, 'Devices');
     await enabled.uncheck();
-    await button(page, 'Back to vault').click();
+    await backFromSyncPanel(page);
     await expect(mesh).toHaveCount(0);
     await expect(toolbar.getByRole('button', { name: 'Settings', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(toolbar.getByRole('button', { name: 'Database actions', exact: true })).toBeVisible();
@@ -291,7 +371,7 @@ for (const width of [320, 1280]) {
         const lastSeen = await seedLastSeen(other);
         await other.close();
         await enabled.check();
-        await button(page, 'Back to vault').click();
+        await backFromSyncPanel(page);
         const overview = await openMesh(page);
         const members = overview.getByRole('region', { name: 'Paired devices' });
         const vaults = overview.getByRole('region', { name: 'Vaults', exact: true });
@@ -337,15 +417,17 @@ for (const width of [320, 1280]) {
         await button(page, 'Back to vault').click();
         await expect(button(page, 'Mesh')).toBeFocused();
 
-        // The original extension manager still owns its settings and back button.
-        await expect(await openSyncPanel(page)).toBeChecked();
-        await expect(page.locator('#extensions-title')).toHaveText('Extensions');
+        // Opening from the directory must show the same devices and state as the toolbar.
+        await openMeshFromExtensions(page);
+        await expectMeshHome(page);
+        await checkSyncToggle(page, true);
         const heading = page.getByRole('button', { name: /^Paired devices/ });
-        await expect(heading).toHaveAttribute('aria-expanded', 'false');
-        await expandMembers(page);
-        const roster = page.getByRole('region', { name: 'Paired devices' });
-        await expect(roster.getByText('Headless node', { exact: true })).toHaveCount(2);
-        await expect(roster.getByRole('combobox')).toHaveCount(0);
+        await expect(heading).toHaveAttribute('aria-expanded', 'true');
+        await expect(members.getByText('Headless node', { exact: true })).toHaveCount(2);
+        await expect(members.getByRole('combobox')).toHaveCount(0);
+        await expect(time).toHaveAttribute('datetime', lastSeen);
+        await button(page, 'Back to extensions').click();
+        await expect(button(page, 'Mesh')).toBeFocused();
         await button(page, 'Back to vault').click();
         await activateVaultUtility(page, 'Lock');
         const unlock = page.locator('#password');

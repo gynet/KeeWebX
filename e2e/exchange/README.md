@@ -94,12 +94,12 @@ data and leave traces, screenshots and video disabled.
    editor closes. A third profile recovers the four current copies and the
    withdrawal from the remaining peer. Local removal survives a restart.
 2. Two editors pair using an invitation file in the app. Pairing leaves
-   the catalog unchanged. The owner invites the second editor from **Shared
-   history catalog**. After approval, both editors reload and finish setup
+   the catalog unchanged. The owner invites the second editor from **Mesh →
+   Settings → Advanced settings → Shared history catalog**. After approval, both editors reload and finish setup
    from settings. A fixture supplies local KDBX versions with a gap on the
-   receiving device. The owner opens **Local version history**
+   receiving device. The owner opens **Vaults → Vault details → Local version history**
    and chooses **Share branch history**. Both editors then start **Repair
-   version history** under **Paired devices**. The receiver must restore three
+   version history** under **Shared history catalog**. The receiver must restore three
    missing versions on the first run and zero on the second. Unlocking the
    vault again must preserve the current edit and show one complete branch.
 

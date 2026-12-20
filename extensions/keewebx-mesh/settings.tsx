@@ -27,6 +27,8 @@ import { type Device, state } from './store';
 import { Icon } from 'ui-kit/mark';
 import { Card, IconTile } from 'ui-kit/components';
 import { Members, ThisDevice } from './members';
+import { HeadlessInfo } from './headless-info';
+import { OwnershipNotice } from './ownership-ui';
 import { MeshTabs } from './mesh-tabs';
 import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
 import { selfName } from './device-name';
@@ -63,7 +65,7 @@ type VaultProps = Props & {
     list: Device[]; offline: boolean; register: ReturnType<typeof useStorageTargets>['register'];
 };
 
-function SyncVault({ model, file, list, offline, register, listings, compact }: VaultProps & { compact?: boolean }) {
+function SyncVault({ model, file, list, offline, register, listings }: VaultProps) {
     const [expanded, setExpanded] = useState(false);
     const sync = runtime(model);
     const [error, setError] = useState(false);
@@ -132,7 +134,7 @@ function SyncVault({ model, file, list, offline, register, listings, compact }: 
             report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');
     return <section class="kx-card device-sync__vault" aria-label={label}
         data-share={report.direction ? report.received ? 'in' : 'out' : undefined}>
-        {compact ? <div class="mesh-overview__vault">
+        <div class="mesh-overview__vault">
             <IconTile name="database" size={20} />
             <div>
                 <h3>{label}</h3>
@@ -141,18 +143,15 @@ function SyncVault({ model, file, list, offline, register, listings, compact }: 
             </div>
             <button class="link mesh-vault-toggle" type="button" aria-label={t('Vault details')} aria-expanded={expanded}
                 onClick={() => setExpanded(!expanded)}><Icon name="chevron" /></button>
-        </div> : <>
-            <h3><IconTile name="database" size={20} />{label}</h3>
-            <small class="vault-owner">{t('Original owner · {}', owner)}</small>
-        </>}
-        {sync.config.enabled && sharing && <VaultSharing compact={compact} model={model} file={file} listings={listings}
+        </div>
+        {sync.config.enabled && sharing && <VaultSharing expanded={expanded} model={model} file={file} listings={listings}
             list={list} sharing={sharing} offline={offline} />}
-        {(!compact || expanded) && <>
+        {expanded && <>
             {here && <small class="muted">{t('Already here. Manage sync below.')}</small>}
-            {compact && !report.received && <small class="vault-owner">{t('Original owner · {}', owner)}</small>}
-            {report.description && !report.received && (!compact || backupConfirmed) && <small class="muted">{report.description}</small>}
+            {!report.received && <small class="vault-owner">{t('Original owner · {}', owner)}</small>}
+            {report.description && !report.received && backupConfirmed && <small class="muted">{report.description}</small>}
             {report.current && sharing && !selected.length && !report.nodes.length && report.queued === undefined &&
-                <small class="muted">{compact ? t('Browser storage') : t('Browser storage · Mesh off')}</small>}
+                <small class="muted">{t('Browser storage · Mesh off')}</small>}
             {sharing && selected.length > 0 &&
                 <small role="status">{t('{} selected · {} synced before · {} confirmed this version', String(selected.length), String(synced), String(confirmed.length))}</small>}
             <StorageStatus model={model} file={file} report={report} />
@@ -221,13 +220,14 @@ function PairingHelp({ retry }: { retry(): void }) {
     </Card>;
 }
 
-export function MeshSettings({ model, onManageLocalFile, overview }: {
-    model: AppModel; onManageLocalFile(): void; overview?: boolean;
+export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
+    model: AppModel; onManageLocalFile(): void; versionLabel: string;
 }) {
     const [pairing, setPairing] = useState(false);
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
-    const { canPair, paired, added, removed, list, failed, loading, retry, network: membership, rosterVersion } = usePairedDevices(model);
+    const { canPair, paired, added, removed, list, failed, loading, retry, network: membership,
+        rosterVersion, pendingOwnership } = usePairedDevices(model);
     const [, repaint] = useState(0);
     const { register, selectedVaults } = useStorageTargets();
     const [offline, setOffline] = useState(navigator.onLine === false);
@@ -279,7 +279,8 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
     const legacy = membership?.role === 'legacy';
     const networkOwner = list.find(device => device.key === membership?.ownerKey);
     const leaving = membership?.phase === 'leaving';
-    const leave = membership && membership.phase !== 'detached' && <LeaveNetwork model={model} owner={owner}
+    const awaitingOwner = !leaving && (pendingOwnership || sync.peerSessions.ownership.state?.kind === 'accepted');
+    const leave = !awaitingOwner && membership && membership.phase !== 'detached' && <LeaveNetwork model={model} owner={owner}
         leaving={leaving} onDone={retry}
         onLeave={cleanup => sync.leaveNetwork({ network: membership, devices: list }, cleanup,
             () => assertNoReceivedVaults(model))} />;
@@ -297,17 +298,21 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
                     <small class="muted">{t('Network owner')}</small>
                     <strong>{owner ? t('This device') : networkOwner ? deviceName(networkOwner) : t('Unknown owner')}</strong>
                     {!owner && <small class="muted">{t('Only the network owner can add devices.')}</small>}
+                    {owner && !enabled && <small>{t('Enable device sync to invite another device.')}</small>}
                 </div>}
+            {enabled && draft && (owner || membership?.phase === 'detached') &&
+                <small role="status">{t('Save your connection changes in Settings before pairing.')}</small>}
             {enabled && !draft && (sync.pairingActive || owner || membership?.phase === 'detached') &&
-                <Pairing additional={list.length > 0} model={model} owner={owner} onCreate={() => sync.createNetwork()}
+                <Pairing model={model} owner={owner} onCreate={() => sync.createNetwork()}
                     onBusy={setPairing} onStart={() => setShowSuccess(false)}
                     onPaired={device => { added(device); setShowSuccess(true); }} />}
         </Card>
         {showSuccess && latestPair && enabled &&
             <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
         {list.length > 0 && <Members model={model} list={list}
-            owner={owner || legacy} compact={overview} justPaired={!!(latestPair && showSuccess)}
-            version={device => sync.peerSessions.version(device)} rosterVersion={rosterVersion}
+            owner={owner || legacy} ownerKey={networkOwner?.key} justPaired={!!(latestPair && showSuccess)}
+            version={device => sync.peerSessions.version(device)} meshVersion={device => sync.peerSessions.meshVersion(device)}
+            rosterVersion={rosterVersion}
             selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed} />}
     </>;
     const files = model.files.filter(file => file.active && !file.demo && !withdrawn.ids.has(file.id) &&
@@ -319,7 +324,6 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
     const toggle = <div class="device-sync__network-header">
         <label class="device-sync__toggle">
             <span>{t('Enable device sync')}</span>
-            {!overview && <span class="muted" aria-hidden="true">{t(enabled ? 'On' : 'Off')}</span>}
             <input class="kx-switch" type="checkbox" checked={enabled} disabled={!enabled && !allowed(model)}
                 onChange={e => {
                     configure(e.currentTarget.checked);
@@ -380,30 +384,29 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
             <NetworkDiagnostics turnAllowed={!!grant} />
         </Card>
         {leave}
+        <HeadlessInfo />
+        <small class="muted">{versionLabel}</small>
     </>;
     const vaults = <>
         {recovery}
         {enabled && openVault && canPair && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings}
-            browse={browse} toggle={expand} compact={overview} />}
-        {overview && !files.length && <p class="muted">{t('Open a vault to manage sharing.')}</p>}
+            browse={browse} toggle={expand} />}
+        {!files.length && <p class="muted">{t('Open a vault to manage sharing.')}</p>}
         {files.length > 0 && <div role="region" aria-label={t('Vaults')} class="mesh-vaults">
-            {overview ? <h3 class="mesh-section-title">{t('Open vaults')}</h3> :
-                list.length > 0 && files.some(file => !file.storage) && <h3>{t('Vaults')}</h3>}
+            <h3 class="mesh-section-title">{t('Open vaults')}</h3>
             {files.map(file => file.storage ?
                 <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
                 <SyncVault key={file.id} model={model} file={file} list={list} offline={offline}
-                    register={register} listings={listings} compact={overview} />)}
+                    register={register} listings={listings} />)}
         </div>}
     </>;
     return <div class="device-sync">
         {catalogs}
         {toggle}
+        {canPair && !leaving && <OwnershipNotice ownership={sync.peerSessions.ownership} list={list}
+            pending={pendingOwnership} />}
         {!(draft && networkOpen) && settingsError}
-        {overview ? <MeshTabs pairing={pairing} devices={<div class="mesh-overview">{directory}</div>}
-            vaults={vaults} settings={settings} /> : <>
-            {directory}
-            {settings}
-            {vaults}
-        </>}
+        <MeshTabs pairing={pairing} devices={<div class="mesh-overview">{directory}</div>}
+            vaults={vaults} settings={settings} />
     </div>;
 }

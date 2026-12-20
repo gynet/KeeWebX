@@ -9,8 +9,10 @@ import type { AppModel } from 'models/app-model';
 import { canPairDevice, clean, eligible, ownsVault, readSharedCopy } from './host';
 import { deviceIdentity, devices, state, update, type Device } from './store';
 import { rosterSync } from './roster-sync';
+import type { OwnershipExchange } from './ownership';
 import { selfName } from './device-name';
 import { RuntimeInfo } from 'const/runtime-info';
+import manifest from './package.json';
 
 // A device session can outlive any particular set of open vaults. Recompute
 // identities from the current roots whenever the picker or a transfer needs them.
@@ -47,14 +49,16 @@ export async function listShared(model: AppModel, peer: Device) {
 export async function openCatalog(model: AppModel, transport: PairTransport, network: Network, device: Device, hooks: {
     current(): boolean;
     rosterChanged?(revoked: string[], removed: boolean): void;
+    ownership?: OwnershipExchange;
     recovery?: DiscoveryRecovery;
     idle?(): void;
+    refreshRoster?(): void;
     negotiating?(): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     timeout?(): void;
     heartbeat?(event: HeartbeatEvent, durationMs?: number): void;
     named?(name: string): Promise<void>;
-    versioned?(version: string): void;
+    versioned?(version: string, meshVersion?: string): void;
     reading?(id: string, file: FileModel): void;
     stored?(file: FileModel, head: string): void;
     listing(): void;
@@ -76,8 +80,8 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
         deviceName: selfName(), named: hooks.named,
-        deviceVersion: RuntimeInfo.version, versioned: hooks.versioned,
-        roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged),
+        deviceVersion: RuntimeInfo.version, componentVersion: manifest.version, versioned: hooks.versioned,
+        roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership, hooks.refreshRoster),
         recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat, timeout: hooks.timeout,
         stored: hooks.stored && ((offer, head) => {

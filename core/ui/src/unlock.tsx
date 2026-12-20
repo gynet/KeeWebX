@@ -111,8 +111,7 @@ function toBase64(buf: ArrayBuffer): string {
     return ByteUtils.bytesToBase64(buf);
 }
 
-export function Unlock({ model, showForm = true, extensionRequest = false, onCancelExtensionRequest, onPasskeySetup, canOpen, onOpened, onCreating, onSettings, onExtensions, onPairDevice, onMesh, received, consumed }: {
-    onPairDevice?(trigger: HTMLButtonElement): void;
+export function Unlock({ model, showForm = true, extensionRequest = false, onCancelExtensionRequest, onPasskeySetup, canOpen, onOpened, onCreating, onSettings, onExtensions, onMesh, received, consumed }: {
     onMesh?(trigger: HTMLButtonElement): void;
     received?: ReceivedVault; consumed?(): void;
     model: AppModel; showForm?: boolean; extensionRequest?: boolean; onCancelExtensionRequest?(): void; onPasskeySetup(id: string): void;
@@ -465,9 +464,9 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                             disabled={busy} onClick={() => selectPane({ kind: 'webdav' })} />}
                         {providers.map(provider => <StartAction key={provider.name} icon="cloud" label={providerTitle(provider.name)}
                             disabled={busy} onClick={() => selectPane({ kind: 'provider', provider: provider.name })} />)}
-                        {!additional && onPairDevice && !extensionRequest && vaultSync?.canPair(model) &&
+                        {!additional && onMesh && !extensionRequest &&
                             <StartAction icon="mobile" label={t('Pair a device')} disabled={busy}
-                                onClick={event => { if (admitted() && !busy) { leaveForExtensions(); onPairDevice(event.currentTarget); } }} />}
+                                onClick={event => launch(onMesh)?.(event.currentTarget)} />}
                         {(model.settings.canImportXml || model.settings.canImportCsv) &&
                             <StartAction id="import-vault" icon="file" label={t('Import XML or CSV')}
                                 disabled={busy} onClick={() => selectPane({ kind: 'import' })} />}

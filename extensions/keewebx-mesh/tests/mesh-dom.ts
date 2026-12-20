@@ -18,6 +18,7 @@ export function container() {
     };
     doc.createElementNS = (namespace, tag) => {
         const node = create(namespace, tag);
+        if (tag === 'input') Object.assign(node, { checked: false });
         const events = new Map<string, EventListener>();
         return Object.assign(node, {
             remove() { node.parentNode?.removeChild(node); },

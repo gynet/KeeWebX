@@ -64,8 +64,12 @@ async function catalogs(offers: Offer[] = [{ id: nonce(), name: 'Work' }], pinne
     return { wire, owner, guest, sender, receiver, offer: offers[0] };
 }
 
-function rosterHost(value?: string) {
-    return { send: mock(async (): Promise<string | undefined> => value), receive: mock(async (_message: string) => {}) };
+function rosterHost(value?: string, ownerTransfer?: boolean) {
+    return {
+        ownerTransfer,
+        send: mock(async (_canTransfer: boolean): Promise<string | undefined> => value),
+        receive: mock(async (_message: string, _canTransfer: boolean) => {})
+    };
 }
 
 async function rosterCatalogs(left: CatalogRoster, right: CatalogRoster, enabled = true) {
@@ -92,8 +96,8 @@ test('both peers exchange roster bytes before listing and wait for the receiver 
         expect(guest.state.available).toEqual([]);
         release.resolve();
         await handshake;
-        expect(left.receive).toHaveBeenCalledWith('Phone');
-        expect(right.receive).toHaveBeenCalledWith('Laptop 电脑');
+        expect(left.receive).toHaveBeenCalledWith('Phone', false);
+        expect(right.receive).toHaveBeenCalledWith('Laptop 电脑', false);
         expect(owner.state.ready && guest.state.ready).toBe(true);
         expect(owner.reads).toHaveLength(0);
         expect(guest.copies).toHaveLength(0);
@@ -104,16 +108,45 @@ test('both peers exchange roster bytes before listing and wait for the receiver 
         await sender.refreshRoster();
         await receiver.request(offer);
         await wire.drain();
-        expect(right.receive).toHaveBeenLastCalledWith('Updated');
+        expect(right.receive).toHaveBeenLastCalledWith('Updated', false);
         expect(guest.copies).toEqual([{ offer, bytes: kdbx() }]);
     } finally { release.resolve(); sender.stop(); receiver.stop(); }
 });
 
+test.each([true, false])('roster exchange exposes ownership transfer only after mutual opt-in (%s)', async supported => {
+    const left = rosterHost(undefined, true), right = rosterHost('Phone', supported ? true : undefined);
+    let revision = 1;
+    left.send.mockImplementation(async agreed => (agreed ? 'transfer ' : 'members ') + revision);
+    const { wire, sender, receiver, guest } = await rosterCatalogs(left, right);
+    try {
+        expect(sender.canTransferOwnership).toBe(false);
+        expect(receiver.canTransferOwnership).toBe(false);
+        await wire.handshake();
+        expect(sender.canTransferOwnership).toBe(supported);
+        expect(receiver.canTransferOwnership).toBe(supported);
+        expect(guest.state.ready).toBe(true);
+        expect(left.receive).toHaveBeenCalledWith('Phone', supported);
+        expect(right.send).toHaveBeenCalledWith(supported);
+        revision++;
+        await sender.refreshRoster();
+        await sender.refreshRoster();
+        expect(wire.queue.map(item => item.frame.slice(3))).toEqual([['roster']]);
+        await wire.drain();
+        expect(right.receive.mock.calls).toEqual(supported
+            ? [['transfer 1', true], ['transfer 2', true]]
+            : [['members 1', false], ['members 2', false]]);
+    } finally { sender.stop(); receiver.stop(); }
+    expect(sender.canTransferOwnership).toBe(false);
+    expect(receiver.canTransferOwnership).toBe(false);
+});
+
 test('legacy pairings ignore roster providers and still exchange the original catalog', async () => {
-    const left = rosterHost('A'), right = rosterHost('B');
+    const left = rosterHost('A', true), right = rosterHost('B', true);
     const { wire, sender, receiver, guest } = await rosterCatalogs(left, right, false);
     try {
         await wire.handshake();
+        expect(wire.endpoints.some(end => end.events.ownerTransfer)).toBe(false);
+        expect(sender.canTransferOwnership || receiver.canTransferOwnership).toBe(false);
         await Promise.all([sender.refreshRoster(), receiver.refreshRoster()]);
         for (const host of [left, right]) {
             expect(host.send).not.toHaveBeenCalled();
@@ -141,7 +174,7 @@ test('roster refresh serializes reads, coalesces identical snapshots and skips a
         expect(wire.queue).toHaveLength(2);
         expect(wire.queue.map(item => item.frame.slice(3))).toEqual([['roster'], ['roster']]);
         await wire.drain();
-        expect(right.receive.mock.calls).toEqual([['A'], ['B']]);
+        expect(right.receive.mock.calls).toEqual([['A', false], ['B', false]]);
     } finally { pending.resolve('A'); sender.stop(); receiver.stop(); }
 });
 
@@ -157,7 +190,7 @@ test('roster size is bounded in UTF-8 bytes and an invalid local snapshot does n
         await sender.refreshRoster();
         expect(wire.queue[0].bytes?.byteLength).toBe(64 * 1024);
         await wire.drain();
-        expect(right.receive).toHaveBeenCalledWith(limit);
+        expect(right.receive).toHaveBeenCalledWith(limit, false);
     } finally { sender.stop(); receiver.stop(); }
 });
 
@@ -177,6 +210,27 @@ test('closing a catalog during roster preparation cancels pending and queued sen
         expect(left.send).toHaveBeenCalledTimes(2);
         expect(wire.queue).toEqual([]);
     } finally { pending.resolve('late'); sender.stop(); receiver.stop(); }
+});
+
+test('catalog versions work without a roster, vaults or ownership transfer, including app-only peers', async () => {
+    const wire = link(), secret = nonce();
+    const [browser, node] = await Promise.all([me(), me()]);
+    const browserVersion = mock(() => {}), nodeVersion = mock(() => {});
+    const left = await catalog(wire.transport, browser, network, { key: node.publicKey, secret }, {
+        ...catalogHost(), deviceVersion: '0.5.0-beta.8', componentVersion: '0.1.0', versioned: nodeVersion
+    });
+    const right = await catalog(wire.transport, node, network, { key: browser.publicKey, secret }, {
+        ...catalogHost(), deviceVersion: '0.5.0-beta.7', versioned: browserVersion
+    });
+    try {
+        expect(browserVersion).not.toHaveBeenCalled();
+        expect(nodeVersion).not.toHaveBeenCalled();
+        await wire.handshake();
+        expect(browserVersion.mock.calls).toEqual([['0.5.0-beta.8', '0.1.0']]);
+        expect(nodeVersion.mock.calls).toEqual([['0.5.0-beta.7', undefined]]);
+        expect(left.canTransferOwnership || right.canTransferOwnership).toBe(false);
+        expect(wire.queue).toHaveLength(0);
+    } finally { left.stop(); right.stop(); }
 });
 
 test.each(['enabled', 'legacy'])('catalog negotiates device names without streaming (%s)', async mode => {

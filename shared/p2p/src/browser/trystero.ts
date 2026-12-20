@@ -222,6 +222,9 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const picker = events.interactiveCatalog === true ? capability('kwxPicker') : undefined;
         const names = events.deviceNames === true ? capability('kwxName') : undefined;
         const versions = events.deviceVersions === true ? capability('kwxVersion') : undefined;
+        const components = events.componentVersions === true ? capability('kwxVersion2') : undefined;
+        const transfer = events.ownerTransfer === true ? capability('kwxTransfer') : undefined;
+        const capabilities = [live, picker, names, versions, components, transfer].filter(feature => feature !== undefined);
         room.onPeerJoin(({ peerId }) => enqueue(async () => {
             discovered();
             check(!target, 'already connected');
@@ -245,11 +248,8 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             if (abort.signal.aborted) return;
             local = binding(connection.localDescription);
             remote = binding(connection.remoteDescription);
-            if (live || picker || names || versions) {
-                if (live) await live.announce();
-                if (picker) await picker.announce();
-                if (names) await names.announce();
-                if (versions) await versions.announce();
+            if (capabilities.length) {
+                for (const feature of capabilities) await feature.announce();
                 check(currentPeer(), 'closed');
             }
             await events.connected(local, remote);
@@ -276,6 +276,8 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             get interactiveCatalog() { return picker?.supported === true; },
             get deviceNames() { return names?.supported === true; },
             get deviceVersions() { return versions?.supported === true; },
+            get componentVersions() { return components?.supported === true; },
+            get ownerTransfer() { return transfer?.supported === true; },
             // Keep the request off the ordered receive queue. A delayed pong
             // must not hold up catalog messages, acknowledgements or teardown.
             async ping() {

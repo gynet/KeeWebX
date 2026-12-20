@@ -20,7 +20,7 @@ export interface DeviceRoster {
 
 type Body = Omit<DeviceRoster, 'signature'>;
 
-function copyDevice(member: RosterDevice): RosterDevice {
+export function copyDevice(member: RosterDevice): RosterDevice {
     const hasKind = member != null && Object.prototype.hasOwnProperty.call(member, 'kind');
     fields(member, hasKind ? ['key', 'admission', 'name', 'kind'] : ['key', 'admission', 'name']);
     const { key, admission, name } = member;

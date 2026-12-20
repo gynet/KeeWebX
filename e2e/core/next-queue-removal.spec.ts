@@ -3,7 +3,7 @@ import { buffer } from 'node:stream/consumers';
 import * as kdbx from '../../core/db/lib';
 import { mockLinkPicker } from './local-file-picker';
 import { editEntry, historyRows, offlineEditor, openSyncPanel, reopen, stopControls, type OfflineEditor } from './queue-editor';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, backFromSyncPanel } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -33,7 +33,7 @@ for (const linked of [false, true]) {
                 await expect(link).toBeChecked();
             }
 
-            await openSyncPanel(page);
+            await openSyncPanel(page, linked ? 'Vaults' : undefined);
             const { panel, stop } = stopControls(page);
             await expect(panel).toContainText('Queued uploads · 1');
             await expect(stop).toBeEnabled();
@@ -50,7 +50,7 @@ for (const linked of [false, true]) {
             await expect(panel).not.toContainText('Storage receipts');
             await expect(panel).not.toContainText('Local version history');
             await expect(stop).toHaveCount(0);
-            await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+            await backFromSyncPanel(page);
             await expect(page.locator('.entry-row').filter({ hasText: 'Kept in the open editor' })).toBeVisible();
         });
 }
@@ -68,7 +68,7 @@ test('an unsaved edit remains available when another tab removes its browser fil
     await expect(panel.getByRole('alert')).toContainText('The browser copy is missing.');
     await expect(stop).toHaveCount(0);
     await expect(panel).not.toContainText('Save changes in browser storage before syncing.');
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await backFromSyncPanel(page);
     await expect(page.locator('#sync-state')).toHaveClass(/sync--pending/);
     await expect(page.locator('#entry-title')).toHaveText('Keep this draft');
     await page.keyboard.press('ControlOrMeta+s');

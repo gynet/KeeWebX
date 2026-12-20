@@ -6,6 +6,33 @@ const peer: Device = { key: 'A', secret: 'first', name: 'Home' };
 const replacement = { ...peer, secret: 'second' };
 const current = () => true;
 
+test('app and Mesh versions belong to the same report, including after a downgrade', () => {
+    const saved: Device = { ...peer, alias: 'Private', proposedName: 'Phone' };
+    const write = async (edit: (devices: Device[]) => boolean) => { edit([saved]); };
+    const reports = new DeviceVersions(write, () => {});
+    reports.reported(peer, '0.5.0-beta.8', current, '0.1.0');
+    expect(reports.meshVersion(peer)).toBe('0.1.0');
+    expect(reports.meshVersion(replacement)).toBeUndefined();
+    const fresh = new DeviceVersions(write, () => {});
+    expect(fresh.get(saved)).toBe('0.5.0-beta.8');
+    expect(fresh.meshVersion(saved)).toBe('0.1.0');
+    fresh.reported(saved, '0.5.0-beta.8', current, '0.2.0');
+    expect(saved.reportedMeshVersion).toBe('0.2.0');
+    fresh.reported(saved, '0.5.0-beta.8', current);
+    expect(fresh.meshVersion(saved)).toBeUndefined();
+    expect(saved).toEqual({ ...peer, alias: 'Private', proposedName: 'Phone', reportedVersion: '0.5.0-beta.8' });
+});
+
+test('Headless and invalid component reports never get an invented extension version', () => {
+    for (const kind of ['headless', 'desktop'] as const) {
+        const saved = { ...peer, kind };
+        const reports = new DeviceVersions(async edit => { edit([saved]); }, () => {});
+        reports.reported(saved, '1.0.0', current, kind === 'headless' ? '1.0.1' : 'invalid');
+        expect(reports.meshVersion(saved)).toBeUndefined();
+        expect(saved).toEqual({ ...peer, kind, reportedVersion: '1.0.0' });
+    }
+});
+
 test('a real report survives reload without affecting presence, labels or a replacement pairing', () => {
     const devices = [{ ...peer }];
     const write = mock(async (edit: (devices: Device[]) => boolean) => { edit(devices); });

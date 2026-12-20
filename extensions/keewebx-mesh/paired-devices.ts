@@ -17,7 +17,7 @@ export function usePairedDevices(model: AppModel) {
     const epoch = access.epoch;
     const canPair = canPairDevice(model);
     const [paired, setPaired] = useState<Device>();
-    const [known, setKnown] = useState<{ version: string; devices: Device[]; network?: DeviceDirectory['network']; rosterVersion?: number }>();
+    const [known, setKnown] = useState<Partial<DeviceDirectory> & { version: string; devices: Device[] }>();
     const [failed, setFailed] = useState(false);
     const [request, refresh] = useState(0);
     const retry = useCallback(() => refresh(n => n + 1), []);
@@ -66,12 +66,12 @@ export function usePairedDevices(model: AppModel) {
             // An earlier read may never settle after the browser suspends
             // IndexedDB. A late completion cannot replace a newer result.
             timer = window.setTimeout(fail, readTimeout);
-            void deviceDirectory({ includeRosterVersion: true }).then(({ network, devices: value, rosterVersion }) => {
+            void deviceDirectory({ includeRosterVersion: true }).then(directory => {
                 if (!current()) return;
                 clearTimeout(timer);
                 setFailed(false);
-                setKnown({ version, network, devices: value, rosterVersion });
-                setPaired(previous => previous && value.some(d => samePair(d, previous)) ? previous : undefined);
+                setKnown({ version, ...directory });
+                setPaired(previous => previous && directory.devices.some(d => samePair(d, previous)) ? previous : undefined);
             }, fail);
         }
         read();
@@ -105,6 +105,7 @@ export function usePairedDevices(model: AppModel) {
     }
     return { list, paired, added, removed, canPair, retry: checkAgain,
         network: canPair && !failed ? known?.network : undefined,
+        pendingOwnership: canPair && !failed ? known?.pendingOwnership : undefined,
         rosterVersion: canPair && !failed ? known?.rosterVersion : undefined,
         failed: canPair && failed, loading: canPair && !list.length && known?.version !== version };
 }

@@ -3,6 +3,7 @@ import { connectDelivery } from './queue-delivery';
 import {
     checkSaved, editEntry, historyRows, offlineEditor, openSyncPanel, reopen, stopControls, testReceiver
 } from './queue-editor';
+import { backFromSyncPanel } from './vault-utilities';
 import { completeFrom, verifyCopy, verifyDownload } from './queue-forks';
 import { checkpoint, pendingTasks, resumeEditor, resumeStorage, test } from './queue-restart';
 import { loadStorage } from './revision-fixture';
@@ -83,7 +84,7 @@ test('retry after process restart confirms a stored parent without resending it 
             await verifyDownload(peer, child);
             await expect(panel).not.toContainText('Storage receipts for this version · 1 of 1');
 
-            await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+            await backFromSyncPanel(page);
             await editEntry(page, 'Child', 'Grandchild');
             await expect(page.getByText('Queued uploads · 2', { exact: true }).first()).toBeVisible();
             const latest = await checkSaved(first, 'Grandchild', 3);

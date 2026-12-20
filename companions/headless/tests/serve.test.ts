@@ -1,5 +1,5 @@
 import { expect, jest, test } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nonce } from '@keewebx/crypto';
@@ -9,13 +9,14 @@ import { waitForRetry } from '@keewebx/sync/retry';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import { link, me } from '../../../shared/p2p/tests/link';
 import { initStore, openStore, StorageError, storeStatus } from '../src';
+import { kdbxBackups, KdbxBackupError } from '../src/kdbx-backups';
 import { pairingNetwork } from '../src/pair-device';
 import { servePeer } from '../src/serve';
 import { kdbx } from './volume-kdbx.mjs';
 
 const offer = () => ({ id: nonce(), name: 'Private fixture' });
 
-type FixtureOptions = Pick<Parameters<typeof servePeer>[0], 'store' | 'diagnostic' | 'connectivity'> & {
+type FixtureOptions = Pick<Parameters<typeof servePeer>[0], 'store' | 'diagnostic' | 'connectivity' | 'backup'> & {
     current?(): void;
     discovery?: PairTransport['discovery'];
     ping?(): Promise<number>;
@@ -366,6 +367,77 @@ test('stopping during discovery backoff cancels the retry and releases the serve
     controller.abort();
     await result;
     expect(attempts).toBe(1);
+});
+
+test('a failed KDBX export withholds the receipt until a retry repairs the file from the same revision', async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'serve-kdbx-'));
+    const directory = join(root, 'store'), profile = join(root, 'profile'), backups = join(root, 'backups');
+    try {
+        initStore(directory);
+        mkdirSync(profile, { mode: 0o700 });
+        writeFileSync(backups, 'blocked');
+        const store = openStore(directory);
+        const events: string[] = [];
+        const diagnostic = (event: string) => { events.push(event); };
+        let receipts = 0;
+        const server = await fixture({
+            store, diagnostic, backup: kdbxBackups(backups, profile, directory, diagnostic),
+            stored() { receipts++; }
+        });
+        try {
+            const item = offer();
+            const bytes = await kdbx.save('Recovery');
+            const send = () => server.connect([item], async () => bytes.slice(0));
+            const disconnect = await send();
+            await server.pump(() => server.retries.length === 1);
+            expect(receipts).toBe(0);
+            expect(events).toContain('kdbx.failed');
+            expect(events).not.toContain('snapshot.confirmed');
+            expect(readFileSync(backups, 'utf8')).toBe('blocked');
+            expect(storeStatus(directory).revisions).toBe(1);
+            disconnect();
+            unlinkSync(backups);
+            await send();
+            await server.pump(() => receipts === 1 && events.includes('snapshot.confirmed'));
+            expect(events.filter(value => /^(kdbx|snapshot)\./.test(value))).toEqual([
+                'snapshot.requested', 'kdbx.failed', 'snapshot.requested', 'kdbx.updated',
+                'snapshot.unchanged', 'snapshot.confirmed'
+            ]);
+            expect(readFileSync(join(backups, item.name + '.kdbx')).equals(Buffer.from(bytes))).toBe(true);
+            expect(storeStatus(directory).revisions).toBe(1);
+        } finally { await server.stop(); store.close(); }
+    } finally { rmSync(root, { recursive: true }); }
+});
+
+test('a blocked KDBX file does not starve another vault on the same peer', async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'serve-deferred-'));
+    const directory = join(root, 'store');
+    try {
+        initStore(directory);
+        const store = openStore(directory);
+        const blocked = offer(), other = offer();
+        const receipts: string[] = [];
+        let first: string | undefined;
+        const server = await fixture({
+            store,
+            async backup({ vaultId }) {
+                first ??= vaultId;
+                if (vaultId === first) throw new KdbxBackupError('already-exists');
+            },
+            stored(item) { receipts.push(item.id); }
+        });
+        try {
+            const bytes = await kdbx.save('Two vaults');
+            const deliver = () => server.connect([blocked, other], async () => bytes.slice(0));
+            const disconnect = await deliver();
+            await server.pump(() => server.retries.length === 1);
+            disconnect();
+            await deliver();
+            await server.pump(() => server.retries.length === 2);
+            expect(receipts).toEqual([other.id]);
+            expect(storeStatus(directory)).toMatchObject({ vaults: 2, revisions: 2 });
+        } finally { await server.stop(); store.close(); }
+    } finally { rmSync(root, { recursive: true }); }
 });
 
 test('a failed local write stops delivery before requesting the next copy', async () => {

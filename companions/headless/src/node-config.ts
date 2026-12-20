@@ -18,6 +18,7 @@ interface Settings {
     invitationFile?: string;
     relay?: boolean;
     diagnostics?: boolean;
+    kdbxBackups?: boolean;
     stun?: string[];
 }
 
@@ -33,7 +34,7 @@ function readSettings(file?: string): Settings {
         if (key === 'name') {
             if (typeof value !== 'string') throw Error('Invalid device name');
             settings.name = normalizeDeviceName(value);
-        } else if (key === 'relay' || key === 'diagnostics') {
+        } else if (key === 'relay' || key === 'diagnostics' || key === 'kdbxBackups') {
             if (typeof value !== 'boolean') throw Error('Expected a boolean setting');
             settings[key] = value;
         } else if (key === 'stun') {
@@ -56,11 +57,17 @@ export function nodeConfig(args: string[] = []) {
     if (dir && (paths.profile || paths.store)) throw Error('Ambiguous directory settings');
     const profile = dir ? join(dir, 'profile') : paths.profile ?? join(homedir(), '.keewebx-headless');
     const store = dir ? join(dir, 'store') : paths.store ?? join(homedir(), '.keewebx-headless-store');
-    if (profile === store || store.startsWith(profile + sep) || profile.startsWith(store + sep)) {
-        throw Error('Use separate directories');
-    }
+    const overlaps = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
+    if (overlaps(profile, store)) throw Error('Use separate directories');
+    const root = dir ?? join(homedir(), 'keewebx-db');
+    const separate = (path: string) => !overlaps(path, profile) && !overlaps(path, store);
+    // An older split configuration may already use ~/keewebx-db itself
+    // as the SQLite store. Never put user-facing files inside that store.
+    const backups = [join(root, 'backups'), root + '-backups'].find(separate);
+    if (paths.kdbxBackups !== false && !backups) throw Error('No separate backup directory');
     return {
         dir, profile, store, invitationFile, name: paths.name ?? 'Headless', diagnostics: paths.diagnostics ?? true,
+        backups: paths.kdbxBackups === false ? undefined : backups,
         relay: paths.relay ?? true, stun: paths.stun ?? pairingNetwork().stun
     };
 }

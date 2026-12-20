@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { mockLinkPicker } from './local-file-picker';
 import { revisionFixture } from './revision-fixture';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, backFromSyncPanel } from './vault-utilities';
 import { showBranches, verifyDownload } from './queue-forks';
 import {
     addInvalidQueueRow, checkSaved, editEntry, historyRows, offlineEditor, openSyncPanel,
@@ -165,10 +165,10 @@ async function pausedEditor(page: Page, linked = false) {
         await link.click();
         await expect(link).toBeChecked();
     }
-    await (await openSyncPanel(page)).uncheck();
+    await (await openSyncPanel(page, 'Vaults')).uncheck();
     await reopen(page, app.password, 'First saved title');
-    await expect(await openSyncPanel(page)).not.toBeChecked();
-    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await expect(await openSyncPanel(page, 'Vaults')).not.toBeChecked();
+    await backFromSyncPanel(page);
     if (linked) await expect(link).toBeChecked();
     return { app, first, link };
 }
@@ -187,7 +187,7 @@ test('a single saved branch remains downloadable after a different edit while pa
     await verifyDownload(page, first);
     expect(await historyRows(app)).toEqual(unchanged);
     await reopen(page, app.password, 'Browser only');
-    await expect(await openSyncPanel(page)).not.toBeChecked();
+    await expect(await openSyncPanel(page, 'Vaults')).not.toBeChecked();
 });
 
 test('a paused extension cannot overwrite a newer browser version saved in another tab', async ({ page }) => {
@@ -286,7 +286,7 @@ test('a linked vault can stop its existing queue without unlinking or changing e
         test.skip(browserName !== 'chromium', 'Requires the local file picker');
         const { app, link, saved, original } = await linkedEditor(page);
         const { panel, stop, stopSync } = stopControls(page);
-        await openSyncPanel(page);
+        await openSyncPanel(page, 'Vaults');
         await expect(panel).toContainText('Manage linked file');
         await expect(panel).toContainText('Queued uploads · 1');
         await expect(panel).not.toContainText('Storage receipts for this version');
@@ -308,7 +308,7 @@ test('a linked vault with an unreadable queue keeps its stop action without gues
         test.skip(browserName !== 'chromium', 'Requires the local file picker');
         const { app, link, saved, original } = await linkedEditor(page);
         await addInvalidQueueRow(app);
-        await openSyncPanel(page);
+        await openSyncPanel(page, 'Vaults');
         const { panel, stopSync } = stopControls(page);
         await expect(panel.getByRole('alert')).toContainText('Could not update sync data');
         await expect(panel).not.toContainText('Queued uploads');

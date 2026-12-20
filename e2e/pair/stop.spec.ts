@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { addQueuedControl, resumePrimary } from './control';
 import { enableDelivery, observeIdleReceiver } from './receiver';
 import { checkSaved, editEntry, goOnline, historyRows, openSyncPanel, stopControls, testReceiver } from '../core/queue-editor';
+import { backFromSyncPanel, expandVaultDetails } from '../core/vault-utilities';
 import { openCommonVersion, verifyCopy } from '../core/queue-forks';
 import { readInboxes } from './inboxes';
 import { checkpoint, pendingTasks, resumeEditor, resumeStorage, test } from '../core/queue-restart';
@@ -23,7 +24,7 @@ test('stopping a vault survives restart without stopping its peer or another vau
             const control = await addQueuedControl(peer, second);
             await openSyncPanel(peer);
             const { panel, stopSync, stop } = stopControls(peer);
-            const otherPanel = peer.locator('.device-sync__vault').filter({ hasText: 'Control' });
+            const otherPanel = await expandVaultDetails(peer, 'Control');
             const queued = 'Queued uploads · 1';
             await expect(panel).toContainText(queued);
             await expect(otherPanel).toContainText(queued);
@@ -61,7 +62,7 @@ test('stopping a vault survives restart without stopping its peer or another vau
             const { panel, stop } = stopControls(peer);
             await expect(panel).toContainText('Browser storage · Mesh off');
             await expect(stop).toHaveCount(0);
-            await peer.getByRole('button', { name: 'Back to vault', exact: true }).click();
+            await backFromSyncPanel(peer);
             await editEntry(peer, 'Keep on this device', 'Local edit only');
             await expect(peer.locator('#sync-state')).toHaveText('Saved in browser');
             expect(await historyRows(second)).toEqual({ queued: 0, receipts: 0, snapshots: 2 });

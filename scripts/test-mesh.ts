@@ -16,7 +16,9 @@ const modules = new Map([
     ]],
     ['members', [
         ...suites(mesh, 'member-state', 'members', 'mesh-tabs', 'device-name', 'device-versions', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
-        ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog')
+        ...suites(mesh, 'ownership', 'leave-network'),
+        ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog',
+            'owner-transfer', 'roster-delivery')
     ]],
     ['versions', [
         ...suites(mesh, 'publication-plan', 'revision-resume'),
@@ -34,7 +36,7 @@ const modules = new Map([
     ]],
     ['headless', [
         ...suites(mesh, 'headless-sync'),
-        ...suites('companions/headless', 'inbox-client', 'inbox-cli', 'inbox-kdbx', 'follow', 'receiver', 'receiver-link',
+        ...suites('companions/headless', 'catalog-backup', 'kdbx-backups', 'inbox-client', 'inbox-cli', 'inbox-kdbx', 'follow', 'receiver', 'receiver-link',
             'history', 'concurrent-writers', 'recovery', 'diagnostics', 'node-command', 'pair-device', 'relay', 'serve', 'serve-network')
     ]]
 ]);

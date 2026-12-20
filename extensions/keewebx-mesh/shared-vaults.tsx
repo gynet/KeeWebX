@@ -127,9 +127,9 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     return null;
 }
 
-export function VaultSharing({ model, file, list, listings, offline, sharing, compact }: {
+export function VaultSharing({ model, file, list, listings, offline, sharing, expanded }: {
     model: AppModel; file: FileModel; list: Device[]; listings: Listings; offline: boolean;
-    compact?: boolean;
+    expanded: boolean;
     sharing: NonNullable<ReturnType<typeof useVaultReport>['sharing']>;
 }) {
     const [busy, setBusy] = useState(false);
@@ -163,8 +163,8 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
     return <div class="vault-sharing">
         <label class="cardlist__row">
             <span>{t('Share with all members')}
-                {compact ? partial && <small class="muted">{t('Partially shared')}</small> :
-                    <small class="muted">{modes}</small>}
+                {partial && <small class="muted">{t('Partially shared')}</small>}
+                {expanded && <small class="muted">{modes}</small>}
             </span>
             <input type="checkbox" aria-label={t('Share {} with all members', vaultDisplayName(model, file))}
                 checked={all} ref={input => { if (input) input.indeterminate = partial; }}
@@ -182,9 +182,9 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
     </div>;
 }
 
-export function VaultOffers({ model, listings, browse, toggle, compact, withdrawn }: {
+export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
     withdrawn: ReadonlySet<string>;
-    compact?: boolean; model: AppModel; listings: Listings; browse: boolean; toggle(open: boolean): void;
+    model: AppModel; listings: Listings; browse: boolean; toggle(open: boolean): void;
 }) {
     const offers = listings.flatMap(listing => {
         const { view } = listing;
@@ -198,7 +198,7 @@ export function VaultOffers({ model, listings, browse, toggle, compact, withdraw
     return <>
         {listings.some(item => item.error) &&
             <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
-        {(offers.length > 0 || (!compact && listings.some(item => item.device.kind !== 'headless'))) &&
+        {(offers.length > 0 || listings.some(item => item.device.kind !== 'headless')) &&
             <details class="kx-card vault-offers" open={browse} onToggle={event => {
                 if (event.currentTarget.open !== browse) toggle(event.currentTarget.open);
             }}>

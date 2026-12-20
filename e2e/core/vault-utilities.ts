@@ -7,13 +7,52 @@ export async function pressCommand(page: Page, key: string) {
     await page.keyboard.press((isApplePlatform(platform) ? 'Meta+' : 'Control+') + key);
 }
 
-/** The settings summary is collapsed until a device is paired or a user opens it. */
+export async function openMeshFromExtensions(page: Page) {
+    await activateVaultUtility(page, 'Extensions');
+    await page.getByRole('button', { name: 'Mesh', exact: true }).filter({ visible: true }).click();
+    await expect(page.getByRole('main', { name: 'Mesh', exact: true })).toBeVisible();
+}
+
+export async function backFromSyncPanel(page: Page) {
+    await page.getByRole('button', { name: 'Back to extensions', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+}
+
+export async function selectMeshTab(page: Page, name: 'Devices' | 'Vaults' | 'Settings') {
+    const mesh = page.getByRole('main', { name: 'Mesh', exact: true });
+    const tab = mesh.getByRole('tab', { name, exact: true });
+    if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+    const panel = mesh.getByRole('tabpanel', { name, exact: true });
+    await expect(panel).toBeVisible();
+    return panel;
+}
+
+export async function expandVaultDetails(page: Page, name: string) {
+    const panel = await selectMeshTab(page, 'Vaults');
+    const vault = panel.getByRole('region', { name, exact: true });
+    const toggle = vault.getByRole('button', { name: 'Vault details', exact: true });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    return vault;
+}
+
+/** Preserve a member list that is already open after pairing. */
 export async function expandMembers(page: Page) {
+    await selectMeshTab(page, 'Devices');
     const heading = page.getByRole('region', { name: 'Paired devices', exact: true })
         .getByRole('button', { name: /^Paired devices/ });
     await expect(heading).toBeVisible({ timeout: 15000 });
     if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
     await expect(heading).toHaveAttribute('aria-expanded', 'true');
+}
+
+export async function expandDeviceOptions(page: Page, name?: string) {
+    await expandMembers(page);
+    // Playwright enforces a single matching peer if its reported name is still arriving.
+    const toggle = page.getByRole('button', name === undefined
+        ? { name: /^Device options for / } : { name: 'Device options for ' + name, exact: true });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
 /** Follow the visible application controls on desktop, phone and the locked start screen. */

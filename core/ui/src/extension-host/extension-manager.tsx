@@ -7,6 +7,7 @@ import { isThemePackCompatible, type ThemePack } from 'extension-contract/theme-
 import type { BrowserConnectionControl, ExtensionSessionsApi } from '@keewebx/connect';
 import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { CoreExtensionSettings, InstalledCoreExtensions, type CoreExtensionId, type ExtensionRoute } from './installed-core';
+import { bundledPanels } from './bundled-panels';
 import { PromptDialog } from '../prompt-dialog';
 import { t } from '../i18n';
 import {
@@ -29,12 +30,13 @@ type View = 'installed' | 'browse';
 type Selection = { kind: 'core'; id: CoreExtensionId } | { kind: 'theme'; key: string } |
     { kind: 'preview'; item: ThemePack | DirectoryPreview } | { kind: 'backup' };
 
-export function ExtensionManager({ model, initialRoute, sessions, control, pageTitle }: {
+export function ExtensionManager({ model, initialRoute, sessions, control, pageTitle, onOpenPage }: {
     model: AppModel;
     initialRoute: ExtensionRoute;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
     pageTitle: { current: HTMLHeadingElement | null };
+    onOpenPage(id: CoreExtensionId, trigger: HTMLButtonElement): void;
 }) {
     const state = useCommunityThemes();
     const [view, setView] = useState<View>(initialRoute === 'browse' ? 'browse' : 'installed');
@@ -125,7 +127,10 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
             <div class="extensions__list">
                 {view === 'installed' ? <>
                     <InstalledCoreExtensions model={model} selected={coreId}
-                        onSelect={(id, trigger) => showDetail({ kind: 'core', id }, trigger)} />
+                        onSelect={(id, trigger) => {
+                            if (bundledPanels.page(id)) onOpenPage(id, trigger);
+                            else showDetail({ kind: 'core', id }, trigger);
+                        }} />
                     {installed.length > 0 && <section aria-labelledby="community-themes-heading">
                         <h2 id="community-themes-heading" class="group-title">{t('Community themes')}</h2>
                         <Card class="extension-list">

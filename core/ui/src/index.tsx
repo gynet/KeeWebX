@@ -22,7 +22,7 @@ import { getSessionAccess, type RecoveryVault } from 'comp/app/session-access';
 import { IdleTracker } from 'comp/browser/idle-tracker';
 import { SessionRecovery } from './session-recovery';
 import { WebDavSyncAlert, webDavSyncNotices, type WebDavSyncNotice } from '@keewebx/webdav';
-import { linkedFilePanel, LinkedFileSync, LocalFileLinkNotice } from '@keewebx/linked-local-file';
+import { LinkedFileSync, LocalFileLinkNotice } from '@keewebx/linked-local-file';
 import { LockDecision } from './lock-decision';
 import { SaveVerificationWarning } from './save-verification-warning';
 import { VaultSyncNotice, VaultSyncConflicts, useVaultSync, vaultSync } from './extension-host/vault-sync';
@@ -42,7 +42,8 @@ import { AppInstanceNotice } from './app-instance-notice';
 import { identifyInstance, prepareInstanceReturn, returnToInstance } from './app-instance-return';
 import { checkStartupUpdate } from './startup-update';
 import { useThemeStorageSync, useWorkspaceTheme } from '@keewebx/themes';
-import { ExtensionsPage, type ExtensionPageRoute } from './extension-host/extensions-page';
+import { ExtensionsPage } from './extension-host/extensions-page';
+import type { ExtensionRoute } from './extension-host/installed-core';
 
 declare const __KEEWEBX_BUILD_SHA__: string;
 declare const __KEEWEBX_BUILD_SHA_SHORT__: string;
@@ -52,7 +53,7 @@ Object.assign(window, { __KEEWEBX_BUILD_SHA__, __KEEWEBX_BUILD_SHA_SHORT__, __KE
 function App({ model }: { model: AppModel }) {
     const version = useVaultVersion(model);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [extensionsRoute, setExtensionsRoute] = useState<ExtensionPageRoute>();
+    const [extensionsRoute, setExtensionsRoute] = useState<ExtensionRoute>();
     const [received, setReceived] = useState<ReceivedVault>();
     const [openingAnother, setOpeningAnother] = useState(false);
     const [closingFile, setClosingFile] = useState<FileModel | null>(null);
@@ -75,7 +76,7 @@ function App({ model }: { model: AppModel }) {
         setExtensionsRoute(undefined);
         setSettingsOpen(false);
     }, []);
-    const openExtensions = (route: ExtensionPageRoute, trigger?: HTMLElement) => {
+    const openExtensions = (route: ExtensionRoute, trigger?: HTMLElement) => {
         if (!model.settings.canOpenSettings || access.state !== 'open') return;
         extensionTrigger.current = trigger;
         setExtensionsRoute(route);
@@ -90,7 +91,7 @@ function App({ model }: { model: AppModel }) {
     };
     const closeExtensions = () => {
         setExtensionsRoute(undefined);
-        restoreLauncher(extensionTrigger.current, extensionsRoute === 'mesh'
+        restoreLauncher(extensionTrigger.current, extensionsRoute === syncId
             ? '#open-mesh, .mobile-toolbar__reveal'
             : '#open-extensions, .mobile-toolbar__browse, .mobile-toolbar__reveal');
         extensionTrigger.current = undefined;
@@ -250,8 +251,8 @@ function App({ model }: { model: AppModel }) {
     const syncNotices = webDavSyncNotices(model);
     const showExtensions = extensionsRoute !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
-    const openMesh = vaultSync?.canPair(model)
-        ? (trigger: HTMLButtonElement) => openExtensions('mesh', trigger) : undefined;
+    const openMesh = syncId && vaultSync?.canPair(model)
+        ? (trigger: HTMLButtonElement) => openExtensions(syncId, trigger) : undefined;
     const settingsPage = showSettings && <Settings model={model} onCloseVault={closeFile}
         hidden={showExtensions} passkeyVaultId={passkeySettingsId} credentialVaultId={credentialSettingsId}
         onExtensions={openExtensions} onBack={closeSettings} />;
@@ -260,8 +261,8 @@ function App({ model }: { model: AppModel }) {
         setReceived(copy);
         showUnlockView();
         if (model.files.hasOpenFiles()) setOpeningAnother(true);
-    }}><ExtensionsPage model={model} route={extensionsRoute}
-        onManageLocalFile={() => openExtensions(linkedFilePanel.extension.id, extensionTrigger.current)}
+    }}><ExtensionsPage key={extensionsRoute} model={model} route={extensionsRoute}
+        onNavigate={route => openExtensions(route, extensionTrigger.current)}
         fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></OpenVault.Provider>;
     return (
         <>
@@ -275,7 +276,6 @@ function App({ model }: { model: AppModel }) {
                 <WebDavSyncAlert notices={lockedSyncNotices} />
                 <div class="app-workspace__body">
                     <Unlock model={model} showForm={!showExtensions} received={received} consumed={() => setReceived(undefined)}
-                        onPairDevice={syncId && (trigger => openExtensions(syncId, trigger))}
                         onMesh={openMesh}
                         onSettings={() => { if (model.settings.canOpenSettings) setSettingsOpen(true); }}
                         onExtensions={trigger => openExtensions('installed', trigger)}

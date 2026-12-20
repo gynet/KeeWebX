@@ -1,9 +1,8 @@
 import { ActionRow, Card, IconTile } from 'ui-kit/components';
 import { Icon } from 'ui-kit/mark';
-import { RuntimeInfo } from 'const/runtime-info';
 import type { AppModel } from 'models/app-model';
 import { t } from '../i18n';
-import { bundledPanels, type CoreExtensionId, type PanelContext } from './bundled-panels';
+import { bundledPanels, bundledVersion, type CoreExtensionId, type PanelContext } from './bundled-panels';
 import type { ShortcutSection } from './panel-contribution';
 
 export type { CoreExtensionId };
@@ -26,11 +25,12 @@ export function InstalledCoreExtensions({ model, selected, onSelect }: {
     return <section aria-labelledby="built-in-extensions-title">
         <h2 id="built-in-extensions-title" class="group-title">{t('Built-in extensions')}</h2>
         <Card class="extension-list">
-            {bundledPanels.entries.map(({ id, name, icon, packageVersion, describe }) =>
-                <ActionRow key={id} icon={icon} label={t(name)} meta={'v' + packageVersion}
+            {bundledPanels.entries.map(({ id, name, listingTitle, icon, packageVersion, describe, presentation }) =>
+                <ActionRow key={id} icon={icon} label={t(listingTitle)} meta={'v' + packageVersion}
                     detail={describe(model)} descriptionId={id} aria-label={t(name)}
                     aria-describedby={id + '-meta ' + id + '-description'}
-                    aria-pressed={selected === id} onClick={event => onSelect(id, event.currentTarget)} />)}
+                    aria-pressed={presentation === 'page' ? undefined : selected === id}
+                    onClick={event => onSelect(id, event.currentTarget)} />)}
         </Card>
     </section>;
 }
@@ -42,8 +42,8 @@ export function CoreExtensionSettings({ id, ...context }: PanelContext & { id: C
         <div class="extensions__detail-heading">
             <IconTile name={panel.icon} size={23} />
             <div>
-                <h2 id="core-extension-heading">{t(panel.name)}</h2>
-                <p class="muted">v{panel.packageVersion} · {t('Bundled with KeeWebX {}', RuntimeInfo.version)}</p>
+                <h2 id="core-extension-heading">{t(panel.listingTitle)}</h2>
+                <p class="muted">{bundledVersion(panel.packageVersion)}</p>
             </div>
         </div>
         {panel.render(context)}

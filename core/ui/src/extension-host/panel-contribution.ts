@@ -15,6 +15,10 @@ interface Shortcut {
 export interface PanelContribution<Props extends object, Extension extends PackagedExtension = PackagedExtension> {
     readonly apiVersion: typeof panelApiVersion;
     readonly extension: Extension;
+    /** Optional localized title for the extension directory. Toolbars keep the short name. */
+    readonly listingTitle?: string;
+    /** Page panels use the same workspace for shortcuts and directory launches. */
+    readonly presentation?: 'inline' | 'page';
     readonly icon: string;
     readonly shortcut?: Shortcut;
     describe(model: AppModel): string;
@@ -31,9 +35,10 @@ export function bindPanel<Context>() {
         contribution: PanelContribution<Props, Extension>, select: (context: Context) => NoInfer<Props>
     ) => {
         if (contribution.apiVersion !== panelApiVersion) throw Error('Unsupported extension panel API version');
-        const { extension, icon, describe, getSettings, shortcut } = contribution;
+        const { extension, listingTitle, icon, describe, getSettings, shortcut, presentation = 'inline' } = contribution;
         if (!extension || !hasText(extension.id) || !coreExtensionKinds.includes(extension.kind) ||
-            !hasText(extension.name) || !hasText(icon)) {
+            !hasText(extension.name) || !hasText(icon) || (listingTitle !== undefined && !hasText(listingTitle)) ||
+            (presentation !== 'inline' && presentation !== 'page')) {
             throw Error('Invalid extension panel metadata');
         }
         if (typeof describe !== 'function' || typeof getSettings !== 'function' || typeof select !== 'function') {
@@ -48,6 +53,8 @@ export function bindPanel<Context>() {
             id: extension.id as Extension['id'],
             kind: extension.kind,
             name: extension.name,
+            listingTitle: listingTitle ?? extension.name,
+            presentation,
             packageVersion: versionString(extension.packageVersion),
             icon, describe,
             shortcut: shortcut && Object.freeze({ ...shortcut }),
@@ -64,6 +71,7 @@ export function bindPanel<Context>() {
 }
 
 interface BoundPanel extends PackagedExtension {
+    readonly presentation: 'inline' | 'page';
     readonly icon: string;
     readonly shortcut?: Shortcut;
     describe(model: AppModel): string;
@@ -75,5 +83,12 @@ export function createPanelRegistry<const Panels extends readonly BoundPanel[]>(
     const entries = defineCoreExtensions([...panels]);
     const index = new Map<string, Panels[number]>();
     for (const panel of entries) index.set(panel.id, panel);
-    return Object.freeze({ entries, get: (id: string) => index.get(id) });
+    return Object.freeze({
+        entries,
+        get: (id: string) => index.get(id),
+        page(id: string) {
+            const panel = index.get(id);
+            return panel?.presentation === 'page' ? panel : undefined;
+        }
+    });
 }

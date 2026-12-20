@@ -8,6 +8,41 @@ when inspecting or exporting existing snapshots. Skip `init` on existing stores.
 For storage scripts, run `bun cli.js` from the extracted package in place of
 `bun src/cli.ts` below. This script runs local operations only.
 
+## Automatic KDBX files
+
+On each Mesh delivery, `start` verifies the encrypted snapshot in SQLite
+and then updates one standalone KDBX per shared vault. This feature is on
+by default starting in Beta 10. A matching file stays untouched. The
+next sync also restores a missing file without duplicating the latest
+SQLite revision. To recover an older version or a vault that is no longer
+shared, [export a stored file](#export-a-stored-file).
+
+| Node settings | Where to find the files |
+| --- | --- |
+| `--dir` or JSON `dir` | `backups/` under that directory, alongside `profile/` and `store/` |
+| No `dir` | `~/keewebx-db/backups/` |
+| Separate `profile` or `store` paths that overlap the default backup folder | `~/keewebx-db-backups/` |
+
+For example, if `~/keewebx-db` is already your SQLite store, look in
+`~/keewebx-db-backups/`. Keep the store's internal `config.json` intact.
+If both locations overlap the profile or store, choose separate paths or
+set `"kdbxBackups": false` in the node settings and restart with
+`--config`. Disabling file updates preserves the SQLite history and any
+existing KDBX files.
+
+Headless uses the vault name for the filename and adds an identifier if
+that name is taken. Hidden `.keewebx-*.kdbx.owner` files keep each name
+assigned across restarts and vault renames. Keep these files with the
+backups. Edit a separate copy outside the backup folder.
+
+If the file contains independent edits, Headless keeps it intact. A
+failed update leaves the SQLite revision in place and withholds the
+browser receipt. The node retries automatically, handling other available
+vaults first. To recover from a local edit, stop Headless, move the edited
+KDBX somewhere safe and leave its hidden marker in place. Restart with
+the same settings and unlock the shared vault in the browser. Check for
+`kdbx.updated` or `kdbx.current` and **Backup confirmed for this version**.
+
 ## Receiving a batch
 
 An application with an existing `RevisionLink` can call

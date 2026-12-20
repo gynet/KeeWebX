@@ -1,7 +1,8 @@
 import {
     closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-    readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats, type Stats
+    readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats, type Stats
 } from 'node:fs';
+import { open as openFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isDigest } from '@keewebx/crypto';
 import { StorageError } from './errors';
@@ -92,16 +93,16 @@ function exclusiveFile(path: string, contents: string | Uint8Array) {
     } finally { closeSync(fd); }
 }
 
-function flushDirectory(path: string) {
+export function flushDirectory(path: string) {
     const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-function assertFile(path: string, written: BigIntStats) {
+export function assertFile(path: string, written: BigIntStats) {
     if (matchingStat(path, written)?.nlink !== 1n) throw new StorageError('store-changed');
 }
 
-function publishFile(pending: string, output: string, contents: string | Uint8Array, beforeLink?: () => void) {
+export function publishFile(pending: string, output: string, contents: string | Uint8Array, beforeLink?: () => void) {
     const written = exclusiveFile(pending, contents);
     return publishLink(pending, output, written, beforeLink);
 }
@@ -164,6 +165,38 @@ export function publishExport(location: StoreLocation, file: string, bytes: Uint
     }
     flushDirectory(parent);
     assertFile(output, written);
+}
+
+// Only the live KDBX mirror may replace a file. The caller has checked the
+// existing bytes against this vault's history. Pin that exact file across
+// the asynchronous write and flush, keeping heartbeat processing responsive.
+export async function publishKdbx(output: string, bytes: Uint8Array, current: () => void, previous?: BigIntStats) {
+    const directory = dirname(output);
+    const pending = join(directory, '.keewebx-' + crypto.randomUUID() + '.tmp');
+    const file = await openFile(pending, 'wx', 0o600);
+    let created: BigIntStats | undefined;
+    try {
+        created = await file.stat({ bigint: true });
+        await file.writeFile(bytes);
+        await file.sync();
+        const written = await file.stat({ bigint: true });
+        if (written.size !== BigInt(bytes.byteLength)) throw new StorageError('io');
+        current();
+        assertFile(pending, written);
+        if (previous) {
+            assertFile(output, previous);
+            renameSync(pending, output);
+        } else {
+            // Never replace an unrelated file created while the write was in flight.
+            publishLink(pending, output, written);
+        }
+        flushDirectory(directory);
+        assertFile(output, written);
+    } finally {
+        try {
+            if (created && matchingStat(pending, created, false)) unlinkSync(pending);
+        } finally { await file.close(); }
+    }
 }
 
 /** Publish the config last. An interrupted initialization cannot be opened or overwritten by init. */

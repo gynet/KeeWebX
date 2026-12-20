@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { networkAdmission } from '../../extensions/keewebx-mesh/tests/revision-admission-fixture';
 import { checkSaved, editEntry, goOnline, offlineEditor, openSettings, openSyncPanel, reopen, simulateOffline } from './queue-editor';
 import { revisionFixture } from './revision-fixture';
-import { expandMembers } from './vault-utilities';
+import { expandMembers, selectMeshTab } from './vault-utilities';
 
 declare global {
     interface Window { networkAdmission: typeof networkAdmission }
@@ -22,6 +22,7 @@ test('opening the catalog and rejecting a bad invitation leaves the device uncha
     });
     const before = await savedKeys();
     await page.bringToFront();
+    await selectMeshTab(page, 'Settings');
     const advanced = page.getByText('Advanced settings', { exact: true });
     const catalog = page.locator('.device-sync__catalog');
     await expect(catalog).toHaveCount(0);
@@ -201,13 +202,14 @@ test('offline history repair appears only for an editing member inside the advan
     });
     await other.close();
     await reopen(page, password, 'Travel');
-    const enabled = await openSyncPanel(page);
+    const enabled = await openSyncPanel(page, 'Devices');
     await enabled.check();
     await expandMembers(page);
     const peer = (name: string) => page.locator('.device-sync__peer').filter({ hasText: name });
     const action = { name: 'Repair version history', exact: true, includeHidden: true };
     for (const name of ['Maple', 'Birch', 'Pine']) await expect(peer(name)).toBeVisible();
     await expect(page.getByRole('button', action)).toHaveCount(0);
+    await selectMeshTab(page, 'Settings');
     await page.getByText('Advanced settings', { exact: true }).click();
     const catalog = page.locator('.device-sync__catalog');
     await catalog.getByText('Shared history catalog', { exact: true }).click();

@@ -28,6 +28,12 @@ continues to produce data-only theme packs.
   order. A duplicate ID fails registration.
 - `describe(model)` runs while rendering the list. Use it for localized text
   derived from current state. Keep it free of requests and subscriptions.
+- Set `listingTitle` when the directory and detail heading need a more
+  descriptive title. The host translates it and falls back to the short
+  extension name used by the toolbar and accessibility labels.
+- Set `presentation` to `page` for a standalone workspace. Directory entries
+  and shortcuts open the same registered panel by ID. Back returns to the
+  originating launcher. The default `inline` opens an extension detail card.
 - `getSettings()` resolves the component on first use. The binding caches
   the component type. Each render receives current props. Keep component
   state and subscriptions inside the mounted component.

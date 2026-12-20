@@ -19,7 +19,7 @@ type Vault = Workspace & { file: FileModel };
 
 // Internal contract for trusted, bundled UI. The public SDK never receives app models.
 export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> extends PanelContribution<
-    Workspace & { onManageLocalFile(): void; overview?: boolean }, PackagedExtension<'sync'> & { readonly id: Id }
+    Workspace & { onManageLocalFile(): void; versionLabel: string }, PackagedExtension<'sync'> & { readonly id: Id }
 > {
     Notice: ComponentType<Workspace>;
     Conflicts: ComponentType<Workspace>;

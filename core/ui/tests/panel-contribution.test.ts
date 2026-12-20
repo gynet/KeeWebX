@@ -36,6 +36,25 @@ test('registration and descriptions stay lazy, rendering selects only the curren
     expect(source.getSettings).toHaveBeenCalledTimes(1);
 });
 
+test('the directory title can describe the extension without renaming its shortcut', () => {
+    const panel = bind({ ...example(), listingTitle: 'Example · Local storage' }, select);
+    expect(panel.listingTitle).toBe('Example · Local storage');
+    expect(panel.name).toBe('Example');
+    expect(bind(example(), select).listingTitle).toBe('Example');
+    expect(() => bind({ ...example(), listingTitle: ' ' }, select)).toThrow('metadata');
+});
+
+test('a page uses the registered panel for every launcher without loading inline panels', () => {
+    const source = example();
+    const page = bind({ ...source, presentation: 'page' }, select);
+    const inline = bind(example('core.inline'), select);
+    const registry = createPanelRegistry([page, inline]);
+    expect(registry.page(page.id)).toBe(registry.get(page.id));
+    expect(registry.page(inline.id)).toBeUndefined();
+    expect(registry.page('installed')).toBeUndefined();
+    expect(source.getSettings).not.toHaveBeenCalled();
+});
+
 test('a registry preserves order and snapshots provider metadata and shortcuts', () => {
     const source = example();
     const first = bind(source, select);
@@ -63,7 +82,7 @@ test('incompatible or incomplete panel exports fail before rendering', () => {
     const register = (changes: Record<string, unknown>) =>
         createPanelRegistry([bind({ ...source, ...changes }, select)]);
     for (const changes of [
-        { apiVersion: 2 }, { icon: ' ' }, { describe: undefined }, { getSettings: undefined },
+        { apiVersion: 2 }, { icon: ' ' }, { describe: undefined }, { getSettings: undefined }, { presentation: 'invalid' },
         { shortcut: { section: 'unknown', label: 'Example' } }, { shortcut: { section: 'saving', label: ' ' } }
     ]) {
         expect(() => register(changes)).toThrow();
