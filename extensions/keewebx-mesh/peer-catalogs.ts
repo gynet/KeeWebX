@@ -7,6 +7,7 @@ import { openCatalog } from './discovery';
 import { connectionLog } from './connection-log';
 import { LastSeen } from './last-seen';
 import { DeviceVersions } from './device-versions';
+import { OfflineVaults } from './offline-vaults';
 import { OwnershipExchange } from './ownership';
 import type { RosterChanged } from './roster-sync';
 import type { SessionPresence } from './member-state';
@@ -42,6 +43,7 @@ interface Confirmation {
 // connection to its offers, file receipts and optional UI observers.
 export class PeerCatalogs {
     private readonly roster: PeerRoster<Device, CatalogLink>;
+    readonly offlineVaults = new OfflineVaults(() => this.notify());
     readonly ownership = new OwnershipExchange(peer => {
         const active = this.roster.link(peer.key);
         return !!active && active.device.secret === peer.secret && this.status(peer.key) === 'online' &&
@@ -236,6 +238,7 @@ export class PeerCatalogs {
                 if (current()) connectionLog.record('discovery.idle', elapsed());
                 attempt.idle();
             },
+            offlineVaults: this.offlineVaults,
             ownership: this.ownership, refreshRoster: () => this.refreshRoster(key),
             current, rosterChanged: this.rosterChanged,
             negotiating() {

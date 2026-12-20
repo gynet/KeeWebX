@@ -19,7 +19,7 @@ The browser app and the headless tool share TypeScript libraries. Only the brows
 | --- | --- |
 | [crypto](shared/crypto/src) | Device identities, signatures and hashes |
 | [p2p](shared/p2p/src) | Discovery, pairing, transport interfaces, authenticated sessions and the browser WebRTC adapter |
-| [mesh](shared/mesh/src) | Per-vault device permissions and revocation |
+| [mesh](shared/mesh/src) | Device membership, ownership transfer, per-vault permissions and revocation |
 | [sync](shared/sync/src) | Revision history, encrypted snapshot exchange, verification, receipts and queued transfers |
 | [backup](shared/backup/src) | Snapshot creation, integrity checks, ordering and storage limits |
 
@@ -58,7 +58,18 @@ device presence only. Vault sync and backup confirmation each require their own 
 
 ## Companion applications
 
-[KeeWebX Headless](companions/headless) provides a local CLI, filesystem checks and a SQLite store for signed, encrypted revisions. Run `start` to pair on first use or reconnect to an existing profile. Use `unpair` to remove the pairing.
+[KeeWebX Headless](companions/headless) stores encrypted revisions in SQLite.
+Run `start` to add a node or reconnect an existing profile. The
+[upgrade guide](companions/headless/README.md#move-a-local-backup-into-mesh)
+explains how to move a standalone backup into Mesh.
+
+The Mesh owner manages the member list. The original vault owner authorizes
+each [snapshot](shared/sync/src/offline.ts) for a specific browser, node and
+member list. After a restart, Headless uses saved browser connections to
+request the signed list from the owner or a known member. It checks the
+list against its saved version and membership before offering stored
+snapshots. The receiving browser keeps the original owner as the
+sync peer and uses the same unlock flow as a direct transfer.
 
 ## Development
 

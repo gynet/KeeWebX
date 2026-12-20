@@ -1,6 +1,7 @@
 import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFromLegacy, finishNetworkExit,
     joinDeviceNetwork, newerRoster, readDeviceNetwork, applyOwnerTransfer, verifyTransfer,
     type DeviceNetwork, type OwnerTransfer } from '@keewebx/mesh';
+import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
 import type { ShareSource } from '@keewebx/sync/catalog';
 import { isLocalBackup, legacyPeer, networkDevices } from './device-groups';
@@ -669,13 +670,22 @@ export async function saveProposedName(device: Device, name: string, current: ()
 }
 
 export async function addDevice(device: Device, current: () => boolean, previous?: Device,
-    membership?: DeviceNetwork): Promise<Device> {
+    membership?: DeviceNetwork, action?: Replacement): Promise<Device> {
     const { key } = device;
     let installed = membership?.role === 'owner' && device.roster ? { ...device, admission: nonce() } : device;
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
         check(current(), 'stale pairing');
         validateDeviceList(list);
         const existing = list.find(entry => entry.key === key);
+        // Only the owner scanning a new invitation from this exact node can
+        // move a local backup into the roster. Revoke the old link's grants
+        // in the same transaction. No vault is shared by joining a network.
+        const admitting = action === 'admit-backup';
+        if (admitting) {
+            check(membership?.role === 'owner' && previous && isLocalBackup(previous) &&
+                existing && isLocalBackup(existing) && device.kind === 'headless' && device.roster === true &&
+                isDigest(device.secret) && !list.some(entry => entry.secret === device.secret), 'invalid backup admission');
+        }
         if (previous) {
             // Consent applies to exactly the pairing shown to the user. A later
             // rename wins, but a concurrent removal or replacement cancels it.
@@ -699,9 +709,9 @@ export async function addDevice(device: Device, current: () => boolean, previous
                     store.put(joinDeviceNetwork(stored, device.networkId, device.ownerKey, 'member'), membershipKey);
                 } else {
                     check(stored.networkId === device.networkId && key !== device.ownerKey, 'different-network');
-                    check(!list.some(peer => isLocalBackup(peer) &&
+                    check(admitting || !list.some(peer => isLocalBackup(peer) &&
                         (peer.key === key || peer.secret === device.secret)), 'local backup conflict');
-                    check(previous || networkDevices(list).length < 64, 'network full');
+                    check((previous && !admitting) || networkDevices(list).length < 64, 'network full');
                     store.put(changeMembers(stored, device.ownerKey), membershipKey);
                 }
             }
@@ -730,6 +740,49 @@ function visitVaults(store: IDBObjectStore, current: () => boolean, abort: Abort
         if (!cursor) return done?.();
         visit(cursor.value, (cursor.key as string[])[1], cursor);
         cursor.continue();
+    });
+}
+
+// Read the node binding, signed membership and grants on the same snapshot.
+// A closed vault keeps its existing grant. Only explicit withdrawal narrows
+// it. The local file id never leaves this browser.
+export async function offlinePermissions(node: Device, includeGrants: boolean) {
+    const io = await openCache();
+    type Recipient = { key: string; id: string };
+    type Share = { fileId: string; sourceId: string; recipients: Recipient[] };
+    type Result = { node: Device; members: Device[]; roster?: StoredRoster['roster']; shares: Share[] };
+    return new Promise<Result>((resolve, reject) => {
+        const tx = io.beginTransaction('readonly');
+        const store = tx.objectStore('files');
+        let result: Result;
+        const abort = watchFileTransaction(tx, () => resolve(result), reject);
+        const read = requestReader(() => {}, abort);
+        const devices = store.get(devicesKey);
+        const membership = store.get(membershipKey);
+        read(store.get(publishedKey), (saved?: StoredRoster) => {
+            const list = devices.result as Device[];
+            validateDeviceList(list);
+            const network = directoryNetwork(membership.result, list);
+            check(network.phase === 'joined' && network.ownerKey && network.networkId === node.networkId, 'stale network');
+            const members = list.filter(peer => peer.roster && peer.networkId === network.networkId &&
+                peer.ownerKey === network.ownerKey);
+            const target = members.find(peer => peer.key === node.key && peer.secret === node.secret);
+            check(target?.kind === 'headless', 'stale node');
+            const roster = saved?.roster;
+            const pinned = roster && roster.networkId === network.networkId && roster.ownerKey === network.ownerKey &&
+                (network.role !== 'owner' || roster.version === network.revision);
+            result = { node: target, members, roster: pinned ? roster : undefined, shares: [] };
+            if (!includeGrants) return;
+            const browsers = new Set(members.filter(p => p.kind !== 'headless').map(p => p.key));
+            visitVaults(store, () => true, abort, (record, fileId) => {
+                const copies = record.copyGrants?.filter(grant => grant.sync && record.peers.some(peer =>
+                    peer.key === grant.key && !peer.paused && !peer.removed && !peer.source));
+                const source = copies?.find(grant => grant.key === node.key);
+                if (!source || !copies) return;
+                const recipients = copies.filter(grant => browsers.has(grant.key)).map(({ key, id }) => ({ key, id }));
+                result.shares.push({ fileId, sourceId: source.id, recipients });
+            });
+        });
     });
 }
 

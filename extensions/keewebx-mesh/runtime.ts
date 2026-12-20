@@ -94,6 +94,7 @@ class Runtime {
                 this.peerSessions.relabel(key);
             }
             this.directoryRevision++;
+            this.offlineVaults.changed();
             void this.joinRequests.reload();
             this.informOtherTabs();
             this.peerSessions.rescan();
@@ -101,6 +102,7 @@ class Runtime {
             this.tick();
             this.notify();
         });
+    get offlineVaults() { return this.peerSessions.offlineVaults; }
     readonly joinRequests = new JoinCoordinator({
         transport: () => this.transport,
         enabled: () => !this.stopped && !this.exiting && this.config.enabled && canAccessDevices(this.model),
@@ -430,6 +432,7 @@ class Runtime {
             await createMeshWithBackup(legacy, current);
             // Membership changed but the original backup link is still live.
             this.directoryRevision++;
+            this.offlineVaults.changed();
             void this.joinRequests.reload();
             this.informOtherTabs();
             this.peerSessions.rescan();
@@ -516,12 +519,15 @@ class Runtime {
         this.removals.wake();
     }
     catalogVersion() { return this.catalogEpoch; }
-    async allowCopies(file: FileModel, members: readonly Device[], enabled: boolean) {
+    async allowCopies(file: FileModel, devices: readonly Device[], enabled: boolean, revoke: readonly Device[] = []) {
+        const members = [...devices, ...revoke];
         const keys = new Set(members.map(device => device.key));
+        const granting = new Set(enabled ? devices.map(device => device.key) : []);
+        const withdrawing = [...keys].filter(key => !granting.has(key));
         check(keys.size && keys.size === members.length, 'invalid selection');
         // Withdraw live permissions before awaiting storage. A single vault
         // transaction commits the entire selection, including removal notices.
-        return this.changeVault(file, enabled ? 'add' : { withdraw: [...keys], offers: true }, async () => {
+        return this.changeVault(file, withdrawing.length ? { withdraw: withdrawing, offers: true } : 'add', async () => {
             // Catalog updates are global UI notifications. Only a session
             // change or a change to this vault invalidates this transaction.
             const generation = this.generation;
@@ -533,7 +539,7 @@ class Runtime {
             const current = () => {
                 check(sameVault() && eligible(this.model, file) &&
                     vaultRoot(file) === root, 'vault changed');
-                if (enabled) check(ownsVault(this.model, file) && this.active(file) && clean(this.model, file), 'inactive');
+                if (granting.size) check(ownsVault(this.model, file) && this.active(file) && clean(this.model, file), 'inactive');
             };
             const grants = await Promise.all(members.map(async device => ({
                 id: await offerId(device, root), grant: await syncGrant(file, device)
@@ -542,7 +548,9 @@ class Runtime {
             current();
             // Cancel a pending payload before the grant transaction can
             // yield. A failed commit republishes only still-authorized offers.
-            if (!enabled) for (const { id, grant } of grants) this.peerSessions.withdrawOffer(grant.key, id);
+            for (const { id, grant } of grants) {
+                if (!granting.has(grant.key)) this.peerSessions.withdrawOffer(grant.key, id);
+            }
             try {
                 await update(fileId, (record, store, read) => {
                     current();
@@ -550,7 +558,7 @@ class Runtime {
                     const retained = (record.copyGrants ?? []).filter(g => !keys.has(g.key));
                     for (const { id, grant } of grants) {
                         const { key } = grant;
-                        if (enabled) {
+                        if (granting.has(key)) {
                             retained.push({ key, id, sync: true });
                             added.push(enablePeer(record, store, grant));
                         } else if (record.copyGrants?.some(g => g.key === key && g.sync && g.id === id)) {
@@ -561,17 +569,20 @@ class Runtime {
                     record.copyGrants = retained;
                 }, undefined, undefined, current);
             } catch (error) {
-                if (!enabled && sameVault()) {
-                    for (const { id, grant } of grants) this.peerSessions.refreshOffer(grant.key, id);
+                if (sameVault()) {
+                    for (const { id, grant } of grants) {
+                        if (!granting.has(grant.key)) this.peerSessions.refreshOffer(grant.key, id);
+                    }
                 }
                 throw error;
             }
+            this.offlineVaults.changed();
             if (!sameVault()) return;
             for (const { id, grant } of grants) {
-                if (enabled) this.peerSessions.added(file, grant.key, id);
+                if (granting.has(grant.key)) this.peerSessions.added(file, grant.key, id);
                 else this.peerSessions.forgetGrant(file, grant.key);
             }
-            if (enabled) return added;
+            if (granting.size) return added;
         });
     }
     // Called only for a newly received file, after a successful user unlock.
@@ -757,7 +768,7 @@ class Runtime {
             },
             identity: deviceIdentity, devices: {
                 find: findDevice,
-                commit: (device, current, previous) => addDevice(device, current, previous, network)
+                commit: (device, current, previous, action) => addDevice(device, current, previous, network, action)
             },
             installed: (device, replaced) => {
                 if (replaced) this.invalidateDeviceLink(device.key);

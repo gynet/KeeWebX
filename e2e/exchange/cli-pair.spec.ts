@@ -269,7 +269,7 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     const home = page.locator(':is(.side__content, .open-vaults__item)');
     const panelStatus = home.locator(':scope > details.vault-p2p');
     const homeBackup = panelStatus.locator('.vault-headless');
-    const share = page.getByRole('checkbox', { name: `Share ${vaultName} with all members`, exact: true });
+    const backupOnly = page.getByRole('checkbox', { name: `Back up ${vaultName} only`, exact: true });
     async function confirmed(backup: Locator, name = deviceName) {
         await expect(backup).toBeVisible({ timeout: 30_000 });
         await expect(backup).toContainText(name);
@@ -356,12 +356,12 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         cli.checkDevices(1);
         return node;
     }
-    return { devices, member, status, meshBackup, homeBackup, share, confirmed, confirmedAtHome,
+    return { devices, member, status, meshBackup, homeBackup, backupOnly, confirmed, confirmedAtHome,
         online, pair, expectLockedProfile };
 }
 
 test('start pairs once and stays online, restart reuses the pairing and unpair keeps the backup', async ({ page, cli }) => {
-    const { devices, member, status, meshBackup, homeBackup, share, confirmed, confirmedAtHome, online, pair } =
+    const { devices, member, status, meshBackup, homeBackup, backupOnly, confirmed, confirmedAtHome, online, pair } =
         meshPanel(page, cli);
     // The same start process must pair, stay alive and accept the browser's first catalog.
     const first = await pair('new');
@@ -380,7 +380,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(page.locator('.vault')).toBeAttached({ timeout: 30_000 });
     // Reconnect without a grant or a mounted Mesh panel. Opening it and sharing
     // the first vault must reuse this same session.
-    const beforeShare = await cli.directSession('empty', beforeReload);
+    const beforeBackup = await cli.directSession('empty', beforeReload);
     await expect(page.locator('.device-sync')).toHaveCount(0);
     await expect(homeBackup).toHaveCount(0);
     cli.checkEmpty();
@@ -393,17 +393,21 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(devices.getByText('v' + headlessVersion, { exact: true })).toBeVisible();
     await expandVaultDetails(page, vaultName);
     await expect(page.getByRole('group', { name: 'Storage destinations' })).toHaveCount(0);
-    await expect(share).toBeVisible();
-    await expect(share).not.toBeChecked();
+    const controls = page.locator('.device-sync__vault .vault-sharing');
+    await expect(controls.getByRole('checkbox')).toHaveCount(1);
+    await expect(controls.getByRole('combobox')).toHaveCount(0);
+    await expect(controls.getByText(/^Back up only/)).toBeVisible();
+    await expect(backupOnly).toBeVisible();
+    await expect(backupOnly).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
     cli.checkEmpty();
-    await share.click();
-    await expect(share).toBeChecked();
+    await backupOnly.click();
+    await expect(backupOnly).toBeChecked();
     await first.snapshot('saved');
     await confirmed(meshBackup);
     await online(first);
     const checkInitialExport = await cli.verifyExport();
-    await cli.expectDeliverySince(beforeShare);
+    await cli.expectDeliverySince(beforeBackup);
     await cli.stop();
     cli.checkBackup();
     await expect(status).toHaveAttribute('data-presence', /^(disconnected|connecting)$/, { timeout: 45_000 });
@@ -473,8 +477,8 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(member).toHaveText(deviceName);
     await expandVaultDetails(page, vaultName);
     await confirmed(meshBackup);
-    await expect(share).toBeVisible();
-    await expect(share).toBeChecked();
+    await expect(backupOnly).toBeVisible();
+    await expect(backupOnly).toBeChecked();
     expect(invitationStamp()).toBe(before);
     cli.checkDevices(1);
     cli.checkBackup(2);
@@ -487,7 +491,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
 });
 
 test('a one-sided unpair can be repaired from the locked start screen without restoring old sharing', async ({ page, cli }) => {
-    const { pair, online, devices, member, share, meshBackup, confirmed, expectLockedProfile } =
+    const { pair, online, devices, member, backupOnly, meshBackup, confirmed, expectLockedProfile } =
         meshPanel(page, cli);
     const first = await pair('switch-apps');
     await expandDeviceOptions(page, deviceName);
@@ -496,10 +500,10 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     await devices.getByRole('button', { name: 'Save name', exact: true }).click();
     await expect(member).toHaveText([localAlias]);
     await expandVaultDetails(page, vaultName);
-    await expect(share).toBeVisible();
-    await expect(share).not.toBeChecked();
-    await share.click();
-    await expect(share).toBeChecked();
+    await expect(backupOnly).toBeVisible();
+    await expect(backupOnly).not.toBeChecked();
+    await backupOnly.click();
+    await expect(backupOnly).toBeChecked();
     await first.snapshot('saved');
     await confirmed(meshBackup, localAlias);
     await cli.stop();
@@ -529,26 +533,26 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     await online(second);
     await expect(member).toHaveText([localAlias]);
     await expandVaultDetails(page, vaultName);
-    await expect(share).toBeVisible();
-    await expect(share).not.toBeChecked();
+    await expect(backupOnly).toBeVisible();
+    await expect(backupOnly).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
     cli.checkDevices(1);
     cli.checkBackup();
 
     // Re-authorizing the same file starts a new backup history under the
     // replacement pairing. Verify both copies, including the retained one.
-    await share.click();
+    await backupOnly.click();
     await second.snapshot('saved');
     await confirmed(meshBackup, localAlias);
     cli.checkBackup(2, 2);
 });
 
 test('offline Headless receives owner removal on restart and keeps the backup without reconnecting', async ({ page, cli }) => {
-    const { pair, devices, member, share, meshBackup, confirmed } = meshPanel(page, cli);
+    const { pair, devices, member, backupOnly, meshBackup, confirmed } = meshPanel(page, cli);
     const first = await pair('new');
     await expandVaultDetails(page, vaultName);
-    await share.click();
-    await expect(share).toBeChecked();
+    await backupOnly.click();
+    await expect(backupOnly).toBeChecked();
     await first.snapshot('saved');
     await confirmed(meshBackup);
     await cli.stop();

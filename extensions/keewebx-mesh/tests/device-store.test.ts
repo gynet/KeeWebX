@@ -432,6 +432,27 @@ test('admitting a Mesh device cannot replace the local backup or reuse its link'
     expect(db.notices()).toEqual([]);
 });
 
+test('a fresh owner-approved Headless admission keeps the alias and drops only old grants', async () => {
+    const { db, directory } = await legacyProfile(legacyNode);
+    await createMeshWithBackup(directory, current);
+    const { network } = await deviceDirectory();
+    const fresh = { ...legacyNode, ...deviceNames('', 'Mini'), secret: nonce(), networkId: network.networkId,
+        ownerKey: browser.publicKey, roster: true as const };
+    const previous = new ArrayBuffer(7);
+    db.vaults.set('vault', { peers: [legacyNode, otherMember], copyGrants: [{ key: legacyNode.key, id: nonce() }], previous });
+    for (const stale of [{ ...fresh, roster: undefined }, { ...fresh, kind: 'mobile' as const },
+        { ...fresh, secret: legacyNode.secret }, { ...fresh, networkId: nonce() }]) {
+        await expect(addDevice(stale, current, legacyNode, network, 'admit-backup')).rejects.toThrow();
+    }
+    const added = await addDevice(fresh, current, legacyNode, network, 'admit-backup');
+    expect(added).toMatchObject({ alias: 'Archive', name: 'Archive', roster: true, kind: 'headless' });
+    expect(added.admission).toBeDefined();
+    expect((await deviceDirectory()).network.revision).toBe(network.revision + 1);
+    expect(await devices()).toEqual([added]);
+    expect(db.vaults.get('vault')).toMatchObject({ peers: [otherMember], copyGrants: [], previous });
+    await expect(addDevice(fresh, current, legacyNode, network, 'admit-backup')).rejects.toThrow();
+});
+
 // Upgrade a pre-roster pairing, then add a browser through the normal
 // store APIs. Both links have live permissions on the same vault.
 async function handoffWithBackup() {

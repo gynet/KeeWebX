@@ -130,7 +130,7 @@ const saveDeviceLabel = mock(async (_device: Device, _label: MemberLabel, curren
 const saveProposedName = mock(async (_device: Device, _name: string, _current: () => boolean) => false);
 const scan = mock(async () => [...pending]);
 mock.module('../store', () => ({
-    joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
+    offlinePermissions: mock(), joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
     createDeviceNetwork: mock(), createMeshWithBackup: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'joined', revision: 1, networkId: nonce(), ownerKey: identity.publicKey, role: 'owner' }, devices: [] }),
     cacheDb: async () => ({}),
@@ -184,6 +184,7 @@ async function waitForGuard(vault: string) {
 }
 
 beforeEach(async () => {
+    pendingDraft = undefined;
     readDevices.mockClear();
     installed = [device];
     catalogs.length = 0;
@@ -879,6 +880,31 @@ test('one share adds browser and Headless grants together and stops both without
         expect(record.peers.every(p => p.paused)).toBe(true);
         expect(pending.map(p => p.key)).toEqual(installed.map(d => d.key));
         expect(records.get(sibling.id)).toEqual({ peers: [], copyGrants: [] });
+    } finally { detach(); }
+});
+
+test('changing sharing modes replaces just the selected grants in one operation', async () => {
+    unshareAll();
+    const backup: Device = { ...device, kind: 'headless', roster: true };
+    installed = [backup, additional];
+    streaming = true;
+    const [file] = files;
+    const sync = profile(), detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const keys = () => records.get(file.id)!.copyGrants?.map(grant => grant.key);
+        await sync.allowCopies(file, [additional], true);
+        await sync.allowCopies(file, [backup], true, [additional]);
+        expect(keys()).toEqual([backup.key]);
+        await sync.allowCopies(file, [additional], true, []);
+        expect(keys()).toEqual([backup.key, additional.key]);
+        await expect(sync.allowCopies(file, [backup], true, [backup])).rejects.toThrow('invalid selection');
+        expect(keys()).toEqual([backup.key, additional.key]);
+        pendingDraft = file;
+        await sync.allowCopies(file, [], true, [additional]);
+        expect(keys()).toEqual([backup.key]);
+        await sync.allowCopies(file, [], true, [backup]);
+        expect(keys()).toEqual([]);
     } finally { detach(); }
 });
 

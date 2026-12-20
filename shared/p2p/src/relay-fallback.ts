@@ -76,6 +76,8 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             deviceVersions: events.deviceVersions,
             componentVersions: events.componentVersions,
             ownerTransfer: events.ownerTransfer,
+            offlineVaults: events.offlineVaults,
+            offlineRole: events.offlineRole,
             negotiating() {
                 if (!current() || relayed || matched || connected) return;
                 matched = true;
@@ -123,6 +125,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         get deviceVersions() { return connected && active?.deviceVersions === true; },
         get componentVersions() { return connected && active?.componentVersions === true; },
         get ownerTransfer() { return connected && active?.ownerTransfer === true; },
+        get offlineVaults() { return connected && active?.offlineVaults === true; },
         get ping() { return active?.ping && ping; },
         async send(frame, bytes, beforeDispatch) {
             if (!active || !connected) throw new ChannelInterrupted('channel unavailable');

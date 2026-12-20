@@ -49,7 +49,7 @@ function run(...args: string[]) {
     const opened = output.match(/TEST_OPEN/g)?.length ?? 0;
     const closed = output.match(/TEST_CLOSED/g)?.length ?? 0;
     const help = args[0] === '--help' ? output : '';
-    return { status: child.exitCode, help, error: child.stderr.toString(), opened, closed };
+    return { status: child.exitCode, output, help, error: child.stderr.toString(), opened, closed };
 }
 
 function diagnostics(directory = profile) {
@@ -194,7 +194,8 @@ test('unpair removes only paired records and is safe to repeat', async () => {
         profile: 'selected', store: 'snapshots'
     }), { mode: 0o600 });
     for (let attempt = 0; attempt < 2; attempt++) {
-        const { status, opened } = run('unpair');
+        const { status, opened, output } = run('unpair');
+        if (!attempt) expect(output).toContain('keep its entry in the browser');
         expect(status).toBe(0);
         expect(opened).toBe(0);
         const reopened = await openProfile(selected);

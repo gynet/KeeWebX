@@ -37,7 +37,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     const record = pairingRecord({
         current: visible, foreground, confirm: events.confirmReplacement,
         find: key => host.devices.find(key),
-        commit: (device, current, previous) => host.devices.commit(device, current, previous)
+        commit: (device, current, previous, action) => host.devices.commit(device, current, previous, action)
     });
 
     function stop() {
@@ -99,7 +99,9 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                             events.failed('create-first');
                             return false;
                         }
-                        return await foreground() && await record.beforeJoin(key, kind) && visible();
+                        const meshInvitation = scanned?.version === 'kwx3' && scanned.role === 'headless' &&
+                            host.membership?.ownerKey === identity.publicKey;
+                        return await foreground() && await record.beforeJoin(key, kind, meshInvitation) && visible();
                     } finally { focus.stop(); }
                 },
                 async paired(peer, kind, proposed) {

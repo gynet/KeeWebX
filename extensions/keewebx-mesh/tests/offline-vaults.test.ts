@@ -1,0 +1,272 @@
+import { expect, mock, test } from 'bun:test';
+import { generateIdentity, hash, identity, nonce, type Identity } from '@keewebx/crypto';
+import { issueDeviceRoster } from '@keewebx/mesh';
+import { offerId } from '@keewebx/sync/catalog';
+import { decodeOffline, encodeOffline, signOfflineGrant, verifyOfflineGrant } from '@keewebx/sync/offline';
+import type { Device, offlinePermissions } from '../store';
+
+// Keep IndexedDB and the browser model out of the transport tests.
+mock.module('../store', () => ({ offlinePermissions: mock() }));
+const { OfflineVaults } = await import('../offline-vaults');
+type Access = Awaited<ReturnType<typeof offlinePermissions>>;
+
+const signer = () => generateIdentity().then(identity);
+const [admin, author, phone, server] = await Promise.all([signer(), signer(), signer(), signer()]);
+const networkId = nonce();
+const membership = { networkId, ownerKey: admin.publicKey, roster: true } as const;
+const owner: Device = { ...membership, key: author.publicKey, secret: nonce(), name: 'Desktop' };
+const recipient: Device = { ...membership, key: phone.publicKey, secret: nonce(), name: 'Phone' };
+const node: Device = { ...membership, key: server.publicKey, secret: nonce(), name: 'NAS', kind: 'headless' };
+const roster = await issueDeviceRoster(admin, networkId, 3, [
+    { key: owner.key, admission: nonce(), name: owner.name },
+    { key: recipient.key, admission: nonce(), name: recipient.name },
+    { key: node.key, admission: nonce(), name: node.name, kind: 'headless' }
+]);
+const updated = await issueDeviceRoster(admin, networkId, 4, roster.members);
+const root = nonce(), fileId = nonce();
+const sourceId = await offerId(node, root), id = await offerId(recipient, root);
+const bytes = Uint8Array.of(3, 1, 4, 1, 5).buffer;
+const head = await hash(bytes);
+const snapshot = { fileId, head, name: 'Travel' };
+const input = { networkId, roster: roster.signature, node: node.key, recipient: recipient.key,
+    sourceId, id, name: snapshot.name, head };
+const grant = await signOfflineGrant(author, input);
+const data = ['data', id, head];
+const unavailable = 'offline offer unavailable';
+
+// Observe the rejection immediately, before driving the response or abort.
+function denied(result: Promise<ArrayBuffer>) {
+    return result.then(() => { throw Error('Unexpected download'); }, error => {
+        expect(error).toEqual(Error(unavailable));
+    });
+}
+
+function fixture(me: Identity = phone, shares: Access['shares'] = []) {
+    const access: Access = { node, members: [node, me === phone ? owner : recipient], roster, shares };
+    const permissions = mock(async (_node: Device, includeGrants: boolean) =>
+        ({ ...access, shares: includeGrants ? access.shares : [] }));
+    const notify = mock(() => {});
+    const vaults = new OfflineVaults(notify, permissions);
+    function connect() {
+        const session = vaults.session(node, me, () => true)!;
+        const frames: Array<{ fields: string[]; body?: unknown; signal?: AbortSignal }> = [];
+        let sent = Promise.withResolvers<void>();
+        session.events.ready(async (fields, payload, signal) => {
+            frames.push({ fields, body: payload && decodeOffline(payload), signal });
+            sent.resolve();
+            sent = Promise.withResolvers<void>();
+        });
+        async function receive(...expected: string[]) {
+            if (!frames.length) await sent.promise;
+            const frame = frames.shift()!;
+            expect(frame.fields).toEqual(expected);
+            return frame;
+        }
+        const list = (...items: unknown[]) => session.events.message(['list'], encodeOffline(items));
+        return { ...session, list, receive, frames };
+    }
+    return { vaults, notify, access, permissions, connect };
+}
+
+async function reader() {
+    const state = fixture();
+    const link = state.connect();
+    expect((await link.receive('retain')).body).toEqual([]);
+    await link.list(grant);
+    const [offer] = state.vaults.offers();
+    expect(offer).toEqual({ owner, node, grant });
+    const download = (signal = new AbortController().signal) => state.vaults.download(offer, signal);
+    return { ...state, ...link, offer, download };
+}
+
+test('only a roster Headless link accepts offers addressed to this browser and membership snapshot', async () => {
+    const { vaults, connect } = fixture();
+    expect(vaults.session(owner, phone, () => true)).toBeUndefined();
+    expect(vaults.session({ ...node, roster: undefined }, phone, () => true)).toBeUndefined();
+    const link = connect();
+    const others = await Promise.all([
+        { networkId: nonce() }, { roster: updated.signature }, { node: admin.publicKey }, { recipient: admin.publicKey }
+    ].map(change => signOfflineGrant(author, { ...input, ...change, id: nonce() })));
+    const missingOwner = await signOfflineGrant(admin, { ...input, id: nonce() });
+    await link.list(...others, missingOwner, grant);
+    expect(vaults.offers()).toEqual([{ owner, node, grant }]);
+    await expect(link.list(grant, grant)).rejects.toThrow('duplicate offline offer');
+    await expect(link.list({ ...grant, name: 'Other' })).rejects.toThrow('signature');
+    await expect(link.list(...Array(129).fill(grant))).rejects.toThrow('offline offers');
+});
+
+test('get identifies the recipient copy and exact head, and only one live request consumes matching data', async () => {
+    const { events, download, receive, frames } = await reader();
+    const signal = new AbortController().signal;
+    const pending = download(signal);
+    expect((await receive('get', id, head)).signal).toBe(signal);
+    await events.message(['data', sourceId, head], bytes);
+    await expect(download()).rejects.toThrow(unavailable);
+    expect(frames).toHaveLength(0);
+    await events.message(data, bytes);
+    expect(await pending).toEqual(bytes);
+});
+
+test('a missing, mismatched or cancelled copy releases the request slot for a retry', async () => {
+    const { events, download, receive, frames } = await reader();
+    for (const [fields, payload] of [
+        [['gone', id], undefined], [['data', id, nonce()], bytes], [data, new ArrayBuffer(1)]
+    ] as const) {
+        const failed = denied(download());
+        await receive('get', id, head);
+        await events.message([...fields], payload);
+        await failed;
+    }
+    const abort = new AbortController();
+    const cancelled = denied(download(abort.signal));
+    await receive('get', id, head);
+    abort.abort();
+    await cancelled;
+    await expect(download(abort.signal)).rejects.toThrow(unavailable);
+    expect(frames).toHaveLength(0);
+    const retry = download();
+    await events.message(data, bytes);
+    expect(await retry).toEqual(bytes);
+});
+
+test('withdrawal and replacement invalidate the old picker entry and its in-flight download', async () => {
+    const { vaults, list, events, download } = await reader();
+    const revoked = denied(download());
+    const replacement = await signOfflineGrant(author, { ...input, name: 'Renamed' });
+    await list(replacement);
+    await revoked;
+    await events.message(data, bytes);
+    await expect(download()).rejects.toThrow(unavailable);
+    expect(vaults.offers()[0].grant).toEqual(replacement);
+    const removed = denied(vaults.download(vaults.offers()[0], new AbortController().signal));
+    await list();
+    await removed;
+    expect(vaults.offers()).toEqual([]);
+});
+
+test('data rechecks the owner pairing and current roster independently of a previously visible offer', async () => {
+    const { events, access, download, permissions } = await reader();
+    for (const state of [
+        { ...access, members: [node, { ...owner, secret: nonce() }] },
+        { ...access, roster: updated }, { ...access, members: [node] }, { ...access, roster: undefined }
+    ]) {
+        permissions.mockResolvedValueOnce(state);
+        const failed = denied(download());
+        await events.message(data, bytes);
+        await failed;
+    }
+});
+
+test('a late directory read cannot restore a withdrawn list', async () => {
+    const { vaults, list, notify, permissions, access } = await reader();
+    const checking = Promise.withResolvers<void>(), read = Promise.withResolvers<Access>();
+    permissions.mockImplementationOnce(() => { checking.resolve(); return read.promise; });
+    const stale = list(grant);
+    await checking.promise;
+    await list();
+    const notifications = notify.mock.calls.length;
+    read.resolve(access);
+    await stale;
+    expect(vaults.offers()).toEqual([]);
+    expect(notify).toHaveBeenCalledTimes(notifications);
+});
+
+test('a local membership change cancels downloads without waiting for another node message', async () => {
+    const { vaults, download, access, list, permissions } = await reader();
+    const revoked = denied(download());
+    access.roster = updated;
+    vaults.changed();
+    await revoked;
+    expect(vaults.offers()).toEqual([]);
+    const replacement = await signOfflineGrant(author, { ...input, roster: updated.signature });
+    permissions.mockRejectedValueOnce(Error('Directory unavailable'));
+    await list(replacement);
+    expect(vaults.offers()).toEqual([]);
+    await list(replacement);
+    expect(vaults.offers()[0].grant).toEqual(replacement);
+});
+
+test('reconnecting while validating data isolates the new session from late replies and old close events', async () => {
+    const { events, vaults, connect, permissions, access, download, offer } = await reader();
+    const checking = Promise.withResolvers<void>(), read = Promise.withResolvers<Access>();
+    permissions.mockImplementationOnce(() => { checking.resolve(); return read.promise; });
+    const stale = denied(download());
+    const incoming = events.message(data, bytes);
+    await checking.promise;
+    const next = connect();
+    expect(vaults.offers()).toEqual([]);
+    await next.list(grant);
+    const fresh = download();
+    read.resolve(access);
+    await incoming;
+    await stale;
+    events.closed();
+    expect(vaults.offers()).toEqual([offer]);
+    await next.events.message(data, bytes);
+    expect(await fresh).toEqual(bytes);
+    const closing = denied(download());
+    next.events.closed();
+    await closing;
+    expect(vaults.offers()).toEqual([]);
+});
+
+test('backup-only keeps a confirmed snapshot for later sharing, but full withdrawal discards it', async () => {
+    const backup = { fileId, sourceId, recipients: [] };
+    const all = { ...backup, recipients: [{ key: recipient.key, id }] };
+    const { vaults, access, connect } = fixture(author, [backup]);
+    const link = connect();
+    expect((await link.receive('retain')).body).toEqual([{ sourceId, ids: [] }]);
+    link.backedUp(sourceId, snapshot);
+    expect((await link.receive('access', sourceId)).body).toEqual([]);
+    for (const current of [roster, updated]) {
+        access.shares = [all];
+        access.roster = current;
+        vaults.changed();
+        expect((await link.receive('retain')).body).toEqual([{ sourceId, ids: [id] }]);
+        const grants = (await link.receive('access', sourceId)).body;
+        expect(grants).toHaveLength(1);
+        expect(await verifyOfflineGrant((grants as unknown[])[0])).toMatchObject({
+            ...input, owner: owner.key, roster: current.signature
+        });
+        access.shares = [backup];
+        vaults.changed();
+        expect((await link.receive('retain')).body).toEqual([{ sourceId, ids: [] }]);
+        expect((await link.receive('access', sourceId)).body).toEqual([]);
+    }
+    access.shares = [];
+    vaults.changed();
+    expect((await link.receive('retain')).body).toEqual([]);
+    access.shares = [all];
+    vaults.changed();
+    // The next reconciliation is a barrier for the previous asynchronous signing pass.
+    vaults.changed();
+    await link.receive('retain');
+    await link.receive('retain');
+    expect(link.frames).toHaveLength(0);
+});
+
+test('a newer backup supersedes a snapshot still being signed, and a failed permission read withdraws access', async () => {
+    const signing = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const delayed: Identity = {
+        publicKey: author.publicKey,
+        async sign(message) {
+            signing.resolve();
+            await resume.promise;
+            return author.sign(message);
+        }
+    };
+    const { connect, permissions, vaults } = fixture(delayed, [{ fileId, sourceId, recipients: [{ key: recipient.key, id }] }]);
+    const link = connect();
+    await link.receive('retain');
+    link.backedUp(sourceId, snapshot);
+    await signing.promise;
+    const latest = await hash(Uint8Array.of(2, 7).buffer);
+    link.backedUp(sourceId, { ...snapshot, head: latest });
+    resume.resolve();
+    const grants = (await link.receive('access', sourceId)).body;
+    expect(grants).toHaveLength(1);
+    expect((await verifyOfflineGrant((grants as unknown[])[0])).head).toBe(latest);
+    permissions.mockRejectedValueOnce(Error('Directory unavailable'));
+    vaults.changed();
+    expect((await link.receive('retain')).body).toEqual([]);
+});

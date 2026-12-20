@@ -17,6 +17,11 @@ export function link() {
                 get deviceVersions() { return !entry.closed && peer()?.events.deviceVersions === true; },
                 get componentVersions() { return !entry.closed && peer()?.events.componentVersions === true; },
                 get ownerTransfer() { return !entry.closed && peer()?.events.ownerTransfer === true; },
+                get offlineVaults() {
+                    const remote = peer()?.events;
+                    return !entry.closed && remote?.offlineVaults === true &&
+                        (!events.offlineRole || !!remote.offlineRole && remote.offlineRole !== events.offlineRole);
+                },
                 async send(frame, bytes) {
                     const other = peer();
                     if (entry.closed || !other) throw Error('disconnected');

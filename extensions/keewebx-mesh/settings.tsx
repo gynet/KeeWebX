@@ -343,6 +343,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
         {showSuccess && latestDevice && enabled &&
             <p class="device-sync__added" role="status"><Icon name="check" size={18} />{t('Added {}', deviceName(latestDevice))}</p>}
         {list.length > 0 && <Members model={model} list={list}
+            canAdmitBackup={owner && canSetup && enabled && !draft && !setupBusy && !awaitingOwner}
             owner={owner || legacy} ownerKey={networkOwner?.key} justAdded={!!(latestDevice && showSuccess)}
             version={device => sync.peerSessions.version(device)} meshVersion={device => sync.peerSessions.meshVersion(device)}
             rosterVersion={rosterVersion}

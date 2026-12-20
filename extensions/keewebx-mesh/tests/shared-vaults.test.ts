@@ -15,10 +15,10 @@ const phone: Device = { key: 'phone', name: 'Phone', secret: 'second', ...member
 const node: Device = { key: 'node', name: 'Archive', secret: 'third', kind: 'headless', ...membership };
 const groupLabel = 'Share Work with all members';
 const backupLabel = 'Back up Work to Mac mini';
-const nodeLabel = 'Back up Work to Archive';
-const allowCopies = mock(async (_file: FileModel, _devices: Device[], _enabled: boolean) => {});
+const nodeLabel = 'Back up Work only';
+const allowCopies = mock(async (_file: FileModel, _devices: Device[], _enabled: boolean, _revoke?: Device[]) => {});
 mock.module('../runtime', () => ({ runtime: () => ({ allowCopies }) }));
-mock.module('../host', () => ({ clean: () => true, eligible: () => true, ownsVault: () => true }));
+mock.module('../host', () => ({ canAccessDevices: () => true, clean: () => true, eligible: () => true, ownsVault: () => true }));
 mock.module('../discovery', () => ({ matchOpenVaults: mock() }));
 mock.module('../enrollment', () => ({ prepareImport: mock() }));
 mock.module('app/vault-sync-host', () => ({ vaultRoot: (file: FileModel) => file.id }));
@@ -61,39 +61,83 @@ function toggle(label: string) {
     });
 }
 
-test('a retained backup never contributes to the Mesh checkbox or a group write', async () => {
+function mode() {
+    const [control] = Array.from(root.getElementsByTagName('select'));
+    expect(control.getAttribute('aria-label')).toBe('Sharing for Work');
+    return control;
+}
+function select(value: string) {
+    const control = mode();
+    return act(async () => {
+        control.value = value;
+        control.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+    });
+}
+function currentMode() {
+    const control = mode();
+    return control.value ?? control.getAttribute('value');
+}
+
+test('a retained backup never contributes to a Mesh mode or a group write', async () => {
     await show([backup]);
     expect(checkbox(backupLabel).checked).toBe(true);
-    expect(checkbox(groupLabel).checked).toBe(false);
-    expect(checkbox(groupLabel).indeterminate).toBe(false);
+    expect(currentMode()).toBe('none');
     expect(root.textContent).not.toContain('Partially shared');
-    await toggle(groupLabel);
+    await select('all');
     await show([backup, phone, node]);
-    expect(checkbox(groupLabel).checked).toBe(true);
-    await toggle(groupLabel);
-    expect(allowCopies.mock.calls).toEqual([[file, [phone, node], true], [file, [phone, node], false]]);
+    expect(currentMode()).toBe('all');
+    await select('none');
+    expect(allowCopies.mock.calls).toEqual([[file, [phone, node], true, []], [file, [], true, [phone, node]]]);
 });
 
-test('backup can be enabled and stopped without changing a fully shared Mesh', async () => {
+test('local backups remain independent of full Mesh sharing', async () => {
     await show([phone, node]);
-    expect(checkbox(groupLabel).checked).toBe(true);
-    expect(checkbox(groupLabel).indeterminate).toBe(false);
+    expect(currentMode()).toBe('all');
     expect(checkbox(backupLabel).checked).toBe(false);
     await toggle(backupLabel);
     await show([phone, node, backup]);
+    expect(currentMode()).toBe('all');
     await toggle(backupLabel);
     expect(allowCopies.mock.calls).toEqual([[file, [backup], true], [file, [backup], false]]);
 });
 
-test('partial sharing only adds missing members and its stop action preserves a local backup', async () => {
-    await show([phone, backup]);
-    expect(checkbox(groupLabel).indeterminate).toBe(true);
-    expect(checkbox(backupLabel).indeterminate).toBe(false);
-    await toggle(groupLabel);
-    const stop = root.getElementsByTagName('button')[0];
-    expect(stop.textContent).toBe('Stop sharing');
-    await act(() => stop.click());
-    expect(allowCopies.mock.calls).toEqual([[file, [node], true], [file, [phone], false]]);
+test('partial sharing is explicit and switching to backup only commits both changes at once', async () => {
+    const second: Device = { ...node, key: 'second', secret: 'fourth', name: 'Studio' };
+    const list = [phone, node, second, backup];
+    await show([phone, node, backup], list);
+    expect(currentMode()).toBe('partial');
+    expect(mode().getElementsByTagName('option')[0].hasAttribute('disabled')).toBe(true);
+    expect(root.textContent).toContain('Partially shared');
+    await select('partial');
+    await select('invalid');
+    expect(allowCopies).not.toHaveBeenCalled();
+    await select('backup');
+    expect(allowCopies).toHaveBeenCalledTimes(1);
+    expect(allowCopies).toHaveBeenCalledWith(file, [second], true, [phone]);
+    await show([node, second, backup], list);
+    expect(currentMode()).toBe('backup');
+    expect(root.textContent).not.toContain('Partially shared');
+    await select('all');
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true, []);
+    await show([node], list);
+    expect(currentMode()).toBe('partial');
+    await select('none');
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [], true, [node]);
+});
+
+test('offline mode permits only changes that withdraw existing grants', async () => {
+    await show([backup, node, phone], undefined, { offline: true });
+    await select('backup');
+    expect(allowCopies).toHaveBeenCalledWith(file, [], true, [phone]);
+    await show([phone], undefined, { offline: true });
+    const options = mode().getElementsByTagName('option');
+    expect(Array.from(options, item => item.hasAttribute('disabled'))).toEqual([true, false, true, true]);
+    await select('backup');
+    await select('all');
+    expect(allowCopies).toHaveBeenCalledTimes(1);
+    await select('none');
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [], true, [phone]);
 });
 
 test('a lone local backup can be stopped offline and never implies a Mesh sharing option', async () => {
@@ -107,48 +151,31 @@ test('a lone local backup can be stopped offline and never implies a Mesh sharin
     expect(checkbox(backupLabel).hasAttribute('disabled')).toBe(true);
 });
 
-test('vault details can back up to one Headless member without sharing with any other device', async () => {
-    const second: Device = { ...node, key: 'second', secret: 'fourth', name: 'Studio' };
-    const list = [phone, node, second, backup];
-    await show([], list, { expanded: false });
-    expect(root.getElementsByTagName('input')).toHaveLength(2);
-    expect(root.textContent).not.toContain('Back up to Archive');
-    expect(checkbox(backupLabel).checked).toBe(false);
-    await show([], list);
-    expect(root.textContent).toContain('Back up to Archive');
-    await toggle(nodeLabel);
-    await show([node], list);
-    expect(checkbox(groupLabel).indeterminate).toBe(true);
-    expect(checkbox(nodeLabel).checked).toBe(true);
-    expect(checkbox('Back up Work to Studio').checked).toBe(false);
-    expect(checkbox(backupLabel).checked).toBe(false);
-    await toggle(nodeLabel);
-    expect(allowCopies.mock.calls).toEqual([[file, [node], true], [file, [node], false]]);
-});
-
-test('a single Mesh member needs only one control and storage destinations keep their own controls', async () => {
+test('Headless-only and browser-only groups use a single, accurately named checkbox', async () => {
     await show([], [node]);
     expect(root.getElementsByTagName('input')).toHaveLength(1);
-    await toggle(groupLabel);
+    expect(root.textContent).not.toContain('Share with all members');
+    expect(root.textContent).toContain('Back up only');
+    await toggle(nodeLabel);
     expect(allowCopies).toHaveBeenCalledWith(file, [node], true);
     const destination = { key: node.key } as StorageTarget;
     await show([], [phone, node], { targets: new Map([[node.key, destination]]) });
     expect(root.getElementsByTagName('input')).toHaveLength(1);
-    expect(root.textContent).not.toContain('Back up to Archive');
+    expect(root.getElementsByTagName('select')).toHaveLength(0);
+    expect(root.textContent).not.toContain('Back up only');
     await toggle(groupLabel);
     expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true);
 });
 
-test('a rejected backup change leaves both controls at their last saved state', async () => {
-    await show([backup]);
-    allowCopies.mockRejectedValueOnce(Error('stale pairing'));
-    await toggle(backupLabel);
+test('a rejected scope change never replaces the saved mode', async () => {
+    await show([node, backup], undefined, { expanded: false });
+    allowCopies.mockRejectedValueOnce(Error('stale device'));
+    await select('all');
     expect(root.textContent).toContain('Could not update sync data');
+    expect(currentMode()).toBe('backup');
     expect(checkbox(backupLabel).checked).toBe(true);
-    expect(checkbox(groupLabel).checked).toBe(false);
-    await toggle(groupLabel);
-    expect(root.textContent).not.toContain('Could not update sync data');
-    expect(allowCopies.mock.calls).toEqual([[file, [backup], false], [file, [phone, node], true]]);
+    await select('none');
+    expect(allowCopies.mock.calls).toEqual([[file, [phone], true, []], [file, [], true, [node]]]);
 });
 
 test('linked browsers and individual backup choices stay separate from roster members', async () => {

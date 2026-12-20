@@ -5,9 +5,8 @@ import type { RosterPeer } from '@keewebx/mesh';
 import type { Pair } from '@keewebx/p2p/pairing';
 import { requirePrivate } from './files';
 
-// The original pairing can always fetch introductions again. After a handoff
-// the promoted peer's channel and the remaining bindings must survive restart.
-// They are never sufficient to admit a device without a fresh roster.
+// Retain established browser bindings for roster recovery. A binding can
+// carry a signed directory, but cannot itself admit a device after restart.
 export interface Checkpoint {
     version: number;
     signature: string;
@@ -52,7 +51,7 @@ function readHandoff(value: unknown, networkId: string | undefined): Checkpoint[
     return { owner: { ...owner, ...pin }, members };
 }
 
-function read(file: string, binding: string, networkId: string | undefined): SavedMembership | undefined {
+function read(file: string, binding: string, original: Pair): SavedMembership | undefined {
     let fd: number;
     try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
     catch (error) {
@@ -71,7 +70,9 @@ function read(file: string, binding: string, networkId: string | undefined): Sav
         const { version, signature, admission } = stored;
         check(Number.isSafeInteger(version) && version > 0 && typeof signature === 'string' &&
             /^[0-9a-f]{128}$/.test(signature) && (admission === null || isDigest(admission)), 'invalid roster checkpoint');
-        return { version, signature, admission, handoff: readHandoff(stored.handoff, networkId) };
+        check(stored.members === undefined || stored.handoff === undefined, 'ambiguous roster bindings');
+        const links = stored.members === undefined ? stored.handoff : { owner: original, members: stored.members };
+        return { version, signature, admission, handoff: readHandoff(links, original.networkId) };
     } finally { closeSync(fd); }
 }
 
@@ -81,7 +82,16 @@ export async function rosterCheckpoint(directory: string, owner: Pair, current: 
     const binding = await hash(encode('headless-roster/v1', owner.networkId, owner.key, owner.secret).buffer);
     current();
     const file = join(directory, 'roster-checkpoint.json');
-    const previous = read(file, binding, owner.networkId);
+    const previous = read(file, binding, owner);
+    function bindings(handoff: Checkpoint['handoff']) {
+        if (!handoff) return;
+        const members = handoff.members.map(({ key, secret, admission, kind }) => ({ key, secret, admission, kind }));
+        const { key, secret } = handoff.owner;
+        // The original owner is already pinned by the profile. Leaving
+        // handoff absent also lets older releases recover via that owner.
+        if (key === owner.key && secret === owner.secret) return members.length ? { members } : undefined;
+        return { handoff: { owner: { key, secret }, members } };
+    }
     return {
         previous,
         save(value: SavedMembership) {
@@ -91,11 +101,7 @@ export async function rosterCheckpoint(directory: string, owner: Pair, current: 
             try {
                 const record = 'removed' in value ? { binding, removed: true } : {
                     binding, version: value.version, signature: value.signature, admission: value.admission,
-                    handoff: value.handoff && {
-                        owner: { key: value.handoff.owner.key, secret: value.handoff.owner.secret },
-                        members: value.handoff.members.map(({ key, secret, admission, kind }) =>
-                            ({ key, secret, admission, kind }))
-                    }
+                    ...bindings(value.handoff)
                 };
                 const data = JSON.stringify(record);
                 check(Buffer.byteLength(data) <= maxCheckpointBytes, 'invalid roster checkpoint');

@@ -7,6 +7,7 @@ import { saveCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
 import { storageError } from './errors';
 import { KdbxBackupError, type KdbxBackup } from './kdbx-backups';
+import type { offlineVaults } from './offline-vaults';
 import { pairingNetwork } from './pair-device';
 import { retrySession } from './retry-session';
 import type { HeadlessStore } from './store';
@@ -21,6 +22,7 @@ export interface PeerOptions {
     signal: AbortSignal;
     connectivity?: EventTarget;
     roster?: CatalogRoster & { changes: EventTarget; admitted(): boolean };
+    offline?: ReturnType<typeof offlineVaults>;
     current(): void;
     store?: HeadlessStore;
     backup?: KdbxBackup;
@@ -31,7 +33,7 @@ export interface PeerOptions {
 // The queue belongs to a single authenticated session. Only a completed
 // readback can send a receipt or release the next item for processing.
 async function session({ transport, network = pairingNetwork(), local, peer, signal, current, store, log,
-    connectivity, diagnostic, deviceName, roster, backup }: PeerOptions, restart: () => void,
+    connectivity, diagnostic, deviceName, roster, offline, backup }: PeerOptions, restart: () => void,
     recovery: DiscoveryRecovery & { wasOnline: boolean }, deferred: Set<string>) {
     const started = performance.now();
     const elapsed = () => performance.now() - started;
@@ -90,6 +92,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         try {
             channel = await catalog(transport, local, network, peer, {
                 role: 'headless', current: available, deviceName, deviceVersion: version, roster, recovery,
+                offline: roster && offline?.session(peer.key, available),
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
                 },
@@ -176,9 +179,10 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
             clearTimeout(deadline);
             if (!bytes || !available()) continue;
             try {
-                const result = await saveCatalogCopy(store, local, peer, offer, bytes, () => {
+                const save = () => saveCatalogCopy(store, local, peer, offer, bytes, () => {
                     if (!available()) throw Error('Session closed');
                 }, backup);
+                const result = roster && offline ? await offline.backup(peer.key, offer.id, bytes, save) : await save();
                 deferred.delete(offer.id);
                 diagnostic?.(`snapshot.${result}`, { durationMs: duration() });
                 log(result === 'saved' ? 'Snapshot saved.' : 'Snapshot unchanged.');

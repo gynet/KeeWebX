@@ -8,27 +8,40 @@ import { validName, type Offer, type ShareSource } from '@keewebx/sync/catalog';
 import { groupDevices } from './device-groups';
 import { matchOpenVaults } from './discovery';
 import { prepareImport } from './enrollment';
+import type { OfflineOffer } from './offline-vaults';
 import type { CatalogSession } from './peer-catalogs';
 import { getSessionAccess } from 'comp/app/session-access';
 import { t } from 'app/i18n';
 import { IconTile } from 'ui-kit/components';
 import { vaultDisplayName } from 'app/vault-location';
-import { clean, eligible, ownsVault } from './host';
+import { canAccessDevices, clean, eligible, ownsVault } from './host';
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName, type useVaultReport } from './vault-status';
 
 interface DeviceListing {
     device: Device;
+    matches?: ReadonlyMap<string, FileModel | null>;
     view?: CatalogSession & { matches: ReadonlyMap<string, FileModel | null> };
     busy: boolean;
     error: boolean;
     request(offer: Offer): void;
     cancel(): void;
+    receive(copy: ReceivedVault): void;
 }
 
 type Publish = (key: string, listing?: DeviceListing) => void;
 export type Listings = readonly DeviceListing[];
+
+// The original owner's offer ID is valid for either route. A local copy
+// may have appeared while waiting for the bytes or matching open roots.
+async function deliverCopy(model: AppModel, owner: Device, copy: ReceivedVault, current: () => boolean,
+    receive: (copy: ReceivedVault) => void) {
+    if (!current()) return;
+    const { matches } = await matchOpenVaults(model, owner);
+    const { id } = copy.source;
+    if (current() && !matches.has(id) && !model.fileInfos.some(info => info.shareSource?.id === id)) receive(copy);
+}
 
 // One subscription per peer, irrespective of the number of vaults. The
 // settings page can regroup listings without owning any of their sessions.
@@ -74,24 +87,21 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     useLayoutEffect(() => { receiver.current = receive; }, [receive]);
     useLayoutEffect(() => {
         let active = true;
-        const current = () => active && sync.config === config && config.enabled &&
+        const current = () => active && sync.config === config && config.enabled && canAccessDevices(model) &&
             !document.hidden && navigator.onLine !== false && access.state === 'open' && access.isCurrent(epoch);
         const unsubscribe = sync.peerSessions.observe(device, {
             changed: setView,
             received(offer, bytes) {
                 if (requested.current?.offer !== offer) return;
                 const { source } = requested.current;
-                const { id, name } = offer;
                 requested.current = undefined;
-                void matchOpenVaults(model, device).then(opened => {
-                    if (!current()) return;
-                    if (opened.matches.has(id) || model.fileInfos.some(info => info.shareSource?.id === id)) return;
-                    receiver.current({ source, name, bytes });
-                }).catch(() => { if (current()) setError(true); });
+                void deliverCopy(model, device, { source, name: offer.name, bytes }, current, copy => receiver.current(copy))
+                    .catch(() => { if (current()) setError(true); });
             }
         });
         return () => {
             active = false;
+            requested.current = undefined;
             unsubscribe();
         };
     }, [sync, device.key, device.secret, config, access, epoch]);
@@ -113,8 +123,9 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     }
     useLayoutEffect(() => {
         publish(device.key, {
-            device, view: view && matches ? { ...view, matches } : undefined,
+            device, matches, view: view && matches ? { ...view, matches } : undefined,
             busy, error,
+            receive: copy => receiver.current(copy),
             request: offer => {
                 if (view) void run(async () => {
                     const source = await prepareImport(device, offer.id);
@@ -122,7 +133,10 @@ export function DeviceCatalog({ model, device, receive, publish }: {
                     await view.request(offer);
                 });
             },
-            cancel: () => view?.cancel()
+            cancel: () => {
+                requested.current = undefined;
+                view?.cancel();
+            }
         });
     }, [publish, device.key, device.secret, device.kind, matches, view, busy, error]);
     useLayoutEffect(() => () => publish(device.key), [publish, device.key]);
@@ -150,11 +164,15 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     const root = vaultRoot(file);
     const ambiguous = model.files.some(other => other !== file && eligible(model, other) && vaultRoot(other) === root);
     const blocked = offline || ambiguous || !clean(model, file) || !validName(file.name.replace(/\.kdbx$/i, ''));
-    async function change(devices: Device[], enabled: boolean) {
-        if (busy || (enabled && blocked)) return;
+    async function change(devices: Device[], enabled: boolean, revoke?: Device[]) {
+        if (busy || (enabled && devices.length && blocked)) return;
         setBusy(true);
         setError(false);
-        try { await runtime(model).allowCopies(file, devices, enabled); }
+        try {
+            const sync = runtime(model);
+            if (revoke) await sync.allowCopies(file, devices, true, revoke);
+            else await sync.allowCopies(file, devices, enabled);
+        }
         catch { setError(true); }
         finally { setBusy(false); }
     }
@@ -194,10 +212,34 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
         const target = deviceName(device);
         return choice([device], device.key, t('Back up to {}', target), t('Back up {} to {}', name, target));
     }
+    function memberChoice() {
+        const nodes = members.filter(device => device.kind === 'headless');
+        if (!nodes.length) return choice(members, 'members', t('Share with all members'), t('Share {} with all members', name));
+        if (nodes.length === members.length) return choice(nodes, 'members', t('Back up only'), t('Back up {} only', name));
+
+        // Preserve old, per-device selections until the user explicitly
+        // chooses a new scope. Shrinking the scope never requires a new save.
+        const selected = members.filter(device => sharing.shared.has(device.key));
+        const current = !selected.length ? 'none' : selected.length === members.length ? 'all' :
+            selected.length === nodes.length && selected.every(device => device.kind === 'headless') ? 'backup' : 'partial';
+        const targets = { none: [] as Device[], backup: nodes, all: members };
+        const grants = (group: Device[]) => group.filter(device => !sharing.shared.has(device.key));
+        return <select class="mesh-sharing-mode" value={current} aria-label={t('Sharing for {}', name)}
+            disabled={busy} onChange={event => {
+                const value = event.currentTarget.value;
+                event.currentTarget.value = current;
+                if (value === current || (value !== 'none' && value !== 'backup' && value !== 'all')) return;
+                const next = targets[value];
+                void change(grants(next), true, selected.filter(device => !next.includes(device)));
+            }}>
+            {current === 'partial' && <option value="partial" disabled>{t('Partially shared')}</option>}
+            <option value="none">{t('Not shared')}</option>
+            <option value="backup" disabled={blocked && !!grants(nodes).length}>{t('Back up only')}</option>
+            <option value="all" disabled={blocked && !!grants(members).length}>{t('Share with all members')}</option>
+        </select>;
+    }
     return <div class="vault-sharing">
-        {choice(members, 'members', t('Share with all members'), t('Share {} with all members', name))}
-        {expanded && members.length > 1 && members.filter(device =>
-            device.kind === 'headless' && !sharing.targets?.has(device.key)).map(backupChoice)}
+        {memberChoice()}
         {choice(linked, 'linked', t('Share with linked devices'), t('Share {} with linked devices', name))}
         {backups.map(backupChoice)}
         {ambiguous && <small>{t('Multiple local copies')}</small>}
@@ -205,19 +247,101 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     </div>;
 }
 
+interface OfferRow {
+    listing: DeviceListing;
+    offer: Offer;
+    backup?: OfflineOffer;
+    via?: Device;
+}
+
+function sameLink(a: Device, b: Device) {
+    return a.key === b.key && a.secret === b.secret && a.admission === b.admission &&
+        a.networkId === b.networkId && a.ownerKey === b.ownerKey;
+}
+
+function availableVaults(listings: Listings, backups: readonly OfflineOffer[]) {
+    const byId = new Map<string, OfferRow>();
+    const byKey = new Map(listings.map(listing => [listing.device.key, listing]));
+    for (const listing of listings) {
+        if (!listing.view?.ready || listing.device.kind === 'headless') continue;
+        for (const offer of listing.view.available) byId.set(offer.id, { listing, offer });
+    }
+    for (const backup of backups) {
+        const { grant, node, owner } = backup;
+        if (byId.has(grant.id)) continue;
+        const listing = byKey.get(grant.owner);
+        const via = byKey.get(grant.node)?.device;
+        if (!listing?.matches || listing.device.kind === 'headless' || !sameLink(listing.device, owner) ||
+            via?.kind !== 'headless' || !sameLink(via, node)) continue;
+        byId.set(grant.id, { listing, offer: grant, backup, via });
+    }
+    // A null match means ambiguous local copies. Keep its warning visible.
+    return [...byId.values()].filter(({ listing, offer }) => !listing.matches?.get(offer.id));
+}
+
+function useAvailableVaults(model: AppModel, listings: Listings) {
+    const sync = runtime(model);
+    const config = sync.config;
+    const access = getSessionAccess(model);
+    const epoch = access.epoch;
+    const allowed = () => sync.config === config && config.enabled && canAccessDevices(model) &&
+        access.state === 'open' && access.isCurrent(epoch) && !document.hidden && navigator.onLine !== false;
+    const offers = allowed() ? availableVaults(listings, sync.offlineVaults.offers()) : [];
+    const active = useRef<AbortController>(undefined);
+    const [pending, setPending] = useState<string>();
+    const [failed, setFailed] = useState(false);
+    function cancel() {
+        active.current?.abort();
+        active.current = undefined;
+        setPending(undefined);
+    }
+    useLayoutEffect(() => {
+        const unsubscribe = access.subscribeInvalidation(cancel);
+        return () => { unsubscribe(); cancel(); };
+    }, [access, epoch, config]);
+    useLayoutEffect(() => {
+        // A direct offer superseding this route or a changed grant cancels
+        // the old request. Neither starts another download automatically.
+        if (pending && !offers.some(row => row.backup?.grant.signature === pending)) cancel();
+    }, [pending, offers]);
+    async function download(listing: DeviceListing, backup: OfflineOffer) {
+        const { owner, node, grant } = backup;
+        const current = () => allowed() && sync.offlineVaults.offers().some(item =>
+            item.grant.signature === grant.signature && sameLink(item.owner, owner) && sameLink(item.node, node));
+        if (active.current || !current() || listing.matches?.has(grant.id) ||
+            model.fileInfos.some(info => info.shareSource?.id === grant.id)) return;
+        const controller = new AbortController();
+        active.current = controller;
+        setPending(grant.signature);
+        setFailed(false);
+        const valid = () => active.current === controller && current();
+        try {
+            // Snapshot the owner's withdrawal history before download. The
+            // Headless node stores bytes, never the enrollment relationship.
+            const source = await prepareImport(listing.device, grant.id);
+            if (!valid()) return;
+            const bytes = await sync.offlineVaults.download(backup, controller.signal);
+            await deliverCopy(model, listing.device, { source, name: grant.name, bytes }, valid, listing.receive);
+        } catch {
+            if (active.current === controller && allowed()) setFailed(true);
+        } finally {
+            if (active.current === controller) {
+                active.current = undefined;
+                setPending(undefined);
+            }
+        }
+    }
+    return { offers, pending, download, cancel, failed };
+}
+
 export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
     withdrawn: ReadonlySet<string>;
     model: AppModel; listings: Listings; browse: boolean; toggle(open: boolean): void;
 }) {
-    const offers = listings.flatMap(listing => {
-        const { view } = listing;
-        if (!view?.ready) return [];
-        // An open local vault already has a row and a source label. Distinct
-        // databases with the same display name must remain separate.
-        return view.available.filter(offer => !view.matches.get(offer.id)).map(offer => ({ listing, view, offer }));
-    });
-    const ready = listings.some(item => item.device.kind !== 'headless' && item.view?.ready);
-    const pending = listings.some(item => item.view?.requested);
+    const transfer = useAvailableVaults(model, listings);
+    const { offers } = transfer;
+    const ready = listings.some(item => item.view?.ready && (item.device.kind !== 'headless' || item.device.roster));
+    const pending = !!transfer.pending || listings.some(item => item.busy || item.view?.requested);
     return <>
         {listings.some(item => item.error) &&
             <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
@@ -228,25 +352,30 @@ export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
                 <summary>{t('Available vaults')} {offers.length > 0 && <span>({offers.length})</span>}</summary>
                 {!offers.length && <small class="muted">{ready ? t('No vaults shared yet.') :
                     t('Keep both devices online and KeeWebX open.')}</small>}
-                {offers.map(({ listing, view, offer }) => {
+                {offers.map(({ listing, offer, backup, via }) => {
                     const stored = model.fileInfos.find(info => info.shareSource?.id === offer.id);
+                    const requested = backup ? transfer.pending === backup.grant.signature : listing.view?.requested === offer;
                     return <article key={offer.id} class="vault-offer">
                         <IconTile name="database" size={20} />
                         <span><strong>{offer.name}</strong>
                             <small class="muted">{t('Original owner · {}', deviceName(listing.device))}</small>
+                            {via && <small class="muted">{t('Via {} · Last backup', deviceName(via))}</small>}
                         </span>
-                        {view.matches.get(offer.id) === null ? <small>{t('Multiple local copies')}</small> :
+                        {listing.matches?.get(offer.id) === null ? <small>{t('Multiple local copies')}</small> :
                             stored && withdrawn.has(stored.id) ? <small>{t('Delete the old copy under Pending cleanup before opening this vault again.')}</small> :
                             stored ? <small>{t('Saved in this browser. Unlock it from your vaults.')}</small> :
-                            view.requested === offer ? <>
+                            requested ? <>
                                 <small role="status">{t('Opening shared vault…')}</small>
-                                <button type="button" class="link" onClick={listing.cancel}>{t('Cancel')}</button>
+                                <button type="button" class="link" onClick={backup ? transfer.cancel : listing.cancel}>{t('Cancel')}</button>
                             </> :
-                            <button type="button" class="pill" disabled={listing.busy || pending}
-                                onClick={() => listing.request(offer)}>{t('Open shared vault')}</button>}
+                            <button type="button" class="pill" disabled={pending}
+                                onClick={() => backup ? void transfer.download(listing, backup) : listing.request(offer)}>
+                                {t('Open shared vault')}
+                            </button>}
                     </article>;
                 })}
-                {listings.some(item => item.view?.declined) && <small role="status">{t('This vault is no longer available.')}</small>}
+                {(transfer.failed || listings.some(item => item.view?.declined)) &&
+                    <small role="status">{t('This vault is no longer available.')}</small>}
             </details>}
     </>;
 }

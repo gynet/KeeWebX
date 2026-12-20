@@ -69,9 +69,9 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
         };
     }
     const live = capability(), picker = capability(), names = capability();
-    const deviceVersions = capability(), componentVersions = capability(), ownerTransfer = capability();
+    const deviceVersions = capability(), componentVersions = capability(), ownerTransfer = capability(), offlineVaults = capability();
     return {
-        peer, ice, sent, action, connection, live, picker, names, deviceVersions, componentVersions, ownerTransfer,
+        peer, ice, sent, action, connection, live, picker, names, deviceVersions, componentVersions, ownerTransfer, offlineVaults,
         ping: mock(async (_target: string) => 23),
         feature: live.message, admitFeature: live.receive,
         receive: (ctx: Partial<ActionReceiveContext>) => receive({ peerId: 'a', ...ctx }),
@@ -89,6 +89,7 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
                 case 'kwxVersion': return deviceVersions;
                 case 'kwxVersion2': return componentVersions;
                 case 'kwxTransfer': return ownerTransfer;
+                case 'kwxOffline': return offlineVaults;
                 default: return action;
             }
         }
@@ -453,7 +454,7 @@ test('name support is separate from live catalog support and never broadcasts an
     } finally { await channel.close(); }
 });
 
-const independentFeatures = ['deviceVersions', 'componentVersions', 'ownerTransfer'] as const;
+const independentFeatures = ['deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'] as const;
 test.each(independentFeatures)('%s announces just its own capability to the selected peer', async feature => {
     const channel = await joined(stats(), { [feature]: true });
     const announcement = latest[feature];
@@ -477,6 +478,24 @@ test.each(independentFeatures)('%s announces just its own capability to the sele
         expect(latest.sent).toHaveLength(0);
     } finally { await channel.close(); }
     expect(channel[feature]).toBe(false);
+});
+
+test.each(['browser', 'headless'] as const)('offline vaults require a complementary peer for %s', async offlineRole => {
+    const channel = await joined(stats(), { offlineVaults: true, offlineRole });
+    const local = offlineRole === 'browser' ? 'B' : 'H';
+    const remote = offlineRole === 'browser' ? 'H' : 'B';
+    try {
+        expect(latest.offlineVaults.send.mock.calls[0][0]).toBe(local);
+        latest.offlineVaults.message(local);
+        latest.offlineVaults.message(remote, 'b');
+        await Bun.sleep(0);
+        expect(channel.offlineVaults).toBe(false);
+        latest.offlineVaults.message(remote);
+        await Bun.sleep(0);
+        expect(channel.offlineVaults).toBe(true);
+        expect(channel.ownerTransfer).toBe(false);
+    } finally { await channel.close(); }
+    expect(channel.offlineVaults).toBe(false);
 });
 
 test('a pending ping never delays delivery or writes and does not imply live catalog support', async () => {

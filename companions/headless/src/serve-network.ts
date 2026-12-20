@@ -1,6 +1,8 @@
 import { check } from '@keewebx/crypto';
 import { applyOwnerTransfer, receiveRoster, verifyTransfer, type DeviceRoster, type RosterPeer } from '@keewebx/mesh';
 import { storageError } from './errors';
+import { offlineIndex } from './offline-index';
+import { offlineVaults } from './offline-vaults';
 import { watchOwnerRemoval } from './owner-removal';
 import { rosterCheckpoint } from './roster-checkpoint';
 import { servePeer, type PeerOptions } from './serve';
@@ -20,11 +22,12 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
     let owner = saved?.handoff?.owner ?? initial;
     let devices: RosterPeer[] = [owner, ...(saved?.handoff?.members ?? [])];
     check(!devices.some(peer => peer.key === local.publicKey), 'invalid local peer');
-    let transferred = !!saved?.handoff;
     let roster: DeviceRoster | undefined;
 
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
+    const offline = options.store && offlineVaults(options.store, local,
+        offlineIndex(directory, current), lifetime, options.diagnostic);
     const changes = new EventTarget();
     const sessions = new Map<string, { peer: RosterPeer; controller: AbortController }>();
     const tasks = new Set<Promise<void>>();
@@ -66,6 +69,8 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
         if (!next || active.aborted) return;
         const { version, signature, ownerKey, members } = next.roster;
         if (saved && (version < saved.version || (version === saved.version && signature !== saved.signature))) return;
+        if (key !== owner.key && key !== ownerKey && !members.some(member =>
+            member.key === key && member.admission === peer.admission && member.kind !== 'headless')) return;
         const admission = members.find(member => member.key === local.publicKey)?.admission;
         const removed = next.removed || !admission || (saved && saved.admission !== admission);
         try {
@@ -79,17 +84,18 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
             check(nextOwner && nextOwner.kind !== 'headless' && nextOwner.key !== local.publicKey,
                 'missing network owner');
             const changed = nextOwner.key !== owner.key;
-            transferred ||= changed;
             // A late introduction can fill a missing binding even
             // when the public version has already been committed.
-            if (transferred || version !== roster?.version) {
-                checkpoint.save({ version, signature, admission, handoff: transferred ? {
-                    owner: nextOwner, members: next.devices.filter(device => device.key !== ownerKey)
-                } : undefined });
-            }
+            checkpoint.save({ version, signature, admission, handoff: {
+                owner: nextOwner, members: next.devices.filter(device =>
+                    device.key !== ownerKey && device.kind !== 'headless' && device.admission)
+            } });
             roster = next.roster;
             devices = next.devices;
             owner = nextOwner;
+            void offline?.admitted(roster, devices)?.catch(error => {
+                options.diagnostic?.('storage.failed', { reason: storageError(error).code });
+            });
             if (changed) watchRemoval();
             reconcile(devices);
             changes.dispatchEvent(new Event('change'));
@@ -143,7 +149,7 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
             const controller = new AbortController();
             const active = AbortSignal.any([lifetime, controller.signal]);
             sessions.set(key, { peer, controller });
-            track(servePeer({ ...options, peer, signal: active, roster: catalogFor(key, active) }), active);
+            track(servePeer({ ...options, peer, signal: active, roster: catalogFor(key, active), offline }), active);
         }
     }
 
@@ -170,9 +176,10 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
         if (lifetime.aborted) return;
         const stopped = new Promise<void>(resolve => lifetime.addEventListener('abort', () => resolve(), { once: true }));
         watchRemoval();
-        // Bindings restored from disk are dormant until the owner supplies
-        // a verified roster that still includes the saved local admission.
-        reconcile([owner]);
+        // An established browser can forward the owner's signed roster
+        // without new introductions. Until it verifies, admitted() stays
+        // false and the offline index is never opened.
+        reconcile(devices);
         await stopped;
         if (stop.signal.aborted) throw stop.signal.reason;
     } finally {

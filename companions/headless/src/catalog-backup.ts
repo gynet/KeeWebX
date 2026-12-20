@@ -1,4 +1,4 @@
-import { isDigest, type Identity } from '@keewebx/crypto';
+import { hash, isDigest, type Identity } from '@keewebx/crypto';
 import type { Pair } from '@keewebx/p2p/pairing';
 import { maxBytes } from '@keewebx/p2p/transport';
 import { ownerTag, type Offer } from '@keewebx/sync/catalog';
@@ -34,8 +34,7 @@ export async function saveCatalogCopy(store: HeadlessStore, local: Identity, pee
     finally { if (queue.get(lane) === pending) queue.delete(lane); }
 }
 
-async function persist(store: HeadlessStore, local: Identity, vaultId: string, name: string, copy: ArrayBuffer,
-    current: () => void, backup?: KdbxBackup): Promise<Delivery> {
+async function catalogHistory(store: HeadlessStore, local: Identity, vaultId: string, current: () => void) {
     current();
     const graph = await revisionGraph(vaultId, await store.list(vaultId), current);
     if (graph.missing.length) throw new StorageError('incomplete');
@@ -43,6 +42,27 @@ async function persist(store: HeadlessStore, local: Identity, vaultId: string, n
     if (graph.heads.length > 1 || graph.revisions.some(record => record.parents.length > 1)) {
         throw new StorageError('ambiguous');
     }
+    return graph;
+}
+
+// An offline grant identifies content, never a storage key or a historical
+// revision. The same provenance and single-head checks apply in both directions.
+export async function readCatalogCopy(store: HeadlessStore, local: Identity, owner: Pair,
+    sourceId: string, head: string, current: () => void) {
+    const vaultId = await ownerTag(owner, sourceId);
+    const graph = await catalogHistory(store, local, vaultId, current);
+    const [latest] = graph.heads;
+    if (!latest || graph.revisions.find(r => r.revisionId === latest)?.contentHash !== head) return;
+    const snapshot = await store.read(vaultId, latest);
+    current();
+    if (!snapshot || snapshot.revision.revisionId !== latest || await hash(snapshot.bytes) !== head) return;
+    current();
+    return snapshot.bytes;
+}
+
+async function persist(store: HeadlessStore, local: Identity, vaultId: string, name: string, copy: ArrayBuffer,
+    current: () => void, backup?: KdbxBackup): Promise<Delivery> {
+    const graph = await catalogHistory(store, local, vaultId, current);
 
     async function matches(revisionId: string) {
         const stored = await store.read(vaultId, revisionId);

@@ -9,7 +9,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
 import { t } from 'app/i18n';
 import { runtime } from './runtime';
-import type { PairingFailure } from './pairing-record';
+import type { PairingFailure, Replacement } from './pairing-record';
 import { Icon } from 'ui-kit/mark';
 import type { Device } from './store';
 
@@ -71,7 +71,7 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
         phase === 'retry' ? t('Retrying the connection… Keep both pages visible.') : '';
     const [accepted, setAccepted] = useState(false);
     const [needsApproval, setNeedsApproval] = useState(false);
-    const [replacement, setReplacement] = useState(false);
+    const [replacement, setReplacement] = useState<Replacement>();
     const [awaitingForeground, setAwaitingForeground] = useState(false);
     const decision = useRef<(replace: boolean) => void>(undefined);
     const [error, setError] = useState('');
@@ -91,7 +91,7 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
     function decide(replace: boolean) {
         decision.current?.(replace);
         decision.current = undefined;
-        setReplacement(false);
+        setReplacement(undefined);
     }
     function cancel() {
         generation.current++;
@@ -187,11 +187,11 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
                 negotiating() { if (current()) setPhase('direct'); },
                 compare(code) { if (current()) setCode(code); },
                 awaitingForeground() { if (current()) setAwaitingForeground(true); },
-                confirmReplacement() {
+                confirmReplacement(action) {
                     if (!current()) return Promise.resolve(false);
                     return new Promise<boolean>(resolve => {
                         decision.current = resolve;
-                        setReplacement(true);
+                        setReplacement(action);
                     });
                 },
                 requested() {
@@ -218,11 +218,13 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
     }
     function activeStep() {
         if (replacement) return <>
-            <p role="status">{t('This device is already listed. Replacing its connection stops sharing with it. Existing vaults and backups are kept.')}</p>
+            <p role="status">{replacement === 'admit-backup' ?
+                t('All members will see this backup device. Existing backups stay on it. Choose which vaults to back up again after it joins.') :
+                t('This device is already listed. Replacing its connection stops sharing with it. Existing vaults and backups are kept.')}</p>
             <button type="button" class="pill pill--tinted" onClick={() => {
                 setAccepted(true);
                 decide(true);
-            }}>{t('Replace connection')}</button>
+            }}>{replacement === 'admit-backup' ? t('Add to Mesh') : t('Replace connection')}</button>
         </>;
         if (accepted && !invite) return <p role="status">{t('Adding device…')}</p>;
         if (scanning) return <p role="status">{t('Fit the entire code in the frame. Scanning stays on this device.')}</p>;

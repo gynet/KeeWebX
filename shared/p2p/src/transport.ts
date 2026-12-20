@@ -62,6 +62,9 @@ export interface ChannelEvents {
     componentVersions?: boolean;
     /** Supports ownership transfer in a paired roster. This is not an authorization. */
     ownerTransfer?: boolean;
+    /** An optional catalog protocol between a browser and a Headless member. */
+    offlineVaults?: boolean;
+    offlineRole?: 'browser' | 'headless';
     negotiating?(): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     connected(localBinding: string, remoteBinding: string): Promise<void>;
@@ -80,6 +83,7 @@ export interface Channel {
     readonly deviceVersions?: boolean;
     readonly componentVersions?: boolean;
     readonly ownerTransfer?: boolean;
+    readonly offlineVaults?: boolean;
     /** Transport round-trip time in milliseconds. Does not acknowledge application messages. */
     ping?(): Promise<number>;
     /** Sessions check after signing. A buffering transport must recheck after

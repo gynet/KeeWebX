@@ -855,25 +855,25 @@ test('wrong vault scope and a different pinned peer both reject the handshake', 
     await expect(session('peer')).rejects.toThrow();
 });
 
-test('ownership transfer is pinned to the proven session, never pairing or a late announcement', async () => {
+test.each(['ownerTransfer', 'offlineVaults'] as const)('%s is pinned to the proven session, never pairing or a late announcement', async feature => {
     const wire = link(), address = await route(nonce(), network, 'catalog');
     const keys = await Promise.all([me(), me()]);
     for (const mode of ['unpaired', 'supported', 'legacy'] as const) {
         const paired = mode !== 'unpaired';
         const sessions = keys.map((key, i) => connect(wire.transport, address, key, 'catalog-v1',
             paired ? keys[1 - i].publicKey : undefined, {
-                ownerTransfer: i === 0 || mode !== 'legacy',
+                [feature]: i === 0 || mode !== 'legacy',
                 check() {}, closed() {}, async ready() {}, async message() { throw Error('unexpected action'); }
             }));
         try {
-            expect(wire.endpoints.slice(-2).map(end => end.events.ownerTransfer)).toEqual([paired, mode === 'supported']);
-            expect(sessions.some(session => session.ownerTransfer)).toBe(false);
+            expect(wire.endpoints.slice(-2).map(end => end.events[feature])).toEqual([paired, mode === 'supported']);
+            expect(sessions.some(session => session[feature])).toBe(false);
             await wire.handshake();
-            wire.endpoints.at(-1)!.events.ownerTransfer = true;
-            for (const session of sessions) expect(session.ownerTransfer).toBe(mode === 'supported');
+            wire.endpoints.at(-1)!.events[feature] = true;
+            for (const session of sessions) expect(session[feature]).toBe(mode === 'supported');
             expect(wire.queue).toEqual([]);
         } finally { await Promise.all(sessions.map(session => session.close())); }
-        expect(sessions.some(session => session.ownerTransfer)).toBe(false);
+        expect(sessions.some(session => session[feature])).toBe(false);
     }
 });
 

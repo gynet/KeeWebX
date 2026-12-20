@@ -83,6 +83,7 @@ interface MembersProps {
     list: Device[];
     owner?: boolean;
     ownerKey?: string;
+    canAdmitBackup?: boolean;
     justAdded?: boolean;
     rosterVersion?: number;
     version?(device: Device): string | undefined;
@@ -170,7 +171,7 @@ type DeviceGroupProps = MembersProps & {
     expand(key?: string): void;
 };
 
-function DeviceGroup({ model, list, title, localBackup, owner, ownerKey, justAdded, rosterVersion, version, meshVersion,
+function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, ownerKey, justAdded, rosterVersion, version, meshVersion,
     selectedVaults, removed, failed, expanded, expand }: DeviceGroupProps) {
     const sync = runtime(model);
     const listId = useId();
@@ -197,6 +198,7 @@ function DeviceGroup({ model, list, title, localBackup, owner, ownerKey, justAdd
             <Card class="device-sync__member-rows">
                 {members.map(({ device, status }) => {
                     const kind = memberKind(device.kind);
+                    const displayKind = kind ?? (device.reportedForm === 'tablet' ? 'mobile' : device.reportedForm);
                     const name = deviceName(device);
                     const alias = memberAlias(device);
                     const release = version?.(device);
@@ -213,7 +215,7 @@ function DeviceGroup({ model, list, title, localBackup, owner, ownerKey, justAdd
                                     <span class="mesh-reported-name">{t('Reported name · {}', device.proposedName)}</span>}
                                 <span class="mesh-member-meta">
                                     {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
-                                    {kind && <span class="device-sync__member-kind">{kindLabel(kind)}</span>}
+                                    {displayKind && <span class="device-sync__member-kind">{kindLabel(displayKind)}</span>}
                                     {localBackup && <span>{t('Backs up this device only · Not a Mesh member')}</span>}
                                     <span>KeeWebX <span class="mesh-device-version" title={versionLabel}>{versionLabel}</span></span>
                                     {kind !== 'headless' && (extension || open) && <span>{t('Mesh')}{' '}
@@ -230,6 +232,11 @@ function DeviceGroup({ model, list, title, localBackup, owner, ownerKey, justAdd
                                 <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
                             </button>
                         </div>
+                        {localBackup && canAdmitBackup && <details class="mesh-backup-setup">
+                            <summary>{t('Add this backup device to Mesh')}</summary>
+                            <p>{t('Check that this is its only connection. On the Headless device, stop the process and run unpair, then start with the same configuration. This removes its connections but keeps its backups.')}</p>
+                            <p>{t('Keep this entry. Use Add Headless above to scan the new code, confirm on both devices, then choose your vaults again.')}</p>
+                        </details>}
                         {open && <MemberOptions model={model} device={device} owner={owner} localBackup={localBackup}
                             destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}
                     </div>;

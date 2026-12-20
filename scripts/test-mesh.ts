@@ -16,7 +16,7 @@ const modules = new Map([
     ]],
     ['members', [
         ...suites(mesh, 'member-state', 'members', 'mesh-tabs', 'device-name', 'device-versions', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
-        ...suites(mesh, 'ownership', 'leave-network', 'shared-vaults', 'join-channel', 'join-coordinator', 'join-forwarding', 'join-requests'),
+        ...suites(mesh, 'ownership', 'leave-network', 'shared-vaults', 'offline-vault-import', 'offline-vaults', 'join-channel', 'join-coordinator', 'join-forwarding', 'join-requests'),
         ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog',
             'owner-transfer', 'roster-delivery')
     ]],
@@ -32,12 +32,12 @@ const modules = new Map([
     ['sync', [
         ...suites('core/ui', 'sync-contribution'),
         ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'mesh-services', 'connection-log', 'network-diagnostics'),
-        ...suites(sync, 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
+        ...suites(sync, 'offline', 'offline-catalog', 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [
         ...suites(mesh, 'headless-sync'),
         ...suites('companions/headless', 'catalog-backup', 'kdbx-backups', 'inbox-client', 'inbox-cli', 'inbox-kdbx', 'follow', 'receiver', 'receiver-link',
-            'history', 'concurrent-writers', 'recovery', 'diagnostics', 'node-command', 'pair-device', 'relay', 'serve', 'serve-network')
+            'history', 'concurrent-writers', 'recovery', 'diagnostics', 'node-command', 'offline-index', 'offline-vaults', 'pair-device', 'relay', 'serve', 'serve-network')
     ]]
 ]);
 

@@ -51,7 +51,7 @@ test('replacement waits for explicit consent without revealing the previous alia
     });
     const join = record.beforeJoin(peer.key, 'headless');
     await asked.promise;
-    expect(confirm.mock.calls).toEqual([[]]);
+    expect(confirm.mock.calls).toEqual([['replace']]);
     expect(find).toHaveBeenCalledTimes(1);
     await expect(record.save(peer, 'headless', 'Mini')).rejects.toThrow('inactive pairing');
     expect(commit).not.toHaveBeenCalled();
@@ -63,6 +63,19 @@ test('replacement waits for explicit consent without revealing the previous alia
     expect(commit.mock.calls[0][2]).toBe(old);
     expect(device).toEqual({ ...peer, kind: 'headless', name: 'Mini', proposedName: 'Mini' });
     expect(record.installed).toEqual(device);
+});
+
+test('a new roster invitation for a standalone backup requires separate admission consent', async () => {
+    const initial = { ...old, kind: 'headless' as const };
+    const { record, confirm, commit } = fixture(initial);
+    expect(await record.beforeJoin(peer.key, 'headless', true)).toBe(true);
+    expect(confirm.mock.calls).toEqual([['admit-backup']]);
+    await record.save({ ...peer, networkId: 'network', ownerKey: 'owner', roster: true }, 'headless');
+    expect(commit).toHaveBeenCalledWith(expect.objectContaining({ roster: true }), expect.any(Function), initial, 'admit-backup');
+    const cancelled = fixture(initial);
+    cancelled.confirm.mockResolvedValueOnce(false);
+    expect(await cancelled.record.beforeJoin(peer.key, 'headless', true)).toBe(false);
+    expect(cancelled.commit).not.toHaveBeenCalled();
 });
 
 test('a replacement without a name proposal never falls back to the previous alias', async () => {

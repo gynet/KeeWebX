@@ -1,13 +1,15 @@
 import type { Pair, PairFailure } from '@keewebx/p2p/pairing';
+import { isLocalBackup } from './device-groups';
 import { deviceNames } from './member-state';
 import type { Device } from './store';
 
 export type PairingFailure = PairFailure | 'create-first' | 'duplicate' | 'changed' | 'read-failed' | 'save-failed' | 'unconfirmed';
-export type ConfirmReplacement = () => Promise<boolean>;
+export type Replacement = 'replace' | 'admit-backup';
+export type ConfirmReplacement = (action: Replacement) => Promise<boolean>;
 
 export interface PairingStore {
     find(key: string): Promise<Device | undefined>;
-    commit(device: Device, current: () => boolean, previous?: Device): Promise<Device>;
+    commit(device: Device, current: () => boolean, previous?: Device, action?: Replacement): Promise<Device>;
 }
 
 interface PairingAccess extends PairingStore {
@@ -36,7 +38,7 @@ export function pairingRecord(access: PairingAccess) {
     // Pause between steps, never inside the bounded device read or a write.
     const ready = async () => (!access.foreground || await access.foreground()) && access.current();
     let scanning = false;
-    let approved: { key: string; kind?: 'headless'; previous?: Device } | undefined;
+    let approved: { key: string; kind?: 'headless'; previous?: Device; action?: Replacement } | undefined;
     let installed: Device | undefined;
     let failure: PairingFailure | undefined;
     function reject(reason: PairingFailure) {
@@ -45,7 +47,7 @@ export function pairingRecord(access: PairingAccess) {
     }
 
     return {
-        async beforeJoin(key: string, kind?: 'headless') {
+        async beforeJoin(key: string, kind?: 'headless', meshInvitation = false) {
             if (scanning || !access.current()) return false;
             scanning = true;
             let existing: Device | undefined;
@@ -60,15 +62,17 @@ export function pairingRecord(access: PairingAccess) {
             // A fresh Headless invitation follows a one-sided removal.
             // Two browsers may still have both halves of their pairing.
             if (kind !== 'headless' || !access.confirm) return reject('duplicate');
-            if (!await access.confirm() || !await ready()) return false;
+            const action = isLocalBackup(existing) && meshInvitation ? 'admit-backup' : 'replace';
+            if (!await access.confirm(action) || !await ready()) return false;
             // Another tab could have changed the pairing while the prompt
             // was open. The write transaction checks the same pair again.
             let latest: Device | undefined;
             try { latest = await lookup(access.find(key)); }
             catch { return reject('read-failed'); }
             if (!await ready()) return false;
-            if (latest?.key !== key || latest.secret !== existing.secret) return reject('changed');
-            approved = { key, kind, previous: existing };
+            if (latest?.key !== key || latest.secret !== existing.secret ||
+                isLocalBackup(existing) !== isLocalBackup(latest)) return reject('changed');
+            approved = { key, kind, previous: existing, action };
             return true;
         },
         async save({ key, secret, networkId, ownerKey, roster }: Pair, kind?: 'headless', proposed?: string) {
@@ -83,7 +87,8 @@ export function pairingRecord(access: PairingAccess) {
                 ...deviceNames('', proposed), ...(kind ? { kind } : {})
             };
             try {
-                await access.commit(device, () => access.current(), previous);
+                if (approved?.action === 'admit-backup' && !roster) throw Error('missing member list');
+                await access.commit(device, () => access.current(), previous, approved?.action);
             } catch (error) {
                 failure = 'save-failed';
                 throw error;

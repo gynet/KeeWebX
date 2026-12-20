@@ -144,7 +144,7 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
 function unpair(devices: Devices) {
     for (const device of devices) device.remove();
     console.log('Removed %d local pairing(s). Stored copies were kept.', devices.length);
-    if (devices.length) console.log('Remove this device in the browser before pairing it again.');
+    if (devices.length) console.log('To add this node to Mesh, keep its entry in the browser and run start with the same configuration.');
     return 0;
 }
 

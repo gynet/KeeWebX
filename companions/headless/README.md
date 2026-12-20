@@ -2,15 +2,16 @@
 
 ## Install or upgrade
 
-Download the [Beta 11 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.11)
+Use [Web Beta](https://beta.keewebx.app/app) and Headless Beta 12 together.
+Download the [Beta 12 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.12)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.11-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.11-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.11-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.11-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.12-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.12-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.12-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.12-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -20,7 +21,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.11-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.12-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 
@@ -39,19 +40,15 @@ Open a terminal in the extracted package and run
 ./keewebx-headless start
 ```
 
-1. On first use, open **Mesh** on the network owner's browser. If this
-   is a new network, select **Create network**. Choose **Add Headless**
-   and scan the QR code within ten minutes. Compare the two codes.
-   Type `yes` on the node only if they match.
-2. Keep the command running. Mesh recognizes new Headless pairings
-   automatically. For existing pairings, check that the type in **Mesh**
-   is **Headless**. The browser reconnects even if all vaults are locked.
-   **Online** indicates that the device is reachable.
-3. Unlock the vault you want to share. Under **Vaults**, check
-   **Share with all members**. This includes all currently paired eligible
-   devices. Headless stores backups, while browsers can sync edits.
-   Pairing alone transfers no files. Check for **Backup confirmed for this version**
-   in the browser after saving a change.
+1. On first use, open **Mesh** on the network owner's browser and turn on
+   **Enable device sync**. For a new network, select **Create network**.
+   Choose **Add Headless** and scan the QR code within ten minutes.
+   Compare the two codes. Type `yes` on the node only if they match.
+2. Keep the command running. Check **Mesh → Devices → Mesh members**.
+   The browser reconnects even with all vaults locked. Adding a device
+   shares no vaults.
+3. On the browser that owns the vault, unlock it and choose a
+   [sharing option](#choose-who-receives-a-vault) under **Mesh → Vaults**.
 
 Use Ctrl+C to stop. Run the same command to reconnect with the saved pairing.
 An offline peer is retried automatically. A restart does not require a new QR code.
@@ -60,6 +57,60 @@ On an owner-managed network, Headless also listens for removal by the owner.
 An offline node needs to receive the notice after reconnecting. Once the node
 records removal, it stops and will not reconnect on restart. Stored backups
 remain available. Run `unpair` before adding the node to another network.
+
+## Move a local backup into Mesh
+
+Upgrading preserves existing links. A node under **Local backups** still
+backs up only its original browser. Skip these steps if you want to keep
+it that way or if the node already appears under **Mesh members**.
+
+1. Use the original browser profile. If its only link is a legacy Headless
+   node, choose **Create Mesh to invite devices** to become the owner.
+   Under **Local backups**, expand **Add this backup device to Mesh**.
+   Keep the browser entry. Only the Mesh owner can make this change.
+2. Confirm this browser is the node's only connection. Stop Headless.
+   Run `./keewebx-headless unpair`, then `./keewebx-headless start` with
+   the **same** `--dir` or `--config` on both commands. `unpair` removes
+   every connection in that profile and keeps the identity and backups.
+3. In the owner browser choose **Add Headless**, scan the new code and
+   choose **Add to Mesh**. Confirm in the terminal only if the codes match.
+   Verify the node appears under **Mesh members** and choose the vaults again.
+
+## Choose who receives a vault
+
+The Mesh owner manages membership. Each vault's original browser controls
+its sharing. Headless stores encrypted snapshots and cannot own the Mesh,
+unlock a vault or merge edits.
+
+| Option | Effect |
+| --- | --- |
+| **Not shared** | Stop sharing this vault with Mesh members. |
+| **Back up only** | Send backups to Headless members and stop sharing with other browsers. |
+| **Share with all members** | Sync edits with current browser members and back up to Headless members. |
+
+With only Headless members, use the **Back up only** checkbox.
+**Partially shared** preserves the existing selection until you change it.
+Local backups have separate controls. Changes take effect on the node
+when it receives them. Stopping sharing cannot recall downloaded copies.
+
+## Open a vault while its original browser is offline
+
+With **Share with all members**, leave the original browser open until
+Headless receives both the saved snapshot and permission for the receiving
+browser. On that browser, open **Mesh → Vaults → Available vaults**.
+**Via … · Last backup** identifies the node. Choose **Open shared vault**
+and unlock it as usual. The original browser remains the vault owner.
+
+The snapshot can lag behind edits. A direct offer takes priority, and
+opening a backup never replaces an existing local copy. After membership
+changes, reconnect the original browser with the vault unlocked to refresh
+permissions. Review **Partially shared** before including new members.
+
+After a restart, Headless waits for the Mesh owner or a previously
+connected browser member to send the signed member list. It verifies
+the list before offering backups again. Older profiles may only remember
+the owner. Connect to the owner once after upgrading to restore the
+other member connections.
 
 ## Confirm a backup
 
@@ -83,8 +134,7 @@ current before sending that receipt. If you see
 sharing, reconnect and wait for the receipt. Use the current Beta on both
 ends for live updates and receipts.
 
-Headless cannot unlock vaults, merge edits or send stored copies back to
-peers. Keep an independent backup. See [storage maintenance](STORAGE.md)
+Keep an independent backup. See [storage maintenance](STORAGE.md)
 for export and recovery instructions.
 
 ## Connection
@@ -140,8 +190,10 @@ when the node uses the relay.
 ```
 
 This forgets all local pairings for the configured profile. It keeps the
-device identity, SQLite history and KDBX files. Remove the device in the
-other browser before pairing again. The next start displays a new QR code.
+device identity, SQLite history and KDBX files. The next start displays a
+new QR code. When [moving a local backup into Mesh](#move-a-local-backup-into-mesh),
+keep its browser entry. Otherwise, remove the old device in the browser
+before adding it again.
 
 ## Optional settings
 

@@ -201,20 +201,20 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             if (!target || ctx.peerId !== target) return false;
             return path.requireRoute(currentPeer).catch(() => false);
         });
-        function capability(type: string) {
+        function capability(type: string, advertised = capabilityVersion, expected = advertised) {
             const feature = room.makeAction<string>(type);
             let supported = false;
-            feature.onReceive(ctx => !abort.signal.aborted && !supported && ctx.byteLength === capabilityVersion.length &&
+            feature.onReceive(ctx => !abort.signal.aborted && !supported && ctx.byteLength === expected.length &&
                 ctx.metadata === undefined && (!target || ctx.peerId === target));
             feature.onMessage((version, { peerId, metadata }) => enqueue(async () => {
-                if (version !== capabilityVersion || metadata !== undefined || supported || !target || peerId !== target) return;
+                if (version !== expected || metadata !== undefined || supported || !target || peerId !== target) return;
                 await path.requireRoute(() => { supported = currentPeer(); });
             }));
             return {
                 get supported() { return supported && currentPeer(); },
                 announce: () => path.send(() => {
                     check(currentPeer(), 'closed');
-                    return feature.send(capabilityVersion, { target, signal: abort.signal });
+                    return feature.send(advertised, { target, signal: abort.signal });
                 })
             };
         }
@@ -224,7 +224,13 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const versions = events.deviceVersions === true ? capability('kwxVersion') : undefined;
         const components = events.componentVersions === true ? capability('kwxVersion2') : undefined;
         const transfer = events.ownerTransfer === true ? capability('kwxTransfer') : undefined;
-        const capabilities = [live, picker, names, versions, components, transfer].filter(feature => feature !== undefined);
+        // Complementary one-byte variants keep two browsers or two nodes
+        // from treating each other as a backup destination.
+        const offline = events.offlineVaults !== true ? undefined :
+            events.offlineRole === 'browser' ? capability('kwxOffline', 'B', 'H') :
+            events.offlineRole === 'headless' ? capability('kwxOffline', 'H', 'B') : capability('kwxOffline');
+        const capabilities = [live, picker, names, versions, components, transfer, offline]
+            .filter(feature => feature !== undefined);
         room.onPeerJoin(({ peerId }) => enqueue(async () => {
             discovered();
             check(!target, 'already connected');
@@ -279,6 +285,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             get deviceVersions() { return versions?.supported === true; },
             get componentVersions() { return components?.supported === true; },
             get ownerTransfer() { return transfer?.supported === true; },
+            get offlineVaults() { return offline?.supported === true; },
             // Keep the request off the ordered receive queue. A delayed pong
             // must not hold up catalog messages, acknowledgements or teardown.
             async ping() {

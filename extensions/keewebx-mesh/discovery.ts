@@ -9,6 +9,7 @@ import type { AppModel } from 'models/app-model';
 import { canAccessDevices, clean, eligible, ownsVault, readSharedCopy } from './host';
 import { deviceIdentity, devices, state, update, type Device } from './store';
 import { rosterSync, type RosterChanged } from './roster-sync';
+import type { OfflineVaults } from './offline-vaults';
 import type { OwnershipExchange } from './ownership';
 import { selfName } from './device-name';
 import { RuntimeInfo } from 'const/runtime-info';
@@ -50,6 +51,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     current(): boolean;
     rosterChanged?: RosterChanged;
     ownership?: OwnershipExchange;
+    offlineVaults?: OfflineVaults;
     recovery?: DiscoveryRecovery;
     idle?(): void;
     refreshRoster?(): void;
@@ -75,11 +77,12 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     await verifyPeer();
     const me = await deviceIdentity();
     const { matches: local } = await matchOpenVaults(model, device);
+    const offline = hooks.offlineVaults?.session(device, me, current);
     const sent = new Map<string, { file: FileModel; head: string; validate(): void }>();
     check(current(), 'inactive');
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
-        deviceName: selfName(), named: hooks.named,
+        offline: offline?.events, deviceName: selfName(), named: hooks.named,
         deviceVersion: RuntimeInfo.version, componentVersion: manifest.version, versioned: hooks.versioned,
         roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership, hooks.refreshRoster),
         recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
@@ -90,6 +93,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             if (!copy || copy.head !== head || !current()) return;
             // An edit, relock or grant change can overtake the remote write.
             try { copy.validate(); } catch { return; }
+            offline?.backedUp(offer.id, { fileId: copy.file.id, name: offer.name, head });
             hooks.stored?.(copy.file, head);
         }),
         async list() {

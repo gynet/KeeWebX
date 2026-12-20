@@ -21,6 +21,22 @@ export interface CatalogRoster {
     receive(message: string, canTransferOwnership: boolean): Promise<void>;
 }
 
+export type OfflineSend = (fields: string[], bytes?: ArrayBuffer, signal?: AbortSignal) => Promise<void>;
+export interface OfflineEvents {
+    ready(send: OfflineSend): void;
+    message(fields: string[], bytes?: ArrayBuffer): Promise<void>;
+    closed(): void;
+}
+
+// Three session fields and the offline namespace leave six application
+// fields within the ten-field wire limit.
+function validateOffline(fields: string[], bytes?: ArrayBuffer) {
+    check(Array.isArray(fields) && fields.length > 0 && fields.length <= 6, 'invalid offline message');
+    for (const field of fields) check(typeof field === 'string' && field.length <= 160, 'invalid offline message');
+    check(bytes === undefined || (bytes instanceof ArrayBuffer && bytes.byteLength > 0 && bytes.byteLength <= maxBytes),
+        'invalid offline payload');
+}
+
 const maxRosterBytes = 64 * 1024;
 const rosterDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -66,6 +82,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         current(): boolean;
         /** The host validates membership and supplies snapshots only for opted-in pairings. */
         roster?: CatalogRoster;
+        offline?: OfflineEvents;
         unreachable?(reason: 'relay' | 'peer'): void;
         requestTimeout?(): void;
         /** Update an open picker without requesting a copy or tracking backup receipts. */
@@ -94,6 +111,9 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const interactive = events.interactive === true;
     const backup = interactive ? undefined : events;
     const roster = peer.roster === true ? events.roster : undefined;
+    const offline = revocable && !interactive && (events.role === 'browser' || events.role === 'headless') ?
+        events.offline : undefined;
+    let offlineReady = false;
     const canTransferOwnership = () => active && session.ownerTransfer === true && events.current();
     let rosterReady = false;
     let lastRoster: string | undefined;
@@ -120,7 +140,11 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         local.clear();
         listing.clear();
         if (reason !== 'closed') void session.close().catch(() => {});
-        if (reason !== 'stopped') events.closed();
+        try {
+            if (offlineReady) offline?.closed();
+        } finally {
+            if (reason !== 'stopped') events.closed();
+        }
     }
     // Read and send snapshots in order. A delayed read must never publish
     // an older roster after a newer one. Before proof, ready will read it.
@@ -247,12 +271,23 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         componentVersion: events.componentVersion,
         versioned: events.versioned,
         ownerTransfer: roster?.ownerTransfer === true,
+        offlineVaults: !!offline,
+        offlineRole: offline && events.role,
         liveCatalog: !!(backup?.offered || backup?.stored),
         interactiveCatalog: interactive,
         negotiating: lifecycle.negotiating,
         unreachable: events.unreachable,
         connected: lifecycle.negotiating,
         async ready() {
+            if (offline && session.offlineVaults) {
+                offlineReady = true;
+                offline.ready(async (fields, bytes, signal) => {
+                    guard();
+                    validateOffline(fields, bytes);
+                    await session.send(['offline-v1', ...fields], bytes, undefined, signal);
+                });
+                guard();
+            }
             if (roster) {
                 rosterReady = true;
                 await refreshRoster();
@@ -269,6 +304,12 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         async message(fields, bytes) {
             const [kind, id, name] = fields;
+            if (kind === 'offline-v1') {
+                check(offlineReady && offline, 'offline vaults unavailable');
+                const content = fields.slice(1);
+                validateOffline(content, bytes);
+                return offline.message(content, bytes);
+            }
             if (kind === 'roster') {
                 check(roster && fields.length === 1 && bytes && bytes.byteLength > 0 &&
                     bytes.byteLength <= maxRosterBytes, 'invalid roster');

@@ -39,6 +39,7 @@ export interface Session {
     readonly deviceVersions?: boolean;
     readonly componentVersions?: boolean;
     readonly ownerTransfer?: boolean;
+    readonly offlineVaults?: boolean;
     rename?(name: string): Promise<void>;
     /** Round-trip time in milliseconds, independent of application acknowledgements. */
     ping?(): Promise<number>;
@@ -56,6 +57,8 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         liveCatalog?: boolean;
         interactiveCatalog?: boolean;
         ownerTransfer?: boolean;
+        offlineVaults?: boolean;
+        offlineRole?: ChannelEvents['offlineRole'];
         negotiating?: ChannelEvents['negotiating'];
         relaying?(): void;
         unreachable?: ChannelEvents['unreachable'];
@@ -92,9 +95,10 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     const deviceVersions = !!peer && (deviceVersion !== undefined || events.versioned !== undefined);
     const componentVersions = deviceVersions && (componentVersion !== undefined || events.versioned !== undefined);
     const ownerTransfer = !!peer && events.ownerTransfer === true;
+    const offlineVaults = !!peer && events.offlineVaults === true;
     let versionsAgreed = false, componentsAgreed = false, versionReceived = false;
     let namesAgreed = false;
-    let transferAgreed = false;
+    let transferAgreed = false, offlineAgreed = false;
     channel = openChannel(transport, route, {
         liveCatalog,
         interactiveCatalog,
@@ -102,6 +106,8 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         deviceVersions,
         componentVersions,
         ownerTransfer,
+        offlineVaults,
+        offlineRole: offlineVaults ? events.offlineRole : undefined,
         negotiating: events.negotiating && (() => {
             if (!closed && !local) events.negotiating?.();
         }),
@@ -143,6 +149,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 versionsAgreed = deviceVersions && channel.deviceVersions === true;
                 componentsAgreed = versionsAgreed && componentVersions && channel.componentVersions === true;
                 transferAgreed = ownerTransfer && channel.ownerTransfer === true;
+                offlineAgreed = offlineVaults && channel.offlineVaults === true;
                 if (peer && namesAgreed && deviceName) {
                     await session.send(['device-name', deviceName]);
                     guard();
@@ -211,6 +218,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         get deviceVersions() { return versionsAgreed && !closed; },
         get componentVersions() { return componentsAgreed && !closed; },
         get ownerTransfer() { return transferAgreed && !closed; },
+        get offlineVaults() { return offlineAgreed && !closed; },
         async rename(name) {
             guard();
             if (!peer || !deviceNames) return;
