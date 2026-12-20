@@ -54,6 +54,14 @@ export function joinDeviceNetwork(network: DeviceNetwork, id: string, ownerKey?:
     return readDeviceNetwork({ phase: 'joined', revision: advance(network), networkId: id, ownerKey, role });
 }
 
+// A legacy pairing has no shared roster to take over. Start a distinct
+// network while retaining the revision fence against older tabs.
+export function createNetworkFromLegacy(network: DeviceNetwork, id: string, ownerKey: string): DeviceNetwork {
+    check(network.phase === 'joined' && network.role === 'legacy' && network.ownerKey === undefined &&
+        network.networkId !== id, 'legacy pairing required');
+    return readDeviceNetwork({ phase: 'joined', role: 'owner', ownerKey, networkId: id, revision: advance(network) });
+}
+
 /** Only the pinned owner can change the authoritative list. Other devices
  * store a separately verified snapshot and never issue a revision. */
 export function changeMembers(network: DeviceNetwork, actor: string): DeviceNetwork {

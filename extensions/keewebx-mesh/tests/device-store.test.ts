@@ -9,7 +9,7 @@ import { publishRoster, receiveRoster, rosterMessage } from '../roster-delivery'
 import { OwnershipExchange } from '../ownership';
 import { watchReport } from '../revisions/report-changes';
 import { requestReader } from '../revisions/transaction';
-import { vaultStateKey } from '../records';
+import { deviceKey, vaultStateKey } from '../records';
 
 const peer = { key: 'one', secret: 'original', name: 'Phone' };
 const current = () => true;
@@ -17,8 +17,8 @@ const io = new IoBrowserCache({ cacheName: 'files', logger: new Logger('test', u
 mock.module('storage', () => ({ Storage: { cache: { io } } }));
 const { addDevice, devices, pairedDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
     clearRemoval, deviceDirectory, grantSecret, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
-    storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity } =
-    await import('../store');
+    storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity,
+    canUpgradeHeadlessPairing, upgradeHeadlessPairing } = await import('../store');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
 const { rosterSync } = await import('../roster-sync');
 
@@ -369,6 +369,112 @@ test('an existing legacy Headless pairing keeps its original secret, grants and 
     expect((await devices())[0]).toMatchObject({ ...headless, proposedName: 'Mac mini' });
     expect(db.vaults.get('local')).toEqual(grants);
     expect(db.notices()).toEqual([]);
+});
+
+const browserKeys = await generateIdentity();
+const browser = await identity(browserKeys);
+const legacyNode: Device = { ...member, ...deviceNames('Archive', 'Mac mini'), kind: 'headless', lastSeen: 50 };
+
+async function legacyProfile(...list: Device[]) {
+    const db = profile(...list);
+    await grantWrite(store => store.put(browserKeys, deviceKey()));
+    return { db, directory: await deviceDirectory() };
+}
+
+test('upgrading a single legacy Headless link preserves grants and allows a new browser to join', async () => {
+    const { db, directory } = await legacyProfile(legacyNode);
+    const grants: VaultState = {
+        peers: [{ ...legacyNode, scope: nonce(), grantId: nonce() }],
+        copyGrants: [{ key: legacyNode.key, id: nonce(), sync: true }],
+        storageGrants: [{ key: legacyNode.key, grantId: nonce(), scope: nonce(), membershipDigest: nonce() }]
+    };
+    db.vaults.set('local', grants);
+    expect(canUpgradeHeadlessPairing(directory)).toBe(true);
+    const phone = { ...otherMember, ownerKey: browser.publicKey, roster: true as const };
+    await expect(addDevice({ ...phone, networkId: directory.network.networkId }, current, undefined,
+        directory.network)).rejects.toThrow('owner required');
+    await upgradeHeadlessPairing(directory, current);
+    const upgraded = await deviceDirectory();
+    expect(upgraded.network).toMatchObject({ phase: 'joined', role: 'owner', ownerKey: browser.publicKey,
+        revision: directory.network.revision + 1 });
+    expect(upgraded.network.networkId).not.toBe(directory.network.networkId);
+    expect(upgraded.devices).toEqual([legacyNode]);
+    expect(db.deleted).toEqual([]);
+    expect(db.notices()).toEqual([]);
+    expect(canUpgradeHeadlessPairing(upgraded)).toBe(false);
+    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('membership changed');
+    await expect(upgradeHeadlessPairing(upgraded, current)).rejects.toThrow('legacy Headless pairing required');
+    expect(await deviceDirectory()).toEqual(upgraded);
+
+    const added = await addDevice({ ...phone, networkId: upgraded.network.networkId }, current, undefined, upgraded.network);
+    const { devices: list, network } = await deviceDirectory();
+    expect(list).toEqual([legacyNode, added]);
+    expect(db.vaults.get('local')).toEqual(grants);
+    // An old link has no roster protocol. Never grant new members access to that node.
+    const published = await publishRoster(browser, network.networkId!, network.revision, list);
+    expect(published.roster.members.map(item => item.key)).toEqual([phone.key]);
+    expect(published.tickets).toEqual([]);
+});
+
+test('a Headless upgrade rejects missing identity, stale consent and interrupted writes without replacing the link', async () => {
+    profile(legacyNode);
+    const missing = await deviceDirectory();
+    await expect(upgradeHeadlessPairing(missing, current)).rejects.toThrow('existing identity required');
+    expect(await deviceDirectory()).toEqual(missing);
+
+    const { db, directory } = await legacyProfile(legacyNode);
+    await expect(upgradeHeadlessPairing(directory, () => false)).rejects.toThrow('legacy Headless pairing required');
+    db.failCommit();
+    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow();
+    expect(await deviceDirectory()).toEqual(directory);
+    const replacement = { ...legacyNode, secret: nonce() };
+    await addDevice(replacement, current, legacyNode);
+    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('members changed');
+    expect(await deviceDirectory()).toEqual({ ...directory, devices: [replacement] });
+});
+
+test('only a single stored Headless pairing without network authority can be upgraded', async () => {
+    for (const list of [[], [member], [{ ...member, kind: 'desktop' as const }], [legacyNode, otherMember]]) {
+        const { directory } = await legacyProfile(...list);
+        expect(canUpgradeHeadlessPairing(directory)).toBe(false);
+        await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('legacy Headless pairing required');
+        await expect(upgradeHeadlessPairing({ ...directory, devices: [legacyNode] }, current)).rejects.toThrow();
+        expect(await deviceDirectory()).toEqual(directory);
+    }
+    for (const invalid of [{ key: browser.publicKey }, { secret: 'damaged' }]) {
+        const { directory } = await legacyProfile({ ...legacyNode, ...invalid });
+        await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('incompatible pairing');
+        expect(await deviceDirectory()).toEqual(directory);
+    }
+    const { db, directory } = await legacyProfile(legacyNode);
+    const network = db.join('member', owner.key);
+    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('membership changed');
+    expect(await deviceDirectory()).toEqual({ ...directory, network });
+});
+
+test('a previously issued roster blocks a legacy upgrade and remains intact', async () => {
+    const { directory } = await legacyProfile(legacyNode);
+    const published = snapshot(nonce(), 4);
+    await grantWrite(store => store.put(published, ['device-sync-roster', 1]));
+    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('incompatible pairing');
+    expect(await deviceDirectory()).toEqual(directory);
+    expect(await storedRoster()).toEqual(published);
+});
+
+test('a legacy upgrade cannot override an exit or adopt a row that acquired network metadata', async () => {
+    const { directory } = await legacyProfile(legacyNode);
+    const leaving = await beginLeave(directory, current);
+    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow();
+    expect((await deviceDirectory()).network.phase).toBe('leaving');
+    await finishLeave(leaving, current, cleaned);
+    expect((await deviceDirectory()).network.phase).toBe('detached');
+    for (const metadata of [{ ownerKey: owner.key }, { networkId: nonce() }, { admission: nonce() }, { roster: true }]) {
+        const { directory: before } = await legacyProfile(legacyNode);
+        const changed = { ...legacyNode, ...metadata };
+        await grantWrite(store => store.put([changed], ['device-sync-devices', 1]));
+        await expect(upgradeHeadlessPairing(before, current)).rejects.toThrow();
+        expect(await devices()).toEqual([changed]);
+    }
 });
 
 test('the owner commits a higher revision and one durable notice for an offline peer', async () => {

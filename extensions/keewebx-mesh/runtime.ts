@@ -22,7 +22,7 @@ import { devicePairing, type DevicePairingEvents } from './device-pairing';
 import { selfName, saveSelfName } from './device-name';
 import { PeerCatalogs } from './peer-catalogs';
 import { connectionLog } from './connection-log';
-import { beginLeave, finishLeave, createDeviceNetwork, deviceDirectory, type DeviceDirectory,
+import { beginLeave, finishLeave, createDeviceNetwork, upgradeHeadlessPairing, deviceDirectory, type DeviceDirectory,
     addDevice, assertPaired, pairedDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
     deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
 import type { networkSession } from './network/host';
@@ -399,14 +399,23 @@ class Runtime {
         try { localStorage.setItem(rosterChange, nonce()); } catch { /* Rescan on focus. */ }
     }
     get pairingActive() { return !!this.cancelPairing; }
-    async createNetwork() {
+    async createNetwork(legacy?: DeviceDirectory) {
         const generation = this.generation;
         const current = () => generation === this.generation && !this.exiting && this.config.enabled &&
             !this.stopped && canPairDevice(this.model);
         check(current(), 'inactive');
-        await createDeviceNetwork(current);
-        this.informOtherTabs();
-        this.refresh();
+        if (legacy) {
+            await upgradeHeadlessPairing(legacy, current);
+            // Membership changed but the original backup link is still live.
+            this.pairingRevision++;
+            this.informOtherTabs();
+            this.peerSessions.rescan();
+            this.notify();
+        } else {
+            await createDeviceNetwork(current);
+            this.informOtherTabs();
+            this.refresh();
+        }
     }
     async leaveNetwork(directory: DeviceDirectory, cleanup: () => Promise<void>, cleaned: () => void) {
         check(!this.exiting && canPairDevice(this.model), 'exit unavailable');

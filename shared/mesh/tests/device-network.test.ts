@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { assertNetworkCurrent, beginNetworkExit, finishNetworkExit, joinDeviceNetwork, readDeviceNetwork } from '../src/device-network';
+import { assertNetworkCurrent, beginNetworkExit, createNetworkFromLegacy, finishNetworkExit, joinDeviceNetwork, readDeviceNetwork } from '../src/device-network';
 
 const home = 'a'.repeat(64), other = 'b'.repeat(64);
 const initial = readDeviceNetwork(undefined);
@@ -52,4 +52,18 @@ test('only the pinned creator can change members, including when it is the only 
     expect(() => changeMembers(beginNetworkExit(owner), key)).toThrow();
     expect(() => joinDeviceNetwork(member, home, key, 'owner')).toThrow();
     expect(() => joinDeviceNetwork(member, home, otherKey, 'member')).toThrow();
+});
+
+test('a legacy link can start a new Mesh without claiming an existing network', () => {
+    const local = '04' + 'a'.repeat(128);
+    const upgraded = createNetworkFromLegacy(joined, other, local);
+    expect(upgraded).toEqual({ phase: 'joined', role: 'owner', ownerKey: local, networkId: other,
+        revision: joined.revision + 1 });
+    expect(() => assertNetworkCurrent(joined, upgraded)).toThrow('membership changed');
+    const member = joinDeviceNetwork(initial, home, local, 'member');
+    for (const network of [initial, member, leaving, upgraded, { ...joined, revision: Number.MAX_SAFE_INTEGER }]) {
+        expect(() => createNetworkFromLegacy(network, 'c'.repeat(64), local)).toThrow();
+    }
+    expect(() => createNetworkFromLegacy(joined, home, local)).toThrow();
+    expect(() => createNetworkFromLegacy(joined, other, 'invalid')).toThrow();
 });

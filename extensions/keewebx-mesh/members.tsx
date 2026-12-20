@@ -102,9 +102,10 @@ function LastSeen({ at }: { at: number }) {
 type MemberOptionsProps = Pick<MembersProps, 'model' | 'owner' | 'removed' | 'failed'> & {
     device: Device;
     destinations: number;
+    completeRoster: boolean;
 };
 
-function MemberOptions({ model, device, owner, destinations, removed, failed }: MemberOptionsProps) {
+function MemberOptions({ model, device, owner, destinations, completeRoster, removed, failed }: MemberOptionsProps) {
     const sync = runtime(model);
     const { ownership } = sync.peerSessions;
     const [editing, edit] = useState(false);
@@ -132,7 +133,9 @@ function MemberOptions({ model, device, owner, destinations, removed, failed }: 
         <button class="link" type="button" aria-label={t('Rename {}', name)} onClick={() => edit(true)}>
             <Icon name="edit" size={18} />{t('Rename')}
         </button>
-        {owner && ownership.canOffer(device) && <OfferOwnership name={name} send={() => ownership.offer(device)} />}
+        {owner && ownership.canOffer(device) && (completeRoster ?
+            <OfferOwnership name={name} send={() => ownership.offer(device)} /> :
+            <small class="muted">{t('Ownership transfer requires all paired devices to be Mesh members.')}</small>)}
         {owner && <button type="button" class="link device-sync__remove" onClick={() => {
             if (confirm(t('Remove {} from this network? Sharing and sync with this device will stop.', name))) {
                 void sync.revoke(device).then(() => removed(device)).catch(failed);
@@ -146,6 +149,7 @@ function MemberOptions({ model, device, owner, destinations, removed, failed }: 
 export function Members({ model, list, owner, ownerKey, justPaired, rosterVersion, version, meshVersion,
     selectedVaults, removed, failed }: MembersProps) {
     const sync = runtime(model);
+    const completeRoster = list.every(device => device.roster);
     const listId = useId();
     const summaryId = useId();
     const [showMembers, setShowMembers] = useState(true);
@@ -193,6 +197,7 @@ export function Members({ model, list, owner, ownerKey, justPaired, rosterVersio
                                 <span class="mesh-member-meta">
                                     {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
                                     {kind && <span class="device-sync__member-kind">{kindLabel(kind)}</span>}
+                                    {kind === 'headless' && !device.roster && <span>{t('Paired with this device only')}</span>}
                                     <span>KeeWebX <span class="mesh-device-version" title={versionLabel}>{versionLabel}</span></span>
                                     {kind !== 'headless' && (extension || open) && <span>{t('Mesh')}{' '}
                                         <span class="mesh-extension-version">{extension ? `v${extension}` : t('Version unknown')}</span>
@@ -208,7 +213,7 @@ export function Members({ model, list, owner, ownerKey, justPaired, rosterVersio
                                 <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
                             </button>
                         </div>
-                        {open && <MemberOptions model={model} device={device} owner={owner}
+                        {open && <MemberOptions model={model} device={device} owner={owner} completeRoster={completeRoster}
                             destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}
                     </div>;
                 })}

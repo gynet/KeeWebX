@@ -1,5 +1,6 @@
-import { assertNetworkCurrent, beginNetworkExit, changeMembers, finishNetworkExit, joinDeviceNetwork, newerRoster,
-    readDeviceNetwork, applyOwnerTransfer, verifyTransfer, type DeviceNetwork, type OwnerTransfer } from '@keewebx/mesh';
+import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFromLegacy, finishNetworkExit,
+    joinDeviceNetwork, newerRoster, readDeviceNetwork, applyOwnerTransfer, verifyTransfer,
+    type DeviceNetwork, type OwnerTransfer } from '@keewebx/mesh';
 import type { PublishedRoster } from './roster-delivery';
 import type { ShareSource } from '@keewebx/sync/catalog';
 import { withdrawnByOwner } from './withdrawal-state';
@@ -230,6 +231,34 @@ export async function deviceDirectory({ includeRosterVersion = false } = {}): Pr
 }
 
 const publishedKey = ['device-sync-roster', 1];
+
+export function canUpgradeHeadlessPairing({ network, devices }: DeviceDirectory) {
+    return network.phase === 'joined' && network.role === 'legacy' && devices.length === 1 &&
+        devices[0].kind === 'headless' && legacyPeer(devices[0]);
+}
+
+// A pre-roster Headless node can only back up its original browser. Keep its
+// existing link and grants intact. Only newly admitted devices join the roster.
+export async function upgradeHeadlessPairing(directory: DeviceDirectory, current: () => boolean) {
+    check(current() && canUpgradeHeadlessPairing(directory), 'legacy Headless pairing required');
+    const keys = await transaction<CryptoKeyPair | undefined>(deviceKey());
+    check(keys, 'existing identity required');
+    const me = await identity(keys);
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        validateDeviceList(list);
+        check(sameDirectory(list, directory.devices), 'members changed');
+        const read = requestReader(() => check(current(), 'stale session'), abort);
+        const profile = store.get(deviceKey());
+        const published = store.get(publishedKey);
+        read(store.get(membershipKey), value => {
+            const network = directoryNetwork(value, list);
+            assertNetworkCurrent(directory.network, network);
+            check(profile.result && published.result === undefined && canUpgradeHeadlessPairing({ network, devices: list }) &&
+                list[0].key !== me.publicKey && isDigest(list[0].secret), 'incompatible pairing');
+            store.put(createNetworkFromLegacy(network, nonce(), me.publicKey), membershipKey);
+        });
+    });
+}
 
 export async function createDeviceNetwork(current: () => boolean) {
     const me = await deviceIdentity();

@@ -24,7 +24,7 @@ import { usePairedDevices } from './paired-devices';
 import { runtime } from './runtime';
 import { suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
 import { defaultNetwork, parseServices, serviceFields } from './services';
-import { type Device, state } from './store';
+import { canUpgradeHeadlessPairing, type Device, type DeviceDirectory, state } from './store';
 import { Icon } from 'ui-kit/mark';
 import { Card, IconTile } from 'ui-kit/components';
 import { Members, ThisDevice } from './members';
@@ -209,6 +209,31 @@ function ExistingStorage({ model, file, onManageLocalFile }: Props & { onManageL
     </section>;
 }
 
+function LegacyPairing({ directory, enabled, draft, create }: {
+    directory: DeviceDirectory; enabled: boolean; draft: boolean; create(): Promise<void>;
+}) {
+    const [status, setStatus] = useState<'ready' | 'creating' | 'failed'>('ready');
+    if (!canUpgradeHeadlessPairing(directory)) return <div class="device-sync__role">
+        <strong>{t('Paired without a network owner')}</strong>
+        <small class="muted">{t('These devices can still sync. Adding another device requires a new network.')}</small>
+    </div>;
+    const createMesh = async () => {
+        if (status === 'creating') return;
+        setStatus('creating');
+        try { await create(); }
+        catch { setStatus('failed'); }
+    };
+    return <div class="device-sync__role device-sync__upgrade">
+        <strong>{t('Invite another device')}</strong>
+        <small class="muted">{t('This device will own the Mesh. Your existing Headless pairing and backups stay on these two devices.')}</small>
+        <button type="button" class="pill pill--primary" disabled={!enabled || draft || status === 'creating'}
+            onClick={() => void createMesh()}>{t('Create Mesh to invite devices')}</button>
+        {!enabled && <small>{t('Enable device sync to invite another device.')}</small>}
+        {enabled && draft && <small>{t('Save your connection changes in Settings before pairing.')}</small>}
+        {status === 'failed' && <small role="alert">{t('Could not create the Mesh. Check your saved devices and try again.')}</small>}
+    </div>;
+}
+
 function PairingHelp({ retry }: { retry(): void }) {
     return <Card class="device-sync__empty">
         <small class="muted" role="status">{t('No paired devices in this browser profile.')}</small>
@@ -292,10 +317,9 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel }: {
             {failed ? <p role="alert">{t('Could not read paired devices from browser storage.')}
                 {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
             </p> : !membership && (loading || list.length > 0) ? <small role="status">{t('Loading…')}</small> :
-                legacy ? <div class="device-sync__role">
-                    <strong>{t('Paired without a network owner')}</strong>
-                    <small class="muted">{t('These devices can still sync. Adding another device requires a new network.')}</small>
-                </div> : membership?.phase === 'joined' && <div class="device-sync__role">
+                legacy ? <LegacyPairing directory={{ network: membership, devices: list }} enabled={enabled}
+                    draft={!!draft} create={() => sync.createNetwork({ network: membership, devices: list })} /> :
+                membership?.phase === 'joined' && <div class="device-sync__role">
                     <small class="muted">{t('Network owner')}</small>
                     <strong>{owner ? t('This device') : networkOwner ? deviceName(networkOwner) : t('Unknown owner')}</strong>
                     {!owner && <small class="muted">{t('Only the network owner can add devices.')}</small>}

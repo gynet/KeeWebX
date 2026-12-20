@@ -22,6 +22,7 @@
     display: grid;
     gap: 2px;
 }
+.device-sync__role.device-sync__upgrade { gap: var(--kx-space-2); }
 .device-sync__role strong {
     font-size: var(--kx-font-md);
     line-height: var(--kx-leading-tight);
