@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
+import { useViewportWidth } from './viewport';
 import { storageKey } from 'comp/settings/storage-namespace';
 
 const defaults = { sidebar: 248, list: 352 };
@@ -11,12 +12,7 @@ export function usePanelLayout() {
                 typeof saved?.[key] === 'number' && Number.isFinite(saved[key]) ? saved[key] : fallback])) as Widths;
         } catch { return defaults; }
     });
-    const [viewport, setViewport] = useState(window.innerWidth);
-    useEffect(() => {
-        const resized = () => setViewport(window.innerWidth);
-        window.addEventListener('resize', resized);
-        return () => window.removeEventListener('resize', resized);
-    }, []);
+    const viewport = useViewportWidth();
     const sidebarMax = Math.max(180, Math.min(420, viewport - 240 - 280 - 12));
     const sidebar = Math.max(180, Math.min(sidebarMax, preferred.sidebar));
     const listMax = Math.max(240, Math.min(680, viewport - sidebar - 280 - 12));

@@ -30,6 +30,7 @@ import { Icon, Mark } from 'ui-kit/mark';
 import { tagColor } from 'ui-kit/tag-color';
 import { storageKey } from 'comp/settings/storage-namespace';
 import { PanelResizer } from 'ui-kit/panel-resizer';
+import { useMediaQuery } from './viewport';
 import { usePanelLayout } from './panel-layout';
 import { SidebarToggle, SidebarPanelIcon, useSidebarCollapse } from './sidebar-collapse';
 import { t } from './i18n';
@@ -118,7 +119,7 @@ export function Vault(props: {
     const { model } = props;
     const layout = usePanelLayout();
     const sidebar = useSidebarCollapse('vault');
-    const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
+    const mobile = useMediaQuery('(max-width: 760px)');
     const toolbar = useMobileToolbar(mobile);
     const [navigationOpen, setNavigationOpen] = useState(false);
     const [phoneGroups, setPhoneGroups] = useState<{ initial?: string; actions: boolean; fromNavigation: boolean; trigger: HTMLElement | null } | null>(null);
@@ -142,12 +143,9 @@ export function Vault(props: {
         groupReturnFocus.current = null;
         return () => background.forEach((element) => element.removeAttribute('inert'));
     }, [navigationOpen]);
-    useEffect(() => {
-        const media = matchMedia('(max-width: 760px)');
-        const resized = () => { setMobile(media.matches); if (!media.matches) setNavigationOpen(false); };
-        media.addEventListener('change', resized);
-        return () => media.removeEventListener('change', resized);
-    }, []);
+    useLayoutEffect(() => {
+        if (!mobile) setNavigationOpen(false);
+    }, [mobile]);
     const [filter, setFilter] = useState<SearchScope>({});
     const [options, setOptions] = useState<SearchOptions>(() => ({ ...searchDefaults, ...model.advancedSearch }));
     const vaultSurface = useRef<HTMLDivElement>(null);

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
+import { useViewportWidth } from './viewport';
 import { storageKey } from 'comp/settings/storage-namespace';
 import { Icon } from 'ui-kit/mark';
 import { t } from './i18n';
@@ -18,12 +19,7 @@ export function useSidebarCollapse(screen: 'start' | 'vault') {
     const key = `${screen}SidebarCollapsed`;
     const [collapsed, setCollapsed] = useState(() => read(key, 0) === 1);
     const [preferredWidth, setPreferredWidth] = useState(() => read('startSidebarWidth', 360));
-    const [viewport, setViewport] = useState(window.innerWidth);
-    useEffect(() => {
-        const resized = () => setViewport(window.innerWidth);
-        window.addEventListener('resize', resized);
-        return () => window.removeEventListener('resize', resized);
-    }, []);
+    const viewport = useViewportWidth();
     const max = Math.max(240, Math.min(480, viewport - 366));
     return {
         collapsed,

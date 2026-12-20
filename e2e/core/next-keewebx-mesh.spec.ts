@@ -1768,7 +1768,9 @@ test('renaming a shared vault updates both the pending offer and the saved recip
         await recipient.locator('#password').fill(password);
         await recipient.locator('#unlock').click();
         await expect(row(recipient, 'Travel Maps')).toBeVisible();
+        // A resize immediately after unlock must not leave both toolbars hidden.
         await recipient.setViewportSize({ width: 1200, height: 800 });
+        await expect(button(recipient, 'Lock')).toBeVisible();
         await confirmed();
         await expect(recipient.locator('.side__vault-name')).toHaveText('Team travel.kdbx');
 

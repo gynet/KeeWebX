@@ -1,5 +1,6 @@
 import { toChildArray, type ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
+import { useMediaQuery } from './viewport';
 import type { EntryModel } from 'models/entry-model';
 import { summarizeEntry } from 'comp/app/entry-list';
 import { usePreferences, PreferenceCheck } from './app-preferences';
@@ -42,7 +43,7 @@ export function EntryListing({ entries, selected, choose, historyMatch, children
     historyMatch(entry: EntryModel): boolean; children: ComponentChildren;
 }) {
     const settings = usePreferences();
-    const [wide, setWide] = useState(() => matchMedia('(min-width: 901px)').matches);
+    const wide = useMediaQuery('(min-width: 901px)');
     const [page, setPage] = useState(0);
     const currentPage = entryPage(page, entries.length);
     const ids = entries.map(entry => entry.id).join('\0');
@@ -50,11 +51,6 @@ export function EntryListing({ entries, selected, choose, historyMatch, children
         const index = entries.findIndex(entry => entry.id === selected);
         setPage(current => index >= 0 ? Math.floor(index / ENTRY_PAGE_SIZE) : entryPage(current, entries.length));
     }, [selected, ids]);
-    useEffect(() => {
-        const media = matchMedia('(min-width: 901px)');
-        const changed = () => setWide(media.matches);
-        media.addEventListener('change', changed); return () => media.removeEventListener('change', changed);
-    }, []);
     const start = currentPage * ENTRY_PAGE_SIZE;
     const shown = entries.slice(start, start + ENTRY_PAGE_SIZE);
     const columns = visibleColumns(settings.tableViewColumns);
