@@ -528,7 +528,23 @@ for (const touch of [false, true]) {
             const group = p.getByRole('group', { name: 'Connection mode for this tab' });
             const custom = group.getByRole('radio', { name: 'Custom TURN' });
             await expect(group.getByRole('radio', { name: 'Direct only' })).toBeChecked();
+            const suggestion = 'turns:turn.example.org:443?transport=tcp';
+            await p.evaluate(address => {
+                const tag = document.createElement('meta');
+                tag.name = 'keewebx-turn-url';
+                tag.content = address;
+                document.head.append(tag);
+            }, suggestion);
+            const hosted = group.getByRole('radio', { name: 'KeeWebX Relay (TURN)', exact: true });
+            await expect(hosted).toBeVisible();
+            await expect(hosted).toBeDisabled();
+            await expect(hosted).toHaveAccessibleDescription(/official KeeWebX Beta site.*Custom TURN/);
             await custom.check();
+            await expect(hosted).not.toBeChecked();
+            await expect(custom).toBeChecked();
+            await expect(group.getByLabel('TURN URL', { exact: true })).toHaveValue(suggestion);
+            await expect(group.getByLabel('TURN username', { exact: true })).toHaveValue('');
+            await expect(group.getByLabel('Temporary TURN password', { exact: true })).toHaveValue('');
             const help = button(p, 'About the two layers of encryption');
             const tooltip = group.getByRole('tooltip');
             const apply = button(p, 'Apply and allow TURN in this tab');
@@ -1790,6 +1806,176 @@ test('renaming a shared vault updates both the pending offer and the saved recip
         await recipient.locator('#unlock').click();
         await expect(row(recipient, 'Travel Maps')).toBeVisible();
         await expect(await nameField(recipient)).toHaveValue('Atlas');
+    } finally {
+        stun.close();
+        await Promise.all(contexts.map(context => context.close()));
+    }
+});
+
+test('shared vault history preserves each editor, time and changed fields after an offline reopen', async ({ browser, baseURL }) => {
+    test.setTimeout(120000);
+    const server = relay();
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    const stun = await startLoopbackStun();
+    try {
+        const { a: owner, b: phone, openShared, confirmed } = await shareWithEmptyDevice(contexts, server, stun.url);
+        await backFromSyncPanel(owner);
+        await openShared.click();
+        await phone.locator('#password').fill(password);
+        await phone.locator('#unlock').click();
+        await expect(row(phone, 'Travel Maps')).toBeVisible();
+        await confirmed();
+
+        const username = 'history-example-user';
+        const fieldValue = 'history-example-value';
+        await phone.bringToFront();
+        await row(phone, 'Travel Maps').click();
+        await button(phone, 'Edit').click();
+        const editor = phone.locator('.entry-editor');
+        await editor.getByLabel('Title', { exact: true }).fill('Phone maps');
+        await editor.getByLabel('Username', { exact: true }).fill(username);
+        await editor.getByLabel('Password', { exact: true }).fill(fieldValue);
+        const phoneStart = await phone.evaluate(() => Date.now());
+        await editor.getByRole('button', { name: 'Save', exact: true }).click();
+        await button(phone, 'Back').click();
+        await expect(row(owner, 'Phone maps')).toBeVisible({ timeout: 30000 });
+        await confirmed();
+        const phoneEnd = await phone.evaluate(() => Date.now());
+
+        await owner.bringToFront();
+        const ownerStart = await owner.evaluate(() => Date.now());
+        await edit(owner, 'Travel Transit', 'Laptop tickets');
+        await expect(row(phone, 'Laptop tickets')).toBeVisible({ timeout: 30000 });
+        await confirmed();
+        const ownerEnd = await owner.evaluate(() => Date.now());
+
+        async function history(page: Page) {
+            await page.bringToFront();
+            await openMeshFromExtensions(page);
+            const panel = await expandVaultDetails(page, 'Travel');
+            const timeline = panel.locator('details.vault-timeline');
+            await timeline.locator(':scope > summary').click();
+            const versions = timeline.locator('.vault-timeline__version');
+            const times: number[] = [];
+            for (const [index, change] of [
+                { author: 'Laptop', page: owner, title: 'Laptop tickets', start: ownerStart, end: ownerEnd },
+                { author: 'Phone', page: phone, title: 'Phone maps', start: phoneStart, end: phoneEnd }
+            ].entries()) {
+                const version = versions.nth(index);
+                const author = version.locator('.vault-timeline__author');
+                await expect(author).toContainText(change.page === page ? /This device|This browser/ : change.author);
+                const time = version.locator('time[datetime]');
+                await expect(time).toBeVisible();
+                const timestamp = Date.parse(await time.getAttribute('datetime') ?? '');
+                expect(timestamp).toBeGreaterThanOrEqual(change.start);
+                expect(timestamp).toBeLessThanOrEqual(change.end);
+                times.push(timestamp);
+
+                await version.locator('.vault-timeline__compare').click();
+                const changes = version.locator('.vault-timeline__changes');
+                await expect(changes).toContainText(change.title, { timeout: 30000 });
+                if (change.page === phone) {
+                    await expect(changes).toContainText('Username');
+                    await expect(changes).toContainText('Password');
+                }
+                const markup = await timeline.innerHTML();
+                expect(markup).not.toContain(username);
+                expect(markup).not.toContain(fieldValue);
+                expect(await timeline.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+            }
+            if (page === owner) await timeline.screenshot({ path: test.info().outputPath('mesh-history.png') });
+            return times;
+        }
+        const timestamps = await history(phone);
+        expect(await history(owner)).toEqual(timestamps);
+        await phone.close();
+        await backFromSyncPanel(owner);
+        await activateVaultUtility(owner, 'Lock');
+        await expect(owner.locator('#password')).toBeVisible();
+        await expect(owner.locator('.vault-timeline')).toHaveCount(0);
+        await owner.reload();
+        await owner.locator('#password').fill(password);
+        await owner.locator('#unlock').click();
+        await expect(row(owner, 'Phone maps')).toBeVisible();
+        expect(await history(owner)).toEqual(timestamps);
+    } finally {
+        stun.close();
+        await Promise.all(contexts.map(context => context.close()));
+    }
+});
+
+test('shared vault history is opt-in for a late recipient and controlled by the vault owner', async ({ browser, baseURL }) => {
+    test.setTimeout(120000);
+    const server = relay();
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    const stun = await startLoopbackStun();
+    try {
+        const { a: owner, b: phone, openShared, confirmed } = await shareWithEmptyDevice(contexts, server, stun.url);
+        const historyToggle = (page: Page) => vaultPanel(page, 'Travel').getByRole('checkbox', {
+            name: 'Also share version history', exact: true
+        });
+        const toggle = historyToggle(owner);
+        await expect(toggle).toBeVisible();
+        await expect(toggle).not.toBeChecked();
+
+        // Both changes predate the first download. The current item alone
+        // cannot prove that the intermediate version was transferred.
+        await owner.bringToFront();
+        await backFromSyncPanel(owner);
+        await edit(owner, 'Travel Maps', 'Weekday maps');
+        await edit(owner, 'Weekday maps', 'Weekend maps');
+        await phone.bringToFront();
+        await openShared.click();
+        await phone.locator('#password').fill(password);
+        await phone.locator('#unlock').click();
+        await expect(row(phone, 'Weekend maps')).toBeVisible();
+        await confirmed();
+        await openMeshFromExtensions(phone);
+        const received = await expandVaultDetails(phone, 'Travel');
+        await expect(historyToggle(phone)).toHaveCount(0);
+        const timeline = received.locator('details.vault-timeline');
+        const summary = timeline.locator(':scope > summary');
+        const edits = timeline.locator('.vault-timeline__version').filter({ has: phone.locator('.vault-timeline__compare') });
+        if (await summary.isVisible()) await summary.click();
+        await expect(edits).toHaveCount(0);
+
+        await owner.bringToFront();
+        await openMeshFromExtensions(owner);
+        await expandVaultDetails(owner, 'Travel');
+        await expect(toggle).not.toBeChecked();
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await phone.bringToFront();
+        await expect(summary).toBeVisible({ timeout: 30000 });
+        if (!await timeline.evaluate((el: HTMLDetailsElement) => el.open)) await summary.click();
+        await expect(edits).toHaveCount(2, { timeout: 30000 });
+        for (const [index, title] of ['Weekend maps', 'Weekday maps'].entries()) {
+            const version = edits.nth(index);
+            await expect(version.locator('.vault-timeline__author')).toContainText('Laptop');
+            await version.locator('.vault-timeline__compare').click();
+            await expect(version.locator('.vault-timeline__changes')).toContainText(title, { timeout: 30000 });
+        }
+        await expect(historyToggle(phone)).toHaveCount(0);
+
+        // A fresh page must read the committed preference. Turning it off
+        // must not withdraw the live vault or roll back the current version.
+        await owner.bringToFront();
+        await backFromSyncPanel(owner);
+        await activateVaultUtility(owner, 'Lock');
+        await expect(owner.locator('#password')).toBeVisible();
+        await owner.reload();
+        await owner.locator('#password').fill(password);
+        await owner.locator('#unlock').click();
+        await expect(row(owner, 'Weekend maps')).toBeVisible();
+        await openMeshFromExtensions(owner);
+        await expandVaultDetails(owner, 'Travel');
+        await expect(toggle).toBeChecked();
+        await toggle.click();
+        await expect(toggle).not.toBeChecked();
+        await expect(shareAll(owner)).toBeChecked();
+        await phone.bringToFront();
+        await backFromSyncPanel(phone);
+        await expect(row(phone, 'Weekend maps')).toBeVisible();
     } finally {
         stun.close();
         await Promise.all(contexts.map(context => context.close()));

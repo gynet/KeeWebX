@@ -242,6 +242,13 @@ test.describe('New entry history', () => {
         await expect(history(page).getByRole('button', { name: 'Restore version', exact: true })).toHaveCount(0);
         await expect(field(page, 'Password').locator('dd')).toHaveText('••••••••••••');
         await expect(field(page, 'Protection change')).toContainText('Protection changed');
+        const filter = history(page).getByRole('checkbox', { name: 'Only changed fields' });
+        await filter.check();
+        await expect(field(page, 'Title')).toHaveCount(0);
+        await expect(field(page, 'Password').locator('dd')).toHaveText('••••••••••••');
+        await expect(field(page, 'Protection change')).toContainText('Protection changed');
+        await filter.uncheck();
+        await expect(field(page, 'Title').locator('dd')).toHaveText(title);
         await expect(history(page).getByRole('region', { name: 'History attachments', exact: true })).toContainText('old-proof.bin — Removed');
         await history(page).getByRole('button', { name: 'Previous version', exact: true }).click();
         await expect(field(page, 'Old field')).toContainText('Removed');

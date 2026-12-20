@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { simulateOffline } from './queue-editor';
 import { activateVaultUtility, expectNoThemeShortcut, openThemeSettings } from './vault-utilities';
 
 async function demo(page: Page) {
@@ -277,7 +278,7 @@ for (const width of [320,390]) test.describe(`${width}px touch bottom toolbar`, 
         await expect(page.locator('.vault')).toHaveAttribute('data-toolbar-dock','top');
         await page.getByRole('button',{name:'Show toolbar',exact:true}).tap();
         const browse=page.getByRole('button',{name:'Browse vault',exact:true}),nav=page.getByRole('navigation',{name:'Vault',exact:true});
-        await browse.tap();await expect(browse).toHaveAttribute('aria-expanded','true');await expect(browse).toBeFocused();
+        await browse.tap();await expect(browse).toHaveAttribute('aria-expanded', 'true');await expect(browse).toBeFocused();
         expect(await browse.evaluate(el=>!!el.closest('[inert]'))).toBe(false);
         expect(await page.locator('#search').evaluate(el=>!!el.closest('[inert]'))).toBe(true);
         const first=nav.locator('.nav-row').first();await first.focus();await first.press('Shift+Tab');
@@ -291,19 +292,125 @@ for (const width of [320,390]) test.describe(`${width}px touch bottom toolbar`, 
         await screenshot(page,`editing-short-viewport-${width}`);
     });
 });
-test('desktop keeps the existing footer, responsive changes never duplicate utility actions',async({page})=>{
-    await page.setViewportSize({width:1280,height:800});await demo(page);
-    await expect(page.locator('.mobile-toolbar')).toHaveCount(0);await expect(page.locator('.side__foot')).toHaveCount(1);
-    await expectNoThemeShortcut(page);
-    await screenshot(page,'desktop-unchanged-1280');
-    for(const width of [390,1280,320,1280]){
-        await page.setViewportSize({width,height:800});
-        for(const name of ['Settings','Lock','Open another vault','Password generator'])await expect(page.getByRole('button',{name,exact:true,includeHidden:true})).toHaveCount(1);
-        await expect(page.locator('.mobile-toolbar')).toHaveCount(width<=760?1:0);
-        await expect(page.locator('.side__foot')).toHaveCount(width<=760?0:1);
+test('desktop and phone keep independent toolbar positions without duplicate utility actions', async ({ page }) => {
+    const vault = page.locator('.vault');
+    async function checkLayout(width: number, dock: 'sidebar' | 'bottom' | 'top') {
+        await page.setViewportSize({ width, height: 800 });
+        await expect(vault).toHaveAttribute('data-toolbar-dock', dock);
+        await expect(page.locator('.mobile-toolbar-region')).toHaveCount(1);
+        await expect(page.locator('.mobile-toolbar')).toBeInViewport({ ratio: 1 });
+        await expect(page.locator('.side__foot .mobile-toolbar')).toHaveCount(width > 760 ? 1 : 0);
+        await expect(page.getByRole('button', { name: 'Browse vault', exact: true, includeHidden: true }))
+            .toHaveCount(width <= 760 ? 1 : 0);
+        for (const name of ['Settings', 'Lock', 'Open another vault', 'Password generator', 'Database actions']) {
+            await expect(page.getByRole('button', { name, exact: true, includeHidden: true })).toHaveCount(1);
+        }
         await expectNoThemeShortcut(page);
     }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await demo(page);
+    await checkLayout(1280, 'sidebar');
+    await screenshot(page, 'desktop-sidebar-1280');
+    await checkLayout(390, 'bottom');
+    await (await menu(page)).getByRole('button', { name: 'Move toolbar to top', exact: true }).click();
+    await expect(vault).toHaveAttribute('data-toolbar-dock', 'top');
+    await checkLayout(1280, 'sidebar');
+    await (await menu(page)).getByRole('button', { name: 'Move toolbar to bottom', exact: true }).click();
+    await expect(vault).toHaveAttribute('data-toolbar-dock', 'bottom');
+    await checkLayout(320, 'top');
+    await page.reload();
+    await page.locator('#open-demo').click();
+    await checkLayout(760, 'top');
+    await checkLayout(761, 'bottom');
 });
+
+for (const [device, width, height, run] of [
+    ['desktop', 1280, 800, test],
+    ['iPad', 820, 1180, dragTest]
+] as const) {
+    run(`${device} Mesh toolbar floats, moves while hidden, snaps to both edges and returns to the sidebar`,
+        async ({ page, browserName, hasTouch }) => {
+            await page.setViewportSize({ width, height });
+            await simulateOffline(page);
+            await page.goto('/next.html');
+            await page.getByRole('button', { name: 'Set up Mesh', exact: true }).click();
+            await page.getByRole('checkbox', { name: 'Enable device sync', exact: true }).check();
+            await page.getByRole('button', { name: 'Back', exact: true }).click();
+            await page.locator('#open-demo').click();
+            const vault = page.locator('.vault');
+            const bar = page.locator('.mobile-toolbar');
+            const grip = bar.locator('.mobile-toolbar__grip');
+            const more = bar.getByRole('button', { name: 'More', exact: true });
+            const reveal = page.getByRole('button', { name: 'Show toolbar', exact: true });
+            const cdp = hasTouch && browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+            const activate = (button: Locator) => hasTouch ? button.tap() : button.click();
+            async function drag(handle: Locator, x: number, y: number) {
+                const box = (await handle.boundingBox())!;
+                const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+                if (cdp) {
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                } else {
+                    await page.mouse.move(start.x, start.y);
+                    await page.mouse.down();
+                    await page.mouse.move(x, y, { steps: 5 });
+                    await page.mouse.up();
+                }
+                await expect(vault).toHaveAttribute('data-toolbar-dragging', 'false');
+            }
+            async function checkDock(dock: 'sidebar' | 'floating' | 'top' | 'bottom') {
+                await expect(vault).toHaveAttribute('data-toolbar-dock', dock);
+                await expect(page.locator('.mobile-toolbar-region')).toHaveCount(1);
+                await expect(bar).toBeInViewport({ ratio: 1 });
+                await expect(page.getByRole('button', { name: 'Mesh', exact: true, includeHidden: true })).toHaveCount(1);
+                await expect(bar.locator('#open-mesh')).toBeInViewport({ ratio: 1 });
+                await expect(grip).toBeInViewport({ ratio: 1 });
+                await expect(more).toHaveAttribute('aria-expanded', 'false');
+                await expect(page.getByRole('button', { name: 'Browse vault', exact: true, includeHidden: true })).toHaveCount(0);
+                if (dock === 'sidebar') {
+                    const footer = page.locator('.side__foot');
+                    await expect(footer.locator('.mobile-toolbar #open-mesh')).toBeVisible();
+                    expect(await footer.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+                }
+            }
+            await checkDock('sidebar');
+            await drag(grip, width - 100, height / 2);
+            await checkDock('floating');
+            await screenshot(page, device + '-mesh-floating');
+            const dropped = (await grip.boundingBox())!;
+            expect(Math.abs(dropped.x + dropped.width / 2 - (width - 100))).toBeLessThanOrEqual(1);
+            expect(Math.abs(dropped.y + dropped.height / 2 - height / 2)).toBeLessThanOrEqual(1);
+
+            await activate(more);
+            await expect(more).toHaveAttribute('aria-expanded', 'true');
+            await activate(bar.getByRole('button', { name: 'Hide toolbar', exact: true }));
+            await expect(reveal).toBeInViewport({ ratio: 1 });
+            await drag(reveal, width - 48, 240);
+            await expect(bar).toHaveCount(0);
+            await expect(reveal).toBeInViewport({ ratio: 1 });
+            const moved = (await reveal.boundingBox())!;
+            expect(Math.abs(moved.x + moved.width / 2 - (width - 48))).toBeLessThanOrEqual(1);
+            expect(Math.abs(moved.y + moved.height / 2 - 240)).toBeLessThanOrEqual(1);
+            await activate(reveal);
+            await checkDock('floating');
+            for (const edge of ['top', 'bottom'] as const) {
+                await drag(grip, width / 2, edge === 'top' ? 12 : height - 12);
+                await checkDock(edge);
+                const rect = (await bar.boundingBox())!;
+                const list = (await page.locator('.list').boundingBox())!;
+                expect(edge === 'top' ? rect.y : height - rect.y - rect.height).toBeLessThanOrEqual(8);
+                if (edge === 'top') expect(rect.y + rect.height).toBeLessThanOrEqual(list.y);
+                else expect(rect.y).toBeGreaterThanOrEqual(list.y + list.height);
+            }
+            await activate(more);
+            const sidebar = bar.getByRole('button', { name: 'Move toolbar to sidebar', exact: true });
+            await expect(sidebar).toBeInViewport({ ratio: 1 });
+            await activate(sidebar);
+            await checkDock('sidebar');
+        });
+}
+
 test('generator returns focus to its visible launcher after responsive replacement', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 740 });
     await demo(page);
@@ -312,7 +419,7 @@ test('generator returns focus to its visible launcher after responsive replaceme
         const generator = page.getByRole('dialog', { name: 'Generate password', exact: true });
         await expect(generator).toBeVisible();
         await page.setViewportSize({ width, height: 740 });
-        await expect(page.locator(width > 760 ? '.side__foot' : '.mobile-toolbar')).toBeVisible();
+        await expect(page.locator('.vault')).toHaveAttribute('data-toolbar-dock', width > 760 ? 'sidebar' : 'bottom');
         await generator.getByRole('button', { name: 'Close generator', exact: true }).click();
         await expect(generator).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Password generator', exact: true })).toBeFocused();

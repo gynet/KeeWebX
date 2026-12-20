@@ -7,7 +7,9 @@ import { maxBytes } from '@keewebx/p2p/transport';
 import type { Snapshot, VaultHost } from '@keewebx/sync/exchange';
 import { canSyncVault, createVaultSyncHost, hasSavedVault, readSharedVault, reviewVaultMerge, vaultReadGuard } from 'app/vault-sync-host';
 import { blocksVaultReplacement } from 'app/pending-drafts';
-import { openConflictCopies, saved, state, update, type Peer, type VaultState } from './store';
+import { activityStore, optionalOrigin } from './revisions/activity';
+import { sameBytes } from './revisions/transaction';
+import { cacheDb, deviceIdentity, openConflictCopies, saved, state, update, type Peer, type VaultState } from './store';
 import { scope } from './enrollment';
 
 export function allowed(model: AppModel) {
@@ -81,12 +83,21 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
             observed.conflictBase === peer.conflictBase, 'stale branch');
         return peer;
     }
+    const activity = pair.scope && activityStore(id, pair.scope);
+    let installing: Pick<Snapshot, 'head' | 'origin'> & { merge: boolean } | undefined;
     const vault = createVaultSyncHost(model, file, {
         ...vaultAccess(model, id, current),
         commit(expected, next, validate) {
-            return update(id, record => {
+            return update(id, (record, store, read) => {
                 validate();
                 const peer = forWrite(record);
+                if (activity && installing) {
+                    const { head, origin, merge } = installing;
+                    activity.append({ store, read }, expected, {
+                        prior: head, head: next.head, kind: merge ? 'merge' : 'receive',
+                        origin: origin?.contentHash === next.head ? origin : undefined
+                    });
+                }
                 if (resolving) peer.resolved = { head: next.head, replaces: peer.pendingHead! };
                 delete peer.pending;
                 delete peer.pendingHead;
@@ -103,9 +114,11 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
     async function read() {
         await activePeer();
         const { bytes, head } = await vault.getEncryptedSnapshot();
+        // Optional history cannot prevent the current vault from syncing.
+        const origin = activity ? await activity.origin(await cacheDb(), head, current).catch(() => undefined) : undefined;
         const peer = await activePeer();
         observed = { head: peer.head, pendingHead: peer.pendingHead, conflictBase: peer.conflictBase };
-        return { bytes, head, base: peer.head || '', pending: peer.pendingHead,
+        return { bytes, head, origin, base: peer.head || '', pending: peer.pendingHead,
             replaces: peer.resolved?.head === head ? peer.resolved.replaces : undefined };
     }
     function change(head: string, edit: (peer: Peer, record: VaultState, bytes: ArrayBuffer) => void) {
@@ -130,13 +143,23 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
             });
         });
     }
-    async function install({ head, base }: Snapshot, bytes: ArrayBuffer): Promise<Snapshot> {
-        const installed = await vault.applySnapshot(head, bytes);
-        if (observed) {
-            delete observed.pendingHead;
-            delete observed.conflictBase;
+    async function install({ head, base }: Snapshot, bytes: ArrayBuffer, origin?: Snapshot['origin'],
+        merge = resolving): Promise<Snapshot> {
+        // Only a newly serialized merge is a local edit. Relaying another
+        // member's exact snapshot must preserve its original attribution.
+        check(!installing, 'concurrent installation');
+        installing = { head, merge, origin };
+        try {
+            if (merge && pair.scope) installing.origin = await optionalOrigin(pair.scope, bytes, deviceIdentity);
+            const installed = await vault.applySnapshot(head, bytes);
+            if (observed) {
+                delete observed.pendingHead;
+                delete observed.conflictBase;
+            }
+            return installing.origin ? { ...installed, base, origin: installing.origin } : { ...installed, base };
+        } finally {
+            installing = undefined;
         }
-        return { ...installed, base };
     }
     async function firstSync(expected?: string) {
         check(resolving, 'stale review');
@@ -175,7 +198,7 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
                 delete peer.pendingHead;
             });
         },
-        async reconcile(local, bytes, sharedBase) {
+        async reconcile(local, bytes, sharedBase, origin) {
             const peer = await activePeer();
             const base = sharedBase && peer.base && await hash(peer.base) === local.base ? peer.base : undefined;
             const result = await vault.mergeSnapshots(local.head, bytes, base);
@@ -183,7 +206,7 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
                 await activePeer();
                 return local;
             }
-            if (result.kind === 'merged') return install(local, result.bytes);
+            if (result.kind === 'merged') return install(local, result.bytes, origin, !sameBytes(result.bytes, bytes));
             await stage(local, result, sharedBase);
             return undefined;
         },

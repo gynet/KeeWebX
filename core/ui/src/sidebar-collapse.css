@@ -25,7 +25,6 @@
     .sidebar-folded .sidebar-toggle { margin: 0 auto; }
     .sidebar-folded .sidebar-rail { display: flex; flex-direction: column; align-items: center; gap: var(--kx-space-2); }
     .sidebar-folded > .side > .side__foot { flex-direction: column; padding: var(--kx-space-2) 0 0; }
-    .sidebar-folded .side__foot > .entry-more { width: var(--kx-hit); }
     .sidebar-folded > .side > .side__extensions { justify-content: center; padding-inline: 0; }
     .sidebar-folded .side__extensions > .nav-row__label { display: none; }
     .sidebar-folded > .side { overflow-y: auto; }

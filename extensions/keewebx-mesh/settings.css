@@ -526,6 +526,12 @@
     cursor: pointer;
     min-height: var(--kx-hit);
 }
+.device-sync .device-sync__turn-options .device-sync__turn-unavailable {
+    color: var(--kx-muted);
+    cursor: not-allowed;
+    padding-block: var(--kx-space-1);
+}
+.device-sync__turn-unavailable small { display: block; font-weight: normal; }
 .device-sync__turn-options input { width: 18px; height: 18px; margin: 0; accent-color: var(--kx-acc); }
 .device-sync__turn-fields {
     display: grid;

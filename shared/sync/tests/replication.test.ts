@@ -1,8 +1,9 @@
 import { expect, jest, test } from 'bun:test';
 import type { Snapshot } from '../src/exchange';
+import { signRevision } from '../src/revision';
 import { generateIdentity, hash, identity, nonce } from '@keewebx/crypto';
 import type { ChannelEvents, PairTransport } from '@keewebx/p2p/transport';
-import { replicate, retryDelay, type SyncProgress } from '../src/replication';
+import { replicate, retryDelay, type HistoryPort, type SyncProgress } from '../src/replication';
 
 test('retries back off, add jitter, then wait for a user or network event', () => {
     const delays = Array.from({ length: 7 }, (_, i) => retryDelay(i + 1, () => 0));
@@ -11,7 +12,8 @@ test('retries back off, add jitter, then wait for a user or network event', () =
     expect(retryDelay(0)).toBeUndefined();
 });
 
-async function peers({ autoConnect = true, conflict = false, shareNames = false } = {}) {
+async function peers({ autoConnect = true, conflict = false, shareNames = false, shareOrigin = false,
+    history = [] as HistoryPort[] } = {}) {
     const keys = await Promise.all([generateIdentity().then(identity), generateIdentity().then(identity)]);
     keys.sort((a, b) => a.publicKey < b.publicKey ? -1 : 1);
     const wire: ChannelEvents[] = [];
@@ -24,6 +26,7 @@ async function peers({ autoConnect = true, conflict = false, shareNames = false 
             const i = wire.push(events) - 1;
             return {
                 deviceNames: shareNames && events.deviceNames,
+                get revisionOrigin() { return shareOrigin && wire[1 - i]?.revisionOrigin; },
                 async send(frame, bytes) {
                     queue.push(() => wire[1 - i].message(frame, bytes));
                     notify?.();
@@ -41,18 +44,21 @@ async function peers({ autoConnect = true, conflict = false, shareNames = false 
     const names: string[][] = [[], []];
     const lost = [0, 0];
     const confirmations = [0, 0];
-    const base = nonce();
+    const base = nonce(), vault = nonce();
     async function snapshot(value: number): Promise<Snapshot> {
         const bytes = new Uint8Array([value]).buffer;
         return { bytes, head: await hash(bytes), base };
     }
     const copies = await Promise.all([snapshot(1), snapshot(conflict ? 2 : 1)]);
-    async function resolve(side: number) {
-        copies[side] = { ...await snapshot(3), replaces: copies[1 - side].head };
+    async function resolve(side: number, signer?: typeof keys[number]) {
+        const resolved = await snapshot(3);
+        if (signer) resolved.origin = await signRevision(signer, { vaultId: vault, parents: [], timestamp: 1000 }, resolved.bytes);
+        copies[side] = { ...resolved, replaces: copies[1 - side].head };
         links[side].resolved();
+        return resolved.origin;
     }
     const links = keys.map((device, i) => replicate({
-        identity: device, peer: keys[1 - i].publicKey, vault: 'vault', route, transport,
+        identity: device, peer: keys[1 - i].publicKey, vault, route, transport, history: history[i],
         deviceName: shareNames ? ['Desktop', 'Laptop'][i] : undefined,
         named: shareNames ? name => { names[i].push(name); } : undefined,
         guard() { if (!allowed[i]) throw Error('revoked'); },
@@ -61,9 +67,9 @@ async function peers({ autoConnect = true, conflict = false, shareNames = false 
         host: () => ({
             async read() { return { ...copies[i] }; },
             async confirm() { confirmations[i]++; },
-            async install(local, bytes) {
+            async install(local, bytes, origin) {
                 if (!conflict || !local.pending) throw Error('unexpected install');
-                return copies[i] = { bytes, head: await hash(bytes), base };
+                return copies[i] = { bytes, head: await hash(bytes), base, origin };
             },
             async reconcile(_local, bytes) {
                 if (!conflict) throw Error('unexpected merge');
@@ -95,6 +101,142 @@ async function peers({ autoConnect = true, conflict = false, shareNames = false 
     return { links, wire, next, drain, queue, watches, allowed, progress, confirmations, lost, closes, connect, resolve,
         copies, names };
 }
+
+test.each(['negotiated', 'legacy'])('forwarded snapshots preserve the original editor only if supported (%s)', async mode => {
+    const shareOrigin = mode === 'negotiated';
+    const h = await peers({ conflict: true, shareOrigin });
+    try {
+        const signer = await identity(await generateIdentity());
+        const sent = h.next();
+        const origin = await h.resolve(1, signer);
+        await sent;
+        await h.drain();
+        expect(h.copies[0].origin).toEqual(shareOrigin ? origin : undefined);
+        expect(h.confirmations).toEqual([1, 1]);
+        expect(h.lost).toEqual([0, 0]);
+    } finally { await Promise.all(h.links.map(link => link.close())); }
+});
+
+function historyPort(overrides: Partial<HistoryPort>): HistoryPort {
+    return {
+        async offer() { return undefined; },
+        async missing() { return []; },
+        async provide() { return undefined; },
+        async accept() { throw Error('unexpected history entry'); },
+        ...overrides
+    };
+}
+
+test('an offer nudge sends only missing history after confirmation without a second vault round', async () => {
+    const manifest = Uint8Array.of(22).buffer, bytes = Uint8Array.of(9).buffer, head = await hash(bytes);
+    const stored = Promise.withResolvers<void>();
+    let enabled = false;
+    const accepted: Array<[string, ArrayBuffer]> = [], inspected: ArrayBuffer[] = [], requested: string[] = [];
+    const owner = historyPort({
+        async offer() { return enabled ? { manifest, async authorize() {} } : undefined; },
+        async provide(id) {
+            requested.push(id);
+            return { bytes, async authorize() {} };
+        }
+    });
+    const member = historyPort({
+        async missing(data) { inspected.push(data); return [head]; },
+        async accept(id, data) { accepted.push([id, data]); stored.resolve(); }
+    });
+    const h = await peers({ history: [owner, member], shareOrigin: true });
+    try {
+        expect(h.confirmations).toEqual([1, 1]);
+        expect(h.queue).toHaveLength(0);
+        enabled = true;
+        const offer = h.next();
+        h.links[0].historyChanged!();
+        await offer;
+        for (let i = 0; i < 2; i++) {
+            const next = h.next();
+            await h.drain();
+            await next;
+        }
+        await h.drain();
+        await stored.promise;
+        expect(inspected).toEqual([manifest]);
+        expect(requested).toEqual([head]);
+        expect(accepted).toEqual([[head, bytes]]);
+        expect(h.confirmations).toEqual([1, 1]);
+        expect(h.progress).toEqual([['syncing', 'confirmed'], ['syncing', 'confirmed']]);
+        expect(h.lost).toEqual([0, 0]);
+    } finally { await Promise.all(h.links.map(link => link.close())); }
+});
+
+test('legacy peers and unresolved conflicts never announce history', async () => {
+    let offers = 0;
+    const owner = historyPort({ async offer() { offers++; return undefined; } });
+    for (const conflict of [true, false]) {
+        const h = await peers({ history: [owner], shareOrigin: conflict, conflict });
+        try {
+            h.links[0].historyChanged!();
+            await Bun.sleep(0);
+            expect(offers).toBe(0);
+            expect(h.queue).toHaveLength(0);
+        } finally { await Promise.all(h.links.map(link => link.close())); }
+    }
+});
+
+test('a revoked or stalled history dispatch cannot block the next ordinary vault round', async () => {
+    for (const failure of ['revoked', 'stalled']) {
+        const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+        let offered = false;
+        const owner = historyPort({
+            async offer() {
+                if (offered) return;
+                offered = true;
+                return {
+                    manifest: Uint8Array.of(1).buffer,
+                    async authorize() {
+                        entered.resolve();
+                        if (failure === 'revoked') throw Error('revoked');
+                        await release.promise;
+                    }
+                };
+            }
+        });
+        const h = await peers({ history: [owner], shareOrigin: true });
+        try {
+            await entered.promise;
+            if (failure === 'revoked') await Bun.sleep(0);
+            expect(h.confirmations).toEqual([1, 1]);
+            const next = h.next();
+            h.links[0].changed();
+            await next;
+            await h.drain();
+            expect(h.confirmations).toEqual([2, 2]);
+            expect(h.lost).toEqual([0, 0]);
+            expect(h.queue).toHaveLength(0);
+        } finally {
+            release.resolve();
+            await Promise.all(h.links.map(link => link.close()));
+        }
+    }
+});
+
+test('closing a link invalidates pending offers including late storage completions', async () => {
+    const late = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+    let authorized = 0;
+    const owner = historyPort({
+        async offer() {
+            started.resolve();
+            await late.promise;
+            return { manifest: Uint8Array.of(1).buffer, async authorize() { authorized++; } };
+        }
+    });
+    const h = await peers({ history: [owner], shareOrigin: true });
+    await started.promise;
+    await Promise.all(h.links.map(link => link.close()));
+    late.resolve();
+    await Bun.sleep(0);
+    expect(authorized).toBe(0);
+    expect(h.queue).toHaveLength(0);
+    expect(h.lost).toEqual([0, 0]);
+});
 
 test.each(['review', 'confirmed'])('live renames preserve the %s replication state', async state => {
     const conflict = state === 'review';

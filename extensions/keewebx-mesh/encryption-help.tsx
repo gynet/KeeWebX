@@ -20,12 +20,25 @@ export function EncryptionHelp() {
         function outside(event: Event) {
             if (root.current && !event.composedPath().includes(root.current)) setSource(undefined);
         }
+        // WebKit may send no click for a tap on plain text. Handle the end
+        // of that tap only. Interactive elements still get their normal click.
+        const notice = root.current?.parentElement;
+        function outsideText(event: TouchEvent) {
+            const target = event.target;
+            if (event.touches.length || !(target instanceof Element) ||
+                target.closest('button, a, input, select, textarea, label, summary, [role="button"]') ||
+                !root.current || event.composedPath().includes(root.current)) return;
+            if (event.cancelable) event.preventDefault();
+            setSource(undefined);
+        }
         // Dismiss after the target is known. Collapsing on pointerdown could
         // move a different control under the pointer before the click.
+        notice?.addEventListener('touchend', outsideText, { passive: false });
         window.addEventListener('click', outside, true);
         window.addEventListener('focusin', outside, true);
         window.addEventListener('keydown', escape, true);
         return () => {
+            notice?.removeEventListener('touchend', outsideText);
             window.removeEventListener('click', outside, true);
             window.removeEventListener('focusin', outside, true);
             window.removeEventListener('keydown', escape, true);

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { storageKey } from 'comp/settings/storage-namespace';
 import {
-    beginToolbarDrag, clampToolbar, floatingFrame, toolbarDock, type ToolbarDock, type ToolbarPoint
-} from './mobile-toolbar-layout';
-import './mobile-toolbar.css';
+    beginToolbarDrag, clampToolbar, floatingFrame, toolbarDock, toolbarLayout, type ToolbarDock, type ToolbarPoint
+} from './vault-toolbar-layout';
+import './vault-toolbar.css';
 
 function preference(key: string): unknown {
     try { return JSON.parse(localStorage.getItem(storageKey(key)) || 'null'); }
@@ -15,40 +15,30 @@ function save(key: string, value: unknown) {
     catch { /* Layout preferences are optional. */ }
 }
 
-function savedPosition(): ToolbarPoint | null {
-    const point = preference('mobileToolbarPosition') as ToolbarPoint | null;
-    return point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
-}
-
 function viewport() {
     const view = window.visualViewport;
     return { x: view?.offsetLeft ?? 0, y: view?.offsetTop ?? 0, width: view?.width ?? innerWidth, height: view?.height ?? innerHeight };
 }
 
-export function useMobileToolbar(mobile: boolean) {
+export function useVaultToolbar(mobile: boolean) {
     const region = useRef<HTMLDivElement>(null);
     const browse = useRef<HTMLButtonElement>(null);
     const reveal = useRef<HTMLButtonElement>(null);
     const grip = useRef<HTMLSpanElement>(null);
-    const [position, setPosition] = useState<ToolbarPoint | null>(savedPosition);
-    const [dock, setDock] = useState<ToolbarDock>(() => {
-        const value = preference('mobileToolbarDock');
-        return value === 'top' || (value === 'floating' && position) ? value : 'bottom';
-    });
-    const [hidden, setHidden] = useState(() => preference('mobileToolbarHidden') === true);
+    const phone = useState(() => toolbarLayout(true, preference));
+    const desktop = useState(() => toolbarLayout(false, preference));
+    const [{ prefix, position, dock, hidden }, setLayout] = mobile ? phone : desktop;
     const [preview, setPreview] = useState<ToolbarPoint | null>(null);
     const [visiblePoint, setVisiblePoint] = useState<ToolbarPoint | null>(null);
     const drag = useRef<ReturnType<typeof beginToolbarDrag> | null>(null);
     const suppressClick = useRef(false);
-    const revealTap = useRef(false);
+    const touchTap = useRef(false);
 
     function move(next: ToolbarDock, point?: ToolbarPoint) {
-        setDock(next);
-        save('mobileToolbarDock', next);
-        if (next === 'floating' && point) {
-            setPosition(point);
-            save('mobileToolbarPosition', point);
-        }
+        if ((next === 'sidebar' && mobile) || (next === 'floating' && !point)) return;
+        setLayout(layout => ({ ...layout, dock: next, position: point ?? null }));
+        if (next === 'floating') save(prefix + 'Position', point);
+        save(prefix + 'Dock', next);
     }
 
     function setVisibility(visible: boolean) {
@@ -58,9 +48,12 @@ export function useMobileToolbar(mobile: boolean) {
             const target = toolbarDock(rect, rect.height, viewport());
             if (target !== 'floating') move(target);
         }
-        setHidden(!visible);
-        save('mobileToolbarHidden', !visible);
-        requestAnimationFrame(() => (visible ? browse : reveal).current?.focus({ preventScroll: true }));
+        setLayout(layout => ({ ...layout, hidden: !visible }));
+        save(prefix + 'Hidden', !visible);
+        requestAnimationFrame(() => {
+            const target = visible ? region.current?.querySelector<HTMLButtonElement>('button:not(:disabled)') : reveal.current;
+            target?.focus({ preventScroll: true });
+        });
     }
 
     function finish(event: PointerEvent) {
@@ -73,7 +66,7 @@ export function useMobileToolbar(mobile: boolean) {
     const pointers = {
         onPointerDown(event: PointerEvent) {
             if (!event.isPrimary || event.button !== 0 || drag.current) return;
-            revealTap.current = false;
+            touchTap.current = false;
             const handle = event.currentTarget as HTMLElement;
             const bar = grip.current?.parentElement;
             const hit = handle.getBoundingClientRect();
@@ -96,21 +89,21 @@ export function useMobileToolbar(mobile: boolean) {
             const view = viewport();
             const point = active.move(event, view);
             if (point) move(hidden ? 'floating' : toolbarDock(point, active.height, view), point);
-            revealTap.current = hidden && !point && event.pointerType === 'touch';
+            touchTap.current = !point && event.pointerType === 'touch';
             finish(event);
         },
         onPointerCancel: finish,
         onLostPointerCapture: finish
     };
 
-    function onRevealTouchEnd(event: TouchEvent) {
+    function completeTap(event: TouchEvent, activate: () => void) {
         // Chromium can suppress the next click after a drag. Complete a confirmed tap
-        // here and cancel its synthetic click before replacing the button.
-        if (!revealTap.current) return;
-        revealTap.current = false;
+        // here and cancel its synthetic click to avoid toggling twice.
+        if (!touchTap.current) return;
+        touchTap.current = false;
         if (!event.cancelable || event.touches.length) return;
         event.preventDefault();
-        setVisibility(true);
+        activate();
     }
 
     function consumeClick(event: MouseEvent) {
@@ -132,14 +125,20 @@ export function useMobileToolbar(mobile: boolean) {
     }
 
     useLayoutEffect(() => {
-        if (!mobile) {
-            // Removing a captured handle can route lostpointercapture to the document.
-            drag.current = null;
-            suppressClick.current = false;
-            setPreview(null);
+        // Reparenting a captured handle can route lostpointercapture to the
+        // document. A gesture must not transfer to the other layout.
+        drag.current = null;
+        suppressClick.current = false;
+        touchTap.current = false;
+        setPreview(null);
+    }, [mobile]);
+
+    useLayoutEffect(() => {
+        // The sidebar owns both its expanded and minimized positions.
+        if (dock === 'sidebar' || (!hidden && dock !== 'floating')) {
+            setVisiblePoint(null);
             return;
         }
-        if (!hidden && dock !== 'floating') return;
         const constrain = () => {
             const element = hidden ? reveal.current : grip.current?.parentElement;
             if (!element) return;
@@ -159,17 +158,22 @@ export function useMobileToolbar(mobile: boolean) {
             setVisiblePoint(prev => prev?.x === next.x && prev.y === next.y ? prev : next);
         };
         constrain();
+        // Toolbar actions and hit sizes can change without a viewport resize.
+        const element = hidden ? reveal.current : grip.current?.parentElement;
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(constrain) : undefined;
+        if (element) observer?.observe(element);
         window.addEventListener('resize', constrain);
         window.visualViewport?.addEventListener('resize', constrain);
         window.visualViewport?.addEventListener('scroll', constrain);
         return () => {
+            observer?.disconnect();
             window.removeEventListener('resize', constrain);
             window.visualViewport?.removeEventListener('resize', constrain);
             window.visualViewport?.removeEventListener('scroll', constrain);
         };
     }, [mobile, dock, hidden, position]);
 
-    const point = preview ?? (hidden || dock === 'floating' ? visiblePoint : null);
+    const point = preview ?? (dock === 'floating' || (hidden && dock !== 'sidebar') ? visiblePoint : null);
     const style = point ? { left: `${point.x}px`, right: 'auto', top: `${point.y}px`, bottom: 'auto', margin: '0' } : undefined;
-    return { region, browse, reveal, grip, pointers, onRevealTouchEnd, consumeClick, dock, hidden, dragging: !!preview, style, move, nudge, setVisibility };
+    return { region, browse, reveal, grip, pointers, completeTap, consumeClick, dock, hidden, dragging: !!preview, style, move, nudge, setVisibility };
 }

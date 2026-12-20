@@ -1,0 +1,25 @@
+.vault-timeline { min-width: 0; }
+.device-sync .vault-timeline > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--kx-space-2);
+    min-height: var(--kx-hit);
+    color: var(--kx-link, var(--kx-acc));
+    font-size: var(--kx-font-ui);
+    font-weight: var(--kx-weight-label);
+    list-style: none;
+}
+.vault-timeline > summary::-webkit-details-marker { display: none; }
+.vault-timeline > summary::after {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-inline: auto var(--kx-space-1);
+    border-right: 1.5px solid;
+    border-bottom: 1.5px solid;
+    transform: rotate(45deg);
+}
+.vault-timeline[open] > summary::after { transform: rotate(225deg); }
+.vault-timeline > small { display: block; color: var(--kx-muted); }
+.vault-timeline [role="alert"] { color: var(--kx-error); }

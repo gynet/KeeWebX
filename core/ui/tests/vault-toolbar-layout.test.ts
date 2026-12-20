@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { beginToolbarDrag, clampToolbar, floatingFrame, toolbarDock } from '../src/mobile-toolbar-layout';
+import { beginToolbarDrag, clampToolbar, floatingFrame, toolbarDock, toolbarLayout } from '../src/vault-toolbar-layout';
 
 const view = { x: 0, y: 0, width: 320, height: 740 };
 const grip = { x: 288, y: 691, width: 26, height: 44 };
@@ -51,4 +51,52 @@ test('the collapsed button keeps the browser rect dimensions even when they are 
     const drag = beginToolbarDrag(pointer(290, 712), rect);
     expect(drag.move(pointer(100, 320), view)).toEqual({ x: 78, y: 298 });
     expect(drag.move(pointer(295, 736), view)).toEqual({ x: 270, y: 690 });
+});
+
+test('phones and larger layouts restore their own visibility, dock and drop point', () => {
+    const values = new Map<string, unknown>();
+    const layout = (mobile: boolean) => toolbarLayout(mobile, key => values.get(key));
+    expect(layout(false)).toMatchObject({ dock: 'sidebar', hidden: false });
+    expect(layout(true)).toMatchObject({ dock: 'bottom', hidden: false });
+
+    values.set('mobileToolbarDock', 'floating');
+    values.set('mobileToolbarPosition', { x: 12, y: 110 });
+    values.set('mobileToolbarHidden', true);
+    values.set('desktopToolbarDock', 'floating');
+    values.set('desktopToolbarPosition', { x: 830, y: 400 });
+    expect(layout(false)).toEqual({
+        prefix: 'desktopToolbar', dock: 'floating', position: { x: 830, y: 400 }, hidden: false
+    });
+    expect(layout(true)).toEqual({
+        prefix: 'mobileToolbar', dock: 'floating', position: { x: 12, y: 110 }, hidden: true
+    });
+
+    for (const dock of ['top', 'bottom', 'sidebar']) {
+        values.set('desktopToolbarDock', dock);
+        expect(layout(false).dock).toBe(dock);
+        expect(layout(true).dock).toBe('floating');
+    }
+});
+
+test('an invalid saved position falls back to each layout’s reachable default', () => {
+    for (const position of [null, undefined, {}, { x: NaN, y: 120 }, { x: 3, y: Infinity }, { x: '24', y: 45 }]) {
+        const read = (key: string) => key.endsWith('Position') ? position : 'floating';
+        expect(toolbarLayout(true, read)).toMatchObject({ dock: 'bottom', position: null, hidden: false });
+        expect(toolbarLayout(false, read)).toMatchObject({ dock: 'sidebar', position: null, hidden: false });
+    }
+    expect(toolbarLayout(true, () => 'sidebar').dock).toBe('bottom');
+});
+
+test('the drag stays anchored to More in a narrow or vertically folded sidebar', () => {
+    const desktop = { x: 0, y: 0, width: 1280, height: 820 };
+    const handle = { x: 22, y: 700, width: 20, height: 44 };
+    const hit = { x: 10, y: 656, width: 28, height: 44 };
+    const frame = floatingFrame(handle, 5, { hit, pointerX: 24 });
+    const drag = beginToolbarDrag(pointer(24, 678), frame);
+    const point = drag.move(pointer(650, 335), desktop)!;
+    expect(point.x + 5 + 4.5 * 44).toBe(650);
+    expect(point.y + drag.height / 2).toBe(335);
+    expect(toolbarDock(point, drag.height, desktop)).toBe('floating');
+    expect(toolbarDock(drag.move(pointer(600, 2), desktop)!, drag.height, desktop)).toBe('top');
+    expect(toolbarDock(drag.move(pointer(500, 820), desktop)!, drag.height, desktop)).toBe('bottom');
 });

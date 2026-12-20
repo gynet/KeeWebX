@@ -1,7 +1,20 @@
 export type ToolbarPoint = { x: number; y: number };
 type Bounds = ToolbarPoint & { width: number; height: number };
 type Pointer = Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY'>;
-export type ToolbarDock = 'top' | 'bottom' | 'floating';
+export type ToolbarDock = 'sidebar' | 'top' | 'bottom' | 'floating';
+
+export function toolbarLayout(mobile: boolean, read: (key: string) => unknown) {
+    // Keep the original phone keys. A desktop sidebar must never become a
+    // hidden dock on a phone, even if the user rotates the same tablet.
+    const prefix = mobile ? 'mobileToolbar' : 'desktopToolbar';
+    const candidate = read(prefix + 'Position') as ToolbarPoint | null;
+    const position = candidate && Number.isFinite(candidate.x) && Number.isFinite(candidate.y)
+        ? { x: candidate.x, y: candidate.y } : null;
+    const saved = read(prefix + 'Dock');
+    const dock: ToolbarDock = saved === 'top' || saved === 'bottom' || (saved === 'floating' && position)
+        ? saved : mobile ? 'bottom' : 'sidebar';
+    return { prefix, dock, position, hidden: read(prefix + 'Hidden') === true };
+}
 
 const dragThreshold = 8;
 const edgeMargin = 6;
@@ -15,7 +28,9 @@ export function floatingFrame(grip: Bounds, buttons: number, more?: { hit: Bound
     const gripLeft = more
         ? more.pointerX + (more.hit.x + more.hit.width - more.pointerX) * side / more.hit.width
         : grip.x;
-    return { x: gripLeft - buttons * side - inset, y: grip.y - inset, width, height: side + 2 * inset };
+    // In a collapsed rail, More can be a full row above the grip.
+    const y = more ? more.hit.y + (more.hit.height - side) / 2 : grip.y;
+    return { x: gripLeft - buttons * side - inset, y: y - inset, width, height: side + 2 * inset };
 }
 
 export function clampToolbar(box: Bounds, view: Bounds): ToolbarPoint {

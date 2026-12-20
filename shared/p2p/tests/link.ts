@@ -19,6 +19,7 @@ export function link() {
                 get ownerTransfer() { return !entry.closed && peer()?.events.ownerTransfer === true; },
                 get interactiveCatalog() { return !entry.closed && peer()?.events.interactiveCatalog === true; },
                 get vaultReports() { return !entry.closed && peer()?.events.vaultReports === true; },
+                get revisionOrigin() { return !entry.closed && peer()?.events.revisionOrigin === true; },
                 get offlineVaults() {
                     const remote = peer()?.events;
                     return !entry.closed && remote?.offlineVaults === true &&

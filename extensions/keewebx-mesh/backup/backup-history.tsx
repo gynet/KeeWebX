@@ -5,6 +5,8 @@ import { backupHistoryPreviewUntil, captureBackupVersion, historyCaptureEnabled,
 import { BackupHistoryError, listBackupVersions, removeBackupVersion, type BackupVersion } from './storage';
 import { Icon } from 'ui-kit/mark';
 import { IconTile } from 'ui-kit/components';
+import { backupComparison, previousBackups } from 'app/compare-backups';
+import { VersionTimeline, type HistoryVersion } from 'app/version-history';
 import { hasPendingDrafts } from 'app/pending-drafts';
 import { waitForPendingOperations } from 'app/pending-operations';
 import { PromptDialog } from 'app/prompt-dialog';
@@ -47,7 +49,7 @@ export function BackupHistory({ model, heading }: {
     const pending = useRef<AbortController>(undefined);
     const chooserId = useId();
     const access = getSessionAccess(model);
-    const files = model.files.filter(file => file.active && !file.demo);
+    const files = access.state === 'open' ? model.files.filter(file => file.active && !file.demo) : [];
     const selectedFile = files.find(file => file.id === selectedId) ?? files[0];
     const canCapture = historyCaptureEnabled(model);
     const canExport = model.settings.canSaveTo;
@@ -82,6 +84,7 @@ export function BackupHistory({ model, heading }: {
         };
         const off = access.subscribeInvalidation(() => {
             cancel();
+            redraw(value => value + 1);
             setAction(undefined);
             setBusy(false);
             setMessage('');
@@ -111,6 +114,25 @@ export function BackupHistory({ model, heading }: {
         setVersions(previous => previous?.filter(version => version.id !== action.version.id));
         setAction(undefined);
         setMessage(t('Backup removed.'));
+    });
+
+    const previous = previousBackups(versions ?? []);
+    const timeline = versions?.map((version): HistoryVersion => {
+        const file = files.find(file => file.id === version.vaultId);
+        const before = previous.get(version);
+        return {
+            id: JSON.stringify([version.vaultId, before?.id, version.id]),
+            title: file?.name || t('Encrypted backup'),
+            timestamp: version.savedAt,
+            caption: t('Recorded') + ' · ' + versionSize(version),
+            compare: canCapture && file && before ? backupComparison(model, file, before, version) : undefined,
+            comparisonNote: t('Compared with the previous available version. This may include edits from other devices.'),
+            actions: <span class="backup-history__version-actions">
+                <button type="button" class="pill" disabled={busy} onClick={() => setAction({ version, kind: 'download' })}>{t('Recover')}</button>
+                <button type="button" class="icon-btn" disabled={busy} aria-label={t('Remove backup from {}', versionDate(version))}
+                    onClick={() => { setError(''); setAction({ version, kind: 'remove' }); }}><Icon name="trash" size={17} /></button>
+            </span>
+        };
     });
 
     return <>
@@ -144,22 +166,9 @@ export function BackupHistory({ model, heading }: {
             {message && <p role="status">{message}</p>}
             {error && !action && <p class="extension-error" role="alert">{error}</p>}
             <h3 class="group-title">{t('Saved versions')}</h3>
-            {versions?.length ? <ul class="backup-history__versions">
-                {versions.map(version => {
-                    const name = files.find(file => file.id === version.vaultId)?.name;
-                    return <li key={version.id}>
-                        <div class="backup-history__version">
-                            <strong>{name || t('Encrypted backup')}</strong>
-                            <small class="muted">{versionDate(version)} · {versionSize(version)}</small>
-                        </div>
-                        <div class="backup-history__version-actions">
-                            <button type="button" class="pill" disabled={busy} onClick={() => setAction({ version, kind: 'download' })}>{t('Recover')}</button>
-                            <button type="button" class="icon-btn" disabled={busy} aria-label={t('Remove backup from {}', versionDate(version))}
-                                onClick={() => { setError(''); setAction({ version, kind: 'remove' }); }}><Icon name="trash" size={17} /></button>
-                        </div>
-                    </li>;
-                })}
-            </ul> : versions ? <p class="muted">{t('No backups in this browser.')}</p>
+            {timeline?.length ? <div class="backup-history__versions">
+                <VersionTimeline key={access.epoch} versions={timeline} canCompare={canCapture && !busy && !action} />
+            </div> : versions ? <p class="muted">{t('No backups in this browser.')}</p>
                 : <button type="button" class="pill" disabled={busy} onClick={() => void perform(reload)}>{t('Load backups')}</button>}
         </>}
         {action?.kind === 'download' && canExport &&

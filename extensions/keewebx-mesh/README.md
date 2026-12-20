@@ -28,6 +28,30 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 | `sync` | Exchange, receipts, live updates and runtime scheduling |
 | `headless` | Multi-editor KDBX scenarios, the SQLite receiver, continuous local copies, concurrent writers and backup recovery |
 
+## Version history (unreleased)
+
+Use the **Versions** tests to check the optional history exchange. In the browser,
+open **Mesh → Vaults** on the device that owns a shared vault, expand the vault
+and check **Also share version history**. The vault must be shared with the whole
+Mesh and have at least one other browser member. Owning the Mesh alone gives
+no control over another member’s vault history.
+
+- Editors record local saves, merges and received changes in IndexedDB. Each
+  shared vault keeps up to 50 changes and 64 MiB of prior encrypted copies.
+  Comparisons run locally on demand. The timeline displays the editing
+  device when known, the time and the affected fields. If authorship is
+  unavailable, it shows an unknown device and the local recording time.
+- After the current version is confirmed, the original owner can offer
+  earlier versions in sequence. A recipient asks for missing copies one at
+  a time. Reconnecting resumes from the copies already saved. The owner
+  may have gaps, including edits made offline on another device.
+- Turning the option off stops further history delivery. It does not erase
+  copies already received or remove entry history embedded in a KDBX file.
+  Private Headless backups and manual browser backups stay separate.
+
+The browser tests in [next-keewebx-mesh.spec.ts](../../e2e/core/next-keewebx-mesh.spec.ts)
+cover two editors, reopening offline and a member joining later.
+
 ## Adding a case
 
 For a rule with a known input and output, test the module directly. For example,

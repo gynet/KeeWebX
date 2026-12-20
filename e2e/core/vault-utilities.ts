@@ -88,7 +88,7 @@ export async function activateVaultUtility(page: Page, name: string, options: { 
     const browse = page.getByRole('button', { name: options.browseName ?? 'Browse vault', exact: true });
     const reveal = page.locator('.mobile-toolbar__reveal');
     const menu = page.locator('.mobile-toolbar > .entry-more > button');
-    await expect.poll(async () => await action.isVisible() || await browse.isVisible() || await reveal.isVisible()).toBe(true);
+    await expect.poll(async () => await action.isVisible() || await browse.isVisible() || await reveal.isVisible() || await menu.isVisible()).toBe(true);
     // Revealing the mobile toolbar may already expose the requested action.
     // Only open More or Browse if the control is still hidden afterwards.
     if (!await action.isVisible() && await reveal.isVisible()) {

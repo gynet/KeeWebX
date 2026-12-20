@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork } from '../services';
+import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork, suggestedTurnUrl } from '../services';
 import { defaultDiscoveryRelays, suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
 
 test('first start, storage denial and corrupt settings cannot enable public services', () => {
@@ -77,4 +77,15 @@ test('the two-service preset gets a suggestion without rewriting browser prefere
         [old.relays[0], 'wss://custom.example']]) {
         expect(suggestedDiscoveryRelay({ relays, stun: [] })).toBeUndefined();
     }
+});
+
+test('a static host can suggest one TURN address, without credentials or service activation', () => {
+    expect(suggestedTurnUrl(' turns:MY.example.org?transport=tcp ')).toBe('turns:my.example.org:5349?transport=tcp');
+    for (const invalid of [null, undefined, '', 'https://example.org', 'turns:server.test?transport=udp',
+        'turn:u:p@host.test?transport=udp', 'turn:example.test?transport=udp&password=x']) {
+        expect(suggestedTurnUrl(invalid)).toBe('');
+    }
+    const network = defaultNetwork();
+    expect(readPreferences(() => JSON.stringify({ enabled: true, allowKeeWebXRelay: true, network })))
+        .toEqual({ enabled: true, network });
 });

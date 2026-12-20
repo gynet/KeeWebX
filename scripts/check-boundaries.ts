@@ -70,10 +70,10 @@ const allowed: Record<Name, readonly Name[]> = {
 };
 
 const appHelpers = new Set([
-    'app-preferences', 'confirm-database-password', 'database-details', 'database-file-accept',
+    'app-preferences', 'compare-backups', 'confirm-database-password', 'database-details', 'database-file-accept',
     'extension-host/panel-contribution', 'extension-host/sync-contribution', 'extension-host/sync-history', 'extension-host/vault-sync',
     'i18n', 'pending-drafts', 'pending-operations', 'prompt-dialog', 'provider-preferences',
-    'vault-conflicts', 'vault-location', 'vault-sync-host'
+    'vault-conflicts', 'vault-location', 'vault-sync-host', 'version-history'
 ]);
 const internalAliases = new Set([
     'app', 'boot', 'collections', 'comp', 'const', 'framework', 'hbs-helpers', 'hooks', 'locales',

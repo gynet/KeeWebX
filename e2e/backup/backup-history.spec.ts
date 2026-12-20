@@ -22,7 +22,9 @@ test.beforeAll(async () => {
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const history = (page: Page) => page.getByRole('region', { name: 'Backup history', exact: true });
-const versions = (page: Page) => history(page).getByRole('listitem');
+const versions = (page: Page) => history(page).getByRole('listitem').filter({
+    has: page.getByRole('button', { name: 'Recover', exact: true })
+});
 const recovery = (page: Page) => page.getByRole('dialog', { name: 'Recover an encrypted backup' });
 
 async function unlock(page: Page, bytes: Buffer = source, name = 'Archive fixture.kdbx') {
@@ -65,6 +67,7 @@ test('two encrypted versions survive reload and preview expiry, with offline ver
     await unlock(page);
     await openHistory(page);
     await capture(page, 1);
+    await expect(button(page, 'Show changes')).toHaveCount(0);
     await button(page, 'Back to vault').click();
     await activateVaultUtility(page, 'Settings');
     await page.getByRole('tab', { name: 'Database', exact: true }).click();
@@ -74,8 +77,18 @@ test('two encrypted versions survive reload and preview expiry, with offline ver
     await button(page, 'Back to vault').click();
     await openHistory(page);
     await capture(page, 2);
+    const newest = versions(page).first();
+    await expect(newest.locator('time')).toHaveAttribute('datetime', /Z$/);
+    await newest.getByRole('button', { name: 'Show changes' }).click();
+    const changes = newest.locator('.vault-timeline__changes');
+    await expect(changes.getByText('Changed vault name', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(changes).toContainText('Vault · Renamed');
+    await expect(changes).not.toContainText('backup fixture secret');
+    await expect(versions(page)).toHaveCount(2);
     expect(await history(page).evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await page.screenshot({ path: test.info().outputPath('backup-history.png') });
+    await newest.getByRole('button', { name: 'Hide changes' }).click();
+    await expect(changes).toHaveCount(0);
 
     await page.reload();
     await page.clock.setFixedTime(new Date('2040-01-02T00:00:00.000Z'));
@@ -90,6 +103,8 @@ test('two encrypted versions survive reload and preview expiry, with offline ver
     else await context.setOffline(true);
     await openHistory(page, true);
     await expect(versions(page)).toHaveCount(2);
+    await expect(button(page, 'Show changes')).toHaveCount(0);
+    await expect(history(page)).not.toContainText('Changed vault name');
     await expect(history(page)).toContainText('The preview has ended.');
     await expect(button(page, 'Create backup')).toHaveCount(0);
     await expect(versions(page).last()).toContainText('Encrypted backup');

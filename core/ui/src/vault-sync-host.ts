@@ -7,6 +7,8 @@ import type { FileModel } from 'models/file-model';
 import { credentialChangeVersion } from 'util/kdbxweb/credential-changes';
 import { blocksVaultReplacement } from './pending-drafts';
 import { beginPendingOperation } from './pending-operations';
+import { vaultVersionChanges } from './vault-version-changes';
+export type { VaultVersionChange, VaultVersionField } from './vault-version-changes';
 
 type EncryptedSnapshot = { bytes: ArrayBuffer; head: string };
 type Guard = () => void;
@@ -149,9 +151,14 @@ function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
         check(bytes.byteLength > 0 && bytes.byteLength <= access.maxBytes, 'size');
         return bytes.slice(0);
     }
-    async function open(bytes: ArrayBuffer) {
+    async function open(bytes: ArrayBuffer, expectedHead?: string) {
         guard();
-        const db = await Kdbx.load(copy(bytes), credentials);
+        const input = copy(bytes);
+        if (expectedHead !== undefined) {
+            check(await access.hash(input) === expectedHead, 'version changed');
+            guard();
+        }
+        const db = await Kdbx.load(input, credentials);
         guard();
         check(db.getDefaultGroup().uuid.id === root, 'vault mismatch');
         return db;
@@ -219,6 +226,19 @@ function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
 // requires the same open database, credential generation and unlocked session.
 export function vaultReadGuard(model: AppModel, file: FileModel, access: VaultSyncAccess): Guard {
     return bindVault(model, file, access).current;
+}
+
+/** Compare saved versions without installing either one or reading the primary file. */
+export async function compareVaultVersions(model: AppModel, file: FileModel, access: VaultSyncAccess,
+    before: EncryptedSnapshot, after: EncryptedSnapshot) {
+    const { guard, open } = bindVault(model, file, access);
+    const { bytes: nextBytes, head: nextHead } = after;
+    check(before.head && nextHead, 'missing version');
+    // Sequential loads keep peak memory bounded and let a closed view cancel the second read.
+    const previous = await open(before.bytes, before.head);
+    const next = await open(nextBytes, nextHead);
+    guard();
+    return vaultVersionChanges(previous, next);
 }
 
 // Catalog transfers have no authority to install a vault or write metadata.

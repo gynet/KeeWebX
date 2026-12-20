@@ -71,7 +71,7 @@ test('absent peers, discovery failures and successful direct sessions never requ
 });
 
 const features = [
-    'liveCatalog', 'interactiveCatalog', 'vaultReports', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'
+    'liveCatalog', 'interactiveCatalog', 'vaultReports', 'revisionOrigin', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'
 ] as const;
 test.each(features)('relay fallback negotiates %s and keeps pings out of band', async feature => {
     const grant = temporaryRelay();

@@ -4,7 +4,7 @@ import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFro
 import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
 import type { ShareSource } from '@keewebx/sync/catalog';
-import { isLocalBackup, legacyPeer, networkDevices } from './device-groups';
+import { isLocalBackup, isRosterMember, legacyPeer, networkDevices, sameLink } from './device-groups';
 import { withdrawnByOwner } from './withdrawal-state';
 import { deviceKey, receivedStatusKey, discardLegacyVisibility, revokeUploads, vaultStateKey, type StorageGrant } from './records';
 import { notifyReportCommit } from './revisions/report-changes';
@@ -45,6 +45,8 @@ export interface VaultState {
     // into copy grants, even if both the pairing and root still match.
     // Older copy-only permissions must never silently enable two-way writes.
     copyGrants?: { key: string; id: string; sync?: true }[];
+    // Opt-in for this Mesh and vault only. Changing it invalidates in-flight offers.
+    historyShare?: { vaultId: string; networkId: string; id: string };
     previous?: ArrayBuffer;
 }
 
@@ -165,11 +167,18 @@ function validateDeviceList(list: Device[]) {
 
 // Read the roster in the same transaction as the grants. A different tab
 // may have removed or replaced a device since the user saw the selection.
-export function assertDeviceLinks(store: IDBObjectStore, read: Operation<void>['read'], members: readonly Device[]) {
+export function assertDeviceLinks(store: IDBObjectStore, read: Operation<void>['read'], members: readonly Device[],
+    binding: 'pair' | 'membership' | 'roster' = 'pair') {
     read(store.get(devicesKey), (list: Device[]) => {
         validateDeviceList(list);
-        const pairs = new Map(list.map(device => [device.key, device.secret]));
-        check(members.every(device => pairs.get(device.key) === device.secret), 'stale pairing');
+        if (binding === 'roster') check(list.filter(isRosterMember).length === members.length, 'stale roster');
+        const pairs = new Map(list.map(device => [device.key, device]));
+        for (const device of members) {
+            const paired = pairs.get(device.key);
+            check(paired && paired.secret === device.secret, 'stale pairing');
+            if (binding !== 'pair') check(isRosterMember(paired) && sameLink(paired, device) &&
+                (paired.kind === 'headless') === (device.kind === 'headless'), 'stale membership');
+        }
     });
 }
 
@@ -599,6 +608,7 @@ export async function finishLeave(pending: DeviceNetwork, current: () => boolean
                 const keep = (grant: { key: string }) => retained.some(backup => backup.key === grant.key);
                 const targets = [...record.peers, ...(record.storageGrants ?? [])];
                 for (const { key } of targets.filter(grant => !keep(grant))) revokeUploads(store, id, record, key);
+                delete record.historyShare;
                 record.peers = record.peers.filter(keep);
                 record.copyGrants = record.copyGrants?.filter(keep);
                 if (!record.copyGrants?.length) delete record.copyGrants;
@@ -916,6 +926,7 @@ function enqueue(store: IDBObjectStore, key: string, scope: string, address?: st
 // Explicitly stopping a vault is bilateral. Suspending the app or disconnecting
 // the network never invokes this path. Keep the merge baseline for a later opt-in.
 export function stopGrants(store: IDBObjectStore, fileId: string, record: VaultState, scope: string, selected?: Peer) {
+    if (!selected) delete record.historyShare;
     revokeUploads(store, fileId, record, selected?.key);
     for (const peer of selected ? [selected] : record.peers) {
         if (peer.paused) continue;

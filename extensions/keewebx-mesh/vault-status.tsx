@@ -52,6 +52,7 @@ interface Report {
         shared: Set<string>;
         linked: Set<string>;
         backups: Map<string, string>;
+        historyNetworkId?: string;
         targets?: Map<string, StorageTarget>;
     };
     error?: 'missing' | 'unavailable';
@@ -198,7 +199,9 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
             let incoming: Report['incoming'];
             const sharing: Report['sharing'] = { names: [], shared: new Set(), linked: new Set(), backups: new Map() };
             if (register && !received && !created) {
-                sharing.targets = await storageTargets(await cacheDb(), fileId, await scope(file), record, () => {
+                const vaultId = await scope(file);
+                if (record.historyShare?.vaultId === vaultId) sharing.historyNetworkId = record.historyShare.networkId;
+                sharing.targets = await storageTargets(await cacheDb(), fileId, vaultId, record, () => {
                     if (!active || file.db !== database || file.id !== fileId) throw Error('vault changed');
                 });
             }

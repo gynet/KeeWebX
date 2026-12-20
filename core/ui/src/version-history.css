@@ -1,0 +1,70 @@
+.vault-timeline__versions, .vault-timeline__changes ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+.vault-timeline__version {
+    position: relative;
+    padding-inline-start: var(--kx-space-4);
+}
+.vault-timeline__version:not(:last-child) { padding-bottom: var(--kx-space-3); }
+.vault-timeline__version::before, .vault-timeline__version:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    inset-inline-start: var(--kx-space-1);
+    top: 0.7em;
+}
+.vault-timeline__version::before {
+    margin: -0.25em;
+    width: 0.5em;
+    height: 0.5em;
+    background: var(--kx-acc);
+    border-radius: 50%;
+}
+.vault-timeline__version:not(:last-child)::after {
+    top: 1.2em;
+    bottom: -0.2em;
+    border-inline-start: 1px solid var(--kx-divider);
+}
+.vault-timeline__heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kx-space-1) var(--kx-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: var(--kx-leading);
+}
+.vault-timeline__heading > * { min-width: 0; max-width: 100%; }
+.vault-timeline__meta { flex: 1 1 10rem; }
+.vault-timeline__meta time { font-variant-numeric: tabular-nums; }
+.vault-timeline__versions small, .vault-timeline__meta small {
+    display: block;
+    color: var(--kx-muted);
+    font-size: var(--kx-font-sm);
+    line-height: var(--kx-leading);
+}
+.vault-timeline__changes [role="alert"] { color: var(--kx-error); }
+.vault-timeline__author { font-weight: var(--kx-weight-title); }
+.vault-timeline__versions button.link, button.vault-timeline__more {
+    min-height: var(--kx-hit);
+    max-width: 100%;
+    text-align: start;
+    font-size: var(--kx-font-sm);
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.vault-timeline__changes {
+    margin-top: var(--kx-space-2);
+    padding: var(--kx-space-3);
+    border-radius: var(--kx-radius-control);
+    background: var(--kx-bg);
+    font-size: var(--kx-font-ui);
+}
+.vault-timeline__changes > * + *, .vault-timeline__changes li + li {
+    margin-top: var(--kx-space-2);
+    padding-top: var(--kx-space-2);
+    border-top: 1px solid var(--kx-divider);
+}

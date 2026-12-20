@@ -1519,6 +1519,20 @@ test('pausing from a conflict revokes the channel before device lookup and rejec
     } finally { detach(); }
 });
 
+test('custom TURN settings cannot select a hosted grant or replace a working custom relay', () => {
+    const sync = profile();
+    const detach = sync.attach();
+    try {
+        sync.allowTurn(turnInput());
+        const previous = sync.turn;
+        expect(() => sync.allowTurn({
+            ...turnInput(), kind: 'keewebx', expiresAt: Date.now() + 120000
+        })).toThrow('custom TURN required');
+        expect(sync.turn).toBe(previous);
+        expect(previous?.signal.aborted).toBe(false);
+    } finally { detach(); }
+});
+
 test('policy denial immediately ends pairing, notice listeners and the temporary TURN grant', async () => {
     const sync = profile();
     const detach = sync.attach();

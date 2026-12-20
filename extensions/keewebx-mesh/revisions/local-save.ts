@@ -3,6 +3,7 @@ import { signRevision } from '@keewebx/sync/revision';
 import type { BeforeCacheWrite } from 'storage/io-browser-cache';
 import { vaultStateKey, type StorageGrant } from '../records';
 import type { VaultState } from '../store';
+import { activityStore, optionalOrigin, tracksActivity } from './activity';
 import { queueRows } from './queue-rows';
 import { notifyReportCommit } from './report-changes';
 import { browserSnapshots, localVersionGraph, parallelMerges, snapshotRecords } from './snapshots';
@@ -16,6 +17,8 @@ interface LocalSave {
     opened: string | undefined;
     author(): Promise<Identity>;
     current: Guard;
+    // Received copies can record edits locally, never enqueue publications.
+    owner?: boolean;
     onEnqueued?(): void;
 }
 
@@ -79,25 +82,25 @@ export async function prepareRevisionWrite({ fileId, vaultId, current, author, t
 
 // Prepare outside IndexedDB. A local save may take place entirely offline.
 // Never infer a parent from the newest timestamp or a different branch.
-export async function prepareLocalRevision({ db, fileId, vaultId, bytes, opened, author, current, onEnqueued }: LocalSave):
+export async function prepareLocalRevision({ db, fileId, vaultId, bytes, opened, author, current, onEnqueued, owner = true }: LocalSave):
     Promise<BeforeCacheWrite | undefined> {
     const snapshots = snapshotRecords(fileId, vaultId);
     const { headKey, matchKey, matchedTarget } = snapshots;
     const stateKey = vaultStateKey(fileId);
-    type Baseline = { prior: ArrayBuffer; head?: string; match?: string; targets: Map<string, StorageGrant> };
+    type Baseline = { activity: boolean; prior: ArrayBuffer; head?: string; match?: string; targets: Map<string, StorageGrant> };
     const baseline = await fileTransaction<Baseline | undefined>(db, fileId, 'readonly', current,
         ({ store, read, finish }) => {
             const state = store.get(stateKey);
             const head = store.get(headKey);
             read(store.get(matchKey), pair => {
-                const targets = destinations(state.result, vaultId);
-                const match = matchedTarget(head.result, pair);
+                const targets = owner ? destinations(state.result, vaultId) : new Map<string, StorageGrant>();
+                const match = owner ? matchedTarget(head.result, pair) : undefined;
                 // A known opening baseline still protects a local-only save
                 // after another tab stops the queue.
                 if (!targets.size && !match && opened === undefined) return finish(undefined);
                 read(store.get(fileId), prior => {
                     check(prior instanceof ArrayBuffer && prior.byteLength, 'not saved');
-                    finish({ prior, head: head.result, match, targets });
+                    finish({ prior, head: head.result, match, targets, activity: tracksActivity(state.result, vaultId) });
                 });
             });
         });
@@ -131,6 +134,10 @@ export async function prepareLocalRevision({ db, fileId, vaultId, bytes, opened,
             }
         } else if (!targets.size) track = false;
     } else if (imported) parents.push(imported.id);
+    const logEdit = baseline.activity && !unchanged;
+    const origin = logEdit ? await optionalOrigin(vaultId, bytes, author) : undefined;
+    const activityHead = logEdit ? origin?.contentHash ?? await hash(bytes).catch(() => undefined) : undefined;
+    current();
     const append = !track || unchanged ? undefined : await prepareRevisionWrite({
         fileId, vaultId, current, author, targets, bytes, parents
     });
@@ -147,9 +154,14 @@ export async function prepareLocalRevision({ db, fileId, vaultId, bytes, opened,
         recheck?.({ store, read });
         read(store.get(stateKey), record => {
             check(sameBytes(saved.result, prior) && latest.result === head, 'changed on disk');
-            check(matchedTarget(head, pair.result) === match, 'matching version changed');
+            check(!owner || matchedTarget(head, pair.result) === match, 'matching version changed');
+            if (activityHead && tracksActivity(record, vaultId)) {
+                activityStore(fileId, vaultId).append({ store, read }, prior, {
+                    prior: priorHash, head: activityHead, kind: 'edit', origin
+                });
+            }
             if (!track) {
-                check(!destinations(record, vaultId).size, 'storage selection changed');
+                check(!owner || !destinations(record, vaultId).size, 'storage selection changed');
             } else if (append) {
                 append(record, { store, read });
                 if (targets.size) {

@@ -1,13 +1,15 @@
 import { test, expect } from 'bun:test';
-import { hash, nonce } from '@keewebx/crypto';
+import { generateIdentity, hash, identity, nonce } from '@keewebx/crypto';
 import { exchange, type Snapshot, type VaultHost } from '../src/exchange';
 import { Permissions } from '@keewebx/mesh';
+import { signRevision } from '../src/revision';
+import { encodeRevision } from '../src/revision-codec';
 
 async function snapshot(n: number, base = ''): Promise<Snapshot> {
     const bytes = Uint8Array.of(n).buffer;
     return { bytes, head: await hash(bytes), base };
 }
-async function harness(left = 0, right = 1) {
+async function harness(left = 0, right = 1, originVault?: string) {
     const base = (await snapshot(0)).head;
     const data = await Promise.all([snapshot(left, base), snapshot(right, base)]);
     const confirmations: number[] = [], writes: number[] = [], sent: string[] = [], staged: boolean[] = [];
@@ -24,10 +26,10 @@ async function harness(left = 0, right = 1) {
             staged.push(common);
             local.pending = await hash(bytes);
         },
-        async install(local, bytes) {
+        async install(local, bytes, origin) {
             if (data[i].head !== local.head) throw Error('stale');
             writes.push(i);
-            return data[i] = { head: await hash(bytes), base: local.base, bytes };
+            return data[i] = { head: await hash(bytes), base: local.base, bytes, origin };
         },
         async confirm(local) {
             confirmations.push(i);
@@ -41,7 +43,7 @@ async function harness(left = 0, right = 1) {
             async (fields, bytes) => {
                 sent.push(fields[0]);
                 queue.push({ side: 1 - i, fields, bytes });
-            }, status => completed.push(status)));
+            }, status => completed.push(status), originVault));
     }
     let peers = startRound();
     async function step() {
@@ -53,6 +55,73 @@ async function harness(left = 0, right = 1) {
     return { data, base, stores, queue, permissions, sent, confirmations, completed, writes, staged,
         start: () => peers[0].start(), restart, drain, step };
 }
+
+test('a negotiated merge carries the source of each snapshot and no history on probes or receipts', async () => {
+    const vaultId = nonce(), h = await harness(1, 2, vaultId);
+    const author = await identity(await generateIdentity());
+    const remote = await signRevision(author, { vaultId, timestamp: 2000, parents: [] }, h.data[1].bytes);
+    h.data[1].origin = remote;
+    const merged = await snapshot(3, h.base);
+    merged.origin = await signRevision(author, { vaultId, timestamp: 3000, parents: [remote.revisionId] }, merged.bytes);
+    h.stores[0].reconcile = async (_local, _bytes, shared, origin) => {
+        expect(shared).toBe(true);
+        expect(origin).toEqual(remote);
+        return h.data[0] = merged;
+    };
+    await h.start();
+    for (const [op, length] of [['probe', 7], ['reply', 8], ['result', 8], ['receipt', 7]] as const) {
+        const { fields, bytes } = h.queue[0];
+        expect(fields[0]).toBe(op);
+        expect(fields).toHaveLength(length);
+        expect(!!bytes).toBe(length === 8);
+        await h.step();
+    }
+    expect(h.data[1].origin).toEqual(merged.origin);
+    expect(h.confirmations).toEqual([1, 0]);
+});
+
+test('an absent, stale or oversized editor stamp leaves the original seven fields intact', async () => {
+    const vaultId = nonce(), author = await identity(await generateIdentity());
+    for (const kind of ['legacy', 'stale', 'large', 'absent']) {
+        const h = await harness(0, 1, kind === 'legacy' ? undefined : vaultId);
+        const parents = kind === 'large' ? Array.from({ length: 25 }, () => nonce()) : [];
+        if (kind !== 'absent') h.data[1].origin = await signRevision(author,
+            { vaultId, timestamp: 1000, parents }, h.data[kind === 'stale' ? 0 : 1].bytes);
+        await h.start();
+        await h.step();
+        expect(h.queue[0].fields).toHaveLength(7);
+        await h.drain();
+        expect(h.data[0].origin).toBeUndefined();
+        expect(h.confirmations).toEqual([1, 0]);
+    }
+});
+
+test('invalid provenance cannot label an update or interrupt ordinary replication', async () => {
+    const vaultId = nonce(), author = await identity(await generateIdentity());
+    const wire = async (id: string, n: number) => new TextDecoder().decode(encodeRevision(await signRevision(
+        author, { vaultId: id, timestamp: 1000, parents: [] }, (await snapshot(n)).bytes)));
+    for (const value of ['[', 'x'.repeat(2049), await wire(nonce(), 1), await wire(vaultId, 2),
+        (await wire(vaultId, 1)).replace(',1000,', ',2000,')]) {
+        const h = await harness(0, 1, vaultId);
+        await h.start(); await h.step();
+        h.queue[0].fields.push(value);
+        await h.drain();
+        expect(h.data[0].origin).toBeUndefined();
+        expect(h.writes).toEqual([0]);
+        expect(h.confirmations).toEqual([1, 0]);
+    }
+});
+
+test('an extension field requires negotiation and a corresponding snapshot', async () => {
+    for (const supported of [true, false]) {
+        const h = await harness(0, 1, supported ? nonce() : undefined);
+        await h.start();
+        if (!supported) await h.step();
+        h.queue[0].fields.push('extra');
+        await expect(h.step()).rejects.toThrow('round');
+        expect(h.writes).toEqual([]);
+    }
+});
 
 test('missing final receipt leaves sender unconfirmed and reconnect transfers no duplicate vault', async () => {
     const h = await harness(1, 0);

@@ -10,7 +10,9 @@ import { LocalBranchDialog } from './local-branch-dialog';
 import { HistoryPublication } from './history-publication';
 import { download } from './download';
 import { runtime } from './runtime';
-import { cacheDb } from './store';
+import { cacheDb, deviceIdentity, hasDeviceProfile, type Device } from './store';
+import { VaultTimeline } from './vault-timeline';
+import { activityStore, type Activity } from './revisions/activity';
 import { recoverStagedParents } from './network/repair';
 import { watchReport } from './revisions/report-changes';
 import { MissingFileError } from './revisions/transaction';
@@ -18,7 +20,14 @@ import { browserSnapshots, hasLocalVersions } from './revisions/snapshots';
 import { inspectHistory, type BranchReview } from './revisions/branch-review';
 
 type Summary = Awaited<ReturnType<typeof inspectHistory>> & { repairFailed?: boolean };
-type Status = 'empty' | 'collapsed' | 'loading' | 'error' | Summary;
+interface HistoryView {
+    vaultId: string;
+    self?: string;
+    activity: readonly Activity[];
+    history?: Summary;
+    partial: boolean;
+}
+type Status = 'empty' | 'legacy' | 'activity' | 'error' | HistoryView;
 type CopyKind = 'branch' | 'pending';
 
 function reviewLabel(kind: BranchReview['kind']) {
@@ -79,23 +88,35 @@ function BranchList({ model, file, history, select }: {
     </>;
 }
 
-export function LocalVersionHistory({ model, file }: { model: AppModel; file: FileModel }) {
+interface Props {
+    model: AppModel;
+    file: FileModel;
+    devices: readonly Device[];
+    shared: boolean;
+}
+
+async function localAuthor() {
+    if (await hasDeviceProfile()) return (await deviceIdentity()).publicKey;
+}
+
+export function LocalVersionHistory({ model, file, devices, shared }: Props) {
     const access = getSessionAccess(model), epoch = access.epoch;
     const { id, db: database, editSeq, syncDate } = file;
     const sync = runtime(model);
-    const canRecover = sync.config.enabled && clean(model, file);
+    const canCompare = clean(model, file);
+    const canRecover = sync.config.enabled && canCompare;
     const ready = canRecover && ownsVault(model, file);
     const [review, setReview] = useState<BranchReview>();
     const [expanded, setExpanded] = useState(false);
-    const [view, setView] = useState<{ database: FileModel['db']; epoch: number; status: Status }>();
+    const [view, setView] = useState<{ database: FileModel['db']; id: string; epoch: number; editSeq: number; status: Status }>();
 
     useEffect(() => {
         let active = true;
         const controller = new AbortController();
         let stop: (() => void) | undefined;
-        const valid = () => active && file.db === database && file.id === id && access.isCurrent(epoch);
+        const valid = () => active && file.db === database && file.id === id && file.editSeq === editSeq && access.isCurrent(epoch);
         const show = (status: Status) => {
-            if (valid()) setView({ database, epoch, status });
+            if (valid()) setView({ database, id, epoch, editSeq, status });
         };
         async function start() {
             const current = recoveryGuard(model, file, () => {
@@ -104,12 +125,8 @@ export function LocalVersionHistory({ model, file }: { model: AppModel; file: Fi
             const [initial, vaultId] = await Promise.all([cacheDb(), scope(file)]);
             current();
             let reading = false, requested = false;
-            async function read(): Promise<Status> {
-                // The subscription uses the database name. Its original
-                // connection may have closed since the preceding read.
-                const db = await cacheDb();
-                current();
-                if (!expanded) return await hasLocalVersions(db, id, vaultId, current) ? 'collapsed' : 'empty';
+            const journal = activityStore(id, vaultId);
+            async function branches(db: IDBDatabase): Promise<Summary> {
                 const opened = ready ? await sync.openedContentHash(file) : undefined;
                 const inspect = () => inspectHistory(db, id, vaultId, current, opened);
                 const history = await inspect();
@@ -125,7 +142,31 @@ export function LocalVersionHistory({ model, file }: { model: AppModel; file: Fi
                         return { ...await inspect(), repairFailed: true };
                     }
                 }
-                return history.versions ? history : 'empty';
+                return history;
+            }
+            async function read(): Promise<Status> {
+                // The subscription uses the database name. Its original
+                // connection may have closed since the preceding read.
+                const db = await cacheDb();
+                current();
+                if (!expanded) {
+                    if (await hasLocalVersions(db, id, vaultId, current)) return 'legacy';
+                    return await journal.has(db, current) ? 'activity' : 'empty';
+                }
+                // Either source can still be useful when the other is damaged.
+                // In particular a journal error must not hide recovery actions.
+                const [graph, log, identity] = await Promise.allSettled([
+                    branches(db), journal.list(db, current), localAuthor()
+                ]);
+                current();
+                for (const result of [graph, log]) {
+                    if (result.status === 'rejected' && result.reason instanceof MissingFileError) return 'empty';
+                }
+                const history = graph.status === 'fulfilled' && graph.value.versions ? graph.value : undefined;
+                const activity = log.status === 'fulfilled' ? log.value : [];
+                const partial = graph.status === 'rejected' || log.status === 'rejected';
+                if (!history && !activity.length) return partial ? 'error' : 'empty';
+                return { vaultId, history, activity, partial, self: identity.status === 'fulfilled' ? identity.value : undefined };
             }
             // Multiple ancestors can commit during one read. Discard an
             // outdated count and read once more, never scan in parallel.
@@ -134,7 +175,13 @@ export function LocalVersionHistory({ model, file }: { model: AppModel; file: Fi
                 if (reading) return;
                 reading = true;
                 try {
-                    if (expanded) show('loading');
+                    // Keep the disclosure label stable while refreshing its contents.
+                    if (expanded) setView(previous => {
+                        if (!previous || !valid()) return previous;
+                        const legacy = previous.status === 'legacy' ||
+                            (typeof previous.status !== 'string' && previous.status.history);
+                        return { ...previous, status: legacy ? 'legacy' : 'activity' };
+                    });
                     while (requested && valid()) {
                         requested = false;
                         // The vault report owns the single missing-copy notice.
@@ -144,9 +191,8 @@ export function LocalVersionHistory({ model, file }: { model: AppModel; file: Fi
                     }
                 } finally { reading = false; }
             }
-            // Expanded review actions also depend on the primary matching
-            // the open editor. A local-only save can change just those bytes.
-            stop = watchReport(initial, id, refresh, expanded ? 'review' : 'history');
+            // The first edit can generate activity without creating a branch.
+            stop = watchReport(initial, id, refresh, 'review');
             await refresh();
         }
         void start().catch(() => show('error'));
@@ -154,29 +200,36 @@ export function LocalVersionHistory({ model, file }: { model: AppModel; file: Fi
     }, [model, file, id, database, access, epoch, expanded, ready, canRecover, editSeq, syncDate, sync]);
     useEffect(() => setReview(undefined), [id, database, epoch, editSeq, ready]);
 
-    if (!view || view.database !== database || view.epoch !== epoch || view.status === 'empty') return null;
+    if (!view || view.database !== database || view.id !== id || view.epoch !== epoch || view.editSeq !== editSeq ||
+        !access.isCurrent(epoch) || (!shared && view.status === 'empty')) return null;
     const { status } = view;
-    return <><details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-        <summary>{t('Local version history')}</summary>
-        {expanded && (status === 'error' ?
-            <p role="alert">{t('Local version history is unavailable. Check browser storage and try again.')}</p> :
-            <div class="device-sync__history" role="status">
-                {typeof status === 'string' ? t('Loading…') : <>
-                    <small>{t('Saved versions · {}', String(status.versions))}</small>
-                    <small>{t('Complete branches · {}', String(status.heads.length))}</small>
-                    <small>{t('Versions waiting for ancestors · {}', String(status.pending))}</small>
-                    {status.repairFailed && <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
-                    {status.matched && <small>{t('Both merge results will be included in the next saved version.')}</small>}
-                    {ready && status.local && status.heads.some(row => row.revisionId === status.local) &&
-                        <HistoryPublication model={model} file={file} vaultId={status.vaultId}
-                            head={status.local} revisions={status.revisions} />}
-                    {ready && status.review && <button type="button" class="pill" onClick={() => setReview(status.review)}>
-                        {reviewLabel(status.review.kind)}
-                    </button>}
-                    {(status.heads.length > 0 || status.waiting.length > 0) &&
-                        <BranchList model={model} file={file} history={status} select={ready ? setReview : undefined} />}
-                </>}
-            </div>)}
+    const data = typeof status !== 'string' ? status : undefined;
+    const history = data?.history;
+    return <><details class="vault-timeline" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+        <summary>{status === 'legacy' || history ? t('Local version history') : t('Version history')}</summary>
+        {expanded && <>
+            {(status === 'error' || data?.partial) &&
+                <p role="alert">{t('Local version history is unavailable. Check browser storage and try again.')}</p>}
+            {status === 'empty' && <small>{t('New saved versions will appear here.')}</small>}
+            {(status === 'legacy' || status === 'activity') && <small role="status">{t('Loading…')}</small>}
+            {data && <VaultTimeline model={model} file={file} vaultId={data.vaultId} activity={data.activity}
+                revisions={history?.revisions} devices={devices} self={data.self} canCompare={canCompare} />}
+            {history && <div class="device-sync__history" role="status">
+                <small>{t('Saved versions · {}', String(history.versions))}</small>
+                <small>{t('Complete branches · {}', String(history.heads.length))}</small>
+                <small>{t('Versions waiting for ancestors · {}', String(history.pending))}</small>
+                {history.repairFailed && <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
+                {history.matched && <small>{t('Both merge results will be included in the next saved version.')}</small>}
+                {ready && history.local && history.heads.some(row => row.revisionId === history.local) &&
+                    <HistoryPublication model={model} file={file} vaultId={history.vaultId}
+                        head={history.local} revisions={history.revisions} />}
+                {ready && history.review && <button type="button" class="pill" onClick={() => setReview(history.review)}>
+                    {reviewLabel(history.review.kind)}
+                </button>}
+                {(history.heads.length > 0 || history.waiting.length > 0) &&
+                    <BranchList model={model} file={file} history={history} select={ready ? setReview : undefined} />}
+            </div>}
+        </>}
     </details>
     {review && ready && <LocalBranchDialog model={model} file={file} review={review} close={() => setReview(undefined)} />}
     </>;

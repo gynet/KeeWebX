@@ -7,13 +7,14 @@ import { argon2 } from '../../db/test/test-support/argon2';
 
 CryptoEngine.setArgon2Impl(argon2);
 let editing = false;
-beforeEach(() => { editing = false; });
+let epoch = 1;
+beforeEach(() => { editing = false; epoch = 1; });
 mock.module('storage', () => ({ Storage: {} }));
 mock.module('comp/app/session-access', () => ({
-    getSessionAccess: () => ({ state: 'open', epoch: 1, isCurrent: (epoch: number) => epoch === 1 })
+    getSessionAccess: () => ({ state: 'open', epoch, isCurrent: (bound: number) => bound === epoch })
 }));
 mock.module('../src/pending-drafts', () => ({ blocksVaultReplacement: () => editing }));
-const { createVaultSyncHost, reconcileVaultName } = await import('../src/vault-sync-host');
+const { compareVaultVersions, createVaultSyncHost, reconcileVaultName } = await import('../src/vault-sync-host');
 
 function fixture() {
     const db = Kdbx.create(new Credentials(ProtectedValue.fromString('test')), 'Personal');
@@ -42,13 +43,82 @@ async function snapshotFixture() {
         validate();
         disk = next.bytes.slice(0);
     });
-    const host = createVaultSyncHost(f.model, f.file, {
+    const access = {
         current() {}, maxBytes: 1024 * 1024, read: async () => disk, commit,
-        hash: async bytes => Bun.CryptoHasher.hash('sha256', bytes, 'hex')
-    });
+        hash: async (bytes: ArrayBuffer) => Bun.CryptoHasher.hash('sha256', bytes, 'hex')
+    };
+    const host = createVaultSyncHost(f.model, f.file, access);
     const { head } = await host.getEncryptedSnapshot();
-    return { ...f, host, head, commit, read: () => disk };
+    return { ...f, host, head, commit, read: () => disk, access };
 }
+
+test('history compares the requested pair, never the open editor or its backing file', async () => {
+    const { db, model, file, access, commit, save } = await snapshotFixture();
+    const opened = file.db;
+    const entry = db.createEntry(db.getDefaultGroup());
+    entry.fields.set('Title', 'Train');
+    entry.fields.set('Notes', 'First private note');
+    const before = await db.save();
+    entry.fields.set('Notes', 'Second private note');
+    const after = await db.save();
+    const read = mock(access.read);
+    const changes = await compareVaultVersions(model, file, { ...access, read },
+        { bytes: before, head: await access.hash(before) }, { bytes: after, head: await access.hash(after) });
+    expect(changes).toEqual([{ object: 'entry', title: 'Train', kind: 'edited', fields: ['notes'] }]);
+    expect(file.db).toBe(opened);
+    expect(opened.getDefaultGroup().entries).toHaveLength(0);
+    expect(file.editSeq).toBe(7);
+    for (const action of [read, commit, file.reload, save]) expect(action).not.toHaveBeenCalled();
+});
+
+test('history rejects a mismatched version, oversized payload or different root on either side', async () => {
+    const { model, file, access, head, read } = await snapshotFixture();
+    const version = { bytes: read(), head };
+    const other = await Kdbx.create(file.db.credentials, 'Other vault').save();
+    const foreign = { bytes: other, head: await access.hash(other) };
+    for (const [invalid, message] of [
+        [{ ...version, head: foreign.head }, 'version changed'],
+        [{ ...version, bytes: new ArrayBuffer(access.maxBytes + 1) }, 'size'],
+        [foreign, 'vault mismatch']
+    ] as const) {
+        await expect(compareVaultVersions(model, file, access, version, invalid)).rejects.toThrow(message);
+        await expect(compareVaultVersions(model, file, access, invalid, version)).rejects.toThrow(message);
+    }
+});
+
+test('a pending draft blocks history reads and a late cancellation discards the second version', async () => {
+    const { model, file, access, head, read } = await snapshotFixture();
+    const version = { bytes: read(), head };
+    const hash = mock(access.hash);
+    editing = true;
+    await expect(compareVaultVersions(model, file, { ...access, hash }, version, version)).rejects.toThrow('vault changed');
+    expect(hash).not.toHaveBeenCalled();
+    editing = false;
+    const current = () => {
+        if (hash.mock.calls.length === 2) throw Error('cancelled');
+    };
+    await expect(compareVaultVersions(model, file, { ...access, current, hash }, version, version)).rejects.toThrow('cancelled');
+    expect(hash).toHaveBeenCalledTimes(2);
+});
+
+test('history stops after cancellation, a new unlock, an edit or a database replacement during comparison', async () => {
+    for (const interrupt of ['cancel', 'unlock', 'edit', 'replace']) {
+        const { model, file, db, access, head, read } = await snapshotFixture();
+        const version = { bytes: read(), head };
+        const controller = new AbortController();
+        const current = () => controller.signal.throwIfAborted();
+        const hash = mock(async (bytes: ArrayBuffer) => {
+            const result = await access.hash(bytes);
+            if (interrupt === 'cancel') controller.abort();
+            if (interrupt === 'unlock') epoch++;
+            if (interrupt === 'edit') file.editSeq++;
+            if (interrupt === 'replace') file.db = db;
+            return result;
+        });
+        await expect(compareVaultVersions(model, file, { ...access, current, hash }, version, version)).rejects.toThrow();
+        expect(hash).toHaveBeenCalledTimes(1);
+    }
+});
 
 test('a verified remote rename updates the open browser vault and its recent row without writing back', async () => {
     const { file, info, db, save, host, head, commit, read } = await snapshotFixture();

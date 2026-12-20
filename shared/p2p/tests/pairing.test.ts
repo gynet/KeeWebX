@@ -3,7 +3,7 @@ import { isDigest, nonce } from '@keewebx/crypto';
 import { pair, parseInvitation, route, type Pair, type PairEvents, type PairFailure } from '../src/pairing';
 import { connect, type Session } from '../src/session';
 import {
-    createTurnGrant, validateNetwork, type Network, type PairTransport, type Channel, type ChannelEvents
+    createTurnGrant, maxRevisionOriginBytes, validateNetwork, type Network, type PairTransport, type Channel, type ChannelEvents
 } from '../src/transport';
 import { link, me, network } from './link';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
@@ -836,14 +836,14 @@ test('a copied invitation cannot pair two scanners without its issuer', async ()
     } finally { a.stop(); b.stop(); }
 });
 
-async function session(mismatch?: 'scope' | 'peer') {
+async function session(mismatch?: 'scope' | 'peer', revisionOrigin = false) {
     const wire = link();
     const address = await route(nonce(), network, 'sync');
     const keys = await Promise.all([me(), me()]);
     const received: string[][] = [];
     const sessions = keys.map((key, i) => connect(wire.transport, address, key, i && mismatch === 'scope' ? 'work' : 'personal',
         keys[mismatch === 'peer' ? i : 1 - i].publicKey, {
-            check() {}, closed() {}, async ready() {},
+            revisionOrigin, check() {}, closed() {}, async ready() {},
             async message(fields) { received.push(fields); }
         }));
     await wire.handshake();
@@ -855,7 +855,7 @@ test('wrong vault scope and a different pinned peer both reject the handshake', 
     await expect(session('peer')).rejects.toThrow();
 });
 
-const pairedCapabilities = ['ownerTransfer', 'offlineVaults', 'vaultReports'] as const;
+const pairedCapabilities = ['ownerTransfer', 'offlineVaults', 'vaultReports', 'revisionOrigin'] as const;
 test.each(pairedCapabilities)('%s is pinned to the proven session, never pairing or a late announcement', async feature => {
     const wire = link(), address = await route(nonce(), network, 'catalog');
     const keys = await Promise.all([me(), me()]);
@@ -875,6 +875,27 @@ test.each(pairedCapabilities)('%s is pinned to the proven session, never pairing
             expect(wire.queue).toEqual([]);
         } finally { await Promise.all(sessions.map(session => session.close())); }
         expect(sessions.some(session => session[feature])).toBe(false);
+    }
+});
+
+test('only negotiated binary frames have room for a bounded final origin field', async () => {
+    for (const enabled of [true, false]) {
+        const { wire, sessions, received } = await session(undefined, enabled);
+        try {
+            const fields = ['reply', 'round', 'head', '', '', '', '', 'x'.repeat(maxRevisionOriginBytes)];
+            await sessions[0].send(fields, Uint8Array.of(1).buffer);
+            const { receiver, frame, bytes } = wire.queue[0];
+            await expect(receiver.message(frame)).rejects.toThrow('frame');
+            await expect(receiver.message([...frame.slice(0, 10), frame[10] + 'x'], bytes)).rejects.toThrow('frame');
+            await expect(receiver.message(frame.with(9, 'x'.repeat(161)), bytes)).rejects.toThrow('frame');
+            if (enabled) {
+                await wire.drain();
+                expect(received).toEqual([fields]);
+            } else {
+                await expect(wire.drain()).rejects.toThrow('frame');
+                expect(received).toEqual([]);
+            }
+        } finally { await Promise.all(sessions.map(session => session.close())); }
     }
 });
 

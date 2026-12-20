@@ -1,11 +1,11 @@
 import { vaultRoot } from 'app/vault-sync-host';
 import type { ReceivedVault } from 'app/extension-host/sync-contribution';
 import { Fragment } from 'preact';
-import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { validName, type Offer, type ShareSource } from '@keewebx/sync/catalog';
-import { groupDevices, sameLink } from './device-groups';
+import { groupDevices, isRosterMember, sameLink } from './device-groups';
 import { matchOpenVaults } from './discovery';
 import { prepareImport } from './enrollment';
 import type { OfflineOffer } from './offline-vaults';
@@ -150,6 +150,7 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
+    const historyHint = useId();
     if (!ownsVault(model, file)) return null;
     // Only the owner's local copy can be offered. Existing permissions can
     // always be withdrawn, even if a new offer would now be ambiguous.
@@ -164,17 +165,19 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     const root = vaultRoot(file);
     const ambiguous = model.files.some(other => other !== file && eligible(model, other) && vaultRoot(other) === root);
     const blocked = offline || ambiguous || !clean(model, file) || !validName(file.name.replace(/\.kdbx$/i, ''));
-    async function change(devices: Device[], enabled: boolean, revoke?: Device[]) {
-        if (busy || (enabled && devices.length && blocked)) return;
+    async function save(granting: boolean, apply: () => Promise<void>) {
+        if (busy || (granting && blocked)) return;
         setBusy(true);
         setError(false);
-        try {
-            const sync = runtime(model);
-            if (revoke) await sync.allowCopies(file, devices, true, revoke);
-            else await sync.allowCopies(file, devices, enabled);
-        }
+        try { await apply(); }
         catch { setError(true); }
         finally { setBusy(false); }
+    }
+    function change(devices: Device[], enabled: boolean, revoke?: Device[]) {
+        return save(enabled && devices.length > 0, () => {
+            const sync = runtime(model);
+            return revoke ? sync.allowCopies(file, devices, enabled, revoke) : sync.allowCopies(file, devices, enabled);
+        });
     }
     // A retained link belongs to this browser alone. Its grant must never
     // contribute to the Mesh checkbox or be withdrawn by the group action.
@@ -238,8 +241,33 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
             <option value="all" disabled={blocked && !!grants(members).length}>{t('Share with all members')}</option>
         </select>;
     }
+    function historyChoice() {
+        if (!expanded) return null;
+        // Check the full roster, including members excluded from new offers.
+        // A partial selection can still withdraw a previous history grant.
+        const roster = list.filter(isRosterMember);
+        const networkId = roster.find(device => device.kind !== 'headless' && sharing.shared.has(device.key))?.networkId;
+        if (!networkId || roster.some(device => device.networkId !== networkId)) return null;
+        const checked = sharing.historyNetworkId === networkId;
+        if (!checked && !roster.every(device => sharing.shared.has(device.key))) return null;
+        const label = t('Also share version history');
+        return <label class="cardlist__row">
+            <span>{label}
+                <small id={historyHint} class="muted">
+                    {t('Older versions may include deleted items. Stopping sharing won’t remove copies already received.')}
+                </small>
+            </span>
+            <input type="checkbox" aria-label={label} aria-describedby={historyHint}
+                checked={checked} disabled={busy || (!checked && blocked)}
+                onChange={event => {
+                    event.currentTarget.checked = checked;
+                    void save(!checked, () => runtime(model).shareHistory(file, !checked));
+                }} />
+        </label>;
+    }
     return <div class="vault-sharing">
         {memberChoice()}
+        {historyChoice()}
         {choice(linked, 'linked', t('Share with linked devices'), t('Share {} with linked devices', name))}
         {backups.map(backupChoice)}
         {ambiguous && <small>{t('Multiple local copies')}</small>}

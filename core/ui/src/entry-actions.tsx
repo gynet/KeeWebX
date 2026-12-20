@@ -15,6 +15,7 @@ interface TriggerDrag {
     onPointerUp(event: PointerEvent): void;
     onPointerCancel(event: PointerEvent): void;
     onLostPointerCapture(event: PointerEvent): void;
+    completeTap(event: TouchEvent, activate: () => void): void;
     consumeClick(event: MouseEvent): boolean;
 }
 
@@ -102,13 +103,14 @@ export function EntryActions({ children, label = t('More actions'), title = t('E
             document.removeEventListener('focusin', focus);
         };
     }, [open]);
-    const { hint, consumeClick, onPointerMove, ...pointers } = drag ?? {};
+    const { hint, consumeClick, completeTap, onPointerMove, ...pointers } = drag ?? {};
     return <div class="entry-more" ref={root}>
         <button type="button" class={compact ? 'round' : 'pill pill--tinted'} ref={trigger} aria-label={label}
             title={hint ? `${label} · ${hint}` : label} aria-description={hint}
             {...pointers} onPointerMove={onPointerMove && (event => {
                 if (onPointerMove(event) && open) close();
             })}
+            onTouchEnd={completeTap && (event => completeTap(event, () => setOpen(!open)))}
             aria-expanded={open} aria-controls={panelId} onClick={event => {
                 if (!consumeClick?.(event)) setOpen(!open);
             }}

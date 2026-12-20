@@ -10,6 +10,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { VaultApi } from 'comp/app/vault-api';
 import { t } from './i18n';
 import { hasPendingDrafts } from './pending-drafts';
+import { VersionHeading } from './version-history';
 import './entry-history.css';
 
 interface Snapshot {
@@ -113,6 +114,7 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
         const match = searchFilter ? records.findIndex(matchesSearch) : -1;
         return match >= 0 ? match : Math.max(0, records.indexOf(entry));
     });
+    const [onlyChanges, setOnlyChanges] = useState(false);
     const [revealed, setRevealed] = useState<string[]>([]);
     const [copied, setCopied] = useState('');
     const [error, setError] = useState('');
@@ -133,6 +135,9 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
     const fields = reason ? {} : record.getAllFields();
     const previousFields = reason ? undefined : previous?.getAllFields();
     const names = [...new Set([...Object.keys(fields), ...Object.keys(previousFields ?? {})])];
+    const all = names.map(name => ({ name, change: fieldChange(fields, previousFields, name) }));
+    const changed = all.filter(item => item.change);
+    const visible = previous && onlyChanges ? changed : all;
 
     useLayoutEffect(() => {
         const element = dialog.current!;
@@ -231,10 +236,24 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
                 <button type="button" class="pill" disabled={index === 0} onClick={() => choose(index - 1)}>{t('Previous version')}</button>
                 <button type="button" class="pill" disabled={index === records.length - 1} onClick={() => choose(index + 1)}>{t('Next version')}</button>
             </div>
-            <p>{t(previous ? 'Changes are compared with the previous version.' : 'This is the earliest stored version.')}</p>
-            <dl class="entry-history__fields">
-                {names.map(name => <div key={name} class="entry-history__field" aria-label={t('History field: {}', name)}>
-                    <dt>{name} {fieldChange(fields, previousFields, name) && <span class="muted">— {fieldChange(fields, previousFields, name)}</span>}</dt>
+            <div class="entry-history__summary">
+                <VersionHeading version={{
+                    id: String(index), timestamp: +record.updated,
+                    title: previous ? t('Changed fields · {}', String(changed.length)) : t('This is the earliest stored version.')
+                }}>
+                    {previous && <label>
+                        <input type="checkbox" checked={onlyChanges} onChange={event => {
+                            setRevealed([]);
+                            setOnlyChanges(event.currentTarget.checked);
+                        }} />
+                        {t('Only changed fields')}
+                    </label>}
+                </VersionHeading>
+            </div>
+            {previous && <p>{t('Changes are compared with the previous version.')}</p>}
+            {visible.length > 0 && <dl class="entry-history__fields">
+                {visible.map(({ name, change }) => <div key={name} class="entry-history__field" aria-label={t('History field: {}', name)}>
+                    <dt>{name} {change && <span class="entry-history__change">— {change}</span>}</dt>
                     <dd>{!(name in fields) ? t('Not present in this version')
                         : isSecret(name, fields[name]) && !revealed.includes(name) ? '••••••••••••' : rawText(fields[name]) || t('(empty)')}</dd>
                     {name in fields && <div class="entry-history__actions">
@@ -244,7 +263,7 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
                         <button type="button" class="link" onClick={() => void copy(name)}>{t('Copy {}', name)}</button>
                     </div>}
                 </div>)}
-            </dl>
+            </dl>}
             <p>{t('Tags: {}', record.tags.join(', ') || t('(none)'))}
                 {previous && JSON.stringify(record.tags) !== JSON.stringify(previous.tags) && ` — ${t('Changed')}`}</p>
             <p>{t('Expires: {}', record.expires ? DateFormat.dtStr(record.expires) : t('Never'))}</p>

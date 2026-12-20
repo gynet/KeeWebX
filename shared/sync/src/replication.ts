@@ -3,6 +3,9 @@ import { connect, type DeviceNameEvents } from '@keewebx/p2p/session';
 import type { PairTransport, Route } from '@keewebx/p2p/transport';
 import { exchange, type VaultHost } from './exchange';
 import type { Guard } from '@keewebx/mesh';
+import { historyTransfer, isHistoryMessage, type HistoryPort } from './history-transfer';
+
+export type { HistoryPort } from './history-transfer';
 
 export type SyncProgress = 'syncing' | 'confirmed' | 'review';
 
@@ -12,6 +15,8 @@ export interface ReplicationHost extends VaultHost {
 
 export interface Replication {
     changed(): void;
+    /** Re-evaluate an optional history offer without starting a vault round. */
+    historyChanged?(): void;
     rename?(name: string): Promise<void>;
     /** A local decision has committed and can now start a fresh exchange. */
     resolved(): void;
@@ -25,6 +30,7 @@ export interface ReplicationOptions extends DeviceNameEvents {
     vault: string;
     peer: string;
     guard: Guard;
+    history?: HistoryPort;
     // Every round gets a fresh, revocable snapshot of the vault.
     host(): ReplicationHost;
     progress(state: SyncProgress): void;
@@ -32,12 +38,13 @@ export interface ReplicationOptions extends DeviceNameEvents {
 }
 
 /** One authenticated channel per grant. A save wakes an idle channel, never a
- * second round in parallel. Keep the original two-peer wire format. */
+ * second round in parallel. Legacy peers keep the original wire format. */
 export function replicate(options: ReplicationOptions): Replication {
     const { transport, route, identity, vault, peer, guard, progress } = options;
     const first = identity.publicKey < peer;
     let round: ReturnType<typeof exchange> | undefined;
     let state: SyncProgress | undefined;
+    let history: ReturnType<typeof historyTransfer> | undefined;
     let stopped = false;
     let connected = false;
     let closing: Promise<void> | undefined;
@@ -47,9 +54,14 @@ export function replicate(options: ReplicationOptions): Replication {
         check(!stopped, 'closed');
         guard('announce');
     };
+    function cancelHistory() {
+        history?.cancel();
+        history = undefined;
+    }
     function stop() {
         if (stopped) return;
         stopped = true;
+        cancelHistory();
         clearTimeout(awaitingProbe);
         unsubscribe?.();
         unsubscribe = undefined;
@@ -63,6 +75,7 @@ export function replicate(options: ReplicationOptions): Replication {
     async function begin() {
         current();
         if (round) return;
+        cancelHistory();
         clearTimeout(awaitingProbe);
         unsubscribe?.();
         unsubscribe = undefined;
@@ -77,13 +90,20 @@ export function replicate(options: ReplicationOptions): Replication {
             round = undefined;
             if (result === 'confirmed') unsubscribe = host.onVaultSaved?.(changed);
             progress(result);
-        });
+            // revisionOrigin peers also understand opt-in history. The vault
+            // receipt always completes before any history work is scheduled.
+            if (!stopped && state === 'confirmed' && options.history && session.revisionOrigin) {
+                history = historyTransfer(options.history, guard, session.send);
+                history.offer();
+            }
+        }, session.revisionOrigin ? vault : undefined);
         await round.start();
     }
     async function wake(from: 'confirmed' | 'review') {
         if (stopped || round || state !== from) return;
         current();
         if (first) return begin();
+        cancelHistory();
         state = 'syncing';
         progress(state);
         if (from === 'review') {
@@ -111,6 +131,7 @@ export function replicate(options: ReplicationOptions): Replication {
     }
     const session = connect(transport, route, identity, vault, peer, {
         check: current,
+        revisionOrigin: true,
         deviceName: options.deviceName,
         named: options.named,
         connected() { connected = true; },
@@ -126,6 +147,11 @@ export function replicate(options: ReplicationOptions): Replication {
         closed: lost,
         ready: begin,
         async message(fields, bytes) {
+            if (session.revisionOrigin && isHistoryMessage(fields[0])) {
+                // The other peer may still be finishing the previous batch.
+                history?.receive(fields, bytes);
+                return;
+            }
             if (first && fields.length === 1 && fields[0] === 'changed' && !bytes) return begin();
             if (!round && !first && fields[0] === 'probe' && !bytes) await begin();
             check(round, 'unexpected frame');
@@ -134,6 +160,7 @@ export function replicate(options: ReplicationOptions): Replication {
     });
     return {
         changed, resolved, close,
+        historyChanged() { history?.offer(); },
         async rename(name) {
             current();
             await session.rename?.(name);

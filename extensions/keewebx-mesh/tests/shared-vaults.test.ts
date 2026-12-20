@@ -17,7 +17,8 @@ const groupLabel = 'Share Work with all members';
 const backupLabel = 'Back up Work to Mac mini';
 const nodeLabel = 'Back up Work only';
 const allowCopies = mock(async (_file: FileModel, _devices: Device[], _enabled: boolean, _revoke?: Device[]) => {});
-mock.module('../runtime', () => ({ runtime: () => ({ allowCopies }) }));
+const shareHistory = mock(async (_file: FileModel, _enabled: boolean) => {});
+mock.module('../runtime', () => ({ runtime: () => ({ allowCopies, shareHistory }) }));
 mock.module('../host', () => ({ canAccessDevices: () => true, clean: () => true, eligible: () => true, ownsVault: () => true }));
 mock.module('../discovery', () => ({ matchOpenVaults: mock() }));
 mock.module('../enrollment', () => ({ prepareImport: mock() }));
@@ -35,15 +36,16 @@ let root: Element;
 beforeEach(() => {
     root = container();
     allowCopies.mockClear();
+    shareHistory.mockClear();
 });
 afterEach(() => act(() => render(null, root)));
 
 function show(selected: Device[], list = [backup, phone, node],
-    { offline = false, expanded = true, targets = new Map<string, StorageTarget>() } = {}) {
+    { offline = false, expanded = true, historyNetworkId = '', targets = new Map<string, StorageTarget>() } = {}) {
     const shared = new Set(selected.map(device => device.key));
     return act(() => render(h(VaultSharing, {
         model, file, list, offline, expanded, listings: [],
-        sharing: { names: [], shared, linked: new Set(), backups: new Map(), targets }
+        sharing: { names: [], shared, historyNetworkId, linked: new Set(), backups: new Map(), targets }
     }), root));
 }
 function checkbox(label: string) {
@@ -194,4 +196,23 @@ test('linked browsers and individual backup choices stay separate from roster me
     expect(root.textContent).not.toContain('Share with all members');
     await toggle(linkedLabel);
     expect(allowCopies).toHaveBeenLastCalledWith(file, [linked], true);
+});
+
+test('only full Mesh sharing offers history and withdrawing it never changes the live selection', async () => {
+    const label = 'Also share version history';
+    for (const selected of [[], [backup], [node], [phone]]) {
+        await show(selected);
+        expect(root.textContent).not.toContain(label);
+    }
+    await show([phone, node]);
+    expect(checkbox(label).checked).toBe(false);
+    await toggle(label);
+    expect(shareHistory).toHaveBeenCalledWith(file, true);
+    await show([phone, node], [phone, node], { historyNetworkId: 'other' });
+    expect(checkbox(label).checked).toBe(false);
+    await show([phone], [phone, node], { offline: true, historyNetworkId: 'mesh' });
+    expect(checkbox(label).checked).toBe(true);
+    await toggle(label);
+    expect(shareHistory).toHaveBeenLastCalledWith(file, false);
+    expect(allowCopies).not.toHaveBeenCalled();
 });

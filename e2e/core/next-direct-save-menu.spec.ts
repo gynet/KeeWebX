@@ -51,7 +51,7 @@ test('collapsed desktop sidebar and phone drawer never introduce a floating dupl
     await expect(page.getByRole('button', { name: 'Expand folders panel', exact: true })).toHaveAttribute('aria-expanded', 'false');
     for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
-        await expect(page.locator('.mobile-toolbar')).toHaveCount(width < 760 ? 1 : 0);
+        await expect(page.locator('.mobile-toolbar')).toHaveCount(1);
         await expect(page.getByRole('button', { name: /^(Move menu|Show menu)$/, includeHidden: true })).toHaveCount(0);
         for (const name of ['Settings', 'Lock', 'Open another vault']) {
             await expect(page.getByRole('button', { name, exact: true, includeHidden: true })).toHaveCount(1);

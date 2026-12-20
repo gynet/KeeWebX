@@ -21,16 +21,16 @@ const modules = new Map([
             'owner-transfer', 'roster-delivery')
     ]],
     ['versions', [
-        ...suites(mesh, 'publication-plan', 'revision-resume'),
+        ...suites(mesh, 'activity', 'activity-port', 'activity-sharing', 'vault-timeline', 'publication-plan', 'revision-resume'),
         ...suites(sync, 'revision', 'revision-codec', 'revision-fetch', 'revision-history',
-            'revision-queue', 'revision-transfer')
+            'revision-queue', 'revision-transfer', 'history-transfer')
     ]],
     ['conflicts', [
         ...suites('core/vault', 'merge-notes', 'note-replay', 'vault-merge', 'vault-merge-fields'),
         ...suites(mesh, 'mesh-host')
     ]],
     ['sync', [
-        ...suites('core/ui', 'sync-contribution', 'vault-sync-host'),
+        ...suites('core/ui', 'sync-contribution', 'vault-sync-host', 'vault-version-changes'),
         ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'received-backups', 'vault-reports', 'mesh-services', 'connection-log', 'network-diagnostics'),
         ...suites(sync, 'offline', 'offline-catalog', 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],

@@ -1,23 +1,47 @@
 import { check, hash, isDigest, nonce } from '@keewebx/crypto';
 import type { Session } from '@keewebx/p2p/session';
 import type { Guard } from '@keewebx/mesh';
-import { maxBytes } from '@keewebx/p2p/transport';
+import { maxBytes, maxRevisionOriginBytes } from '@keewebx/p2p/transport';
+import type { VaultRevision } from './revision';
+import { decodeRevision, encodeRevision } from './revision-codec';
 
 export interface Snapshot {
     head: string;
     base: string;
     replaces?: string;
     pending?: string;
+    /** Metadata for this exact snapshot only, not permission to access its history. */
+    origin?: VaultRevision;
     bytes: ArrayBuffer;
 }
 export interface VaultHost {
     read(): Promise<Snapshot>;
     equivalent?(local: Snapshot, remote: ArrayBuffer): Promise<boolean>;
     // Return the verified new snapshot or stage both branches for review.
-    reconcile(local: Snapshot, remote: ArrayBuffer, sharedBase: boolean): Promise<Snapshot | undefined>;
-    install(local: Snapshot, bytes: ArrayBuffer): Promise<Snapshot>;
+    reconcile(local: Snapshot, remote: ArrayBuffer, sharedBase: boolean, origin?: VaultRevision): Promise<Snapshot | undefined>;
+    install(local: Snapshot, bytes: ArrayBuffer, origin?: VaultRevision): Promise<Snapshot>;
     stage(local: Snapshot, bytes: ArrayBuffer, sharedBase: boolean): Promise<void>;
     confirm(local: Snapshot): Promise<void>;
+}
+
+// A failed attribution must neither prevent a valid update nor identify
+// the sender as the editor. The host resolves verified authors to members.
+function encodeOrigin(vaultId: string, { head, origin }: Snapshot) {
+    if (!origin || origin.vaultId !== vaultId || origin.contentHash !== head) return;
+    try {
+        const bytes = encodeRevision(origin);
+        if (bytes.byteLength <= maxRevisionOriginBytes) return new TextDecoder().decode(bytes);
+    } catch { /* Local metadata is optional. */ }
+}
+
+async function decodeOrigin(vaultId: string, head: string, value: string) {
+    if (!value || value.length > maxRevisionOriginBytes) return;
+    try {
+        const bytes = new TextEncoder().encode(value);
+        if (bytes.byteLength > maxRevisionOriginBytes) return;
+        const origin = await decodeRevision(vaultId, bytes.buffer);
+        if (origin.contentHash === head) return origin;
+    } catch { /* Ignore invalid attribution. The snapshot has its own checks. */ }
 }
 
 /** One round per channel. The ordering of public keys only selects who runs a merge.
@@ -25,13 +49,18 @@ export interface VaultHost {
  * A signed digest is a revision of the exact bytes. Wall clocks never select a winner.
  */
 export function exchange(first: boolean, host: VaultHost, guard: Guard, send: Session['send'],
-    done: (result: 'confirmed' | 'review') => void) {
+    done: (result: 'confirmed' | 'review') => void, originVault?: string) {
     let phase = first ? 'start' : 'probe';
     let round = '';
     let local: Snapshot;
     const emit = (op: string, includeFile = false, expected = '') => {
         guard(includeFile ? 'send' : 'announce');
-        return send([op, round, local.head, local.base, expected, local.replaces || '', local.pending || ''], includeFile ? local.bytes : undefined);
+        const fields = [op, round, local.head, local.base, expected, local.replaces || '', local.pending || ''];
+        if (originVault && includeFile && (op === 'reply' || op === 'result')) {
+            const encoded = encodeOrigin(originVault, local);
+            if (encoded) fields.push(encoded);
+        }
+        return send(fields, includeFile ? local.bytes : undefined);
     };
     const read = async () => {
         guard('announce');
@@ -40,9 +69,9 @@ export function exchange(first: boolean, host: VaultHost, guard: Guard, send: Se
             await hash(value.bytes) === value.head, 'local snapshot');
         return value;
     };
-    async function install(bytes: ArrayBuffer, head: string) {
+    async function install(bytes: ArrayBuffer, head: string, origin?: VaultRevision) {
         guard('apply');
-        const saved = await host.install(local, bytes);
+        const saved = await host.install(local, bytes, origin);
         check(saved.head === head && await hash(saved.bytes) === head, 'incomplete install');
         return saved;
     }
@@ -67,12 +96,15 @@ export function exchange(first: boolean, host: VaultHost, guard: Guard, send: Se
         },
         async receive(fields: string[], bytes?: ArrayBuffer) {
             guard('receive');
-            const [op, id, head, base, expected, replaces, pending] = fields;
-            check(fields.length === 7 && (!replaces || isDigest(replaces)) && (!pending || isDigest(pending)) && isDigest(id) && isDigest(head) && (!base || isDigest(base)) &&
+            const [op, id, head, base, expected, replaces, pending, metadata] = fields;
+            const extended = originVault && bytes && (op === 'reply' || op === 'result') && fields.length === 8;
+            check((fields.length === 7 || extended) && (!replaces || isDigest(replaces)) && (!pending || isDigest(pending)) &&
+                isDigest(id) && isDigest(head) && (!base || isDigest(base)) &&
                 (!round || id === round), 'round');
             check(['result', 'review', 'held'].includes(op) ? isDigest(expected) : !expected, 'unexpected target');
             const sharedBase = !!base && base === local?.base;
             if (bytes) check(bytes.byteLength && bytes.byteLength <= maxBytes && await hash(bytes) === head, 'digest');
+            const origin = extended ? await decodeOrigin(originVault, head, metadata) : undefined;
             if (phase === 'probe' && op === 'probe' && !bytes) {
                 round = id;
                 local = await read();
@@ -109,9 +141,9 @@ export function exchange(first: boolean, host: VaultHost, guard: Guard, send: Se
                     check(bytes, 'missing snapshot');
                     guard('apply');
                     if ((replaces === local.head && local.pending) || (base && base === local.base && local.head === base)) {
-                        local = await install(bytes, head);
+                        local = await install(bytes, head, origin);
                     } else {
-                        const next = await host.reconcile(local, bytes, sharedBase);
+                        const next = await host.reconcile(local, bytes, sharedBase, origin);
                         if (!next) return requestReview(head);
                         check(next.bytes.byteLength && next.bytes.byteLength <= maxBytes &&
                             await hash(next.bytes) === next.head, 'invalid merge result');
@@ -134,7 +166,7 @@ export function exchange(first: boolean, host: VaultHost, guard: Guard, send: Se
                 if (head !== local.head) {
                     check(local.replaces !== head || replaces !== local.head, 'competing resolutions');
                     check(bytes, 'missing result');
-                    local = await install(bytes, head);
+                    local = await install(bytes, head, origin);
                 }
                 else check(!bytes, 'redundant');
                 check(local.head === head, 'result');

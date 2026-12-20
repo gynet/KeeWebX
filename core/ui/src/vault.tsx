@@ -32,7 +32,7 @@ import { storageKey } from 'comp/settings/storage-namespace';
 import { PanelResizer } from 'ui-kit/panel-resizer';
 import { useMediaQuery } from './viewport';
 import { usePanelLayout } from './panel-layout';
-import { SidebarToggle, SidebarPanelIcon, useSidebarCollapse } from './sidebar-collapse';
+import { SidebarToggle, useSidebarCollapse } from './sidebar-collapse';
 import { t } from './i18n';
 import { confirmDiscardDrafts, hasPendingDrafts, savePendingDrafts } from './pending-drafts';
 import { useVaultSyncEnabled, VaultDeviceStatus } from './extension-host/vault-sync';
@@ -63,7 +63,8 @@ import { SearchControls, searchDefaults, type SearchOptions, type SearchScope } 
 import { commandKey, editingText, keyboardAvailable } from './keyboard';
 import { AttachmentPreview, attachmentBytes } from './attachment-preview';
 import './vault-switcher.css';
-import { useMobileToolbar } from './mobile-toolbar';
+import { useVaultToolbar } from './use-vault-toolbar';
+import { VaultToolbar } from './vault-toolbar';
 import { writableCreationGroup } from './creation-target';
 import { localVaultLocation, vaultLocationIcon } from './vault-location';
 import { LocalFileLink } from '@keewebx/linked-local-file';
@@ -120,15 +121,13 @@ export function Vault(props: {
     const layout = usePanelLayout();
     const sidebar = useSidebarCollapse('vault');
     const mobile = useMediaQuery('(max-width: 760px)');
-    const toolbar = useMobileToolbar(mobile);
+    const toolbar = useVaultToolbar(mobile);
     const [navigationOpen, setNavigationOpen] = useState(false);
     const [phoneGroups, setPhoneGroups] = useState<{ initial?: string; actions: boolean; fromNavigation: boolean; trigger: HTMLElement | null } | null>(null);
     const navigation = useRef<HTMLElement>(null);
     const groupReturnFocus = useRef<HTMLElement | null>(null);
     const wasNavigationOpen = useRef(false);
     const closeNavigation = () => { setNavigationOpen(false); };
-    const settingsInMenu = !!props.onMesh && model.settings.canOpenSettings;
-    const toolbarMenu = settingsInMenu ? t('More') : t('Database actions');
     useLayoutEffect(() => {
         if (!navigationOpen) {
             if (wasNavigationOpen.current) toolbar.browse.current?.focus();
@@ -446,6 +445,15 @@ export function Vault(props: {
             onClick={() => { closeNavigation(); props.onCloseVault?.(allFiles[0]); }}><Icon name="sign-out-alt" size={18} />{t('Close database')}</button>
     </> : <button type="button" onClick={props.onSave}><Icon name="save" size={18} />{t('Save vaults')}</button>;
 
+    const tools = <VaultToolbar toolbar={toolbar} mobile={mobile} narrow={layout.sidebar < 220}
+        navigationOpen={navigationOpen} toggleNavigation={() => setNavigationOpen(open => !open)}
+        closeNavigation={closeNavigation} autoSave={model.settings.autoSave} onLock={props.onLock}
+        onMesh={props.onMesh} onOpenAnother={props.onOpenAnother}
+        onGenerator={model.settings.canOpenGenerator ? props.onGenerator : undefined}
+        onSettings={model.settings.canOpenSettings ? props.onSettings : undefined}>
+        {databaseActions}
+    </VaultToolbar>;
+
     return (
         <div ref={vaultSurface}
             onKeyDownCapture={(event) => {
@@ -534,14 +542,6 @@ export function Vault(props: {
                     <button type="button" class="round" aria-label={t('Browse groups')} title={t('Browse groups')} onClick={sidebar.toggle}><NavigationIcon name="folder" /></button>
                     <button type="button" class="round" aria-label={t('Trash')} title={t('Trash')} onClick={() => changeFilter({ trash: true })}><NavigationIcon name="trash" /></button>
                 </div>}
-                {!mobile && props.onMesh && <button type="button" id="open-mesh" class="nav-row side__extensions"
-                    aria-label={t('Mesh')} title={t('Mesh')} onClick={event => {
-                        closeNavigation();
-                        props.onMesh?.(event.currentTarget);
-                    }}>
-                    <NavigationIcon name="sync-alt" />
-                    <span class="nav-row__label">{t('Mesh')}</span>
-                </button>}
                 {model.settings.canOpenSettings && <button type="button" id="open-extensions" class="nav-row side__extensions"
                     aria-label={t('Extensions')} title={t('Extensions')} onClick={event => {
                         closeNavigation();
@@ -550,22 +550,7 @@ export function Vault(props: {
                     <NavigationIcon name="puzzle-piece" />
                     <span class="nav-row__label">{t('Extensions')}</span>
                 </button>}
-                {!mobile && <div class="side__foot">
-                    <EntryActions compact label={t('Database actions')} title={t('Database actions')}>
-                        {databaseActions}
-                    </EntryActions>
-                    {props.onOpenAnother && <button class="round" aria-label={t('Open another vault')} title={t('Open another vault')}
-                        onClick={() => { setNavigationOpen(false); props.onOpenAnother?.(); }}><Icon name="folder-plus" size={18} /></button>}
-                    {model.settings.canOpenGenerator && <button type="button" class="round sidebar-generator"
-                        aria-label={t('Password generator')} title={t('Password generator')}
-                        onClick={() => { closeNavigation(); props.onGenerator(); }}><Icon name="key" size={17} /></button>}
-                    <button hidden={!model.settings.canOpenSettings} class="round" aria-label={t('Settings')} title={t('Settings')} id="open-settings" onClick={() => { setNavigationOpen(false); props.onSettings(); }}>
-                        <Icon name="gear" size={17} />
-                    </button>
-                    <button class="round" aria-label={t('Lock')} title={t(model.settings.autoSave ? 'Save all vaults and lock' : 'Lock vaults')} id="lock" onClick={props.onLock}>
-                        <Icon name="lock" size={17} />
-                    </button>
-                </div>}
+                {!mobile && tools}
             </nav>
 
             <PanelResizer label={t('Resize folders panel')} value={layout.sidebar} min={180} max={layout.sidebarMax}
@@ -698,54 +683,7 @@ export function Vault(props: {
                     {transferMessage && <p role="status" style={{ overflowWrap: 'anywhere' }}>{t(transferMessage)}</p>}
                 </main>
             )}
-            {/* WebKit can start a native drag on the menu glyph and swallow the final pointerup. */}
-            {mobile && <div ref={toolbar.region} class="mobile-toolbar-region" onDragStart={event => event.preventDefault()}>
-                {toolbar.hidden ? <button ref={toolbar.reveal} type="button" class="round mobile-toolbar__reveal"
-                    style={toolbar.style} {...toolbar.pointers} aria-label={t('Show toolbar')} title={t('Show toolbar')}
-                    onTouchEnd={toolbar.onRevealTouchEnd}
-                    onClick={event => { if (!toolbar.consumeClick(event)) toolbar.setVisibility(true); }}><Icon name="grid" size={17} /></button>
-                    : <div class="mobile-toolbar" role="group" aria-label={t('Vault tools')} style={toolbar.style}>
-                        <button ref={toolbar.browse} type="button" class="round mobile-toolbar__browse mobile-vault-header__toggle"
-                            aria-label={t('Browse vault')} title={navigationOpen ? t('Close navigation') : t('Browse vault')}
-                            aria-expanded={navigationOpen} aria-controls="vault-navigation" onClick={() => setNavigationOpen(open => !open)}>
-                            <SidebarPanelIcon open={navigationOpen} />
-                        </button>
-                        {props.onOpenAnother && <button type="button" class="round" aria-label={t('Open another vault')} title={t('Open another vault')}
-                            onClick={() => { closeNavigation(); props.onOpenAnother?.(); }}><Icon name="folder-plus" size={18} /></button>}
-                        {model.settings.canOpenGenerator && <button type="button" class="round sidebar-generator" aria-label={t('Password generator')} title={t('Password generator')}
-                            onClick={() => { closeNavigation(); props.onGenerator(); }}><Icon name="key" size={17} /></button>}
-                        {props.onMesh ? <button type="button" class="round" id="open-mesh" aria-label={t('Mesh')} title={t('Mesh')}
-                            onClick={event => { closeNavigation(); props.onMesh?.(event.currentTarget); }}><Icon name="sync-alt" size={17} /></button>
-                            : model.settings.canOpenSettings && <button type="button" class="round" id="open-settings" aria-label={t('Settings')} title={t('Settings')}
-                                onClick={event => { closeNavigation(); props.onSettings(event.currentTarget); }}><Icon name="gear" size={17} /></button>}
-                        <button type="button" class="round" id="lock" aria-label={t('Lock')} title={t(model.settings.autoSave ? 'Save all vaults and lock' : 'Lock vaults')}
-                            onClick={() => { closeNavigation(); props.onLock(); }}><Icon name="lock" size={17} /></button>
-                        <EntryActions compact label={toolbarMenu} title={toolbarMenu}
-                            drag={{ ...toolbar.pointers, hint: t('Drag to move the toolbar.'), consumeClick: toolbar.consumeClick }}>
-                            {dismiss => <>
-                                {databaseActions}
-                                <hr class="mobile-toolbar__separator" />
-                                {settingsInMenu && <button type="button" id="open-settings"
-                                    onClick={() => { closeNavigation(); props.onSettings(dismiss()); }}><Icon name="gear" size={18} />{t('Settings')}</button>}
-                                {(['top', 'bottom'] as const).map(dock => dock !== toolbar.dock &&
-                                    <button key={dock} type="button" onClick={() => {
-                                        toolbar.move(dock);
-                                        dismiss()?.focus({ preventScroll: true });
-                                    }} data-dock={dock} onKeyDown={event => toolbar.nudge(event, dismiss)}>
-                                        <Icon name="download" size={18} />
-                                        {dock === 'top' ? t('Move toolbar to top') : t('Move toolbar to bottom')}
-                                    </button>)}
-                                <button type="button" onClick={() => { closeNavigation(); toolbar.setVisibility(false); }}>
-                                    <Icon name="eye-slash" size={18} />{t('Hide toolbar')}
-                                </button>
-                            </>}
-                        </EntryActions>
-                        {/* WebKit starts a text selection behind the non-button grip despite pointer capture. */}
-                        <span ref={toolbar.grip} class="mobile-toolbar__grip" aria-hidden="true"
-                            onMouseDown={event => event.preventDefault()}
-                            title={t('Drag to move the toolbar.')} {...toolbar.pointers} />
-                    </div>}
-            </div>}
+            {mobile && tools}
             {phoneGroups && <PhoneGroups model={model} files={files} onChanged={groupChanged} onLifecycleChanged={lifecycleChanged} initial={phoneGroups.initial} initialActions={phoneGroups.actions}
                 onClose={() => {
                     const returnTo = phoneGroups; setPhoneGroups(null);

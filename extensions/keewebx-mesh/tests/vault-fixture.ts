@@ -40,7 +40,7 @@ export function installVaultFixtures(lookup: (id: string) => Volume,
     mock.module('comp/app/session-access', () => ({ getSessionAccess: () => access }));
     mock.module('app/pending-drafts', () => ({ blocksVaultReplacement: blocked }));
     mock.module('../store', () => ({
-        joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(), deviceDirectory: mock(),
+        cacheDb: mock(), joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(), deviceDirectory: mock(),
         devices: mock(), recordDeviceActivity: mock(async () => {}), grantSecret: mock(), removalId: mock(), deviceIdentity: mock(),
         withdrawals: mock(), withdrawalKey: mock(),
         state: async (id: string) => structuredClone(lookup(id).record),

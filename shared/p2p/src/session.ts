@@ -1,5 +1,5 @@
 import { check, encode, hash, Identity, isDigest, nonce, verify } from '@keewebx/crypto';
-import { Channel, ChannelEvents, DiscoveryMode, PairTransport, Route, maxBytes } from './transport';
+import { Channel, ChannelEvents, DiscoveryMode, PairTransport, Route, maxBytes, maxRevisionOriginBytes } from './transport';
 import { openChannel } from './relay-fallback';
 
 export interface DeviceNameEvents {
@@ -36,6 +36,7 @@ export interface Session {
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
     readonly vaultReports?: boolean;
+    readonly revisionOrigin?: boolean;
     readonly deviceNames?: boolean;
     readonly deviceVersions?: boolean;
     readonly componentVersions?: boolean;
@@ -58,6 +59,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         liveCatalog?: boolean;
         interactiveCatalog?: boolean;
         vaultReports?: boolean;
+        revisionOrigin?: boolean;
         ownerTransfer?: boolean;
         offlineVaults?: boolean;
         offlineRole?: ChannelEvents['offlineRole'];
@@ -91,6 +93,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     const liveCatalog = events.liveCatalog === true;
     const interactiveCatalog = events.interactiveCatalog === true;
     const vaultReports = !!peer && events.vaultReports === true;
+    const revisionOrigin = !!peer && events.revisionOrigin === true;
     let deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     const deviceNames = deviceName !== undefined || events.named !== undefined;
     const deviceVersion = normalizeDeviceVersion(events.deviceVersion);
@@ -101,11 +104,12 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     const offlineVaults = !!peer && events.offlineVaults === true;
     let versionsAgreed = false, componentsAgreed = false, versionReceived = false;
     let namesAgreed = false;
-    let transferAgreed = false, offlineAgreed = false, reportsAgreed = false;
+    let transferAgreed = false, offlineAgreed = false, reportsAgreed = false, originAgreed = false;
     channel = openChannel(transport, route, {
         liveCatalog,
         interactiveCatalog,
         vaultReports,
+        revisionOrigin,
         deviceNames,
         deviceVersions,
         componentVersions,
@@ -128,8 +132,11 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         },
         async message(frame, payload) {
             guard();
-            check(Array.isArray(frame) && frame.length <= 10 &&
-                frame.every(x => typeof x === 'string' && x.length <= 160), 'frame');
+            // Only a negotiated binary editor transfer can carry an extra
+            // field. Keep the original bounds for every other frame and field.
+            check(Array.isArray(frame) && frame.length <= 11 && frame.every((x, i) =>
+                typeof x === 'string' && (i < 10 ? x.length <= 160 :
+                    originAgreed && payload && x.length <= maxRevisionOriginBytes)), 'frame');
             const [kind, value, tag, ...fields] = frame;
             if (!other) {
                 check(!payload && local && kind === 'hello' && frame.length === 3 && isDigest(tag) &&
@@ -155,6 +162,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 transferAgreed = ownerTransfer && channel.ownerTransfer === true;
                 offlineAgreed = offlineVaults && channel.offlineVaults === true;
                 reportsAgreed = vaultReports && channel.vaultReports === true;
+                originAgreed = revisionOrigin && channel.revisionOrigin === true;
                 if (peer && namesAgreed && deviceName) {
                     await session.send(['device-name', deviceName]);
                     guard();
@@ -225,6 +233,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         get ownerTransfer() { return transferAgreed && !closed; },
         get offlineVaults() { return offlineAgreed && !closed; },
         get vaultReports() { return reportsAgreed && !closed; },
+        get revisionOrigin() { return originAgreed && !closed; },
         async rename(name) {
             guard();
             if (!peer || !deviceNames) return;

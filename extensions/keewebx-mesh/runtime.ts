@@ -1,6 +1,8 @@
 import { isWritableLocalVault, reconcileVaultName, vaultRoot } from 'app/vault-sync-host';
 import { openedLocalHash, registerLocalSaves } from 'hooks/local-save';
 import { prepareLocalRevision } from './revisions/local-save';
+import { activityPort, selectHistory } from './revisions/activity-port';
+import { isRosterMember } from './device-groups';
 import { hasLocalVersions } from './revisions/snapshots';
 import { recoverStagedParents } from './network/repair';
 import { useEffect, useState } from 'preact/hooks';
@@ -217,6 +219,7 @@ class Runtime {
     allowTurn(input: TurnInput) {
         check(this.config.enabled && !this.stopped && canAccessDevices(this.model), 'disabled by policy');
         const network = savedNetwork(this.config.network);
+        check(input.kind === 'self-hosted' || input.kind === 'third-party', 'custom TURN required');
         const grant = createTurnGrant(input);
         grant.signal.addEventListener('abort', () => {
             if (this.turn === grant) this.directOnly();
@@ -551,6 +554,25 @@ class Runtime {
         this.removals.wake();
     }
     catalogVersion() { return this.catalogEpoch; }
+    async shareHistory(file: FileModel, enabled: boolean) {
+        const generation = this.generation, id = file.id, root = vaultRoot(file);
+        const current = recoveryGuard(this.model, file, () => {
+            check(generation === this.generation && ownsVault(this.model, file) && vaultRoot(file) === root, 'vault changed');
+            if (enabled) check(this.active(file) && clean(this.model, file), 'inactive');
+        });
+        check(!this.mutations.has(file), 'grant change in progress');
+        this.mutations.add(file);
+        try {
+            await selectHistory(id, root, await scope(file), enabled, current);
+            current();
+            for (const link of this.links.values()) {
+                if (link.file === file) link.session?.historyChanged?.();
+            }
+        } finally {
+            this.mutations.delete(file);
+            this.tick();
+        }
+    }
     async allowCopies(file: FileModel, devices: readonly Device[], enabled: boolean, revoke: readonly Device[] = []) {
         const members = [...devices, ...revoke];
         const keys = new Set(members.map(device => device.key));
@@ -599,6 +621,9 @@ class Runtime {
                         }
                     }
                     record.copyGrants = retained;
+                    if (members.some(d => !granting.has(d.key) && isRosterMember(d) && d.kind !== 'headless')) {
+                        delete record.historyShare;
+                    }
                 }, undefined, undefined, current);
             } catch (error) {
                 if (sameVault()) {
@@ -729,6 +754,7 @@ class Runtime {
                     check(existing.secret === grant.secret, 'invalid device');
                     if ('peer' in target) check(existing.grantId === target.peer.grantId, 'stale grant');
                     stopGrants(store, file.id, record, grant.scope, existing);
+                    if (isRosterMember(device) && device.kind !== 'headless') delete record.historyShare;
                     record.copyGrants = record.copyGrants?.filter(g => g.key !== device.key || !g.sync);
                 }
             });
@@ -931,7 +957,18 @@ class Runtime {
             if (peer.confirmed && !peer.awaitingConsent) link.checkAfter = Date.now() + 10000;
             const config = await route(peer.secret, this.config.network, 'sync');
             verify();
+            const source = this.model.fileInfos.get(file.id)?.shareSource;
+            const history = activityPort({
+                fileId: file.id, root: vaultRoot(file), vaultId: vault, device, link: peer, source: source ?? undefined,
+                current: () => {
+                    verify();
+                    check(link.status === 'confirmed' && link.stamp === file.editSeq && clean(this.model, file) &&
+                        this.model.fileInfos.get(file.id)?.shareSource === source &&
+                        ownsVault(this.model, file) === !source, 'stale history');
+                }
+            });
             link.session = replicate({
+                history,
                 transport: this.transport, route: config, identity: me, vault, peer: peer.key,
                 deviceName: selfName(), named: name => this.proposed(device, name, current),
                 guard: action => { verify(); guard(action); },
@@ -1081,8 +1118,9 @@ class Runtime {
                 });
             },
             prepare: async (file, bytes, validSave, source) => {
+                const owner = ownsVault(this.model, file);
                 const enabled = () => !this.stopped && this.config.enabled && allowed(this.model) &&
-                    isWritableLocalVault(this.model, file, source) && ownsVault(this.model, file);
+                    isWritableLocalVault(this.model, file, source) && ownsVault(this.model, file) === owner;
                 if (file.created || !enabled()) return;
                 const fileId = file.id, database = file.db;
                 const current = () => {
@@ -1093,7 +1131,7 @@ class Runtime {
                 const [db, vaultId, opened] = await Promise.all([cacheDb(), scope(file), this.openedContentHash(file)]);
                 current();
                 return prepareLocalRevision({
-                    db, fileId, vaultId, bytes, opened, author: deviceIdentity, current,
+                    db, fileId, vaultId, bytes, opened, author: deviceIdentity, current, owner,
                     // A destination may have been configured after opening.
                     // Only a committed task needs an outbox observer.
                     onEnqueued: () => {

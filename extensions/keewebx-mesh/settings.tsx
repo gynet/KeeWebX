@@ -189,7 +189,8 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
             {report.previous && <button type="button" class="link" onClick={() => void downloadPrevious()}>
                 {t('Download previous encrypted copy')}
             </button>}
-            {!report.missing && !file.created && <LocalVersionHistory model={model} file={file} />}
+            {!report.missing && !file.created && <LocalVersionHistory model={model} file={file}
+                devices={list} shared={!!report.received || selected.length > 0 || report.nodes.length > 0} />}
             {!report.missing && <ConflictHistory model={model} file={file} revision={sync.receiptVersion(file)} />}
         </>}
         {(report.error || error) && <p role="alert">{report.error || t('Could not update sync data. Check browser storage and try again.')}</p>}

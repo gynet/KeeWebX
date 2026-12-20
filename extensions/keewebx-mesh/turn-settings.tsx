@@ -2,6 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from 'preact/ho
 import { turnExpiry, type TurnGrant, type TurnInput, type TurnKind } from '@keewebx/p2p/transport';
 import type { SessionAccess } from 'comp/app/session-access';
 import { currentLocale, t } from 'app/i18n';
+import { suggestedTurnUrl } from './services';
 import { EncryptionHelp } from './encryption-help';
 import { useConnectionStatus } from './network-diagnostics';
 
@@ -43,6 +44,12 @@ function TurnFields({ session, signal, kind, allow, dismiss }: DraftProps) {
     const [error, setError] = useState(false);
     const [expiry, setExpiry] = useState<number>();
     const id = useId();
+    useLayoutEffect(() => {
+        if (kind === 'self-hosted' && url.current) {
+            const hint = document.head.querySelector<HTMLMetaElement>('meta[name="keewebx-turn-url"]');
+            url.current.value = suggestedTurnUrl(hint?.content);
+        }
+    }, [kind]);
     useLayoutEffect(() => {
         // Capture the elements before unmount detaches the refs.
         const fields = [url.current, username.current, password.current];
@@ -109,6 +116,23 @@ function TurnFields({ session, signal, kind, allow, dismiss }: DraftProps) {
     </div>;
 }
 
+// The hosted Beta supplies its own selector on its app page. This hint
+// never grants relay access or selects a service for a downloaded build.
+function UnavailableRelay({ name }: { name: string }) {
+    const description = useId();
+    if (location.origin === 'https://beta.keewebx.app' && /^\/app\/?$/.test(location.pathname) &&
+        window.top === window) return null;
+    return <div class="device-sync__turn-options">
+        <label class="device-sync__turn-unavailable">
+            <input type="radio" name={name} value="hosted" autoComplete="off" disabled checked={false}
+                aria-label={t('KeeWebX Relay (TURN)')} aria-describedby={description} />
+            <span>{t('KeeWebX Relay (TURN)')}
+                <small id={description}>{t('Only on the official KeeWebX Beta site. Use Custom TURN for your own server.')}</small>
+            </span>
+        </label>
+    </div>;
+}
+
 export function TurnSettings({ grant, session, allow, stop }: TurnControls) {
     const name = useId();
     const [draft, setDraft] = useState<TurnKind>();
@@ -135,5 +159,6 @@ export function TurnSettings({ grant, session, allow, stop }: TurnControls) {
             </label>
             <TurnFields key={draft} session={session} signal={grant?.signal} kind={draft} allow={allow} dismiss={dismiss} />
         </> : grant && <button type="button" class="link" onClick={() => { if (grant.kind !== 'keewebx') setDraft(grant.kind); }}>{t('Change TURN settings')}</button>}
+        <UnavailableRelay name={name} />
     </fieldset>;
 }

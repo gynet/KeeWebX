@@ -251,13 +251,12 @@ button {
     padding-top: var(--kx-space-2);
     border-top: 1px solid var(--kx-line);
 }
-.side__foot > :is(.round, .entry-more) { flex: 0 1 var(--kx-hit); min-width: 0; }
 .side__foot .entry-more > .round { width: 100%; }
 .side__extensions {
     flex: none;
     margin-top: auto;
 }
-.side__extensions#open-mesh > .kx-nav-icon, .mobile-toolbar #open-mesh { color: var(--kx-acc); }
+.mobile-toolbar #open-mesh { color: var(--kx-acc); }
 .side__extensions + :is(.side__extensions, .side__foot) { margin-top: 0; }
 
 .list {
