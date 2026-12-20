@@ -26,6 +26,13 @@ export function defaultDiscoveryRelays() {
     return ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 }
 
+// Old presets were persisted verbatim, just like user-edited lists.
+// Suggest the missing service without silently contacting a new provider.
+export function suggestedDiscoveryRelay({ relays }: Network) {
+    const defaults = defaultDiscoveryRelays();
+    if (relays.length === 2 && relays.every((url, i) => url === defaults[i])) return defaults[2];
+}
+
 export interface Network {
     relays: string[];
     stun: string[];

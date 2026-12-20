@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
-import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork, suggestedDiscoveryRelay } from '../services';
+import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork } from '../services';
+import { defaultDiscoveryRelays, suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
 
 test('first start, storage denial and corrupt settings cannot enable public services', () => {
     const paused = { enabled: false, network: defaultNetwork() };
@@ -65,6 +66,7 @@ test('discovery and STUN reject ambiguous numeric hosts on input and preference 
 });
 
 test('the two-service preset gets a suggestion without rewriting browser preferences or STUN', () => {
+    expect(defaultNetwork().relays).toEqual(defaultDiscoveryRelays());
     const old = { relays: ['wss://relay.damus.io', 'wss://nos.lol'], stun: [] };
     const previous = JSON.stringify({ enabled: true, network: old });
     const { network } = readPreferences(() => previous);
