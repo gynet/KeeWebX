@@ -151,6 +151,7 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
     const historyHint = useId();
+    const sharingHint = useId();
     if (!ownsVault(model, file)) return null;
     // Only the owner's local copy can be offered. Existing permissions can
     // always be withdrawn, even if a new offer would now be ambiguous.
@@ -182,23 +183,25 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     // A retained link belongs to this browser alone. Its grant must never
     // contribute to the Mesh checkbox or be withdrawn by the group action.
     const { members, backups, linked } = groupDevices(available);
-    function choice(group: Device[], key: string, title: string, label: string) {
+    const names = (group: Device[]) => group.map(deviceName).join(', ');
+    const twoWay = t('Two-way sync lets every member edit this vault. Share only with devices you trust.');
+    const backupOnly = (nodes: Device[]) =>
+        t('Encrypted backup from this device to {} only. Other members can’t download it.', names(nodes));
+    const partialAccess = (selected: Device[]) => t('Current access · {}', names(selected));
+    function choice(group: Device[], key: string, title: string, label: string, description: string, slot = key) {
         if (!group.length) return null;
         const selected = group.filter(device => sharing.shared.has(device.key));
         const pending = group.filter(device => !sharing.shared.has(device.key));
         const all = !pending.length;
         const partial = !all && !!selected.length;
-        const modes = [
-            group.some(d => d.kind !== 'headless') && t('Two-way sync'),
-            group.some(d => d.kind === 'headless') && t('Encrypted backup')
-        ].filter(Boolean).join(' · ');
+        const hint = sharingHint + '-' + slot;
         return <Fragment key={key}>
             <label class="cardlist__row">
                 <span>{title}
                     {partial && <small class="muted">{t('Partially shared')}</small>}
-                    {expanded && <small class="muted">{modes}</small>}
+                    <small class="muted" id={hint}>{partial ? partialAccess(selected) : description}</small>
                 </span>
-                <input type="checkbox" aria-label={label}
+                <input type="checkbox" aria-label={label} aria-describedby={hint}
                     checked={all} ref={input => { if (input) input.indeterminate = partial; }}
                     disabled={busy || (!all && blocked)}
                     onChange={event => {
@@ -211,14 +214,15 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
                 onClick={() => void change(selected, false)}>{t('Stop sharing')}</button>}
         </Fragment>;
     }
-    function backupChoice(device: Device) {
+    function backupChoice(device: Device, index: number) {
         const target = deviceName(device);
-        return choice([device], device.key, t('Back up to {}', target), t('Back up {} to {}', name, target));
+        return choice([device], device.key, t('Back up to {}', target), t('Back up {} to {}', name, target),
+            t('Encrypted backup only. Other members can’t download it.'), 'backup-' + index);
     }
     function memberChoice() {
         const nodes = members.filter(device => device.kind === 'headless');
-        if (!nodes.length) return choice(members, 'members', t('Share with all members'), t('Share {} with all members', name));
-        if (nodes.length === members.length) return choice(nodes, 'members', t('Back up only'), t('Back up {} only', name));
+        if (!nodes.length) return choice(members, 'members', t('Share with all members'), t('Share {} with all members', name), twoWay);
+        if (nodes.length === members.length) return choice(nodes, 'members', t('Backup only'), t('Back up {} only', name), backupOnly(nodes));
 
         // Preserve old, per-device selections until the user explicitly
         // chooses a new scope. Shrinking the scope never requires a new save.
@@ -227,19 +231,28 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
             selected.length === nodes.length && selected.every(device => device.kind === 'headless') ? 'backup' : 'partial';
         const targets = { none: [] as Device[], backup: nodes, all: members };
         const grants = (group: Device[]) => group.filter(device => !sharing.shared.has(device.key));
-        return <select class="mesh-sharing-mode" value={current} aria-label={t('Sharing for {}', name)}
-            disabled={busy} onChange={event => {
-                const value = event.currentTarget.value;
-                event.currentTarget.value = current;
-                if (value === current || (value !== 'none' && value !== 'backup' && value !== 'all')) return;
-                const next = targets[value];
-                void change(grants(next), true, selected.filter(device => !next.includes(device)));
-            }}>
-            {current === 'partial' && <option value="partial" disabled>{t('Partially shared')}</option>}
-            <option value="none">{t('Not shared')}</option>
-            <option value="backup" disabled={blocked && !!grants(nodes).length}>{t('Back up only')}</option>
-            <option value="all" disabled={blocked && !!grants(members).length}>{t('Share with all members')}</option>
-        </select>;
+        const descriptions = {
+            none: t('Share for two-way editing on trusted devices, or send a private backup to {}.', names(nodes)),
+            backup: backupOnly(nodes),
+            all: twoWay + ' ' + t('Members can get the latest Headless backup from {} even when this device is offline.', names(nodes)),
+            partial: partialAccess(selected)
+        };
+        return <>
+            <select class="mesh-sharing-mode" value={current} aria-label={t('Sharing for {}', name)}
+                aria-describedby={sharingHint} disabled={busy} onChange={event => {
+                    const value = event.currentTarget.value;
+                    event.currentTarget.value = current;
+                    if (value === current || (value !== 'none' && value !== 'backup' && value !== 'all')) return;
+                    const next = targets[value];
+                    void change(grants(next), true, selected.filter(device => !next.includes(device)));
+                }}>
+                {current === 'partial' && <option value="partial" disabled>{t('Partially shared')}</option>}
+                <option value="none">{t('Private')}</option>
+                <option value="backup" disabled={blocked && !!grants(nodes).length}>{t('Backup only')}</option>
+                <option value="all" disabled={blocked && !!grants(members).length}>{t('Share with all members')}</option>
+            </select>
+            <small class="muted" id={sharingHint} aria-live="polite">{descriptions[current]}</small>
+        </>;
     }
     function historyChoice() {
         if (!expanded) return null;
@@ -268,7 +281,8 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     return <div class="vault-sharing">
         {memberChoice()}
         {historyChoice()}
-        {choice(linked, 'linked', t('Share with linked devices'), t('Share {} with linked devices', name))}
+        {choice(linked, 'linked', t('Share with linked devices'), t('Share {} with linked devices', name),
+            t('Two-way sync lets linked devices edit this vault. Share only with devices you trust.'))}
         {backups.map(backupChoice)}
         {ambiguous && <small>{t('Multiple local copies')}</small>}
         {error && <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}

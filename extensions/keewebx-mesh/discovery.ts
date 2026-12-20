@@ -95,8 +95,17 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             if (!copy || copy.head !== head || !current()) return;
             // An edit, relock or grant change can overtake the remote write.
             try { copy.validate(); } catch { return; }
-            offline?.backedUp(offer.id, { fileId: copy.file.id, name: offer.name, head });
-            hooks.stored?.(copy.file, head);
+            const sentAccess = offline?.backedUp(offer.id, { fileId: copy.file.id, name: offer.name, head });
+            const confirm = () => {
+                if (!current()) return;
+                try { copy.validate(); } catch { return; }
+                hooks.stored?.(copy.file, head);
+            };
+            // Send the current sharing choice before the user sees the
+            // receipt and can close the original browser. A storage receipt
+            // does not claim another browser has synchronized.
+            if (sentAccess) void sentAccess.then(confirm);
+            else confirm();
         }),
         async list() {
             await verifyPeer();

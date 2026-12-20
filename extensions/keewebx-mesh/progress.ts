@@ -1,6 +1,6 @@
 import type { Presence } from './member-state';
 import type { Device, Peer } from './store';
-import type { OfflineOffer } from './offline-vaults';
+import type { OfflineOffer, OfflineVaults } from './offline-vaults';
 import type { ReportedMember } from './vault-reports';
 import { isRosterMember, sameLink } from './device-groups';
 
@@ -14,11 +14,25 @@ export function backupState(ready: boolean, current: boolean, confirmed: boolean
     return current && confirmed ? 'confirmed' : 'unconfirmed';
 }
 
+// The node can hold an owner's published snapshot and a recipient's separate
+// backup. A member receipt is scoped to the current offer and connection.
+export function receivedBackupState(ready: boolean, status: Presence, head: string, offered: string | undefined,
+    memberStatus: () => ReturnType<OfflineVaults['memberStatus']>) {
+    if (!ready) return 'unsaved';
+    if (status !== 'online' || !head || !offered) return 'unconfirmed';
+    if (head === offered) return 'confirmed';
+    return memberStatus() ?? 'different';
+}
+
 export interface BackupReceipt {
     key: string;
     name: string;
     status: Presence;
-    backup: ReturnType<typeof backupState> | 'different';
+    backup: ReturnType<typeof receivedBackupState>;
+}
+
+export function backupConfirmed(state: BackupReceipt['backup']) {
+    return state === 'confirmed' || state === 'stored';
 }
 
 // A report from the original owner is read-only. It neither selects a new
@@ -28,9 +42,8 @@ export interface MemberReceipt extends Pick<Device, 'key' | 'name' | 'kind' | 'r
     version?: 'same' | 'different';
 }
 
-// The recipient never uploads this copy. Its evidence is the snapshot the
-// node currently offers to this browser, even when the picker hides an
-// already-open vault. The source and recipient use different offer IDs.
+// Use only the current node's offer for this recipient. The picker can hide
+// an already-open vault and the source and recipient use different offer IDs.
 export function receivedBackups(id: string, owner: Device, directory: readonly Device[], offers: readonly OfflineOffer[]) {
     const reports = new Map<string, OfflineOffer>();
     for (const offer of offers) {
@@ -68,8 +81,8 @@ export function receivedMembers(reports: readonly ReportedMember[], peers: reado
     return { members, nodes };
 }
 
-// Count devices, not sessions. A legacy node can also have a separate editor
-// link. Keep both outcomes on its row and require both receipts to count it.
+// A backup receipt can never satisfy (or block) a two-way sync. A legacy
+// editor link on a node still needs its own row details for conflict review.
 export function vaultDeviceProgress(selected: readonly Receipt[], confirmed: readonly Receipt[], nodes: readonly BackupReceipt[],
     members: readonly MemberReceipt[] = []) {
     const editors = new Map(selected.map(peer => [peer.key, peer]));
@@ -81,9 +94,9 @@ export function vaultDeviceProgress(selected: readonly Receipt[], confirmed: rea
     });
     const peers = [...editors.values()];
     const confirmedCount = peers.filter(peer => synced.has(peer)).length +
-        members.filter(member => member.version === 'same').length +
-        backups.filter(({ node, peer }) => node.backup === 'confirmed' && (!peer || synced.has(peer))).length;
-    return { peers, backups, members, confirmedCount, total: peers.length + backups.length + members.length };
+        members.filter(member => member.version === 'same').length;
+    const confirmedBackups = backups.filter(({ node }) => backupConfirmed(node.backup)).length;
+    return { peers, backups, members, confirmedCount, total: peers.length + members.length, confirmedBackups };
 }
 
 export function confirmationDate(timestamp: number | undefined): Date | undefined {

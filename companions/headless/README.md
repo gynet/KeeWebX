@@ -2,16 +2,16 @@
 
 ## Install or upgrade
 
-Use [Web Beta](https://beta.keewebx.app/app) and Headless Beta 13 together.
-Download the [Beta 13 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.13)
+Use [Web Beta](https://beta.keewebx.app/app) and Headless Beta 16 together.
+Download the [Beta 16 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.16)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.13-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.13-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.13-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.13-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.16-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.16-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.16-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.16-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -21,7 +21,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.13-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.16-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 
@@ -84,11 +84,11 @@ unlock a vault or merge edits.
 
 | Option | Effect |
 | --- | --- |
-| **Not shared** | Stop sharing this vault with Mesh members. |
-| **Back up only** | Send backups to Headless members and stop sharing with other browsers. |
-| **Share with all members** | Sync edits with current browser members and back up to Headless members. |
+| **Private** | Keep this vault on this device and stop Mesh transfers. |
+| **Backup only** | Send encrypted copies to Headless. Other browsers cannot download or edit this vault through Mesh. |
+| **Share with all members** | Allow every current browser member to edit the vault and exchange updates through Headless. Choose this only for trusted devices. |
 
-With only Headless members, use the **Back up only** checkbox.
+With only Headless members, use the **Backup only** checkbox.
 **Partially shared** preserves the existing selection until you change it.
 Local backups have separate controls. Changes take effect on the node
 when it receives them. Stopping sharing cannot recall downloaded copies.
@@ -101,10 +101,25 @@ browser. On that browser, open **Mesh → Vaults → Available vaults**.
 **Via … · Last backup** identifies the node. Choose **Open shared vault**
 and unlock it as usual. The original browser remains the vault owner.
 
-The snapshot can lag behind edits. A direct offer takes priority, and
-opening a backup never replaces an existing local copy. After membership
-changes, reconnect the original browser with the vault unlocked to refresh
-permissions. Review **Partially shared** before including new members.
+The first download contains the last backup from the original device. Once
+unlocked, the browser checks for newer edits from other members. Open vaults
+check for updates on the active connection about every 15 seconds. A local
+save can trigger an earlier exchange. Use Beta 16 or later on all devices.
+After upgrading or changing membership, reconnect the original browser
+with the vault unlocked to refresh permissions. Review **Partially shared**
+before including new members.
+
+Each member sends a saved copy with the version they edited. Headless keeps
+the original backup and member revisions separately. A save based on the
+current shared version advances it. A competing save stays available for
+merging. The browser can combine independent changes automatically. If two
+edits disagree on the same field, review both versions before choosing one.
+When the original browser returns, unlock the vault to collect pending edits.
+Sharing version history remains a separate choice.
+
+The Mesh confirmation count covers editors. Each Headless row reports
+backup status separately. A backup receipt means the node stored that
+version. Other browsers may still be offline or reviewing changes.
 
 After a restart, Headless waits for the Mesh owner or a previously
 connected browser member to send the signed member list. It verifies

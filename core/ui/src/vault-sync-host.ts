@@ -356,12 +356,31 @@ export async function reviewVaultMerge(model: AppModel, file: FileModel, access:
     check(await access.hash(bytes) === expected, 'stale review');
     const here = await open(bytes);
     const plan = mergePlan(await open(base.bytes), here, await open(pending.bytes), choices);
-    check(typeof plan === 'object', 'manual recovery');
+    // Other edits can have resolved a staged conflict since it was captured.
+    // Distinguish a verified whole-copy decision from a failed read or stale
+    // grant. Only the former may offer to keep the local copy.
+    let mode: 'manual' | 'current' | 'merge' = 'merge';
+    let prepared: ArrayBuffer | undefined;
+    if (plan === 'review') mode = 'manual';
+    else if (plan === 'equal') mode = 'current';
+    else if (!plan.conflicts.length) {
+        const existing = plan.apply();
+        if (existing === 'local') mode = 'current';
+        else if (existing === 'remote') prepared = pending.bytes.slice(0);
+        else {
+            const merged = await here.save();
+            if (plan.verify(await open(merged))) prepared = merged;
+            else mode = 'manual';
+        }
+    }
     await validate();
     return {
-        get conflicts() { guard(); return plan.conflicts.slice(); },
+        mode,
+        get conflicts() { guard(); return typeof plan === 'object' ? plan.conflicts.slice() : []; },
         async apply() {
             await validate();
+            check(mode === 'merge' && typeof plan === 'object', 'manual recovery');
+            if (prepared) return prepared.slice(0);
             plan.apply();
             const merged = await here.save();
             check(plan.verify(await open(merged)), 'merge verification');

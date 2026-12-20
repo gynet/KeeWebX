@@ -5,8 +5,8 @@ import { hash } from '@keewebx/crypto';
 import { offerId, ownerTag } from '@keewebx/sync/catalog';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import type { OfflineOffer } from '../offline-vaults';
-import type { Device, Peer } from '../store';
+import type { OfflineOffer, OfflineVaults } from '../offline-vaults';
+import type { Device, Peer, VaultState } from '../store';
 import type { ReportedMember } from '../vault-reports';
 import { container } from './mesh-dom';
 
@@ -24,7 +24,10 @@ const backup: OfflineOffer = {
     owner, node, grant: { id, head, owner: owner.key, node: node.key, recipient: 'ipad', networkId: mesh.networkId,
         name: 'Work', sourceId: 'node-offer', signature: 'verified', roster: 'current' }
 };
-const model = { fileInfos: { get: () => ({ shareSource: source }) } } as unknown as AppModel;
+const otherVersion = { ...backup, grant: { ...backup.grant, head: await hash(new ArrayBuffer(32)) } };
+let localVault: VaultState | undefined;
+const model = { fileInfos: { get: () => ({ shareSource: localVault ? undefined : source }) } } as unknown as AppModel;
+const stored = new Set<string>();
 let peer: Peer;
 let directory: Device[];
 let offers: readonly OfflineOffer[];
@@ -39,6 +42,9 @@ let reportReady: ReturnType<typeof Promise.withResolvers<void>>;
 // The received copy has one direct editor link. The other browsers are
 // reported by the owner and the backup evidence comes from the node.
 const reportedMembers = mock(() => reports);
+const memberBackups = new Map<string, ReturnType<OfflineVaults['memberStatus']>>();
+const memberStatus = mock((key: string, offer: string, version: string) =>
+    offer === id && version === head ? memberBackups.get(key) : undefined);
 const sync = {
     config: { enabled: true }, deviceListVersion: 0,
     receiptVersion: () => 'saved',
@@ -52,10 +58,10 @@ const sync = {
     },
     peerSessions: {
         status: (key: string) => online.has(key) ? 'online' : 'disconnected',
-        confirmed: () => false,
+        confirmed: (key: string, current: FileModel, version: string) => current === file && version === head && stored.has(key),
         vaultReports: { members: reportedMembers }
     },
-    offlineVaults: { backups: () => offers }
+    offlineVaults: { backups: () => offers, memberStatus }
 };
 mock.module('../runtime', () => ({ runtime: () => sync }));
 mock.module('../host', () => ({
@@ -68,7 +74,7 @@ const store = await import('../store');
 spyOn(store, 'cacheDb').mockResolvedValue({} as IDBDatabase);
 spyOn(store, 'devices').mockImplementation(async () => directory);
 spyOn(await import('../revisions/report'), 'savedReport').mockImplementation(async () => ({
-    record: { peers: [peer] }, bytes
+    record: localVault ?? { peers: [peer] }, bytes
 }));
 spyOn(await import('../revisions/report'), 'unsavedReport').mockImplementation(async () => ({
     record: { peers: [peer] }
@@ -82,6 +88,8 @@ const { VaultDeviceStatus } = await import('../vault-status');
 
 beforeEach(() => {
     root = container();
+    localVault = undefined;
+    stored.clear();
     sync.deviceListVersion = 0;
     reportReady = Promise.withResolvers<void>();
     peer = { key: owner.key, secret: 'vault-link', name: owner.name, source, head, confirmed: 123 };
@@ -89,6 +97,8 @@ beforeEach(() => {
     offers = [backup];
     reports = [];
     reportedMembers.mockClear();
+    memberBackups.clear();
+    memberStatus.mockClear();
     draft = false;
     openHead = head;
     ownerConfirmed = true;
@@ -115,29 +125,82 @@ function summary() {
     return root.getElementsByTagName('summary')[0]?.textContent;
 }
 
+function status() {
+    return root.getElementsByTagName('details')[0]?.getAttribute('data-status');
+}
+
+test('a backup-only vault has a backup summary and no editor count', async () => {
+    localVault = { peers: [], copyGrants: [{ key: node.key, id: await offerId(node, vault) }] };
+    await show();
+    expect(summary()).toBe('Mesh · Backups 0 of 1');
+    expect(status()).toBe('waiting');
+    expect(root.textContent).toContain('Backup not confirmed');
+    expect(root.textContent).not.toContain('0 of 0');
+    stored.add(node.key);
+    await show();
+    expect(summary()).toBe('Mesh · Backups 1 of 1');
+    expect(status()).toBe('confirmed');
+    expect(root.textContent).toContain('Backup confirmed for this version');
+});
+
+test('a legacy pending branch takes priority over a confirmed backup', async () => {
+    localVault = {
+        peers: [{ key: node.key, secret: 'node-link', name: node.name, pending: bytes, pendingHead: head }],
+        copyGrants: [{ key: node.key, id: await offerId(node, vault), sync: true }]
+    };
+    stored.add(node.key);
+    await show();
+    expect(summary()).toBe('Mesh · Review changes');
+    expect(status()).toBe('review');
+    expect(root.textContent).toContain('Review changes in the vault');
+    expect(root.textContent).toContain('Backup confirmed for this version');
+    expect(root.textContent).not.toContain('0 of 0');
+});
+
+test('editor confirmations survive an offline node and still yield to conflicts', async () => {
+    online.add(owner.key);
+    directory = [owner, node, laptop];
+    reports = [{ device: node }, { device: laptop, head, confirmed: 123 }];
+    await show();
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(root.textContent).toContain('Backup confirmed for this version');
+    online.delete(node.key);
+    offers = [];
+    await show();
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(status()).toBe('confirmed');
+    expect(root.textContent).toContain('Backup not confirmed');
+    expect(Array.from(root.getElementsByTagName('strong'), row => row.textContent)).toEqual([owner.name, laptop.name, node.name]);
+    peer.pending = bytes;
+    await changeDirectory(directory);
+    expect(summary()).toBe('Mesh · Review changes');
+    expect(status()).toBe('review');
+    expect(root.textContent).toContain('Backup not confirmed');
+});
+
 test('a later member counts after sharing, and confirms only when the owner reports this version', async () => {
     online.add(owner.key);
     online.add(laptop.key);
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     await changeDirectory([owner, node, laptop]);
     expect(root.textContent).not.toContain(laptop.name);
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     reports = [{ device: node }, { device: laptop }];
     await show();
     expect(reportedMembers).toHaveBeenLastCalledWith(id, owner, directory);
     expect(root.textContent).toContain(laptop.name);
     expect(root.textContent).toContain('Waiting for vault confirmation');
-    expect(summary()).toBe('Mesh · 2 of 3 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
     reports = [{ device: node }, { device: laptop, head, confirmed: 123 }];
     await show();
-    expect(summary()).toBe('Mesh · 3 of 3 confirmed');
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
     expect(root.getElementsByTagName('strong')).toHaveLength(3);
     expect(root.textContent).not.toContain('Retry connection');
     reports = [{ device: node }];
     await show();
     expect(root.textContent).not.toContain(laptop.name);
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
 });
 
 test('the owner can confirm a browser with no direct route or Headless node on the recipient', async () => {
@@ -166,14 +229,14 @@ test('a listed node remains unconfirmed until it supplies its own matching snaps
     reports = [{ device: node }];
     offers = [];
     await show();
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     expect(root.textContent).toContain('Backup not confirmed');
     offers = [backup];
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     offers = [];
     await show();
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     expect(root.textContent).not.toContain('Backup confirmed for this version');
 });
 
@@ -183,7 +246,7 @@ test('replaced browser data cannot confirm any member against the still-open ver
     reports = [{ device: laptop, head, confirmed: 123 }];
     openHead = 'another-version';
     await show();
-    expect(summary()).toBe('Mesh · 0 of 3 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 2 confirmed');
     expect(root.textContent).not.toContain('Backup confirmed for this version');
     const times = Array.from(root.getElementsByTagName('time'));
     expect(times).toHaveLength(2);
@@ -201,7 +264,7 @@ test('a returning device needs a fresh vault receipt, and its old timestamp stay
     ownerConfirmed = false;
     await show();
 
-    expect(summary()).toBe('Mesh · 0 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
     expect(root.textContent).toContain('Waiting for vault confirmation');
     expect(root.textContent).toContain('Backup not confirmed');
     const timestamp = () => root.getElementsByTagName('time')[0];
@@ -211,47 +274,156 @@ test('a returning device needs a fresh vault receipt, and its old timestamp stay
 
     online.add(node.key);
     await show();
-    expect(summary()).toBe('Mesh · 0 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
     ownerConfirmed = true;
     await show();
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     expect(timestamp().parentNode?.textContent).toContain('Confirmed');
     expect(root.textContent).not.toContain('This version last confirmed');
     offers = [backup];
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
 });
 
-test('a received vault counts the matching node while its original owner is offline', async () => {
+test('a received vault shows its backup without confirming the offline original owner', async () => {
     await show();
     expect(root.textContent).toContain(owner.name);
     expect(root.textContent).toContain('Waiting for the other device');
     expect(root.textContent).toContain(node.name);
     expect(root.textContent).toContain('Backup confirmed for this version');
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
     online.add(owner.key);
     ownerConfirmed = false;
     await show();
     expect(root.textContent).toContain('Waiting for vault confirmation');
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
     ownerConfirmed = true;
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
 });
 
-test('a changed or withdrawn catalog entry updates the count without a new vault save', async () => {
+test('a changed or withdrawn catalog entry only updates the backup row without a new vault save', async () => {
     online.add(owner.key);
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
-    offers = [{ ...backup, grant: { ...backup.grant, head: await hash(new ArrayBuffer(32)) } }];
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
+    offers = [otherVersion];
     await show();
-    expect(root.textContent).toContain('Backup is for a different version');
+    expect(root.textContent).toContain('The vault owner’s backup differs from your version');
     expect(root.textContent).not.toContain('Backup confirmed for this version');
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     offers = [];
     await show();
     expect(root.textContent).not.toContain(node.name);
     expect(summary()).toBe('Mesh · 1 of 1 confirmed');
+});
+
+test('a member backup is independent of sync with the vault owner', async () => {
+    offers = [otherVersion];
+    await show();
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    expect(root.textContent).toContain('The vault owner’s backup differs from your version');
+    expect(memberStatus).toHaveBeenCalledWith(node.key, id, head);
+
+    memberBackups.set(node.key, 'sending');
+    await show();
+    expect(root.textContent).toContain('Backing up your version…');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    memberBackups.set(node.key, 'failed');
+    await show();
+    expect(root.textContent).toContain('Could not back up your version');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+
+    memberBackups.set(node.key, 'stored');
+    await show();
+    expect(root.textContent).toContain('Your version is backed up');
+    const row = Array.from(root.getElementsByTagName('div')).find(div => div.hasAttribute('data-backup'));
+    expect(row?.getAttribute('data-backup')).toBe('confirmed');
+    expect(root.textContent).toContain('Original owner · Waiting for the other device');
+    expect(root.textContent).not.toContain('Backup confirmed for this version');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    online.add(owner.key);
+    ownerConfirmed = false;
+    await show();
+    expect(root.textContent).toContain('Original owner · Waiting for vault confirmation');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    ownerConfirmed = true;
+    await show();
+    expect(root.textContent).toContain('Original owner · Confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
+
+    memberStatus.mockClear();
+    offers = [backup];
+    await show();
+    expect(memberStatus).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Backup confirmed for this version');
+    expect(root.textContent).not.toContain('Your version is backed up');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
+});
+
+test('a disconnected node, a cleared receipt or a withdrawn offer cannot confirm the member version', async () => {
+    offers = [otherVersion];
+    reports = [{ device: node }];
+    memberBackups.set(node.key, 'stored');
+    await show();
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+
+    memberStatus.mockClear();
+    online.delete(node.key);
+    await show();
+    expect(memberStatus).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Backup not confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+
+    memberBackups.clear();
+    online.add(node.key);
+    await show();
+    expect(root.textContent).toContain('The vault owner’s backup differs from your version');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    memberStatus.mockClear();
+    memberBackups.set(node.key, 'stored');
+    offers = [];
+    await show();
+    expect(memberStatus).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Backup not confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+});
+
+test('a member backup receipt cannot confirm a draft', async () => {
+    offers = [otherVersion];
+    memberBackups.set(node.key, 'stored');
+    await show();
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+
+    memberStatus.mockClear();
+    draft = true;
+    await show();
+    expect(root.textContent).toContain('Unsaved changes');
+    expect(root.textContent).not.toContain('Your version is backed up');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    expect(memberStatus).not.toHaveBeenCalled();
+});
+
+test('a member backup receipt cannot confirm an open version replaced in another tab', async () => {
+    offers = [otherVersion];
+    memberBackups.set(node.key, 'stored');
+    openHead = 'replaced';
+    await show();
+    expect(root.textContent).toContain('Backup not confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    expect(memberStatus).not.toHaveBeenCalled();
+});
+
+test('two nodes with the same name acknowledge the member version independently', async () => {
+    const second = { ...node, key: 'second', secret: 'new-link' };
+    directory = [owner, node, second];
+    online.add(second.key);
+    offers = [otherVersion, { ...otherVersion, node: second, grant: { ...otherVersion.grant, node: second.key } }];
+    memberBackups.set(second.key, 'stored');
+    memberBackups.set(node.key, 'failed');
+    await show();
+    expect(root.textContent).toContain('Your version is backed up');
+    expect(root.textContent).toContain('Could not back up your version');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
 });
 
 test('a local rename uses the current device label, not the name captured in the offer', async () => {
@@ -259,23 +431,23 @@ test('a local rename uses the current device label, not the name captured in the
     await changeDirectory([owner, { ...node, name: 'Studio backup' }]);
     expect(root.textContent).toContain('Studio backup');
     expect(root.textContent).not.toContain(node.name);
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
 });
 
 test('a disconnected node cannot confirm a received copy from a lingering offer', async () => {
     online.add(owner.key);
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     online.delete(node.key);
     await show();
     expect(root.textContent).toContain('Backup not confirmed');
-    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
 });
 
 test('pairing the node again cannot reuse the previous connection’s confirmation', async () => {
     online.add(owner.key);
     await show();
-    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(summary()).toBe('Mesh · 1 of 1 confirmed');
     await changeDirectory([owner, { ...node, secret: 'new-link' }]);
     expect(root.textContent).not.toContain(node.name);
     expect(summary()).toBe('Mesh · 1 of 1 confirmed');
@@ -308,17 +480,19 @@ test.each([
     expect(root.textContent).not.toContain('Backup confirmed for this version');
 });
 
-test('only the nodes offering this vault count, even with identical display names', async () => {
+test('only nodes offering this vault count toward backups, even with identical display names', async () => {
     const second = { ...node, key: 'server', secret: 'server-link' };
     online.add(second.key);
     directory = [owner, node, second, { ...node, key: 'unrelated', secret: 'unrelated-link' }];
     const other = { owner, node: second, grant: { ...backup.grant, node: second.key, head: 'previous' } };
     offers = [backup, other, backup];
     await show();
-    expect(summary()).toBe('Mesh · 1 of 3 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    expect(root.textContent).toContain('Mesh · Backups 1 of 2');
     expect(root.textContent).toContain('Backup confirmed for this version');
-    expect(root.textContent).toContain('Backup is for a different version');
+    expect(root.textContent).toContain('The vault owner’s backup differs from your version');
     offers = [backup, { ...other, grant: { ...other.grant, head } }];
     await show();
-    expect(summary()).toBe('Mesh · 2 of 3 confirmed');
+    expect(summary()).toBe('Mesh · 0 of 1 confirmed');
+    expect(root.textContent).toContain('Mesh · Backups 2 of 2');
 });

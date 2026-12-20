@@ -81,6 +81,8 @@ mock.module('../revisions/resume', () => ({
     }
 }));
 
+mock.module('../owner-merge', () => ({ mergeMemberBackup: mock() }));
+mock.module('../member-sync', () => ({ openMemberSync: mock() }));
 const reconcileVaultName = mock(() => false);
 mock.module('app/vault-sync-host', () => ({
     isWritableLocalVault: allowed, vaultRoot: (file: FileModel) => file.id, reconcileVaultName
@@ -95,6 +97,7 @@ mock.module('comp/app/session-access', () => ({
     })
 }));
 mock.module('../host', () => ({
+    memberReviewStatus: async () => undefined,
     allowed, canAccessDevices: allowed, eligible: (_model: AppModel, file: FileModel) => allowed() && file.active,
     clean: (_model: AppModel, file: FileModel) => allowed() && file !== pendingDraft,
     ownsVault: allowed, vaultHost: reviewHost, reviewPlan: async () => ({ apply: async () => new ArrayBuffer(1) }),

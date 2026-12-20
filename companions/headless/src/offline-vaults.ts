@@ -5,6 +5,9 @@ import { decodeOffline, encodeOffline, verifyOfflineGrant, type OfflineGrant } f
 import { readCatalogCopy } from './catalog-backup';
 import type { Diagnostic } from './diagnostics';
 import { storageError } from './errors';
+import type { KdbxBackup } from './kdbx-backups';
+import { memberBackups } from './member-backup';
+import { memberChannel } from './member-channel';
 import type { HeadlessStore } from './store';
 
 interface Index {
@@ -34,7 +37,11 @@ function retained(keep: ReturnType<typeof retention>, grant: OfflineGrant) {
 function validLimits(grants: OfflineGrant[]) {
     if (grants.length > maxRecipients * maxOffers) return false;
     const recipients = new Map<string, Set<string>>();
-    for (const { recipient, id } of grants) {
+    const sources = new Set<string>();
+    for (const { owner, sourceId, recipient, id } of grants) {
+        const route = owner + sourceId + id;
+        if (sources.has(route)) return false;
+        sources.add(route);
         const ids = recipients.get(recipient) ?? new Set<string>();
         if (ids.has(id) || ids.size >= maxOffers) return false;
         ids.add(id);
@@ -46,7 +53,8 @@ function validLimits(grants: OfflineGrant[]) {
 // One instance per running Mesh, shared by its independent peer sessions.
 // The index contains authorizations only. Every transfer rereads SQLite.
 export function offlineVaults(store: HeadlessStore, local: Identity, index: Index,
-    signal: AbortSignal, diagnostic?: Diagnostic) {
+    signal: AbortSignal, diagnostic?: Diagnostic, exportCopy?: KdbxBackup) {
+    const backups = memberBackups(store, local, exportCopy);
     let roster: DeviceRoster | undefined;
     let browsers = new Map<string, RosterPeer>();
     let grants: OfflineGrant[] = [];
@@ -172,11 +180,21 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
         } finally { writing.delete(writingNow); }
     }
 
-    function session(peer: string, active: () => boolean): OfflineEvents {
+    function revoked(grant: OfflineGrant) {
+        const controller = sends.get(grant) ?? new AbortController();
+        sends.set(grant, controller);
+        return controller.signal;
+    }
+
+    function session(peer: string, active: () => boolean, report = diagnostic): OfflineEvents {
         const closed = new AbortController();
         const lifetime = AbortSignal.any([signal, closed.signal]);
         const live = () => !lifetime.aborted && active();
         const allowed = () => live() && browsers.has(peer);
+        const members = backups && memberChannel(backups, {
+            peer, lifetime, active: () => !loading && allowed(), grants: () => grants.filter(authorized),
+            revoked, authorized, diagnostic: report
+        });
         let send: OfflineSend | undefined;
         let previous: string | undefined;
         let listing: AbortController | undefined;
@@ -184,14 +202,18 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
 
         function notify() {
             if (!send || loading || !allowed()) return;
+            void members?.ready();
             const list = grants.filter(g => g.recipient === peer && authorized(g));
-            const stamp = list.map(g => g.signature).join('');
+            const stamp = list.map(g => g.signature + (g.edits ?? '')).join('');
             if (previous === stamp) return;
             previous = stamp;
             listing?.abort();
             listing = new AbortController();
             const sending = AbortSignal.any([lifetime, listing.signal]);
-            void send(['list'], encodeOffline(list), sending).catch(() => {
+            // Old browsers reject any unknown fields in the ordinary list.
+            // The extra signature is disclosed only to negotiated readers.
+            const ordinary = list.map(({ edits, ...grant }) => grant);
+            void send(['list'], encodeOffline(ordinary), sending).catch(() => {
                 if (!sending.aborted) previous = undefined;
             });
         }
@@ -200,26 +222,33 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
             if (!send || !allowed()) return;
             const grant = grants.find(g => g.recipient === peer && g.id === id && g.head === head);
             if (grant && authorized(grant)) {
-                const controller = sends.get(grant) ?? new AbortController();
-                sends.set(grant, controller);
-                const sending = AbortSignal.any([lifetime, controller.signal]);
+                const sending = AbortSignal.any([lifetime, revoked(grant)]);
                 const bytes = await snapshot(grant, () => !sending.aborted && allowed());
                 if (bytes && !sending.aborted && allowed()) return send(['data', id, head], bytes, sending);
             }
             if (allowed()) await send(['gone', id], undefined, lifetime);
         }
 
-        async function replace(sourceId: string, entries: unknown[]) {
+        async function replace(sourceId: string, entries: unknown[], editing: boolean) {
             if (!allowed()) return;
             if (entries.length && [...writing].some(w => w.owner === peer && w.sourceId === sourceId)) return;
             let incoming: OfflineGrant[];
             try { incoming = await Promise.all(entries.map(verifyOfflineGrant)); }
             catch { return; } // An invalid grant must not interrupt regular backups.
             const first = incoming[0];
-            if (!incoming.every(g => authorized(g) && g.owner === peer && g.sourceId === sourceId &&
+            if (!incoming.every(g => !!g.edits === editing && authorized(g) && g.owner === peer && g.sourceId === sourceId &&
                 g.head === first.head) || new Set(incoming.map(g => g.recipient)).size !== incoming.length) return;
             if (first && !await snapshot(first, allowed)) return;
             if (!allowed() || incoming.some(g => !authorized(g))) return;
+            // A legacy access frame can arrive after its member-access upgrade.
+            // Preserve the upgrade only for a duplicate signature. A newly
+            // signed ordinary grant or omitted recipient revokes edit access.
+            const prior = grants.filter(g => g.owner === peer && g.sourceId === sourceId);
+            incoming = incoming.map(g => {
+                const existing = prior.find(p => p.signature === g.signature && authorized(p));
+                return existing && (!editing || existing.edits) ? existing : g;
+            });
+            if (prior.length === incoming.length && prior.every((grant, i) => grant === incoming[i])) return;
             const rest = grants.filter(g => g.owner !== peer || g.sourceId !== sourceId);
             const next = rest.concat(incoming);
             if (validLimits(next)) update(next);
@@ -234,6 +263,9 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
             async message(fields, bytes) {
                 if (!send || !live()) return;
                 const [kind, id, head] = fields;
+                const editing = kind === 'member-access';
+                if (editing && !members?.enabled) return;
+                if (!editing && kind?.startsWith('member-')) return members?.message(send, fields, bytes);
                 if (kind === 'get' && fields.length === 3 && isDigest(id) && isDigest(head) && !bytes) {
                     return get(id, head);
                 }
@@ -256,10 +288,10 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
                         if (next.length !== grants.length) update(next);
                     });
                 }
-                if (kind === 'access' && fields.length === 2 && isDigest(id) && allowed()) {
+                if ((kind === 'access' || editing) && fields.length === 2 && isDigest(id) && allowed()) {
                     const entries = decodeOffline(bytes);
                     check(Array.isArray(entries) && entries.length <= maxRecipients, 'offline grants');
-                    return change(() => replace(id, entries));
+                    return change(() => replace(id, entries, editing));
                 }
             },
             closed() {

@@ -207,11 +207,11 @@ test('a linked browser and a local Headless backup have independent controls', a
     await expect(local).toBeChecked();
     await backFromSyncPanel(page);
     const status = page.locator('.side__content > details.vault-p2p');
-    await expect(status.locator('summary')).toHaveText('Mesh · 0 of 2 confirmed');
+    await expect(status.locator('summary')).toHaveText('Mesh · 0 of 1 confirmed');
     await expect(status).toHaveJSProperty('open', false);
     await expect(page.locator('.side__content > .vault-headless')).toHaveCount(0);
     await status.locator('summary').click();
-    await expect(status.locator('strong')).toHaveText(['Archive', 'Laptop']);
+    await expect(status.locator('strong')).toHaveText(['Laptop', 'Archive']);
     await expect(status.locator('.vault-headless')).toContainText('Backup not confirmed');
     await expect(status.getByRole('button', { name: 'Stop syncing this vault' })).toBeVisible();
     await openSyncPanel(page);
@@ -280,7 +280,7 @@ test('a legacy Headless node has a fixed role and sharing alone never confirms a
     await backFromSyncPanel(page);
     const status = page.locator('.side__content > details.vault-p2p');
     const summary = status.locator('summary');
-    await expect(summary).toHaveText('Mesh · 0 of 1 confirmed');
+    await expect(summary).toHaveText('Mesh · Backups 0 of 1');
     await expect(page.locator('.side__content > :is(.vault-headless, .vault-share)')).toHaveCount(0);
     await expect(status).toHaveJSProperty('open', false);
     const backup = status.locator('.vault-headless');

@@ -9,7 +9,8 @@ import { ConflictChoices, type ConflictSide } from 'ui-kit/conflict-choices';
 import { PromptDialog } from './prompt-dialog';
 import './vault-conflicts.css';
 
-type ReviewPlan = { head: string; conflicts: FieldConflict[] } | { keepLocal(): Promise<void> };
+type ReviewPlan = { head: string; conflicts: FieldConflict[] } |
+    { keepLocal(): Promise<void>; reason: 'initial' | 'expired' | 'manual' | 'current' };
 
 export interface VaultConflict {
     id: string;
@@ -95,7 +96,10 @@ function Review({ model, issue, review, close }: {
         if (!plan || busy || error) return;
         if (!review.current(issue)) return close();
         if ('keepLocal' in plan) {
-            if (window.confirm(t('Replace the other device’s copy with this version on the next sync? Changes from the other copy won’t be merged.')) && review.current(issue)) {
+            const question = plan.reason === 'initial' ?
+                t('Replace the other device’s copy with this version on the next sync? Changes from the other copy won’t be merged.') :
+                t('Keep this version without merging the incoming changes?');
+            if ((plan.reason === 'current' || window.confirm(question)) && review.current(issue)) {
                 run(plan.keepLocal());
             }
             return;
@@ -104,22 +108,29 @@ function Review({ model, issue, review, close }: {
             run(issue.resolve(plan.head, plan.conflicts.map((_, i) => choices[i])));
         }
     }
-    const noHistory = plan && 'keepLocal' in plan;
+    const wholeCopy = plan && 'keepLocal' in plan;
+    const reason = wholeCopy && plan.reason;
+    const confirmLabel = reason === 'current' ? t('Finish review') :
+        wholeCopy ? t('Keep this device’s version') : t('Save and sync');
     return <PromptDialog title={t('Review changes in {}', vaultDisplayName(model, file))} icon="sync-alt" cancel={close}
-        confirm={error ? undefined : apply} confirmLabel={noHistory ? t('Keep this device’s version') : t('Save and sync')}
-        disabled={!plan || busy || (!noHistory && plan.conflicts.some((_, i) => !choices[i]))}>
-        {error || noHistory ? <>
+        confirm={error ? undefined : apply} confirmLabel={confirmLabel}
+        disabled={!plan || busy || (!wholeCopy && plan.conflicts.some((_, i) => !choices[i]))}>
+        {error || wholeCopy ? <>
             {error ? <p role="alert">{t('These changes could not be merged safely. Both encrypted copies are preserved.')}</p> : <>
-                <p>{t('The two copies differ and have no shared sync history, so they can’t be merged automatically.')}</p>
-                <p>{t('If you keep this device’s version, the other copy will be saved as an encrypted backup.')}</p>
-                <p>{t('To keep the other version, review the changes on that device.')}</p>
+                {reason === 'expired' && <p>{t('The version this edit started from is unavailable. Download the incoming copy to review it.')}</p>}
+                {reason === 'manual' && <p>{t('These changes can’t be merged field by field. Download the incoming copy to review it.')}</p>}
+                {reason === 'current' && <p>{t('This device already has the incoming changes. Finish the review to resume sync.')}</p>}
+                {reason === 'initial' && <p>{t('The two copies differ and have no shared sync history, so they can’t be merged automatically.')}</p>}
+                {reason !== 'current' && <p>{t('If you keep this device’s version, the other copy will be saved as an encrypted backup.')}</p>}
+                {reason === 'initial' && <p>{t('To keep the other version, review the changes on that device.')}</p>}
             </>}
             <div class="vault-conflicts__row">
                 <button type="button" class="pill" disabled={busy} onClick={issue.backup}>{t('Download encrypted copy from {}', device)}</button>
                 <button type="button" class="pill" disabled={busy} onClick={() => run(issue.pause())}>{t('Pause sync with {}', device)}</button>
             </div>
         </> :
-            !plan ? <p>{t('Checking changes…')}</p> : <>
+            !plan ? <p>{t('Checking changes…')}</p> :
+            !plan.conflicts.length ? <p>{t('No conflicts remain. Save to merge the changes and resume sync.')}</p> : <>
                 <p>{t('Choose which value to keep. All other changes merge automatically.')}</p>
                 <VaultConflictChoices conflicts={plan.conflicts} device={device} choices={choices} disabled={busy}
                     select={(i, side) => setChoices(previous => ({ ...previous, [i]: side }))} />

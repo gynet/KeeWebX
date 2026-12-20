@@ -5,7 +5,7 @@ import { IconTile } from 'ui-kit/components';
 // The bundled app and the downloadable CLI ship independently. Keep the
 // instructions pinned to the release that actually contains the binaries.
 const repository = 'https://github.com/gynet/KeeWebX';
-const headlessRelease = 'v0.5.0-beta.13';
+const headlessRelease = 'v0.5.0-beta.16';
 const downloads = repository + '/releases/tag/' + headlessRelease;
 const installation = repository + '/blob/' + headlessRelease + '/companions/headless/README.md';
 

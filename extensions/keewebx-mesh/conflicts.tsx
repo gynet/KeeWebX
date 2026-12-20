@@ -3,7 +3,7 @@ import type { AppModel } from 'models/app-model';
 import { getSessionAccess } from 'comp/app/session-access';
 import { check } from '@keewebx/crypto';
 import { VaultConflicts, type VaultConflict } from 'app/vault-conflicts';
-import { clean, eligible, reviewPlan, vaultHost } from './host';
+import { clean, eligible, vaultHost } from './host';
 import { devices, state, type Device } from './store';
 import { deviceName } from './vault-status';
 import { memberName } from './member-state';
@@ -39,14 +39,9 @@ export function MeshConflicts({ model }: { model: AppModel }) {
                             async load() {
                                 const current = () => check(ready(), 'stale review');
                                 const host = vaultHost(model, file, peer, current, true);
-                                if (noHistory) {
-                                    const head = await host.reviewFirstSync();
-                                    return { keepLocal: () => sync.keepLocal(file, peer, head) };
-                                }
-                                const local = await host.read();
-                                const { conflicts } = await reviewPlan(model, file, peer, local, current);
-                                if (!conflicts.length) throw Error('manual recovery');
-                                return { conflicts, head: local.head };
+                                const result = await host.review();
+                                if (result.mode === 'merge') return { conflicts: result.conflicts, head: result.head };
+                                return { reason: result.mode, keepLocal: () => sync.keepLocal(file, peer, result.head) };
                             },
                             resolve: (head, picks) => sync.resolve(file, peer, head, picks),
                             backup() { if (ready()) download(file.name + '-incoming.kdbx', pending); },

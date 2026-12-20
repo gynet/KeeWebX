@@ -85,7 +85,7 @@ export function validName(name: string) {
     return name.length > 0 && name.length <= 120 && !!name.trim() &&
         !/[\x00-\x1f\x7f/\\:\u202a-\u202e\u2066-\u2069]/.test(name);
 }
-function validate(bytes: ArrayBuffer) {
+export function validateCatalogCopy(bytes: ArrayBuffer) {
     check(bytes.byteLength >= 12 && bytes.byteLength <= maxBytes, 'size');
     const header = new DataView(bytes);
     check(header.getUint32(0, true) === 0x9aa2d903 && header.getUint32(4, true) === 0xb54bfb67, 'KDBX');
@@ -272,7 +272,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         guard();
         if (cancel?.signal.aborted) return;
         check(snapshot, 'copy');
-        validate(snapshot);
+        validateCatalogCopy(snapshot);
         const sent = item.receipt;
         if (sent) sent.head = await hash(snapshot);
         guard();
@@ -422,7 +422,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 return;
             }
             check(kind === 'copy' && bytes, 'copy');
-            validate(bytes);
+            validateCatalogCopy(bytes);
             const { offer } = requested;
             requested = undefined;
             if (revocable || (live() && (interactive || backup?.offered))) {

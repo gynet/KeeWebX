@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { beforeEach, expect, test } from 'bun:test';
 import { generateIdentity, hash, identity, isDigest, nonce } from '@keewebx/crypto';
 import { offerId, ownerTag } from '@keewebx/sync/catalog';
 import { signRevision } from '@keewebx/sync/revision';
@@ -6,58 +6,10 @@ import { vaultStateKey } from '../records';
 import type { Device, Peer, VaultState } from '../store';
 import { activityStore, type Activity } from '../revisions/activity';
 import { decodeHistory, encodeHistory } from '../revisions/activity-sharing';
+import { transactionFixture } from './transaction-fixture';
 
-// Keep the real grant checks, manifest codec and activity journal. Only the
-// IndexedDB backing store is in memory. Requests see a private transaction
-// snapshot and an aborted write never reaches the next transaction.
-let data: Map<string, unknown>;
-let beforeWrite: (() => void) | undefined;
-const key = (id: IDBValidKey) => JSON.stringify(id);
-function transaction(_table: string, mode: IDBTransactionMode) {
-    if (mode === 'readwrite') {
-        beforeWrite?.();
-        beforeWrite = undefined;
-    }
-    const staged = new Map(data);
-    const steps: (() => void)[] = [];
-    const request = (value: unknown) => {
-        const req = { result: structuredClone(value), onsuccess() {} };
-        steps.push(() => req.onsuccess());
-        return req;
-    };
-    let aborted = false;
-    const tx = Object.assign(new EventTarget(), {
-        db, oncomplete() {}, onabort() {},
-        abort() { aborted = true; this.onabort(); },
-        objectStore: () => ({
-            transaction: tx,
-            get: (id: IDBValidKey) => request(staged.get(key(id))),
-            getKey: (id: IDBValidKey) => request(staged.has(key(id)) ? id : undefined),
-            put: (value: unknown, id: IDBValidKey) => staged.set(key(id), structuredClone(value)),
-            delete: (id: IDBValidKey) => staged.delete(key(id))
-        })
-    });
-    queueMicrotask(() => {
-        while (!aborted && steps.length) steps.shift()!();
-        if (aborted) return;
-        if (mode === 'readwrite') data = staged;
-        tx.dispatchEvent(new Event('complete'));
-        tx.oncomplete();
-    });
-    return tx;
-}
-const db = { name: 'activity-port', transaction } as unknown as IDBDatabase;
-const io = {
-    db, initDb: (done: () => void) => done(),
-    beginTransaction: (mode: IDBTransactionMode) => transaction('files', mode)
-};
-mock.module('storage', () => ({ Storage: { cache: { io } } }));
-if (!globalThis.indexedDB) {
-    Object.defineProperty(globalThis, 'indexedDB', {
-        configurable: true, value: { cmp: (a: string, b: string) => a.localeCompare(b) }
-    });
-    afterAll(() => { Reflect.deleteProperty(globalThis, 'indexedDB'); });
-}
+const storage = transactionFixture();
+const { db } = storage;
 const { activityPort, selectHistory } = await import('../revisions/activity-port');
 const { grantSecret, state } = await import('../store');
 
@@ -88,14 +40,14 @@ const select = (enabled: boolean) => selectHistory(fileId, root, vaultId, enable
 const manifest = encodeHistory(vaultId, rows);
 
 function directory(...list: Device[]) {
-    data.set(key(['device-sync-devices', 1]), list);
+    storage.seed(['device-sync-devices', 1], list);
 }
 function save(record: VaultState) {
-    data.set(key(vaultStateKey(fileId)), record);
+    storage.seed(vaultStateKey(fileId), record);
 }
 beforeEach(() => {
-    beforeWrite = undefined;
-    data = new Map([[key(fileId), payloads[0]]]);
+    storage.reset();
+    storage.seed(fileId, payloads[0]);
     directory(device);
     save({ peers: [link], copyGrants: [grant] });
 });
@@ -133,13 +85,13 @@ test('opt-in needs a shared vault with an editor and the full roster, but withdr
 });
 
 test('a new admission in another tab between reading the roster and enabling history aborts the write', async () => {
-    beforeWrite = () => directory({ ...device, admission: nonce() });
+    storage.beforeWrite = () => directory({ ...device, admission: nonce() });
     await expect(select(true)).rejects.toThrow();
     expect((await state(fileId)).historyShare).toBeUndefined();
 });
 
 test('a new member joining during opt-in requires reviewing the expanded roster', async () => {
-    beforeWrite = () => directory(device, node);
+    storage.beforeWrite = () => directory(device, node);
     await expect(select(true)).rejects.toThrow('stale roster');
     expect((await state(fileId)).historyShare).toBeUndefined();
 });
@@ -251,7 +203,7 @@ test('recheck the recipient grant, pairing and confirmation at write time', asyn
         directory(device);
         const port = receive();
         await port.missing(manifest);
-        beforeWrite = () => directory({ ...device, ...change });
+        storage.beforeWrite = () => directory({ ...device, ...change });
         await expect(port.accept(heads[1], payloads[1])).rejects.toThrow();
     }
     expect(await journal.has(db, current)).toBe(false);

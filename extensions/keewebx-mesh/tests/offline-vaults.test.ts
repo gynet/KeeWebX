@@ -50,8 +50,13 @@ function fixture(me: Identity = phone, shares: Access['shares'] = []) {
     function connect() {
         const session = vaults.session(node, me, () => true)!;
         const frames: Array<{ fields: string[]; body?: unknown; signal?: AbortSignal }> = [];
+        const greetings: string[][] = [];
         let sent = Promise.withResolvers<void>();
         session.events.ready(async (fields, payload, signal) => {
+            if (fields[0] === 'member-hello') {
+                greetings.push(fields);
+                return;
+            }
             frames.push({ fields, body: payload && decodeOffline(payload), signal });
             sent.resolve();
             sent = Promise.withResolvers<void>();
@@ -63,7 +68,7 @@ function fixture(me: Identity = phone, shares: Access['shares'] = []) {
             return frame;
         }
         const list = (...items: unknown[]) => session.events.message(['list'], encodeOffline(items));
-        return { ...session, list, receive, frames };
+        return { ...session, list, receive, frames, greetings };
     }
     return { vaults, notify, access, permissions, connect };
 }
@@ -463,4 +468,62 @@ test('a backup recheck can only reissue current local grants for that stored vau
     await Promise.resolve();
     expect(permissions).not.toHaveBeenCalled();
     expect(link.frames).toHaveLength(0);
+});
+
+test('only a node that negotiated edits receives the extra grant, never a private or backup-only vault', async () => {
+    const sender = fixture(author, [{ fileId, sourceId, recipients: [{ id, key: recipient.key }] }]);
+    const channel = sender.connect();
+    await channel.receive('retain');
+    channel.backedUp(sourceId, snapshot);
+    const legacy = await channel.receive('access', sourceId);
+    expect((legacy.body as typeof grant[])[0].edits).toBeUndefined();
+    expect([...sender.vaults.memberLinks(fileId)]).toHaveLength(0);
+    expect(channel.greetings).toEqual([['member-hello']]);
+    await channel.events.message(['member-ready']);
+    const access = await channel.receive('member-access', sourceId);
+    const signed = await verifyOfflineGrant((access.body as unknown[])[0]);
+    expect(signed.edits).toBeTruthy();
+    expect(signed.owner).toBe(author.publicKey);
+    expect(signed.recipient).toBe(recipient.key);
+    expect([...sender.vaults.memberLinks(fileId)]).toHaveLength(1);
+    sender.access.shares[0].recipients = [];
+    sender.vaults.changed();
+    await channel.receive('retain');
+    expect((await channel.receive('member-access', sourceId)).body).toEqual([]);
+    await Promise.resolve();
+    expect([...sender.vaults.memberLinks(fileId)]).toHaveLength(0);
+    expect([...sender.vaults.memberLinks('other-vault')]).toHaveLength(0);
+    channel.events.closed();
+});
+
+test('a stored member receipt cannot survive grant withdrawal or a replacement session', async () => {
+    const { vaults, connect, ...link } = await reader();
+    expect([...vaults.memberLinks(fileId, id)]).toHaveLength(0);
+    expect(link.greetings).toEqual([['member-hello']]);
+    await link.events.message(['member-ready']);
+    const [{ link: live }] = [...vaults.memberLinks(fileId, id)];
+    live.receipts.set(id, { head, status: 'stored' });
+    expect(vaults.memberStatus(node.key, id, head)).toBe('stored');
+    expect(vaults.memberStatus(node.key, id, nonce())).toBeUndefined();
+    await link.list();
+    expect(vaults.memberStatus(node.key, id, head)).toBeUndefined();
+    await link.list(grant);
+    live.receipts.set(id, { head, status: 'stored' });
+    connect();
+    expect(vaults.memberStatus(node.key, id, head)).toBeUndefined();
+    expect(live.channel.ready).toBe(false);
+});
+
+test('a newly connected owner issues edit access with its first backup before any runtime tick', async () => {
+    const sender = fixture(author, [{ fileId, sourceId, recipients: [{ id, key: recipient.key }] }]);
+    const channel = sender.connect();
+    await channel.receive('retain');
+    expect(channel.greetings).toEqual([['member-hello']]);
+    await channel.events.message(['member-ready']);
+    channel.backedUp(sourceId, snapshot);
+    const first = await channel.receive('member-access', sourceId);
+    const authorized = await verifyOfflineGrant((first.body as unknown[])[0]);
+    expect(authorized.edits).toBeTruthy();
+    expect(authorized.recipient).toBe(recipient.key);
+    channel.events.closed();
 });

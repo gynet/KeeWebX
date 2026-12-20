@@ -27,7 +27,7 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
     const offline = options.store && offlineVaults(options.store, local,
-        offlineIndex(directory, current), lifetime, options.diagnostic);
+        offlineIndex(directory, current), lifetime, options.diagnostic, options.backup);
     const changes = new EventTarget();
     const sessions = new Map<string, { peer: RosterPeer; controller: AbortController }>();
     const tasks = new Set<Promise<void>>();

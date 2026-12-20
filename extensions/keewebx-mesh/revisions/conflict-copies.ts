@@ -4,7 +4,7 @@ import { fileRecords } from 'storage/file-records';
 import { discardLegacyVisibility, vaultStateKey } from '../records';
 import type { VaultState } from '../store';
 import { notifyReportCommit } from './report-changes';
-import { fileTransaction, listRecords, sameBytes, type Guard } from './transaction';
+import { fileTransaction, listRecords, sameBytes, type CheckWrite, type Guard } from './transaction';
 
 export interface ConflictCopy {
     readonly id: string;
@@ -45,7 +45,8 @@ export function conflictCopies(db: IDBDatabase, fileId: string, vaultId: string,
     return {
         // The host already opened both KDBX files with the current credentials
         // and checked their roots. Recheck bytes and the grant at commit time.
-        async stage(local: Candidate, incoming: Candidate, edit: (state: VaultState, copy: Candidate) => void) {
+        async stage(local: Candidate, incoming: Candidate, edit: (state: VaultState, copy: Candidate) => void,
+            validate?: CheckWrite) {
             current();
             const here = snapshot(local), there = snapshot(incoming);
             check(here.head !== there.head && await hash(here.bytes) === here.head &&
@@ -57,6 +58,7 @@ export function conflictCopies(db: IDBDatabase, fileId: string, vaultId: string,
                     const record: VaultState = state.result;
                     check(record && Array.isArray(record.peers), 'missing grant');
                     discardLegacyVisibility(record);
+                    validate?.({ store, read });
                     edit(record, there);
                     store.put(record, vaultStateKey(fileId));
                     notifyReportCommit(store, fileId);

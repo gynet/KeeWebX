@@ -28,6 +28,27 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 | `sync` | Exchange, receipts, live updates and runtime scheduling |
 | `headless` | Multi-editor KDBX scenarios, the SQLite receiver, continuous local copies, concurrent writers and backup recovery |
 
+## Sharing through Headless (Beta 16)
+
+Network membership identifies devices. The original vault owner decides
+which of those devices can access the vault. A network ownership transfer
+does not issue a vault grant. Private vaults issue no offers, and a
+backup-only vault sends no recipient grants to the node.
+
+For a shared vault, Headless accepts edits from authorized members and
+compares their parent version with the latest shared version in SQLite.
+A competing save is retained separately. An unlocked browser merges the
+current version against its local checkpoint. A storage receipt never
+advances a browser's direct sync confirmation.
+
+Run `bun run test:mesh sync conflicts headless` to exercise this path.
+[The offline exchange test](tests/member-exchange.test.ts) closes the
+original session, edits real KDBX files in two isolated browser models
+and uses a single Headless SQLite store. It checks simultaneous saves,
+independent edits and conflicting values over in-memory channels.
+[The owner tests](tests/owner-merge.test.ts) cover replay after restart,
+direct sync arriving first and changes based on another member's edit.
+
 ## Version history (Beta 13)
 
 Use the **Versions** tests to check the optional history exchange. In the browser,

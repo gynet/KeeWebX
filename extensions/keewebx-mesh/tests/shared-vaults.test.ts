@@ -81,6 +81,31 @@ function currentMode() {
     return control.value ?? control.getAttribute('value');
 }
 
+function description(control: HTMLSelectElement | HTMLInputElement) {
+    const id = control.getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    const hints = Array.from(root.getElementsByTagName('small')).filter(hint => hint.getAttribute('id') === id);
+    expect(hints).toHaveLength(1);
+    return hints[0].textContent;
+}
+
+test('each mode explains its scope even before opening vault details', async () => {
+    await show([], undefined, { expanded: false });
+    expect(Array.from(mode().getElementsByTagName('option'), option => option.textContent))
+        .toEqual(['Private', 'Backup only', 'Share with all members']);
+    expect(description(mode())).toContain('trusted devices');
+    expect(description(mode())).toContain('private backup to Archive');
+    await show([node, backup], undefined, { expanded: false });
+    expect(description(mode())).toBe('Encrypted backup from this device to Archive only. Other members can’t download it.');
+    expect(description(checkbox(backupLabel))).toBe('Encrypted backup only. Other members can’t download it.');
+    await show([node, phone, backup], undefined, { expanded: false });
+    expect(description(mode())).toContain('Two-way sync lets every member edit this vault.');
+    expect(description(mode())).toContain('Share only with devices you trust.');
+    expect(description(mode())).toContain('latest Headless backup from Archive even when this device is offline');
+    expect(description(mode())).not.toContain(backup.name);
+    expect(allowCopies).not.toHaveBeenCalled();
+});
+
 test('a retained backup never contributes to a Mesh mode or a group write', async () => {
     await show([backup]);
     expect(checkbox(backupLabel).checked).toBe(true);
@@ -111,6 +136,7 @@ test('partial sharing is explicit and switching to backup only commits both chan
     expect(currentMode()).toBe('partial');
     expect(mode().getElementsByTagName('option')[0].hasAttribute('disabled')).toBe(true);
     expect(root.textContent).toContain('Partially shared');
+    expect(description(mode())).toBe('Current access · Phone, Archive');
     await select('partial');
     await select('invalid');
     expect(allowCopies).not.toHaveBeenCalled();
@@ -120,10 +146,12 @@ test('partial sharing is explicit and switching to backup only commits both chan
     await show([node, second, backup], list);
     expect(currentMode()).toBe('backup');
     expect(root.textContent).not.toContain('Partially shared');
+    expect(description(mode())).toContain('Archive, Studio only');
     await select('all');
     expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true, []);
     await show([node], list);
     expect(currentMode()).toBe('partial');
+    expect(description(mode())).toBe('Current access · Archive');
     await select('none');
     expect(allowCopies).toHaveBeenLastCalledWith(file, [], true, [node]);
 });
@@ -157,14 +185,18 @@ test('Headless-only and browser-only groups use a single, accurately named check
     await show([], [node]);
     expect(root.getElementsByTagName('input')).toHaveLength(1);
     expect(root.textContent).not.toContain('Share with all members');
-    expect(root.textContent).toContain('Back up only');
+    expect(root.textContent).toContain('Backup only');
+    expect(description(checkbox(nodeLabel))).toContain('to Archive only');
+    expect(description(checkbox(nodeLabel))).toContain('Other members can’t download it');
     await toggle(nodeLabel);
     expect(allowCopies).toHaveBeenCalledWith(file, [node], true);
     const destination = { key: node.key } as StorageTarget;
     await show([], [phone, node], { targets: new Map([[node.key, destination]]) });
     expect(root.getElementsByTagName('input')).toHaveLength(1);
     expect(root.getElementsByTagName('select')).toHaveLength(0);
-    expect(root.textContent).not.toContain('Back up only');
+    expect(root.textContent).not.toContain('Backup only');
+    expect(description(checkbox(groupLabel))).toContain('Two-way sync lets every member edit');
+    expect(description(checkbox(groupLabel))).not.toContain('Archive');
     await toggle(groupLabel);
     expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true);
 });
@@ -175,6 +207,7 @@ test('a rejected scope change never replaces the saved mode', async () => {
     await select('all');
     expect(root.textContent).toContain('Could not update sync data');
     expect(currentMode()).toBe('backup');
+    expect(description(mode())).toContain('Other members can’t download it.');
     expect(checkbox(backupLabel).checked).toBe(true);
     await select('none');
     expect(allowCopies.mock.calls).toEqual([[file, [phone], true, []], [file, [], true, [node]]]);
@@ -186,6 +219,9 @@ test('linked browsers and individual backup choices stay separate from roster me
     const linkedLabel = 'Share Work with linked devices';
     await show([linked, backup], [linked, backup, other, phone]);
     expect(checkbox(linkedLabel).checked).toBe(true);
+    expect(description(checkbox(linkedLabel))).toContain('linked devices edit this vault');
+    expect(description(checkbox(backupLabel))).toContain('Encrypted backup only');
+    expect(description(checkbox('Back up Work to Studio'))).toContain('Encrypted backup only');
     expect(checkbox(groupLabel).indeterminate).toBe(false);
     await toggle(linkedLabel);
     await toggle(groupLabel);

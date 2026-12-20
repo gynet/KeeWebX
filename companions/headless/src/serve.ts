@@ -92,7 +92,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         try {
             channel = await catalog(transport, local, network, peer, {
                 role: 'headless', current: available, deviceName, deviceVersion: version, roster, recovery,
-                offline: roster && offline?.session(peer.key, available),
+                offline: roster && offline?.session(peer.key, available, diagnostic),
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
                 },

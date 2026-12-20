@@ -280,7 +280,7 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     }
     async function confirmedAtHome(initial = false) {
         const summary = panelStatus.locator('summary');
-        await expect(summary).toHaveText('Mesh · 1 of 1 confirmed', { timeout: 30_000 });
+        await expect(summary).toHaveText('Mesh · Backups 1 of 1', { timeout: 30_000 });
         await expect(home.locator(':scope > .vault-headless, :scope > .vault-share')).toHaveCount(0);
         if (initial) await expect(panelStatus).toHaveJSProperty('open', false);
         if (!await panelStatus.evaluate(el => (el as HTMLDetailsElement).open)) {
@@ -396,7 +396,9 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const controls = page.locator('.device-sync__vault .vault-sharing');
     await expect(controls.getByRole('checkbox')).toHaveCount(1);
     await expect(controls.getByRole('combobox')).toHaveCount(0);
-    await expect(controls.getByText(/^Back up only/)).toBeVisible();
+    await expect(controls.getByText(/^Backup only/)).toBeVisible();
+    await expect(backupOnly).toHaveAccessibleDescription(
+        `Encrypted backup from this device to ${deviceName} only. Other members can’t download it.`);
     await expect(backupOnly).toBeVisible();
     await expect(backupOnly).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);

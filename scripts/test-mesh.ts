@@ -27,16 +27,16 @@ const modules = new Map([
     ]],
     ['conflicts', [
         ...suites('core/vault', 'merge-notes', 'note-replay', 'vault-merge', 'vault-merge-fields'),
-        ...suites(mesh, 'mesh-host')
+        ...suites(mesh, 'mesh-host', 'conflict-review')
     ]],
     ['sync', [
         ...suites('core/ui', 'sync-contribution', 'vault-sync-host', 'vault-version-changes'),
-        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'received-backups', 'vault-reports', 'mesh-services', 'connection-log', 'network-diagnostics'),
+        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'received-backups', 'member-channel', 'member-sync', 'member-backups', 'member-exchange', 'owner-merge', 'vault-reports', 'mesh-services', 'connection-log', 'network-diagnostics'),
         ...suites(sync, 'offline', 'offline-catalog', 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [
         ...suites(mesh, 'headless-sync'),
-        ...suites('companions/headless', 'catalog-backup', 'kdbx-backups', 'inbox-client', 'inbox-cli', 'inbox-kdbx', 'follow', 'receiver', 'receiver-link',
+        ...suites('companions/headless', 'catalog-backup', 'member-backup', 'member-roundtrip', 'kdbx-backups', 'inbox-client', 'inbox-cli', 'inbox-kdbx', 'follow', 'receiver', 'receiver-link',
             'history', 'concurrent-writers', 'recovery', 'diagnostics', 'node-command', 'offline-index', 'offline-vaults', 'pair-device', 'relay', 'serve', 'serve-network')
     ]]
 ]);

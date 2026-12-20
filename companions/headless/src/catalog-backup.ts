@@ -23,10 +23,13 @@ export async function saveCatalogCopy(store: HeadlessStore, local: Identity, pee
     const key = peer.key;
     // Register before the first await. A replacement session can arrive
     // while the previous transfer is still resolving its owner or flushing.
-    const lane = key + '/' + id;
+    return serialCatalogWrite(store, key + '/' + id,
+        async () => persist(store, local, await ownerTag(peer, id), name, copy, current, backup));
+}
+
+export async function serialCatalogWrite(store: HeadlessStore, lane: string, run: () => Promise<Delivery>) {
     const queue = deliveries.get(store) ?? new Map<string, Promise<Delivery>>();
     deliveries.set(store, queue);
-    const run = async () => persist(store, local, await ownerTag(peer, id), name, copy, current, backup);
     const previous = queue.get(lane);
     const pending = previous ? previous.then(run, run) : run();
     queue.set(lane, pending);
@@ -34,7 +37,7 @@ export async function saveCatalogCopy(store: HeadlessStore, local: Identity, pee
     finally { if (queue.get(lane) === pending) queue.delete(lane); }
 }
 
-async function catalogHistory(store: HeadlessStore, local: Identity, vaultId: string, current: () => void) {
+export async function catalogHistory(store: HeadlessStore, local: Identity, vaultId: string, current: () => void) {
     current();
     const graph = await revisionGraph(vaultId, await store.list(vaultId), current);
     if (graph.missing.length) throw new StorageError('incomplete');

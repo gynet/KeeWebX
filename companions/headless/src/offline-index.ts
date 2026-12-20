@@ -16,7 +16,9 @@ const fields = [
 function records(value: unknown): value is OfflineGrant[] {
     if (!Array.isArray(value) || value.length > maxRecords) return false;
     for (const grant of value) {
-        if (!grant || typeof grant !== 'object' || Array.isArray(grant) || Object.keys(grant).length !== fields.length ||
+        if (!grant || typeof grant !== 'object' || Array.isArray(grant)) return false;
+        const extended = Object.hasOwn(grant, 'edits');
+        if ((extended && typeof grant.edits !== 'string') || Object.keys(grant).length !== fields.length + Number(extended) ||
             !fields.every(key => Object.hasOwn(grant, key) && typeof grant[key] === 'string')) return false;
     }
     return true;

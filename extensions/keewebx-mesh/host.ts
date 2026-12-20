@@ -2,12 +2,14 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { Storage } from 'storage';
 import { getSessionAccess } from 'comp/app/session-access';
+import type { FieldConflict } from 'comp/app/vault-merge';
 import { check, hash } from '@keewebx/crypto';
 import { maxBytes } from '@keewebx/p2p/transport';
 import type { Snapshot, VaultHost } from '@keewebx/sync/exchange';
 import { canSyncVault, createVaultSyncHost, hasSavedVault, readSharedVault, reviewVaultMerge, vaultReadGuard } from 'app/vault-sync-host';
 import { blocksVaultReplacement } from 'app/pending-drafts';
 import { activityStore, optionalOrigin } from './revisions/activity';
+import { clearMemberReview, memberBranches, rememberDirectEdit } from './revisions/member-branches';
 import { sameBytes } from './revisions/transaction';
 import { cacheDb, deviceIdentity, openConflictCopies, saved, state, update, type Peer, type VaultState } from './store';
 import { scope } from './enrollment';
@@ -66,7 +68,17 @@ export function recoveryGuard(model: AppModel, file: FileModel, current: () => v
     return vaultReadGuard(model, file, vaultAccess(model, file.id, current));
 }
 
+// Headless can deliver an edit whose earlier baseline has already expired.
+// Its archived copies remain reviewable, even with a newer live receipt.
+export async function memberReviewStatus(file: FileModel, peer: Peer, current: () => void) {
+    if (!peer.scope || !peer.grantId || !peer.pendingHead || !peer.conflictBase) return;
+    const branches = memberBranches(await cacheDb(), file.id, peer.scope, peer.key, current);
+    return branches.reviewStatus(peer.grantId, peer.pendingHead);
+}
+
 type DeviceVaultHost = VaultHost & {
+    review(): Promise<{ head: string; mode: 'initial' | 'expired' | 'manual' | 'current' } |
+        { head: string; mode: 'merge'; conflicts: FieldConflict[] }>;
     reviewFirstSync(): Promise<string>;
     keepLocal(expected: string): Promise<void>;
     onVaultSaved(callback: () => void): () => void;
@@ -84,7 +96,7 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
         return peer;
     }
     const activity = pair.scope && activityStore(id, pair.scope);
-    let installing: Pick<Snapshot, 'head' | 'origin'> & { merge: boolean } | undefined;
+    let installing: Pick<Snapshot, 'head' | 'origin'> & { merge: boolean; memberHead?: string } | undefined;
     const vault = createVaultSyncHost(model, file, {
         ...vaultAccess(model, id, current),
         commit(expected, next, validate) {
@@ -93,12 +105,15 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
                 const peer = forWrite(record);
                 if (activity && installing) {
                     const { head, origin, merge } = installing;
+                    const input = resolving ? peer.pendingHead : installing.memberHead ?? next.head;
+                    if (input) rememberDirectEdit(store, id, peer, input);
                     activity.append({ store, read }, expected, {
                         prior: head, head: next.head, kind: merge ? 'merge' : 'receive',
                         origin: origin?.contentHash === next.head ? origin : undefined
                     });
                 }
                 if (resolving) peer.resolved = { head: next.head, replaces: peer.pendingHead! };
+                clearMemberReview(store, id, peer);
                 delete peer.pending;
                 delete peer.pendingHead;
                 delete peer.conflictBase;
@@ -108,6 +123,11 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
     async function activePeer() {
         vault.assertCurrent();
         const peer = find(await state(id));
+        // A fresh live round cannot acknowledge away a pending Headless edit.
+        // A round already in flight is also pinned by forWrite() above.
+        if (!resolving && peer.pendingHead) {
+            check(!await memberReviewStatus(file, peer, current), 'member review required');
+        }
         vault.assertCurrent();
         return peer;
     }
@@ -121,10 +141,10 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
         return { bytes, head, origin, base: peer.head || '', pending: peer.pendingHead,
             replaces: peer.resolved?.head === head ? peer.resolved.replaces : undefined };
     }
-    function change(head: string, edit: (peer: Peer, record: VaultState, bytes: ArrayBuffer) => void) {
-        return vault.updateMetadata(head, (bytes, validate) => update(id, record => {
+    function change(head: string, edit: (peer: Peer, record: VaultState, bytes: ArrayBuffer, store: IDBObjectStore) => void) {
+        return vault.updateMetadata(head, (bytes, validate) => update(id, (record, store) => {
             validate();
-            edit(forWrite(record), record, bytes);
+            edit(forWrite(record), record, bytes, store);
         }, bytes, undefined, validate));
     }
     function stage(local: Snapshot, remote: { bytes: ArrayBuffer; head: string }, sharedBase: boolean) {
@@ -144,11 +164,11 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
         });
     }
     async function install({ head, base }: Snapshot, bytes: ArrayBuffer, origin?: Snapshot['origin'],
-        merge = resolving): Promise<Snapshot> {
+        merge = resolving, memberHead?: string): Promise<Snapshot> {
         // Only a newly serialized merge is a local edit. Relaying another
         // member's exact snapshot must preserve its original attribution.
         check(!installing, 'concurrent installation');
-        installing = { head, merge, origin };
+        installing = { head, merge, origin, memberHead };
         try {
             if (merge && pair.scope) installing.origin = await optionalOrigin(pair.scope, bytes, deviceIdentity);
             const installed = await vault.applySnapshot(head, bytes);
@@ -161,17 +181,28 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
             installing = undefined;
         }
     }
-    async function firstSync(expected?: string) {
+    async function inspect(expected?: string) {
         check(resolving, 'stale review');
         const peer = await activePeer();
-        check(!peer.head && !peer.confirmed && !peer.conflictBase && !peer.base, 'has baseline');
         const { pending, pendingHead } = peer;
-        observed = { pendingHead };
-        const { head } = await vault.getEncryptedSnapshot();
-        check((expected === undefined || head === expected) && pending && pendingHead && head !== pendingHead, 'stale review');
-        const result = await vault.mergeSnapshots(head, pending);
-        check(result.kind === 'review' && result.head === pendingHead, 'stale review');
-        return { head, incoming: pendingHead, bytes: result.bytes };
+        check(pending && pendingHead, 'stale review');
+        observed = { pendingHead, head: peer.head, conflictBase: peer.conflictBase };
+        const local = await vault.getEncryptedSnapshot();
+        const { head } = local;
+        check((expected === undefined || head === expected) && await hash(pending) === pendingHead, 'stale review');
+        const initial = !peer.head && !peer.confirmed && !peer.conflictBase && !peer.base;
+        const expired = !initial && await memberReviewStatus(file, peer, current) === 'expired';
+        const copy = { head, incoming: pendingHead, bytes: pending };
+        if (initial || expired) {
+            const result = await vault.mergeSnapshots(head, pending);
+            await activePeer();
+            if (result.kind === 'equal') return { ...copy, mode: 'current' as const };
+            check(result.kind === 'review' && result.head === pendingHead, 'stale review');
+            return { ...copy, mode: expired ? 'expired' as const : 'initial' as const };
+        }
+        const plan = await reviewPlan(model, file, peer, { ...local, base: peer.head ?? '' }, current);
+        return plan.mode === 'merge' ? { ...copy, mode: plan.mode, conflicts: plan.conflicts } :
+            { ...copy, mode: plan.mode };
     }
     return {
         read, install, onVaultSaved: vault.onVaultSaved,
@@ -183,19 +214,29 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
             await activePeer();
             return result.kind === 'equal';
         },
+        async review() {
+            const result = await inspect();
+            const { mode, head } = result;
+            return mode === 'merge' ? { mode, head, conflicts: result.conflicts } : { mode, head };
+        },
         async reviewFirstSync() {
-            const { head } = await firstSync();
-            await activePeer();
+            const { head, mode } = await inspect();
+            check(mode === 'initial' || mode === 'expired', 'has baseline');
             return head;
         },
         async keepLocal(expected) {
-            const { bytes, incoming } = await firstSync(expected);
-            await change(expected, (peer, record) => {
-                check(!peer.head && !peer.confirmed && !peer.conflictBase && !peer.base, 'has baseline');
-                record.previous = bytes;
-                peer.resolved = { head: expected, replaces: incoming };
+            const { bytes, incoming, mode } = await inspect(expected);
+            check(mode !== 'merge', 'merge available');
+            await change(expected, (peer, record, _local, store) => {
+                check(mode !== 'initial' || (!peer.head && !peer.confirmed && !peer.conflictBase && !peer.base), 'has baseline');
+                if (expected !== incoming) record.previous = bytes;
+                rememberDirectEdit(store, id, peer, incoming);
+                if (expected !== incoming) peer.resolved = { head: expected, replaces: incoming };
+                else delete peer.resolved;
+                clearMemberReview(store, id, peer);
                 delete peer.pending;
                 delete peer.pendingHead;
+                delete peer.conflictBase;
             });
         },
         async reconcile(local, bytes, sharedBase, origin) {
@@ -206,12 +247,18 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
                 await activePeer();
                 return local;
             }
-            if (result.kind === 'merged') return install(local, result.bytes, origin, !sameBytes(result.bytes, bytes));
+            if (result.kind === 'merged') {
+                const merged = !sameBytes(result.bytes, bytes);
+                const input = merged && pair.scope && !pair.source ? await hash(bytes) : undefined;
+                return install(local, result.bytes, origin, merged, input);
+            }
             await stage(local, result, sharedBase);
             return undefined;
         },
         async confirm({ head }) {
-            await change(head, (peer, _record, bytes) => {
+            await change(head, (peer, _record, bytes, store) => {
+                if (peer.confirmed && peer.head && peer.head !== head) rememberDirectEdit(store, id, peer, peer.head);
+                clearMemberReview(store, id, peer);
                 delete peer.pending;
                 delete peer.pendingHead;
                 delete peer.conflictBase;
@@ -229,11 +276,19 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
 export async function reviewPlan(model: AppModel, file: FileModel, peer: Peer, { base, head }: Snapshot,
     current: () => void, picks: ('local' | 'remote')[] = []) {
     const incoming = peer.pendingHead;
-    check(peer.base && peer.pending && incoming && peer.conflictBase === base, 'missing baseline');
+    const ancestor = peer.conflictBase;
+    check(peer.pending && incoming && ancestor && (peer.head ?? '') === base, 'missing baseline');
     const id = file.id, find = grant(peer, true);
     return reviewVaultMerge(model, file, vaultAccess(model, id, current), head, picks, async () => {
         const stored = find(await state(id));
-        check(stored.base && stored.pending && stored.head === base && stored.conflictBase === base, 'stale review');
-        return { base: { bytes: stored.base, head: base }, pending: { bytes: stored.pending, head: incoming } };
+        check(stored.pending && (stored.head ?? '') === base && stored.conflictBase === ancestor, 'stale review');
+        const pending = { bytes: stored.pending, head: incoming };
+        if (ancestor === base && stored.base) return { base: { bytes: stored.base, head: base }, pending };
+        // A second contribution through Headless may build on a previous
+        // member edit without a new direct exchange. Keep the last real
+        // receipt intact and review against the saved branch ancestor.
+        check(stored.scope && stored.grantId, 'missing member baseline');
+        const branches = memberBranches(await cacheDb(), id, stored.scope, stored.key, current);
+        return { base: await branches.reviewBase(stored.grantId, incoming, ancestor), pending };
     });
 }

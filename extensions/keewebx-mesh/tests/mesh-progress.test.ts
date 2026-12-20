@@ -1,5 +1,7 @@
 import { test, expect } from 'bun:test';
-import { backupState, progressFor, receivedMembers, vaultDeviceProgress, type BackupReceipt, type Receipt } from '../progress';
+import {
+    backupState, progressFor, receivedBackupState, receivedMembers, vaultDeviceProgress, type BackupReceipt, type Receipt
+} from '../progress';
 import type { Device } from '../store';
 
 function receipt(key: string, fields: Partial<Receipt> = {}): Receipt {
@@ -12,15 +14,48 @@ function backup(key: string, state: BackupReceipt['backup'] = 'confirmed'): Back
     return { key, name: 'Studio', status: 'online', backup: state };
 }
 
-test('the sidebar counts backup receipts, independent of online presence', () => {
-    expect(vaultDeviceProgress([], [], [])).toEqual({ peers: [], backups: [], members: [], total: 0, confirmedCount: 0 });
+test('the sidebar counts backups independently from editor receipts and online presence', () => {
+    expect(vaultDeviceProgress([], [], [])).toEqual({
+        peers: [], backups: [], members: [], total: 0, confirmedCount: 0, confirmedBackups: 0
+    });
     const online = backup('a', 'unconfirmed');
     const offline = { ...backup('b'), status: 'disconnected' as const };
-    expect(vaultDeviceProgress([], [], [online])).toMatchObject({ total: 1, confirmedCount: 0 });
-    expect(vaultDeviceProgress([], [], [offline])).toMatchObject({ total: 1, confirmedCount: 1 });
+    expect(vaultDeviceProgress([], [], [online])).toMatchObject({ total: 0, confirmedCount: 0, confirmedBackups: 0 });
+    expect(vaultDeviceProgress([], [], [offline])).toMatchObject({ total: 0, confirmedCount: 0, confirmedBackups: 1 });
     // Same display name, different devices.
     expect(vaultDeviceProgress([], [], [online, offline, backup('c', 'unsaved')]))
-        .toMatchObject({ total: 3, confirmedCount: 1 });
+        .toMatchObject({ total: 0, confirmedCount: 0, confirmedBackups: 1 });
+});
+
+test('two confirmed editors stay confirmed when their backup node is unavailable', () => {
+    const editors = [receipt('one'), receipt('two')];
+    const node = { ...backup('mini', 'unconfirmed'), status: 'disconnected' as const };
+    expect(vaultDeviceProgress(editors, editors, [node])).toMatchObject({ total: 2, confirmedCount: 2, confirmedBackups: 0 });
+    expect(vaultDeviceProgress(editors, [], [backup('mini')])).toMatchObject({ total: 2, confirmedCount: 0, confirmedBackups: 1 });
+});
+
+test('a member receipt requires an online node offering a different snapshot of a saved vault', () => {
+    const unexpected = (): never => { throw Error('unexpected member receipt lookup'); };
+    expect(receivedBackupState(false, 'online', 'mine', 'owner', unexpected)).toBe('unsaved');
+    for (const presence of ['offline', 'disconnected', 'connecting', 'paused'] as const) {
+        expect(receivedBackupState(true, presence, 'mine', 'owner', unexpected)).toBe('unconfirmed');
+    }
+    expect(receivedBackupState(true, 'online', '', 'owner', unexpected)).toBe('unconfirmed');
+    expect(receivedBackupState(true, 'online', 'mine', undefined, unexpected)).toBe('unconfirmed');
+    expect(receivedBackupState(true, 'online', 'mine', '', unexpected)).toBe('unconfirmed');
+    expect(receivedBackupState(true, 'online', 'same', 'same', unexpected)).toBe('confirmed');
+    expect(receivedBackupState(true, 'online', 'mine', 'owner', () => undefined)).toBe('different');
+});
+
+test('storing a member backup can confirm only that node, never the original owner', () => {
+    const owner = receipt('owner');
+    for (const status of ['sending', 'failed', 'stored'] as const) {
+        const state = receivedBackupState(true, 'online', 'mine', 'owner', () => status);
+        const node = backup('node', state);
+        const confirmedBackups = status === 'stored' ? 1 : 0;
+        expect(vaultDeviceProgress([owner], [], [node])).toMatchObject({ total: 1, confirmedCount: 0, confirmedBackups });
+        expect(vaultDeviceProgress([owner], [owner], [node])).toMatchObject({ total: 1, confirmedCount: 1, confirmedBackups });
+    }
 });
 
 test('a mixed sidebar counts each device once and keeps manual editor results on its backup row', () => {
@@ -28,10 +63,10 @@ test('a mixed sidebar counts each device once and keeps manual editor results on
     const node = backup('a');
     const report = vaultDeviceProgress([legacy, phone], [phone], [node]);
     expect(report).toEqual({
-        peers: [phone], backups: [{ node, peer: legacy }], members: [], total: 2, confirmedCount: 1
+        peers: [phone], backups: [{ node, peer: legacy }], members: [], total: 1, confirmedCount: 1, confirmedBackups: 1
     });
     expect(vaultDeviceProgress([legacy], [legacy], [backup('a', 'unconfirmed')]).confirmedCount).toBe(0);
-    expect(vaultDeviceProgress([legacy], [legacy], [node]).confirmedCount).toBe(1);
+    expect(vaultDeviceProgress([legacy], [legacy], [node])).toMatchObject({ total: 0, confirmedCount: 0, confirmedBackups: 1 });
 });
 
 function device(key: string): Device {
@@ -87,7 +122,8 @@ test('a confirmed backup never hides an editor conflict or counts it as confirme
     expect(review).toBe(true);
     const report = vaultDeviceProgress(selected, confirmed, [backup('a')]);
     expect(report.backups[0].peer).toBe(peer);
-    expect(report.total).toBe(1);
+    expect(report.total).toBe(0);
+    expect(report.confirmedBackups).toBe(1);
     expect(report.confirmedCount).toBe(0);
 });
 

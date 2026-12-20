@@ -129,8 +129,9 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
     // still identify this copy without opening another catalog.
     const here = selected.some(peer => peer.key === source?.key) ||
         listings.some(({ view }) => view?.available.some(offer => view.matches.get(offer.id) === file));
-    const backupConfirmed = !report.received && report.nodes.length > 0 && report.nodes.every(node => node.backup === 'confirmed');
-    const mixed = selected.length > 0 && (report.nodes.length > 0 || report.deviceProgress.members.length > 0);
+    const { total, confirmedBackups, members } = report.deviceProgress;
+    const backupConfirmed = !report.received && !report.review && report.nodes.length > 0 && confirmedBackups === report.nodes.length;
+    const mixed = total > 0 && (report.nodes.length > 0 || members.length > 0);
     const subtitle = report.received ? t('Original owner · {}', owner) :
         backupConfirmed && !mixed ? t('Backup confirmed for this version') :
             report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');
@@ -154,12 +155,13 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
             {report.description && !report.received && !mixed && backupConfirmed && <small class="muted">{report.description}</small>}
             {report.current && sharing && !selected.length && !report.nodes.length && report.queued === undefined &&
                 <small class="muted">{t('Browser storage · Mesh off')}</small>}
-            {sharing && selected.length > 0 &&
+            {report.review ? <small role="status">{t('Mesh · Review changes')}</small> : sharing && total > 0 &&
                 <small role="status">{mixed ? report.confirmations :
                     t('{} selected · {} synced before · {} confirmed this version', String(selected.length), String(synced), String(confirmed.length))}</small>}
+            {!total && report.nodes.length > 1 && <small role="status">{report.backupConfirmations}</small>}
             <StorageStatus model={model} file={file} report={report} />
             <VaultDeviceRows model={model} file={file} report={report} />
-            {report.current && selected.length > 0 && !mixed && <small class="muted">
+            {report.current && total > 0 && !mixed && <small class="muted">
                 {t('Saved locally · Awaiting confirmation on {} · Review needed on {}',
                     String(report.awaiting), String(report.reviewCount))}
             </small>}

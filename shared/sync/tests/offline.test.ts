@@ -2,7 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import { encode, generateIdentity, hash, identity, nonce, verify } from '@keewebx/crypto';
 import { issueDeviceRoster } from '@keewebx/mesh';
 import { offerId } from '../src/catalog';
-import { decodeOffline, encodeOffline, signOfflineGrant, verifyOfflineGrant, type OfflineGrant } from '../src/offline';
+import { decodeOffline, encodeOffline, signMemberEdit, signOfflineGrant, verifyMemberEdit, verifyMemberTip, verifyOfflineGrant, type OfflineGrant } from '../src/offline';
 
 const device = () => generateIdentity().then(identity);
 const [admin, owner, node, recipient] = await Promise.all([device(), device(), device(), device()]);
@@ -119,4 +119,36 @@ test('invalid UTF-8, malformed JSON and invalid encoder inputs never echo privat
         expect(() => encodeOffline(value)).toThrow(/^offline encoding$/);
     }
     expect(decodeOffline(encodeOffline({ grants: [] }))).toStrictEqual({ grants: [] });
+});
+
+test('the network owner cannot turn a snapshot grant into a shared edit', async () => {
+    const grant = await signOfflineGrant(owner, input, true);
+    const { edits, ...legacy } = grant;
+    expect(await verifyOfflineGrant(legacy)).toEqual(legacy);
+    await expect(verifyMemberTip({ grant: legacy })).rejects.toThrow();
+    const other = await signOfflineGrant(owner, { ...input, id: nonce(), head: nonce() }, true);
+    await expect(verifyOfflineGrant({ ...other, edits })).rejects.toThrow();
+    const manager = await signOfflineGrant(admin, input, true);
+    const bytes = Uint8Array.of(7).buffer;
+    const edit = await signMemberEdit(recipient, grant, input.head, bytes);
+    await expect(verifyMemberTip({ grant: manager, author: grant, edit })).rejects.toThrow();
+    await expect(verifyMemberTip({ grant: other, author: grant, edit })).rejects.toThrow();
+    await expect(verifyMemberTip({ grant, author: legacy, edit })).rejects.toThrow();
+});
+
+test('an edit is bound to its member, vault, network, node, parent and content', async () => {
+    const grant = await signOfflineGrant(owner, input, true);
+    const bytes = Uint8Array.of(7).buffer;
+    const edit = await signMemberEdit(recipient, grant, grant.head, bytes);
+    await verifyMemberEdit(grant, edit, bytes);
+    expect(await verifyMemberTip({ grant, author: grant, edit })).toEqual({ grant, author: grant, edit });
+    for (const change of [{ networkId: nonce() }, { owner: admin.publicKey }, { recipient: admin.publicKey },
+        { node: admin.publicKey }, { id: nonce() }, { sourceId: nonce() }]) {
+        await expect(verifyMemberEdit({ ...grant, ...change }, edit, bytes)).rejects.toThrow();
+    }
+    await expect(verifyMemberEdit(grant, { ...edit, base: nonce() }, bytes)).rejects.toThrow();
+    await expect(verifyMemberEdit(grant, edit, Uint8Array.of(6).buffer)).rejects.toThrow();
+    await expect(signMemberEdit(admin, grant, grant.head, bytes)).rejects.toThrow();
+    await expect(signMemberEdit(recipient, grant, edit.head, bytes)).rejects.toThrow();
+    await expect(signMemberEdit(recipient, grant, grant.head, new ArrayBuffer(0))).rejects.toThrow();
 });

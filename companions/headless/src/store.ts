@@ -10,6 +10,10 @@ import {
     type CompletedHistory, type HistoryRepairPlan, type HistoryReport, type RevisionIndex, type VaultHistory
 } from './history';
 import { StorageError, storageError } from './errors';
+import {
+    acknowledgeMemberEdit, indexMemberEdit, inspectMemberIndex, markMemberReady, memberRecord, memberTip,
+    type AppliedSnapshot, type MemberOrigin, type MemberRecord, type MemberWrite
+} from './member-index';
 import { openDirectory, prepareDirectory, publishExport, storeRoots, type StoreLocation } from './files';
 import {
     checkReceipts, createReceiptIndex, readReceipt, recordReceipt, storageFormat, type StorageReceipt
@@ -20,6 +24,14 @@ import {
 } from './sqlite';
 
 export interface HeadlessStore extends RevisionStore {
+    readonly memberEdits?: {
+        read(vaultId: string, revisionId: string): Promise<RevisionSnapshot | undefined>;
+        lookup(vaultId: string, head?: string): MemberRecord | undefined;
+        tip(source: MemberOrigin, root: string): MemberRecord | undefined;
+        append(snapshot: RevisionSnapshot, member: MemberWrite, guard: () => void): Promise<void>;
+        ready(vaultId: string, ordinal: number, guard: () => void): void;
+        acknowledge(vaultId: string, entry: MemberRecord, guard: () => void, applied?: AppliedSnapshot): void;
+    };
     close(): void;
 }
 
@@ -146,7 +158,8 @@ function adapter({ db, assertCurrent, checkSchema }: ReturnType<typeof open>,
     // Keep asynchronous verification outside the lock. A different connection
     // may commit in that gap, so compare data_version again under BEGIN IMMEDIATE.
     let checked: { vaultId: string; version: number } | undefined;
-    const insert = db.transaction(({ revision, bytes }: RevisionSnapshot, guard: () => void, version: number) => {
+    const insert = db.transaction(({ revision, bytes }: RevisionSnapshot, guard: () => void, version: number,
+        member?: MemberWrite) => {
         if (dataVersion(db) !== version) return false;
         const encoded = JSON.stringify(revision);
         if (bytes.byteLength > maxCiphertextBytes || Buffer.byteLength(encoded) > maxMetadataBytes) {
@@ -160,13 +173,14 @@ function adapter({ db, assertCurrent, checkSchema }: ReturnType<typeof open>,
         const { vaultId, revisionId } = revision;
         if (inserted.changes === 1) recordReceipt(db, vaultId, revisionId, bytes.byteLength);
         else readReceipt(db, vaultId, revisionId, bytes.byteLength);
+        if (member) indexMemberEdit(db, revision, member);
         authorizeCommit(guard);
         copy?.check();
         assertCurrent();
         return true;
     });
 
-    async function append(snapshot: RevisionSnapshot, guard: () => void) {
+    async function append(snapshot: RevisionSnapshot, guard: () => void, member?: MemberWrite) {
         const { vaultId } = snapshot.revision;
         // Retry only a stale preflight. Once the guard runs it must never be replayed.
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -187,7 +201,7 @@ function adapter({ db, assertCurrent, checkSchema }: ReturnType<typeof open>,
                 }
             }
             current();
-            if (insert.immediate(snapshot, guard, version)) {
+            if (insert.immediate(snapshot, guard, version, member)) {
                 checked = { vaultId, version };
                 return;
             }
@@ -195,19 +209,49 @@ function adapter({ db, assertCurrent, checkSchema }: ReturnType<typeof open>,
         throw new StorageError('busy');
     }
 
+    async function put(input: RevisionSnapshot, guard: () => void, member?: MemberWrite) {
+        try {
+            current();
+            let verified: RevisionSnapshot;
+            try { verified = await verifyRevisionSnapshot(input.revision.vaultId, input); }
+            catch { throw new StorageError('invalid-snapshot'); }
+            const { vaultId, revisionId } = verified.revision;
+            await append(verified, guard, member);
+            // A conflict may point to corrupt data. Verify the durable winner even on a retry.
+            if (!await read(current(), vaultId, revisionId)) throw new StorageError('integrity');
+            readReceipt(current(), vaultId, revisionId, verified.bytes.byteLength);
+        } catch (error) { throw storageError(error); }
+    }
+
+    function updateMember(guard: () => void, update: () => void) {
+        try {
+            current().transaction(() => {
+                update();
+                authorizeCommit(guard);
+                assertCurrent();
+            }).immediate();
+        } catch (error) { throw storageError(error); }
+    }
+
     return {
-        async putIfAbsent(input, guard) {
-            try {
-                current();
-                let verified: RevisionSnapshot;
-                try { verified = await verifyRevisionSnapshot(input.revision.vaultId, input); }
-                catch { throw new StorageError('invalid-snapshot'); }
-                const { vaultId, revisionId } = verified.revision;
-                await append(verified, guard);
-                // A conflict may point to corrupt data. Verify the durable winner even on a retry.
-                if (!await read(current(), vaultId, revisionId)) throw new StorageError('integrity');
-                readReceipt(current(), vaultId, revisionId, verified.bytes.byteLength);
-            } catch (error) { throw storageError(error); }
+        putIfAbsent(input, guard) { return put(input, guard); },
+        memberEdits: purpose ? undefined : {
+            read: readForConfirmation,
+            lookup(vaultId, head) {
+                try { return memberRecord(current(), vaultId, head); }
+                catch (error) { throw storageError(error); }
+            },
+            tip(source, root) {
+                try { return memberTip(current(), source, root); }
+                catch (error) { throw storageError(error); }
+            },
+            append(snapshot, member, guard) { return put(snapshot, guard, member); },
+            ready(vaultId, ordinal, guard) {
+                updateMember(guard, () => markMemberReady(db, vaultId, ordinal));
+            },
+            acknowledge(vaultId, entry, guard, applied) {
+                updateMember(guard, () => acknowledgeMemberEdit(db, vaultId, entry, applied));
+            }
         },
 
         async read(vaultId, revisionId) {
@@ -543,12 +587,14 @@ export async function* watchStore(directory: StoreLocation, signal: AbortSignal)
 
 async function inspectRecords(db: Database, vault?: string): Promise<IntegrityReport> {
     checkReceipts(db, vault);
+    const checkMember = inspectMemberIndex(db, vault);
     const keys = revisionKeys(db, vault);
     let bytes = 0;
     for (const { vaultId, revisionId } of keys) {
         if (vaultId === null || revisionId === null) throw new StorageError('integrity');
         const snapshot = await read(db, vaultId, revisionId);
         if (!snapshot) throw new StorageError('integrity');
+        if (checkMember) await checkMember(snapshot);
         bytes += snapshot.bytes.byteLength;
     }
     return { revisions: keys.length, bytes };

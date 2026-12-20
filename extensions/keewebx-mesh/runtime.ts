@@ -16,7 +16,8 @@ import { createTurnGrant, type Network, type PairTransport, type TurnInput } fro
 import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 import { replicate, retryDelay, type Replication } from '@keewebx/sync/replication';
 import { route } from '@keewebx/p2p/pairing';
-import { allowed, canAccessDevices, clean, eligible, ownsVault, recoveryGuard, vaultHost, reviewPlan } from './host';
+import { allowed, canAccessDevices, clean, eligible, memberReviewStatus, ownsVault, recoveryGuard, vaultHost, reviewPlan } from './host';
+import { MemberBackups } from './member-backups';
 import { browserMembership } from './membership/registry';
 import type { StorageTarget } from './revisions/destinations';
 import { browserLabel, normalizeMemberName, type MemberLabel } from './member-state';
@@ -144,7 +145,18 @@ class Runtime {
     private outboxes = new Map<FileModel, AbortController>();
     private index(file: FileModel, key: string) { return file.id + '/' + key; }
     private notify() { this.listeners.forEach(listener => listener()); }
-    constructor(private model: AppModel, readonly transport: PairTransport) {}
+    private readonly memberBackups: MemberBackups;
+    constructor(private model: AppModel, readonly transport: PairTransport) {
+        this.memberBackups = new MemberBackups(model, this.offlineVaults, () => this.notify(), (file, peer, review) => {
+            if (review) {
+                const link = this.links.get(this.index(file, peer));
+                if (link) this.stopLink(link);
+            }
+            this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
+            this.peerSessions.vaultReports.refresh(file);
+            this.notify();
+        });
+    }
     subscribe(fn: () => void) {
         this.listeners.add(fn);
         return () => { this.listeners.delete(fn); };
@@ -342,6 +354,7 @@ class Runtime {
     // A grant belongs to one vault. Changing that vault's storage must not
     // tear down authenticated sessions or clear receipts for its siblings.
     private detachVault(file: FileModel, retained?: Link) {
+        this.memberBackups.detach(file);
         this.catalogEpoch++;
         this.loading.delete(file);
         this.loaded.delete(file);
@@ -423,6 +436,7 @@ class Runtime {
         this.suspendTransfers(resetNotices);
     }
     private suspendTransfers(resetNotices = true) {
+        this.memberBackups.reset();
         this.joinRequests.reset();
         this.generation++;
         this.historyReads.abort();
@@ -927,7 +941,12 @@ class Runtime {
                     grant.grantId === peer.grantId && (grant.grantId === undefined || isDigest(grant.grantId)), 'stale grant');
                 return grant;
             };
-            activeGrant(record);
+            const savedPeer = activeGrant(record);
+            if (savedPeer.pending && savedPeer.conflictBase && await memberReviewStatus(file, savedPeer, verify)) {
+                this.stopLink(link);
+                this.notify();
+                return;
+            }
             const device = (await devices()).find(d => d.key === peer.key);
             check(device && await grantSecret(vault, device.secret) === peer.secret, 'grant');
             // Headless accepts encrypted backups on the device catalog. It
@@ -1073,6 +1092,8 @@ class Runtime {
             if (!this.active(file)) continue;
             if (this.loaded.has(file)) {
                 this.peerSessions.savedVersion(file);
+                this.memberBackups.tick(file, () => this.loaded.has(file) && this.active(file) &&
+                    !this.exiting && !this.withdrawals && !this.mutations.has(file) && clean(this.model, file));
                 for (const [key, link] of this.links) {
                     if (link.file !== file || link.status === 'review') continue;
                     if (link.retry && Date.now() >= link.retry) {
