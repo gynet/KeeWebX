@@ -1,4 +1,4 @@
-import { type Network, normalizeTurnUrl, validateNetwork } from '@keewebx/p2p/transport';
+import { type Network, validateNetwork } from '@keewebx/p2p/transport';
 
 export function defaultNetwork(): Network {
     return {
@@ -30,12 +30,4 @@ export function serviceFields(network: Network) {
 export function parseServices(fields: ReturnType<typeof serviceFields>): Network {
     const list = (value: string) => value.split(/\s+/).filter(Boolean);
     return validateNetwork({ relays: list(fields.relays), stun: list(fields.stun) });
-}
-
-// A static host may suggest an address. It cannot grant TURN access, alter
-// discovery settings or supply a username or password through this field.
-export function suggestedTurnUrl(value: string | null | undefined): string {
-    if (!value) return '';
-    try { return normalizeTurnUrl(value.trim()); }
-    catch { return ''; }
 }

@@ -74,7 +74,7 @@ Cross-site sync depends on your browser’s cookie policy and your server’s CO
 
 ## Mesh and Headless (Beta)
 
-**These features are in testing.** Try [Web and Headless Beta 12](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.12). The [stable 0.4 release](https://github.com/gynet/KeeWebX/releases/latest) does not include Mesh or Headless.
+**These features are in testing.** Try [Web and Headless Beta 13](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.13). The [stable 0.4 release](https://github.com/gynet/KeeWebX/releases/latest) does not include Mesh or Headless.
 
 - **Mesh (Beta)** connects your devices in a private network. Joining a network shares no vaults. For each vault you own, choose whether to share it with all members.
 - **[Headless (Beta)](companions/headless/README.md)** runs on a device you manage, such as a NAS or Mac mini. You can back up a vault there without sharing it with other members.

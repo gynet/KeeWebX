@@ -28,7 +28,7 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 | `sync` | Exchange, receipts, live updates and runtime scheduling |
 | `headless` | Multi-editor KDBX scenarios, the SQLite receiver, continuous local copies, concurrent writers and backup recovery |
 
-## Version history (unreleased)
+## Version history (Beta 13)
 
 Use the **Versions** tests to check the optional history exchange. In the browser,
 open **Mesh → Vaults** on the device that owns a shared vault, expand the vault

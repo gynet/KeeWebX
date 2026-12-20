@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from 'preact/ho
 import { turnExpiry, type TurnGrant, type TurnInput, type TurnKind } from '@keewebx/p2p/transport';
 import type { SessionAccess } from 'comp/app/session-access';
 import { currentLocale, t } from 'app/i18n';
-import { suggestedTurnUrl } from './services';
+import { suggestedTurnUrl } from './turn-suggestion';
 import { EncryptionHelp } from './encryption-help';
 import { useConnectionStatus } from './network-diagnostics';
 

@@ -2,16 +2,16 @@
 
 ## Install or upgrade
 
-Use [Web Beta](https://beta.keewebx.app/app) and Headless Beta 12 together.
-Download the [Beta 12 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.12)
+Use [Web Beta](https://beta.keewebx.app/app) and Headless Beta 13 together.
+Download the [Beta 13 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.13)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.12-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.12-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.12-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.12-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.13-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.13-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.13-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.13-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -21,7 +21,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.12-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.13-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 

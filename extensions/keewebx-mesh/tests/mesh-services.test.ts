@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
-import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork, suggestedTurnUrl } from '../services';
+import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork } from '../services';
+import { suggestedTurnUrl } from '../turn-suggestion';
 import { defaultDiscoveryRelays, suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
 
 test('first start, storage denial and corrupt settings cannot enable public services', () => {

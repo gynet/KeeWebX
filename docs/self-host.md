@@ -26,7 +26,7 @@ Leave **Direct only** selected if your devices can connect. If they cannot find 
 
 For builds with **Custom TURN**, you can use a coturn server or a provider that issues compatible temporary credentials. This also works in local HTML when the browser supports WebRTC and the network is available.
 
-**Address prefill (unreleased).** To suggest your server address in builds from this branch, add this optional tag to the `<head>` of each app entry page you serve, such as `index.html` and `next.html`.
+**Address prefill (Beta 13).** To suggest your server address, add this optional tag to the `<head>` of each app entry page you serve, such as `index.html` and `next.html`.
 
 ```html
 <meta name="keewebx-turn-url" content="turns:turn.example.org:443?transport=tcp">
