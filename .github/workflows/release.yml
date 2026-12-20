@@ -81,7 +81,11 @@ jobs:
         env:
           KEEWEBX_NEW_EXTENSION: '1'
         run: env -u GITHUB_SHA GIT_SHA="$SOURCE_SHA" bun run build
-      - name: Check KDBX compatibility
+      - name: Check Beta KDBX compatibility with the pinned schema cache
+        if: needs.plan.outputs.beta == 'true'
+        uses: ./.github/actions/check-kdbx
+      - name: Check KDBX compatibility for stable tags
+        if: needs.plan.outputs.beta != 'true'
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
