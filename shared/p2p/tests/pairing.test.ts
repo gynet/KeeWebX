@@ -1,8 +1,10 @@
 import { test, expect, spyOn } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
-import { pair, route, type Pair, type PairFailure } from '../src/pairing';
+import { pair, route, type Pair, type PairEvents, type PairFailure } from '../src/pairing';
 import { connect, type Session } from '../src/session';
-import { createTurnGrant, validateNetwork, type Network, type PairTransport, type ChannelEvents } from '../src/transport';
+import {
+    createTurnGrant, validateNetwork, type Network, type PairTransport, type Channel, type ChannelEvents
+} from '../src/transport';
 import { link, me, network } from './link';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 
@@ -52,17 +54,19 @@ test('pairing, vault sync, catalog and notices have independent rooms and secret
 async function pendingPairing(config: Network = network, roles: ('browser' | 'headless' | undefined)[] = [],
     names: (string | undefined)[] = []) {
     const wire = link();
+    const channels: Channel[] = [], handlers: PairEvents[] = [];
     const labels: (string | undefined)[] = [], proposals: (string | undefined)[] = [];
     const transport: PairTransport = {
         open(address, events, mode) {
-            const channel = wire.transport.open(address, events, mode);
             const supports = (feature: 'liveCatalog' | 'deviceNames') => wire.endpoints.some(other =>
                 !other.closed && other.address.room === address.room && other.events !== events && other.events[feature]);
-            return {
-                ...channel,
+            const channel = {
+                ...wire.transport.open(address, events, mode),
                 get liveCatalog() { return supports('liveCatalog'); },
                 get deviceNames() { return supports('deviceNames'); }
             };
+            channels.push(channel);
+            return channel;
         }
     };
     const keys = await Promise.all([me(), me()]);
@@ -71,7 +75,7 @@ async function pendingPairing(config: Network = network, roles: ('browser' | 'he
     const active = [true, true], retries: number[] = [], reasons: (PairFailure | undefined)[] = [];
     const jobs = [];
     for (const [i, key] of keys.entries()) {
-        jobs.push(await pair(transport, key, 'device', config, i ? invite : undefined, {
+        const events: PairEvents = {
             role: roles[i], deviceName: names[i],
             invite(text) { expect(i).toBe(0); invite = text; },
             current: () => active[i],
@@ -80,10 +84,100 @@ async function pendingPairing(config: Network = network, roles: ('browser' | 'he
             complete() { complete.push(i); },
             retrying() { retries.push(i); },
             failed(reason) { failures.push(i); reasons.push(reason); }
-        }));
+        };
+        handlers.push(events);
+        jobs.push(await pair(transport, key, 'device', config, i ? invite : undefined, events));
     }
-    return { wire, keys, invite, jobs, codes, saved, complete, active, failures, retries, reasons, labels, proposals };
+    return {
+        wire, channels, handlers, keys, invite, jobs, codes, saved, complete, active, failures, retries, reasons,
+        labels, proposals
+    };
 }
+
+test.each(['declined', 'read error'])(
+    'scanner stops before join when checking the approved Headless device returns %s', async refusal => {
+        const checked: [string, 'headless' | undefined][] = [];
+        const { wire, handlers, keys, jobs, saved, complete, failures, reasons } = await pendingPairing(
+            network, ['headless', 'browser'], ['Mini', 'Phone']);
+        handlers[1].beforeJoin = async (key, kind) => {
+            checked.push([key, kind]);
+            if (refusal === 'read error') throw Error('storage unavailable');
+            return false;
+        };
+        try {
+            await wire.handshake();
+            await jobs[0].accept!();
+            expect(checked).toEqual([]);
+            await wire.step();
+            expect(checked).toEqual([[keys[0].publicKey, 'headless']]);
+            expect(wire.queue).toHaveLength(0);
+            expect(wire.endpoints[2].closed).toBe(true);
+            expect(saved).toEqual([]);
+            expect(complete).toEqual([]);
+            expect(failures).toEqual([1]);
+            expect(reasons).toEqual(['interrupted']);
+        } finally { jobs.forEach(job => job.stop()); }
+    });
+
+test.each(['cancel', 'close', 'lock', 'expire'])(
+    'a late join decision cannot revive a pairing after %s', async event => {
+        using clock = deadlineClock();
+        const checking = Promise.withResolvers<void>(), decision = Promise.withResolvers<boolean>();
+        const { wire, handlers, jobs, active, saved, reasons } = await pendingPairing();
+        handlers[1].beforeJoin = () => {
+            checking.resolve();
+            return decision.promise;
+        };
+        try {
+            await wire.handshake();
+            await jobs[0].accept!();
+            const approval = wire.step();
+            await checking.promise;
+            clock.advance(60000); // Replacing a pairing can require a human decision.
+            expect(reasons).toEqual([]);
+            expect(wire.queue).toHaveLength(0);
+            decision.resolve(true);
+            // Invalidate in the same turn before the decision's continuation runs.
+            if (event === 'cancel') jobs[1].stop();
+            if (event === 'close') wire.endpoints[2].events.closed();
+            if (event === 'lock') active[1] = false;
+            if (event === 'expire') clock.sleep(540000);
+            await approval;
+            expect(wire.queue).toHaveLength(0);
+            expect(saved).toEqual([]);
+            expect(reasons).toEqual(event === 'cancel' ? [] : [event === 'expire' ? 'expired' : 'interrupted']);
+        } finally { jobs.forEach(job => job.stop()); }
+    });
+
+test('the join send has its own deadline after the scanner confirms a replacement', async () => {
+    using clock = deadlineClock();
+    const { wire, channels, handlers, jobs, saved, reasons } = await pairing();
+    const sending = Promise.withResolvers<void>(), sent = Promise.withResolvers<void>();
+    handlers[1].beforeJoin = async () => {
+        clock.advance(60000);
+        return true;
+    };
+    channels[2].send = () => {
+        sending.resolve();
+        return sent.promise;
+    };
+    try {
+        await jobs[0].accept!();
+        const approval = wire.step();
+        await sending.promise;
+        clock.advance(14999);
+        expect(reasons).toEqual([]);
+        clock.advance(1);
+        sent.resolve();
+        await approval;
+        expect(reasons).toEqual(['interrupted']);
+        expect(saved).toEqual([]);
+        expect(wire.queue).toHaveLength(0);
+    } finally {
+        sent.resolve();
+        jobs.forEach(job => job.stop());
+    }
+});
 
 test('device names stay out of discovery and approval, then reach both saves on the signed channel', async () => {
     const names = ['Studio Mini', '平板电脑'];
@@ -203,6 +297,87 @@ test('disconnect after the scanner saves but before the issuer receives join fai
     } finally { jobs.forEach(job => job.stop()); }
 });
 
+test.each([0, 1])('local persistence failure on endpoint %i stops pairing before its receipt', async side => {
+    const { wire, handlers, jobs, saved, complete, failures, reasons } = await pairing();
+    handlers[side].paired = async () => { throw Error('cannot save'); };
+    try {
+        await jobs[0].accept!();
+        await wire.step();
+        if (side === 0) await wire.step();
+        expect(failures).toEqual([side]);
+        expect(reasons).toEqual(['interrupted']);
+        expect(complete).toEqual([]);
+        expect(saved[side]).toBeUndefined();
+        expect(wire.queue.some(entry => entry.frame[3] === 'saved')).toBe(false);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test('the receipt deadline starts after a slow local commit', async () => {
+    using clock = deadlineClock();
+    const { wire, handlers, jobs, saved, failures, complete } = await pairing();
+    const commit = handlers[1].paired;
+    handlers[1].paired = async (...args) => {
+        clock.advance(30000);
+        await commit(...args);
+    };
+    try {
+        await jobs[0].accept!();
+        await wire.drain();
+        wire.endpoints[2].events.closed();
+        expect(saved[0].secret).toBe(saved[1].secret);
+        expect(failures).toEqual([]);
+        expect(complete).toEqual([0, 1]);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
+test.each(['sent', 'rejected', 'timeout', 'expired', 'cancelled', 'error'])(
+    'issuer leave races the final scanner send (%s)', async outcome => {
+        using clock = deadlineClock();
+        const { wire, channels, handlers, jobs, saved, complete, failures, reasons } = await pendingPairing(
+            network, ['headless', 'browser'], ['Mini', 'Phone']);
+        handlers[0].beforeJoin = async () => false; // The issuer never joins.
+        handlers[1].beforeJoin = async () => true;
+        const queued = Promise.withResolvers<void>(), sent = Promise.withResolvers<void>();
+        try {
+            await wire.handshake();
+            await jobs[0].accept!();
+            await wire.step(); // approve
+            await wire.step(); // join
+            await wire.step(); // scanner's name
+            await wire.step(); // issuer's name
+            expect(saved[0].secret).toBe(saved[1].secret);
+            const scanner = channels[2];
+            const send = scanner.send;
+            scanner.send = async (...args) => {
+                await send(...args);
+                queued.resolve();
+                await sent.promise;
+            };
+            const reply = wire.step();
+            await queued.promise;
+            await wire.step(); // The issuer receives the reply before the scanner's send settles.
+            expect(complete).toEqual([0]);
+            wire.endpoints[2].events.closed(outcome === 'error' ? Error('transport failure') : undefined);
+            expect(complete).toEqual([0]);
+            if (outcome !== 'error') expect(failures).toEqual([]);
+            if (outcome === 'timeout') clock.advance(15000);
+            if (outcome === 'expired') clock.sleep(600000);
+            if (outcome === 'cancelled') jobs[1].stop();
+            if (outcome === 'rejected') sent.reject(Error('send failed'));
+            else sent.resolve();
+            await reply;
+            clock.advance(2000);
+            expect(complete).toEqual(outcome === 'sent' ? [0, 1] : [0]);
+            const failed = outcome !== 'sent' && outcome !== 'cancelled';
+            expect(failures).toEqual(failed ? [1] : []);
+            expect(reasons).toEqual(failed ? [outcome === 'expired' ? 'expired' : 'interrupted'] : []);
+            expect(clock.pendingCount).toBe(0);
+        } finally {
+            sent.resolve();
+            jobs.forEach(job => job.stop());
+        }
+    });
+
 test('a lost final receipt interrupts only the side still waiting for confirmation', async () => {
     const { wire, jobs, saved, complete, failures, reasons } = await pairing();
     try {
@@ -221,18 +396,21 @@ test('a lost final receipt interrupts only the side still waiting for confirmati
     } finally { jobs.forEach(job => job.stop()); }
 });
 
-test('expiry while both saved receipts are in transit cannot confirm either pairing', async () => {
+test.each(['timeout', 'expiry'])('waiting for a storage receipt is bounded by %s', async limit => {
     using clock = deadlineClock();
     const { wire, jobs, saved, complete, failures, reasons } = await pairing();
     try {
+        if (limit === 'expiry') clock.advance(599000);
         await jobs[0].accept!();
         await wire.step();
         await wire.step();
         expect(saved[0].secret).toBe(saved[1].secret);
-        clock.advance(600000);
+        clock.advance(limit === 'expiry' ? 999 : 14999);
+        expect(failures).toEqual([]);
+        clock.advance(1);
         expect(complete).toEqual([]);
         expect(failures.sort()).toEqual([0, 1]);
-        expect(reasons).toEqual(['expired', 'expired']);
+        expect(reasons).toEqual(limit === 'expiry' ? ['expired', 'expired'] : ['interrupted', 'interrupted']);
         expect(wire.endpoints.every(e => e.closed)).toBe(true);
     } finally { jobs.forEach(job => job.stop()); }
 });

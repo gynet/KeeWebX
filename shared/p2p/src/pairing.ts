@@ -14,6 +14,7 @@ const issuerTag = (secret: string, expiry: number, key: string) =>
 const invitationLifetimeMs = 10 * 60 * 1000;
 const discoveryMs = 12000;
 const directMs = 25000;
+const pairingStepMs = 15000;
 // TURN includes candidates with the initial offer as well as the retry.
 // Each endpoint may spend up to 15 seconds gathering before it can signal.
 const bundledMs = 45000;
@@ -76,6 +77,8 @@ export interface PairEvents {
     invite(text: string): void;
     current(): boolean;
     compare(code: string): void;
+    /** Scanner only. Check the approved issuer before join lets either endpoint persist the pairing. */
+    beforeJoin?(key: string, kind?: 'headless'): Promise<boolean>;
     /** Persist the local pairing. The peer may still fail to save or acknowledge it. */
     paired(pair: Pair, kind?: 'headless', name?: string): Promise<void>;
     /** Called only after local persistence and a verified receipt from the peer. */
@@ -110,7 +113,8 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     let renewed = false, found = false;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let key = '', remote = '', local = '', finished = false;
-    let localSaved = false, peerSaved = false, committing = false, draining = false;
+    let localSaved = false, peerSaved = false, committing = false;
+    let onIssuerLeave: (() => void) | undefined;
     const timeout = setTimeout(() => fail('expired'), expiry - Date.now());
     function stop() {
         if (finished) return;
@@ -131,6 +135,9 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
         const timer = watchdog = setTimeout(() => {
             if (!finished && watchdog === timer) action();
         }, ms);
+    }
+    function watchStep() {
+        watch(pairingStepMs, () => fail('interrupted'));
     }
     async function retry(reason: 'relay' | 'peer' | 'timeout') {
         if (finished || connected) return;
@@ -173,32 +180,45 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     }
     function complete() {
         if (finished || !localSaved || !peerSaved) return;
+        try { current(); } catch { return fail('interrupted'); }
         stop();
         events.complete();
     }
     async function receipt() {
-        if (!localSaved || !peerSaved || finished || draining) return;
+        if (!localSaved || !peerSaved || finished || onIssuerLeave) return;
         if (issuing) return complete();
-        // The scanner replies last. A send only queues the frame, so let the
-        // issuer verify it and leave first. Bound the wait for a lost leave
-        // event. Both signed storage receipts are already accounted for here.
-        await session.send(['saved']);
+        // The issuer can receive the reply and leave before send resolves.
+        // Remember an orderly leave, but never let it hide a failed send.
+        let left = false;
+        onIssuerLeave = () => { left = true; };
+        watchStep();
+        try { await session.send(['saved']); } catch { return fail('interrupted'); }
         if (finished) return;
-        draining = true;
+        if (left) return complete();
+        // A send only queues the frame. Give the issuer time to verify it
+        // and leave, with a bounded drain if the leave event is lost.
+        onIssuerLeave = complete;
         watch(2000, complete);
     }
     async function finish() {
         if (!remote || !local || committing || finished) return;
         committing = true;
-        // The long-lived rendezvous secret does not appear in the invitation.
-        const value = await hash(encode('paired', ...[remote, local].sort()).buffer);
-        current();
-        check(!finished, 'closed');
-        await events.paired({ key, secret: value }, kind, proposedName);
-        current();
-        check(!finished, 'closed');
-        localSaved = true;
-        if (issuing) await session.send(['saved']);
+        // A local write may still commit after a timer fires. Retire the
+        // network deadline until persistence settles.
+        clearTimeout(watchdog);
+        try {
+            // The long-lived rendezvous secret does not appear in the invitation.
+            const value = await hash(encode('paired', ...[remote, local].sort()).buffer);
+            current();
+            check(!finished, 'closed');
+            await events.paired({ key, secret: value }, kind, proposedName);
+            current();
+            check(!finished, 'closed');
+            localSaved = true;
+            // A silent peer must not leave a saved device waiting for the QR to expire.
+            watchStep();
+            if (issuing) await session.send(['saved']);
+        } catch { return fail('interrupted'); }
         await receipt();
     }
     const context = JSON.stringify([scope, version, expiry, issuer]);
@@ -240,7 +260,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                     session = attempt;
                 } else void listener?.close();
                 listener = undefined;
-                watch(15000, () => fail('handshake'));
+                watch(pairingStepMs, () => fail('handshake'));
             },
             async ready(peer, code) {
                 if (!issuing) check(await issuerTag(secret, expiry, peer) === issuer, 'issuer');
@@ -255,7 +275,6 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                 if (attempt.deviceNames && fields[0] === 'device-name') {
                     check(!bytes && fields.length === 2 && remote && local && !proposedName, 'unexpected device name');
                     proposedName = normalizeDeviceName(fields[1]);
-                    clearTimeout(watchdog);
                     await finish();
                     return;
                 }
@@ -271,20 +290,31 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                 if (identified) kind = 'headless';
                 remote = fields[1];
                 if (!issuing) {
-                    local = nonce();
-                    await session.send(['join', local]);
+                    try {
+                        // A replacement can need an explicit user decision.
+                        // Only the invitation deadline runs until that decision.
+                        if (events.beforeJoin && !await events.beforeJoin(key, kind)) return fail('interrupted');
+                        if (finished) return;
+                        current();
+                        watchStep();
+                        local = nonce();
+                        await session.send(['join', local]);
+                        if (finished) return;
+                    } catch { return fail('interrupted'); }
                 }
                 // Both approve and join are now on the signed channel. Names
                 // are optional labels, separate from the pairing secret.
                 if (deviceName && attempt.deviceNames) {
-                    watch(15000, () => fail('interrupted'));
+                    watchStep();
                     await session.send(['device-name', deviceName]);
                     return;
                 }
                 await finish();
             },
-            closed: () => draining ? complete() :
-                fail(!connected && relaying ? 'peer' : connected && !key ? 'handshake' : 'interrupted')
+            closed(error) {
+                if (error === undefined && onIssuerLeave) return onIssuerLeave();
+                fail(!connected && relaying ? 'peer' : connected && !key ? 'handshake' : 'interrupted');
+            }
         }, mode);
         return attempt;
     }

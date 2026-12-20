@@ -8,7 +8,7 @@ import { deviceNames, memberAlias, type DeviceNames, type MemberKind, type Membe
 import { normalizeDeviceName } from '@keewebx/p2p/session';
 import type { Pair } from '@keewebx/p2p/pairing';
 import { watchFileTransaction } from 'storage/file-records';
-import { fileTransaction, sameBytes, type Operation } from './revisions/transaction';
+import { fileTransaction, requestReader, sameBytes, type Operation } from './revisions/transaction';
 
 export interface Peer extends Pair {
     name: string;
@@ -56,7 +56,8 @@ export async function openConflictCopies(fileId: string, vaultId: string, curren
     return conflictCopies(db, fileId, vaultId, current);
 }
 
-async function transaction<T>(key: IDBValidKey, update?: (value: T, store: IDBObjectStore) => void): Promise<T> {
+type AbortWrite = (error: unknown) => void;
+async function transaction<T>(key: IDBValidKey, update?: (value: T, store: IDBObjectStore, abort: AbortWrite) => void): Promise<T> {
     const io = await openCache();
     return new Promise((resolve, reject) => {
         const tx = io.beginTransaction(update ? 'readwrite' : 'readonly');
@@ -64,7 +65,7 @@ async function transaction<T>(key: IDBValidKey, update?: (value: T, store: IDBOb
         const req = store.get(key);
         const abort = watchFileTransaction(tx, () => resolve(req.result), reject);
         if (update) req.onsuccess = () => {
-            try { update(req.result, store); }
+            try { update(req.result, store, abort); }
             catch (error) { abort(error); }
         };
     });
@@ -134,12 +135,21 @@ export interface Device extends Pair, DeviceNames {
     kind?: MemberKind;
 }
 const devicesKey = ['device-sync-devices', 1];
+function validateDeviceList(list: Device[]) {
+    check(Array.isArray(list) && list.every(device => device && typeof device.key === 'string' &&
+        typeof device.secret === 'string' && typeof device.name === 'string') &&
+        new Set(list.map(device => device.key)).size === list.length, 'invalid device list');
+}
+
 export async function devices(): Promise<Device[]> {
     const list = await transaction<Device[] | undefined>(devicesKey);
     if (list === undefined) return [];
-    check(Array.isArray(list) && list.every(device => device && typeof device.key === 'string' &&
-        typeof device.secret === 'string' && typeof device.name === 'string'), 'invalid device list');
+    validateDeviceList(list);
     return list;
+}
+
+export async function pairedDevice(key: string): Promise<Device | undefined> {
+    return (await devices()).find(device => device.key === key);
 }
 
 export async function saveDeviceLabel(device: Device, label: MemberLabel, current: () => boolean) {
@@ -178,12 +188,29 @@ export async function saveProposedName(device: Device, name: string, current: ()
     return changed;
 }
 
-export async function addDevice(device: Device, current: () => boolean) {
-    await transaction<Device[]>(devicesKey, (list = [], store) => {
-        check(current() && !list.some(d => d.key === device.key), 'invalid pairing');
-        store.delete(removalRange(device.key));
-        store.put([...list, device], devicesKey);
+export async function addDevice(device: Device, current: () => boolean, previous?: Device): Promise<Device> {
+    const { key } = device;
+    let installed = device;
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
+        check(current(), 'stale pairing');
+        validateDeviceList(list);
+        const paired = list.find(entry => entry.key === key);
+        if (previous) {
+            // Consent applies to exactly the pairing shown to the user. A later
+            // rename wins, but a concurrent removal or replacement cancels it.
+            check(previous.key === key && paired && paired.secret === previous.secret &&
+                paired.secret !== device.secret, 'stale pairing');
+            const alias = memberAlias(paired);
+            if (alias) installed = { ...device, alias, name: alias };
+            revokeDeviceGrants(store, key, current, abort);
+            store.put(list.map(entry => entry === paired ? installed : entry), devicesKey);
+        } else {
+            check(!paired, 'invalid pairing');
+            store.put([...list, installed], devicesKey);
+        }
+        store.delete(removalRange(key));
     });
+    return installed;
 }
 
 // A one-way notification address is scoped to this pairing and recipient.
@@ -195,48 +222,59 @@ export async function removeDevice(device: Device, current: () => boolean) {
     await withdraw(device, '', current, address);
 }
 
+// Keep the grant scan and the pairing write in one transaction. Each cursor
+// step yields to the browser, so a lock during the scan must roll it all back.
+function visitVaults(store: IDBObjectStore, current: () => boolean, abort: AbortWrite,
+    visit: (record: VaultState, id: string, cursor: IDBCursorWithValue) => void) {
+    const read = requestReader(() => check(current(), 'stale pairing'), abort);
+    const range = IDBKeyRange.bound(['device-sync'], ['device-sync', []], false, true);
+    read(store.openCursor(range), cursor => {
+        if (!cursor) return;
+        visit(cursor.value, (cursor.key as string[])[1], cursor);
+        cursor.continue();
+    });
+}
+
+function revokeDeviceGrants(store: IDBObjectStore, key: string, current: () => boolean, abort: AbortWrite) {
+    visitVaults(store, current, abort, (record, id, cursor) => {
+        if (!record.peers.some(p => p.key === key) && !record.copyGrants?.some(g => g.key === key) &&
+            !record.storageGrants?.some(g => g.key === key)) return;
+        discardLegacyVisibility(record);
+        revokeUploads(store, id, record, key);
+        record.peers = record.peers.filter(peer => peer.key !== key);
+        record.copyGrants = record.copyGrants?.filter(grant => grant.key !== key);
+        if (record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) cursor.update(record);
+        else cursor.delete();
+    });
+}
+
 // An empty scope means unpair. The inbound path never queues a reply notice
 // and never touches the KDBX record. Check the pairing again inside the write.
 export async function withdraw(device: Device, scope: string, current: () => boolean, outgoing?: string) {
     const secret = scope && await grantSecret(scope, device.secret);
     let fileId: string | undefined;
     const { key } = device;
-    await transaction<Device[]>(devicesKey, (list = [], store) => {
+    await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
         check(current() && list.some(d => d.key === key && d.secret === device.secret), 'stale pairing');
         if (!scope) {
             store.put(list.filter(d => d.key !== key), devicesKey);
             store.delete(removalRange(key));
             if (outgoing) enqueue(store, key, '', outgoing);
+            return revokeDeviceGrants(store, key, current, abort);
         }
-        const req = store.openCursor(IDBKeyRange.bound(['device-sync'], ['device-sync', []], false, true));
-        req.onsuccess = () => {
-            const cursor = req.result;
-            if (!cursor) return;
-            const record: VaultState = cursor.value;
-            if (scope) {
-                const grant = record.peers.find(peer => peer.key === key && peer.secret === secret);
-                const storage = record.storageGrants?.some(g => g.key === key && g.scope === scope);
-                if (storage || (grant && !grant.removed)) {
-                    fileId = (cursor.key as string[])[1];
-                    revokeUploads(store, fileId, record, key, grant ? undefined : scope);
-                    if (grant) {
-                        grant.paused = grant.removed = true;
-                        record.copyGrants = record.copyGrants?.filter(g => g.key !== key || !g.sync);
-                    }
-                    cursor.update(record);
+        visitVaults(store, current, abort, (record, id, cursor) => {
+            const grant = record.peers.find(peer => peer.key === key && peer.secret === secret);
+            const storage = record.storageGrants?.some(g => g.key === key && g.scope === scope);
+            if (storage || (grant && !grant.removed)) {
+                fileId = id;
+                revokeUploads(store, id, record, key, grant ? undefined : scope);
+                if (grant) {
+                    grant.paused = grant.removed = true;
+                    record.copyGrants = record.copyGrants?.filter(g => g.key !== key || !g.sync);
                 }
-            } else if (record.peers.some(p => p.key === key) || record.copyGrants?.some(g => g.key === key) ||
-                record.storageGrants?.some(g => g.key === key)) {
-                discardLegacyVisibility(record);
-                const id = (cursor.key as string[])[1];
-                revokeUploads(store, id, record, key);
-                record.peers = record.peers.filter(peer => peer.key !== key);
-                record.copyGrants = record.copyGrants?.filter(grant => grant.key !== key);
-                if (record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) cursor.update(record);
-                else cursor.delete();
+                cursor.update(record);
             }
-            cursor.continue();
-        };
+        });
     });
     return fileId;
 }

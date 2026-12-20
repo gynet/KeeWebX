@@ -22,7 +22,7 @@ mock.module('../store', () => ({
     cacheDb: mock(),
     state, pendingRemovals: mock(), clearRemoval: mock(), removalId: mock(), inbox: mock(), withdraw: mock(), grantSecret: mock(), hasGrant: mock(), stopGrants: mock(),
     saved: mock(), openConflictCopies: mock(), addDevice: mock(), saveDeviceLabel: mock(), saveProposedName: mock(),
-    removeDevice: mock(), devices: mock(), deviceIdentity: mock(),
+    removeDevice: mock(), devices: mock(), pairedDevice: mock(), deviceIdentity: mock(),
     async update(id: string, edit: (record: VaultState) => void) {
         const record = await state(id);
         edit(record);

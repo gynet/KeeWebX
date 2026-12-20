@@ -211,7 +211,8 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
     const { listings, publish } = useListings(list);
     const [expanded, expand] = useState<boolean>();
     const browse = expanded ?? (list.length === 1 || !!paired);
-    const latestPair = paired && list.find(device => device.key === paired.key);
+    const [showSuccess, setShowSuccess] = useState(false);
+    const latestPair = paired && list.find(device => device.key === paired.key && device.secret === paired.secret);
     const [error, setError] = useState(false);
     const { enabled, network } = sync.config;
     const grant = sync.turn;
@@ -228,7 +229,9 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
             setError(false);
         } catch { setError(true); repaint(n => n + 1); }
     }
-    const pairing = canPair && enabled && !draft && <Pairing additional={list.length > 0} model={model} onPaired={added} />;
+    const pairing = canPair && enabled && !draft && <Pairing additional={list.length > 0} model={model}
+        onStart={() => setShowSuccess(false)}
+        onPaired={device => { added(device); setShowSuccess(true); }} />;
     const files = model.files.filter(file => file.active && !file.demo &&
         (eligible(model, file) || file.storage === 'webdav' || file.storage === linkedFileStorage));
     return <div class="device-sync">
@@ -265,7 +268,7 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
         {!enabled && list.length > 0 && <small class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
         {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
         {pairing}
-        {latestPair && enabled &&
+        {showSuccess && latestPair && enabled &&
             <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
         {draft && enabled && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
         {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}

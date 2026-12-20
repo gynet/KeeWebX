@@ -181,6 +181,11 @@ export class PeerCatalogs {
         }
     }
 
+    forgetGrant(file: FileModel, key: string) {
+        this.receipts.get(file)?.delete(key);
+        this.saved.get(file)?.keys.delete(key);
+    }
+
     added(file: FileModel, key: string, id: string) {
         this.receipts.get(file)?.delete(key);
         this.saved.get(file)?.keys.set(key, id);

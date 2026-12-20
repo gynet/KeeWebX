@@ -54,9 +54,10 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
 }) {
     const sync = runtime(model);
     const [view, setView] = useState<CatalogSession>();
-    const [local, setLocal] = useState<{
-        fileKey: string; shared: Map<string, ShareMode>; matches: ReadonlyMap<string, FileModel | null>;
+    const [selection, setSelection] = useState<{
+        pairing: string; fileKey: string; shared: Map<string, ShareMode>; matches: ReadonlyMap<string, FileModel | null>;
     }>();
+    const local = selection?.pairing === device.secret ? selection : undefined;
     const [error, setError] = useState(false);
     const [busy, setBusy] = useState(false);
     const [revision, refresh] = useState(0);
@@ -101,7 +102,7 @@ export function DeviceCatalog({ model, device, firstImport, receive, publish }: 
                 const mode = shareMode(await state(file.id), device.key, id);
                 if (mode) selected.set(file.id, mode);
             }
-            if (active) setLocal({ fileKey, shared: selected, matches });
+            if (active) setSelection({ pairing: device.secret, fileKey, shared: selected, matches });
         }
         void loadSharing().catch(() => { if (active) setError(true); });
         return () => { active = false; };

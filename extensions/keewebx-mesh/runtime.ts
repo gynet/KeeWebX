@@ -13,14 +13,16 @@ import { Permissions } from '@keewebx/mesh';
 import { createTurnGrant, type Network, type PairTransport, type TurnInput } from '@keewebx/p2p/transport';
 import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 import { replicate, retryDelay, type Replication } from '@keewebx/sync/replication';
-import { pair, type PairFailure, route } from '@keewebx/p2p/pairing';
+import { pair, route } from '@keewebx/p2p/pairing';
 import { allowed, canManageDevices, canPairDevice, clean, eligible, ownsVault, recoveryGuard, vaultHost, reviewPlan } from './host';
 import { browserMembership } from './membership/registry';
 import type { StorageTarget } from './revisions/destinations';
-import { deviceNames, normalizeMemberName, type MemberLabel } from './member-state';
+import { normalizeMemberName, type MemberLabel } from './member-state';
+import { pairingRecord, type ConfirmReplacement, type PairingFailure } from './pairing-record';
 import { selfName, saveSelfName } from './device-name';
 import { PeerCatalogs } from './peer-catalogs';
-import { addDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice, deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
+import { addDevice, pairedDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
+    deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
 import type { networkSession } from './network/host';
 import { observeOutbox } from './revisions/resume';
 import type { ConnectionState } from './progress';
@@ -595,12 +597,27 @@ class Runtime {
             await host.install(local, merged);
         });
     }
+    private replacedPairing(key: string) {
+        // Invalidate reads of the old grants without restarting live channels
+        // for other devices or cancelling this pairing's final receipt.
+        this.catalogEpoch++;
+        this.loading.clear();
+        for (const link of this.links.values()) {
+            if (link.peer.key === key) this.stopLink(link);
+        }
+        for (const file of this.model.files) {
+            this.peerSessions.forgetGrant(file, key);
+            this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
+        }
+        this.removals.reset();
+    }
     async request(invitation: string | undefined, name: string, events: {
         invite(text: string): void;
         current(): boolean;
         negotiating?(): void;
         retrying(): void;
-        failed(reason?: PairFailure): void;
+        failed(reason?: PairingFailure): void;
+        confirmReplacement?: ConfirmReplacement;
         compare(code: string): void;
         paired(device: Device): void;
     }) {
@@ -608,13 +625,18 @@ class Runtime {
         const valid = () => generation === this.generation && !this.stopped && this.config.enabled && !document.hidden &&
             navigator.onLine !== false && canPairDevice(this.model) && events.current();
         check(valid(), 'inactive');
-        let installed: Device | undefined;
+        const record = pairingRecord(name, {
+            current: valid, canManage: () => canManageDevices(this.model), confirm: events.confirmReplacement,
+            find: pairedDevice, commit: addDevice
+        });
         const job = await pair(this.transport, await deviceIdentity(), 'device', this.config.network, invitation, {
-            ...events, current: valid, role: 'browser', deviceName: selfName(),
+            current: valid, role: 'browser', deviceName: selfName(),
+            invite: events.invite, compare: events.compare, negotiating: events.negotiating, retrying: events.retrying,
+            beforeJoin: record.beforeJoin,
+            failed: reason => events.failed(record.reason(reason)),
             paired: async (peer, kind, proposed) => {
-                const device = { ...peer, ...deviceNames(name, proposed), ...(kind ? { kind } : {}) };
-                await addDevice(device, valid);
-                installed = device;
+                const { device, replaced } = await record.save(peer, kind, proposed);
+                if (replaced) this.replacedPairing(device.key);
                 // The last pairing receipt can be interrupted after IndexedDB
                 // commits. Invalidate the old scan even if complete never runs.
                 this.pairingRevision++;
@@ -623,8 +645,8 @@ class Runtime {
                 this.notify();
             },
             complete: () => {
-                if (!installed || !valid()) return;
-                events.paired(installed);
+                if (!record.installed || !valid()) return;
+                events.paired(record.installed);
                 this.tick();
                 this.notify();
             }
@@ -635,7 +657,7 @@ class Runtime {
         };
         const cancel = () => {
             stop();
-            if (events.current()) events.failed('interrupted');
+            if (events.current()) events.failed(record.reason('interrupted'));
         };
         if (!valid()) cancel();
         else {

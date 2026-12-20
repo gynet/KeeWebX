@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { download } from './download';
 import { invitationImage } from '@keewebx/p2p/qr';
-import { type PairFailure, parseInvitation } from '@keewebx/p2p/pairing';
+import { parseInvitation } from '@keewebx/p2p/pairing';
 import { invitationFileAccept } from 'app/database-file-accept';
 import { readCamera } from './camera';
 import { readInvitation } from './invitation';
@@ -9,14 +9,21 @@ import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
 import { t } from 'app/i18n';
 import { runtime } from './runtime';
+import type { PairingFailure } from './pairing-record';
 import { Icon } from 'ui-kit/mark';
 import type { Device } from './store';
 
-function pairingError(reason?: PairFailure, turnAllowed = false) {
+function pairingError(reason?: PairingFailure, turnAllowed = false) {
     if (reason === 'expired') return t('This invitation is outside its 10-minute window. Check both device clocks and create a new code.');
     if (reason === 'relay') return t('Could not reach any discovery relay. Check your connection and the relay addresses on both devices, then create a new invitation.');
     if (reason === 'handshake') return t('The secure handshake failed. Create a new invitation and compare the codes again.');
-    if (reason === 'interrupted') return t('Pairing was interrupted. Keep both pages visible and try again.');
+    if (reason === 'locked') return t('Unlock a saved vault in this browser before pairing this device again.');
+    if (reason === 'duplicate') return t('This device is already paired. Check Paired devices on both devices.');
+    if (reason === 'changed') return t('The pairing changed while you were confirming. Check Paired devices before trying again.');
+    if (reason === 'read-failed') return t('Could not read paired devices in this browser. Check browser storage and try again.');
+    if (reason === 'save-failed') return t('This browser could not save the pairing. Check browser storage and the device list before trying again.');
+    if (reason === 'unconfirmed') return t('Pairing was saved here, but the final exchange was interrupted. Check the other device before trying again.');
+    if (reason === 'interrupted') return t('The connection closed before pairing finished. Check the other device and try a new invitation.');
     if (turnAllowed && reason === 'timeout') return t('No device answered. Check that both devices use a common discovery relay and the same TURN type and URL.');
     if (turnAllowed && reason === 'peer') return t('Device found, but the connection failed. Check the temporary TURN credentials and network settings on both devices.');
     if (reason === 'peer') return t('The devices found each other but could not connect directly. Try the same Wi-Fi network or open Advanced settings on both devices.');
@@ -33,9 +40,9 @@ function inviteError(error: unknown) {
     return t('Could not open the photo. Try a JPEG, PNG or the invitation file.');
 }
 
-type Props = { model: AppModel; onPaired(device: Device): void };
+type Props = { model: AppModel; onPaired(device: Device): void; onStart(): void };
 
-export function Pairing({ additional, model, onPaired }: Props & { additional: boolean }) {
+export function Pairing({ additional, model, onPaired, onStart }: Props & { additional: boolean }) {
     const [adding, setAdding] = useState(false);
     // A refreshed list can gain its first row between the local commit
     // and the peer's final receipt. Keep the handshake mounted until then.
@@ -45,7 +52,8 @@ export function Pairing({ additional, model, onPaired }: Props & { additional: b
                 <Icon name={adding ? 'chevron' : 'plus'} />{t('Pair another device')}
             </button>
         </div>}
-        {(!additional || adding) && <PairingSession model={model} onStart={() => setAdding(true)}
+        {(!additional || adding) && <PairingSession model={model}
+            onStart={() => { setAdding(true); onStart(); }}
             onPaired={device => {
                 setAdding(false);
                 onPaired(device);
@@ -54,7 +62,7 @@ export function Pairing({ additional, model, onPaired }: Props & { additional: b
 }
 
 // Closing the panel unmounts this session and stops its camera and handshake.
-function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void }) {
+function PairingSession({ model, onPaired, onStart }: Props) {
     const sync = runtime(model);
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
@@ -63,6 +71,8 @@ function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void 
     const progress = phase === 'direct' ? t(sync.turn ? 'Device found. Connecting…' : 'Device found. Connecting directly…') :
         phase === 'retry' ? t('Retrying the connection… Keep both pages visible.') : '';
     const [accepted, setAccepted] = useState(false);
+    const [replacement, setReplacement] = useState('');
+    const decision = useRef<(replace: boolean) => void>(undefined);
     const [error, setError] = useState('');
     const [reading, setReading] = useState(false);
     const [scanning, setScanning] = useState(false);
@@ -77,8 +87,14 @@ function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void 
     const generation = useRef(0);
     const job = useRef<Awaited<ReturnType<typeof sync.request>>>(undefined);
     const image = useMemo(() => invitationImage(invite), [invite]);
+    function decide(replace: boolean) {
+        decision.current?.(replace);
+        decision.current = undefined;
+        setReplacement('');
+    }
     function cancel() {
         generation.current++;
+        decide(false);
         pending.current = undefined;
         scan.current?.abort();
         scan.current = undefined;
@@ -109,7 +125,7 @@ function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void 
         setBusy(true); setError('');
         const attempt = generation.current;
         const current = () => attempt === generation.current;
-        const failed = (reason?: PairFailure) => {
+        const failed = (reason?: PairingFailure) => {
             if (!current()) return;
             cancel();
             setError(pairingError(reason, !!sync.turn));
@@ -147,6 +163,13 @@ function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void 
                 retrying() { if (current()) setPhase('retry'); },
                 negotiating() { if (current()) setPhase('direct'); },
                 compare(code) { if (current()) setCode(code); },
+                confirmReplacement(device) {
+                    if (!current()) return Promise.resolve(false);
+                    return new Promise<boolean>(resolve => {
+                        decision.current = resolve;
+                        setReplacement(device.name || t('Device {}', device.key.slice(-6)));
+                    });
+                },
                 paired: device => {
                     if (current()) { cancel(); onPaired(device); }
                 }
@@ -163,6 +186,34 @@ function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void 
         // Only resume this selection. Hiding an active handshake still cancels it.
         if (document.hidden) pending.current = () => void start(file);
         else void start(file);
+    }
+    function activeStep() {
+        if (replacement) return <>
+            <p role="status">{t('{} is already paired here. Replacing this pairing stops sharing with this device. Existing vaults and backups are kept.', replacement)}</p>
+            <button type="button" class="pill pill--tinted" onClick={() => {
+                setAccepted(true);
+                decide(true);
+            }}>{t('Replace pairing')}</button>
+        </>;
+        if (accepted && !invite) return <p role="status">{t('Pairing…')}</p>;
+        if (scanning) return <p role="status">{t('Fit the entire code in the frame. Scanning stays on this device.')}</p>;
+        if (reading) return <p role="status">{t('Reading invitation…')}</p>;
+        if (code) return <>
+            <p>{invite ? t('Check that both devices show the same code.') :
+                t('If the codes match, confirm on the other device.')}</p>
+            <strong class="device-sync__code" role="status">{code.slice(0, 5)} {code.slice(5)}</strong>
+            {invite && (accepted ? <p role="status">{t('Pairing…')}</p> :
+                <button type="button" class="pill pill--tinted" onClick={() => {
+                    setAccepted(true); void job.current?.accept?.();
+                }}>{t('Codes match. Pair devices')}</button>)}
+        </>;
+        if (invite) return <>
+            {progress && <p role="status">{progress}</p>}
+            <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
+            <img src={image} width="427" height="427" alt={t('Private pairing code')} />
+            <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
+        </>;
+        return <p role="status">{progress || t('Connecting to the other device…')}</p>;
     }
     return <div class="device-sync__pair">
         {!busy && <>
@@ -190,20 +241,7 @@ function PairingSession({ model, onPaired, onStart }: Props & { onStart(): void 
         </>}
         <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />
         {busy && <>
-            {scanning ? <p role="status">{t('Fit the entire code in the frame. Scanning stays on this device.')}</p> : reading ? <p role="status">{t('Reading invitation…')}</p> : code ? <>
-                <p>{invite ? t('Check that both devices show the same code.') :
-                    t('If the codes match, confirm on the other device.')}</p>
-                <strong class="device-sync__code" role="status">{code.slice(0, 5)} {code.slice(5)}</strong>
-                {invite && (accepted ? <p role="status">{t('Pairing…')}</p> :
-                    <button type="button" class="pill pill--tinted" onClick={() => {
-                        setAccepted(true); void job.current?.accept?.();
-                    }}>{t('Codes match. Pair devices')}</button>)}
-            </> : invite ? <>
-                {progress && <p role="status">{progress}</p>}
-                <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
-                <img src={image} width="427" height="427" alt={t('Private pairing code')} />
-                <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
-            </> : <p role="status">{progress || t('Connecting to the other device…')}</p>}
+            {activeStep()}
             <button type="button" class="pill" onClick={cancel}>{t('Cancel')}</button>
         </>}
         {error && <p role="alert">{error}</p>}
