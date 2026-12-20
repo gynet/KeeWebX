@@ -1566,6 +1566,7 @@
   "Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.": "Öffnen Sie Mesh auf dem anderen Gerät und scannen Sie diesen Code oder nutzen Sie die Einladungsdatei. Die Einladung gilt 10 Minuten.",
   "Private invitation code": "Privater Einladungscode",
   "Download invitation": "Einladung herunterladen",
+  "Could not display the QR code. Use the invitation file.": "Der QR-Code konnte nicht angezeigt werden. Verwenden Sie die Einladungsdatei.",
   "Connecting to the other device…": "Verbindung zum anderen Gerät wird hergestellt…",
   "Device found. Connecting directly…": "Gerät gefunden. Direkte Verbindung wird hergestellt…",
   "Retrying the connection… Keep both pages visible.": "Neuer Verbindungsversuch… Lassen Sie beide Seiten sichtbar.",

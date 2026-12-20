@@ -1,8 +1,9 @@
 import { afterAll, expect, mock, test } from 'bun:test';
 import { nonce, type Identity } from '@keewebx/crypto';
 import { pair } from '@keewebx/p2p/pairing';
-import type { PairTransport } from '@keewebx/p2p/transport';
+import { createTurnGrant, type Network, type PairTransport } from '@keewebx/p2p/transport';
 import { link, me, network } from '../../../shared/p2p/tests/link';
+import { connectionLog } from '../connection-log';
 import { devicePairing } from '../device-pairing';
 import { requestLifetime, type JoinRequest } from '../join-request';
 import { parseDeviceInvitation, type MemberInvitationHost } from '../member-invitation';
@@ -21,7 +22,7 @@ function hide(hidden: boolean) {
     page.dispatchEvent(new Event('visibilitychange'));
 }
 
-function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost>) {
+function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost> & { network?: Network }) {
     const devices = { find: mock(async () => undefined), commit: mock(async (device: Device) => device) };
     const installed = mock(() => {});
     const events = {
@@ -44,6 +45,53 @@ function browser(transport: PairTransport, identity: Identity, options: Partial<
     }
     return { ...attempt, ...events, saveRequest, expectNoDevice };
 }
+
+function pairingEvents() {
+    return connectionLog.summary().split('\n').slice(1).map(row => JSON.parse(row).event);
+}
+
+test('pairing logs distinguish a TURN grant from a connected channel and never copy invitation material', async () => {
+    connectionLog.clear();
+    const wire = link();
+    const ready = Promise.withResolvers<void>();
+    const grant = createTurnGrant({
+        kind: 'keewebx', url: 'turns:turn.example.org:443?transport=tcp',
+        username: 'synthetic-username', credential: 'synthetic-credential', expiresAt: Date.now() + 120_000
+    });
+    const transport: PairTransport = {
+        open(route, events, mode) {
+            const channel = wire.transport.open(route, events, mode);
+            if (wire.endpoints.filter(side => side.address.turn).length === 2) ready.resolve();
+            return channel;
+        }
+    };
+    const config = { ...network, requestRelay: mock(async () => grant) };
+    const [owner, applicant] = await Promise.all([me(), me()]);
+    const inviting = browser(transport, owner, { network: config, membership: { networkId: nonce(), ownerKey: owner.publicKey } });
+    const joining = browser(transport, applicant, { network: config });
+    try {
+        await inviting.start();
+        const text = inviting.invite.mock.calls[0][0];
+        await joining.start(text);
+        expect(pairingEvents()).toEqual(['pair.inviting', 'pair.fallback_allowed', 'pair.joining', 'pair.fallback_allowed']);
+        expect(config.requestRelay).not.toHaveBeenCalled();
+        for (const side of [wire.endpoints[0], wire.endpoints[2]]) {
+            side.events.negotiating!();
+            side.events.unreachable!('peer');
+        }
+        await ready.promise;
+        expect(pairingEvents().slice(4)).toEqual([
+            'pair.negotiating', 'pair.turn_requested', 'pair.negotiating', 'pair.turn_requested',
+            'pair.turn_ready', 'pair.turn_ready'
+        ]);
+        await wire.handshake();
+        expect(pairingEvents().slice(-4)).toEqual(['pair.turn_connected', 'pair.turn_connected', 'pair.compare', 'pair.compare']);
+        const output = connectionLog.summary();
+        for (const value of [text, inviting.compare.mock.calls[0][0], 'synthetic-', 'example.org', owner.publicKey]) {
+            expect(output).not.toContain(value);
+        }
+    } finally { inviting.cancel(); joining.cancel(); grant.revoke(); connectionLog.clear(); }
+});
 
 async function memberInvite(names = true) {
     const wire = link();

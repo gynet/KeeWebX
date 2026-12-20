@@ -31,7 +31,7 @@ export interface MemberInvitationHost {
     saveRequest?(request: JoinRequest, current: () => boolean): Promise<void>;
 }
 
-type RequestEvents = Pick<PairEvents, 'current' | 'invite' | 'compare' | 'negotiating' | 'retrying' |
+type RequestEvents = Pick<PairEvents, 'current' | 'invite' | 'compare' | 'progress' | 'negotiating' | 'retrying' |
     'complete' | 'failed'> & {
     visible(): boolean;
     beforeJoin(): Promise<boolean>;
@@ -61,7 +61,7 @@ export function pairForRequest(transport: PairTransport, me: Identity, network: 
     const scope = JSON.stringify([version, networkId, ownerKey]);
     return pair(transport, me, scope, network, target?.invitation, {
         role: 'browser', deviceName: name, current: events.current, compare: events.compare,
-        negotiating: events.negotiating, retrying: events.retrying,
+        progress: events.progress, negotiating: events.negotiating, retrying: events.retrying,
         invite(text) {
             const inner = parseInvitation(text);
             check(memberInvite && inner.version === 'kwx2', 'invalid member invitation');

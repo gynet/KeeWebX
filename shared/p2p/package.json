@@ -10,6 +10,7 @@
     "./session": "./src/session.ts",
     "./pairing": "./src/pairing.ts",
     "./qr": "./src/qr.ts",
+    "./qr-encode": "./src/qr-encode.ts",
     "./headless": {
       "types": "./src/browser/headless.d.ts",
       "default": "./src/browser/headless.ts"

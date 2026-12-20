@@ -115,6 +115,83 @@ test('the start screen opens all Mesh tabs even before sync or a vault is config
     await expect(button(page, 'Set up Mesh')).toBeFocused();
 });
 
+test.describe('installed Mesh navigation', () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test.beforeEach(async ({ page }) => {
+        await relay().install(page.context());
+        await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+        await page.goto('/next.html');
+        await openMesh(page, 'Set up Mesh');
+        await page.getByRole('checkbox', { name: 'Enable device sync', exact: true }).check();
+        await button(page, 'Create network').tap();
+    });
+
+    test('a slow QR encoder never blocks Cancel, a fresh invite or navigation', async ({ page, context }) => {
+        await page.setViewportSize({ width: 320, height: 568 });
+        const invite = page.getByRole('button', { name: /^Invite device/ });
+        const cancel = button(page, 'Cancel');
+        // Hold only the first worker script. The second attempt must use the real build.
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        let requested = false;
+        await context.route('**/js/mesh-qr.js', async route => {
+            requested = true;
+            await held;
+            await route.abort();
+        }, { times: 1 });
+        try {
+            await invite.tap();
+            await expect.poll(() => requested).toBe(true);
+            await expect(page.locator('.mesh-qr-pending')).toBeVisible();
+            await expect(cancel).toBeInViewport({ ratio: 1 });
+            await cancel.tap();
+            await expect(invite).toBeEnabled();
+            await expect(tab(page, 'Settings')).toBeEnabled();
+        } finally { release(); }
+        await invite.tap();
+        expect((await readInvitation(page)).role).toBe('browser');
+        await expect(cancel).toBeInViewport({ ratio: 1 });
+        await cancel.tap();
+        await tab(page, 'Settings').tap();
+        await checkSyncToggle(page, true);
+    });
+
+    test('tapping near or on Back during an invitation never pauses device sync', async ({ page }) => {
+        const mesh = page.getByRole('main', { name: 'Mesh', exact: true });
+        const toggle = mesh.getByRole('checkbox', { name: 'Enable device sync', exact: true });
+        const invite = mesh.getByRole('button', { name: /^Invite device/ });
+        const back = button(page, 'Back');
+        const startInvite = async () => {
+            await invite.tap();
+            await expect(mesh.getByRole('img', { name: 'Private invitation code' })).toBeVisible();
+            await mesh.evaluate(el => { el.scrollTop = 36; });
+            await expect(mesh).toHaveJSProperty('scrollTop', 36);
+        };
+
+        await startInvite();
+        // WebKit can retarget a tap in the sticky header's bottom padding
+        // to a clickable label in the scrolling content beneath it.
+        const box = (await back.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height + 5);
+        // Either staying in Mesh or snapping to Back is fine. Check the saved
+        // preference in a fresh view before exercising the exact button.
+        await page.reload();
+        await openMesh(page, 'Set up Mesh');
+        await expect(toggle).toBeChecked();
+        await startInvite();
+        await back.tap();
+        await expect(button(page, 'Set up Mesh')).toBeVisible();
+        await openMesh(page, 'Set up Mesh');
+        await expect(toggle).toBeChecked();
+        // Also cover engines that never snap a tap outside the button.
+        // Only the switch itself may pause sync on this device.
+        await mesh.getByText('Enable device sync', { exact: true }).tap();
+        await expect(toggle).toBeChecked();
+        await expect(invite).toBeEnabled();
+    });
+});
+
 const groups = ['Mesh members', 'Local backups', 'Linked devices'] as const;
 type DeviceGroup = typeof groups[number];
 const groupNames = new RegExp('^(' + groups.join('|') + ')$');

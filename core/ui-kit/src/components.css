@@ -175,6 +175,22 @@
     box-shadow: var(--kx-shadow-tab);
 }
 
+.kx-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kx-space-3);
+    overflow-wrap: anywhere;
+}
+.kx-switch-target {
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-height: var(--kx-hit);
+    min-width: var(--kx-hit);
+}
+.kx-switch-target:has(input:enabled) { cursor: pointer; }
+
 /* Keep native checkbox semantics and use the platform control in forced colors. */
 @media (forced-colors: none) {
     .kx-switch {

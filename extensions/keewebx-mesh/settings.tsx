@@ -26,7 +26,7 @@ import { suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
 import { defaultNetwork, parseServices, serviceFields } from './services';
 import { canCreateMeshWithBackup, type Device, type DeviceDirectory, state } from './store';
 import { Icon } from 'ui-kit/mark';
-import { Card, IconTile } from 'ui-kit/components';
+import { Card, IconTile, Switch } from 'ui-kit/components';
 import { Members, ThisDevice } from './members';
 import { HeadlessInfo } from './headless-info';
 import { OwnershipNotice } from './ownership-ui';
@@ -372,14 +372,11 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
     const catalogs = enabled && canManageDevices && openVault && list.map(device =>
         <DeviceCatalog key={device.key} model={model} device={device} receive={openVault} publish={publish} />);
     const toggle = <div class="device-sync__network-header">
-        <label class="device-sync__toggle">
-            <span>{t('Enable device sync')}</span>
-            <input class="kx-switch" type="checkbox" checked={enabled} disabled={!enabled && !allowed(model)}
-                onChange={e => {
-                    configure(e.currentTarget.checked);
-                    e.currentTarget.checked = sync.config.enabled;
-                }} />
-        </label>
+        <Switch class="device-sync__toggle" name={t('Enable device sync')} checked={enabled}
+            disabled={!enabled && !allowed(model)} onChange={on => {
+                configure(on);
+                return sync.config.enabled;
+            }} />
         {sync.temporaryPause ? <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p> :
             !enabled && list.length > 0 && <small role="status" class="muted">{t('Sync is paused. Your device list is saved.')}</small>}
         {suggestedRelay && <small class="muted">

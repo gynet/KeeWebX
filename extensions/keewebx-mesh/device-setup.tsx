@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { download } from './download';
-import { invitationImage } from '@keewebx/p2p/qr';
+import { InvitationImage } from './invitation-image';
 import { parseDeviceInvitation } from './member-invitation';
 import { invitationFileAccept } from 'app/database-file-accept';
 import { readCamera } from './camera';
+import { connectionLog } from './connection-log';
 import { readInvitation } from './invitation';
 import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
@@ -87,7 +88,6 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
     const picker = useRef<HTMLInputElement>(null);
     const generation = useRef(0);
     const job = useRef<Awaited<ReturnType<typeof sync.startDeviceSetup>>>(undefined);
-    const image = useMemo(() => invitationImage(invite), [invite]);
     function decide(replace: boolean) {
         decision.current?.(replace);
         decision.current = undefined;
@@ -174,7 +174,11 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
                 setScanning(false);
                 setReading(false);
             } catch (error) {
-                if (current()) { cancel(); setError(inviteError(error)); }
+                if (current()) {
+                    connectionLog.record('pair.scan_failed');
+                    cancel();
+                    setError(inviteError(error));
+                }
                 return;
             }
         }
@@ -242,7 +246,7 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
         if (invite) return <>
             {progress && <p role="status">{progress}</p>}
             <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
-            <img src={image} width="427" height="427" alt={t('Private invitation code')} />
+            <InvitationImage text={invite} alt={t('Private invitation code')} />
             <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
         </>;
         return <p role="status">{progress || t('Connecting to the other device…')}</p>;
@@ -281,11 +285,10 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
                 {!member && <> {t('Adding a device does not share any vaults. Only accept invitations from devices you trust.')}</>}
             </small>
         </>}
-        <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />
-        {busy && <>
-            {activeStep()}
-            <button type="button" class="pill" onClick={cancel}>{t('Cancel')}</button>
-        </>}
+        {busy && <button type="button" class="pill" onClick={cancel}>{t('Cancel')}</button>}
+        {!member && liveCamera &&
+            <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />}
+        {busy && activeStep()}
         {error && <p role="alert">{error}</p>}
     </div>;
 }

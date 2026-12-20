@@ -5,6 +5,9 @@ import {
 const directMs = 10_000;
 const relayMs = 45_000;
 
+/** The local TURN room opened, but no remote description arrived in it. */
+export class UnansweredRelay extends ChannelInterrupted {}
+
 interface Attempt {
     current(): void;
     relaying?(): void;
@@ -24,7 +27,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     let active: Channel | undefined;
     let retireDirectOffers: Channel['retireOffers'];
     let leaving = Promise.resolve();
-    let matched = false, connected = false;
+    let matched = false, relayMatched = false, connected = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     function leave() {
@@ -51,7 +54,9 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     async function fallback() {
         if (!active || signal.aborted || connected || !matched) return;
         clearTimeout(timer);
-        timer = setTimeout(() => fail(new ChannelInterrupted('relay timeout')), relayMs);
+        timer = setTimeout(() => fail(active && !relayMatched
+            ? new UnansweredRelay('relay unanswered')
+            : new ChannelInterrupted('relay timeout')), relayMs);
         try {
             attempt.current();
             attempt.relaying?.();
@@ -81,7 +86,12 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             offlineVaults: events.offlineVaults,
             offlineRole: events.offlineRole,
             negotiating() {
-                if (!current() || relayed || matched || connected) return;
+                if (!current() || connected) return;
+                if (relayed) {
+                    relayMatched = true;
+                    return;
+                }
+                if (matched) return;
                 matched = true;
                 timer = setTimeout(fallback, directMs);
                 events.negotiating?.();

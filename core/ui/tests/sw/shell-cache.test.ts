@@ -265,7 +265,7 @@ describe('scope and update isolation', () => {
     it('keeps compatibility addresses and current app assets in the shell', () => {
         expect(SHELL_ASSETS).toEqual(expect.arrayContaining([
             'index.html', 'next.html', 'classic.html', 'classic/index.html',
-            'js/next.js', 'css/next.css', 'manifest.json', 'manifest-new.json'
+            'js/next.js', 'js/mesh-qr.js', 'css/next.css', 'manifest.json', 'manifest-new.json'
         ]));
     });
 

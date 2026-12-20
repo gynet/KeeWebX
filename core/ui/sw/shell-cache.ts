@@ -2,6 +2,7 @@
 // worker globals so it can be unit tested with injected dependencies.
 
 export const CACHE_PREFIX = 'keewebx-shell-';
+declare const __KW_DEVICE_SYNC__: boolean;
 
 // Static files the app needs to boot, relative to the worker scope.
 export const SHELL_ASSETS = [
@@ -10,6 +11,7 @@ export const SHELL_ASSETS = [
     'classic/index.html',
     'next.html',
     'js/next.js',
+    ...(typeof __KW_DEVICE_SYNC__ === 'undefined' || __KW_DEVICE_SYNC__ ? ['js/mesh-qr.js'] : []),
     'css/next.css',
     'manifest-new.json',
     'manifest.json',

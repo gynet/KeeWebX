@@ -1,5 +1,6 @@
 import { expect, mock, spyOn, test } from 'bun:test';
 import { createConnectionLog } from '../connection-log';
+import { pairingDiagnostics } from '../pairing-diagnostics';
 
 function fixture(initial?: unknown[]) {
     let value = initial ? JSON.stringify(initial) : null;
@@ -9,6 +10,29 @@ function fixture(initial?: unknown[]) {
         removeItem() { value = null; }
     };
 }
+
+test('failed and cancelled relay requests do not expose provider data or affect another session', async () => {
+    const tab = fixture();
+    const log = createConnectionLog(() => tab);
+    const error = Error('private provider response');
+    const requestRelay = mock(async (_signal: AbortSignal) => { throw error; });
+    const source = { relays: [], stun: [], requestRelay };
+    const trace = pairingDiagnostics(source, log);
+    const controller = new AbortController();
+    trace.begin(false);
+    await expect(trace.network.requestRelay!(controller.signal)).rejects.toBe(error);
+    expect(requestRelay).toHaveBeenCalledWith(controller.signal);
+    const pending = trace.network.requestRelay!(controller.signal);
+    controller.abort();
+    trace.end('pair.cancelled');
+    await expect(pending).rejects.toBe(error);
+    expect(source.requestRelay).toBe(requestRelay);
+    expect(tab.getItem()).not.toContain(error.message);
+    const rows = createConnectionLog(() => tab).summary().split('\n').slice(1).map(line => JSON.parse(line));
+    expect(rows.map(row => row.event)).toEqual(['pair.joining', 'pair.fallback_allowed', 'pair.turn_requested',
+        'pair.turn_failed', 'pair.turn_requested', 'pair.cancelled']);
+    expect(rows.every(row => row.durationMs >= 0 && row.peerSlot === undefined)).toBe(true);
+});
 
 test('refresh and manual copy both revalidate the bounded event schema, even for untrusted tab data', () => {
     const timestamp = new Date().toISOString();

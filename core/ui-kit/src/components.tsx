@@ -1,8 +1,34 @@
 import type { ComponentChildren, JSX, Ref } from 'preact';
+import { useId } from 'preact/hooks';
 import { Icon } from './mark';
 
 export function Card({ class: extra, ...props }: JSX.IntrinsicElements['div']) {
     return <div {...props} class={extra ? 'kx-card ' + extra : 'kx-card'} />;
+}
+
+interface SwitchProps {
+    class?: string;
+    name: string;
+    checked: boolean;
+    disabled?: boolean;
+    /** Return the committed value so a rejected change rolls back immediately. */
+    onChange(checked: boolean): boolean;
+}
+
+/** Keep the hit target local to the control. WebKit can retarget a tap
+ * near a sticky header to a clickable caption scrolled underneath it. */
+export function Switch({ class: extra, name, checked, disabled, onChange }: SwitchProps) {
+    const caption = useId();
+    return <div class={extra ? 'kx-switch-row ' + extra : 'kx-switch-row'}>
+        <span id={caption}>{name}</span>
+        <label class="kx-switch-target">
+            <input class="kx-switch" type="checkbox" aria-labelledby={caption}
+                checked={checked} disabled={disabled} onChange={event => {
+                    const input = event.currentTarget;
+                    input.checked = onChange(input.checked);
+                }} />
+        </label>
+    </div>;
 }
 
 /** The browser still owns the picker, focus, type-ahead and keyboard navigation. */

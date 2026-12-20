@@ -1,8 +1,10 @@
 import type { Identity } from '@keewebx/crypto';
-import { pair, type PairEvents, type PairFailure } from '@keewebx/p2p/pairing';
+import { pair, type PairEvents, type PairFailure, type PairStage } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import { pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
 import { PairingFocus } from './pairing-focus';
+import { pairingDiagnostics } from './pairing-diagnostics';
+import type { PairLogEvent } from './connection-log';
 import { pairingRecord, type ConfirmReplacement, type PairingFailure, type PairingStore } from './pairing-record';
 import type { Device } from './store';
 
@@ -29,6 +31,7 @@ interface PairingHost extends MemberInvitationHost {
 export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     let job: Awaited<ReturnType<typeof pair>> | undefined;
     let stopped = false;
+    const trace = pairingDiagnostics(host.network);
     const focus = new PairingFocus(cancel);
     const active = () => !stopped && events.current() && host.active() && navigator.onLine !== false;
     const visible = () => active() && !document.hidden;
@@ -40,9 +43,10 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
         commit: (device, current, previous, action) => host.devices.commit(device, current, previous, action)
     });
 
-    function stop() {
+    function stop(event: PairLogEvent) {
         if (stopped) return;
         stopped = true;
+        trace.end(event);
         document.removeEventListener('visibilitychange', visibility);
         focus.stop();
         job?.stop();
@@ -50,7 +54,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     }
     function cancel() {
         if (stopped) return;
-        stop();
+        stop('pair.cancelled');
         if (events.current()) events.failed(record.reason('interrupted'));
     }
     function visibility() {
@@ -60,6 +64,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     }
     async function start(invitation?: string) {
         try {
+            trace.begin(invitation === undefined);
             const scanned = invitation === undefined ? undefined : parseDeviceInvitation(invitation);
             const identity = await host.identity();
             if (!visible()) throw Error('inactive pairing');
@@ -67,18 +72,21 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
             const common = {
                 current: () => active() && (!document.hidden || focus.canWait),
                 invite: events.invite, negotiating: events.negotiating, retrying: events.retrying,
+                progress(stage: PairStage) { trace.record(`pair.${stage}`); },
                 compare(code: string) {
+                    trace.record('pair.compare');
                     if (invitation !== undefined) focus.showCode();
                     events.compare(code);
                 },
                 failed(reason?: PairFailure) {
                     if (stopped) return;
-                    stop();
-                    events.failed(record.reason(reason));
+                    const failure = record.reason(reason);
+                    stop(failure ? `pair.failed.${failure}` : 'pair.failed');
+                    events.failed(failure);
                 }
             };
             if (host.memberInvite || scanned?.version === 'kwxm1') {
-                job = await pairForRequest(host.transport, identity, host.network, host, scanned, {
+                job = await pairForRequest(host.transport, identity, trace.network, host, scanned, {
                     ...common, visible,
                     async beforeJoin() {
                         try { return await foreground() && visible(); }
@@ -86,16 +94,16 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                     },
                     complete() {
                         if (!visible()) return cancel();
-                        stop();
+                        stop('pair.requested');
                         events.requested?.();
                     }
                 });
-            } else job = await pair(host.transport, identity, 'device', host.network, invitation, {
+            } else job = await pair(host.transport, identity, 'device', trace.network, invitation, {
                 ...common, role: 'browser', deviceName: host.name, membership: host.membership,
                 async beforeJoin(key, kind) {
                     try {
                         if (kind === 'headless' && host.membership && !host.membership.networkId) {
-                            stop();
+                            stop('pair.failed.create-first');
                             events.failed('create-first');
                             return false;
                         }
@@ -110,14 +118,14 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                 },
                 complete() {
                     if (!record.installed || !visible()) return cancel();
-                    stop();
+                    stop('pair.complete');
                     events.paired(record.installed);
                 }
             });
             if (stopped) job.stop();
-            return { stop, accept: job.accept };
+            return { stop: () => stop('pair.cancelled'), accept: job.accept };
         } catch (error) {
-            stop();
+            stop('pair.failed');
             throw error;
         }
     }

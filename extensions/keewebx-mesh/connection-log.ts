@@ -10,11 +10,20 @@ const events = [
     'discovery.retry', 'discovery.unavailable', 'discovery.opened', 'discovery.closed',
     'discovery.accepted', 'discovery.rejected', 'discovery.rate_limited', 'discovery.refresh',
     'discovery.subscribed', 'discovery.silent', 'webrtc.direct', 'webrtc.relay',
+    'pair.scan_failed', 'pair.inviting', 'pair.joining', 'pair.direct_only', 'pair.fallback_allowed',
+    'pair.custom_turn', 'pair.negotiating', 'pair.retry', 'pair.turn_requested', 'pair.turn_ready',
+    'pair.turn_failed', 'pair.turn_unanswered', 'pair.direct_connected', 'pair.turn_connected',
+    'pair.custom_connected', 'pair.compare', 'pair.requested', 'pair.complete', 'pair.cancelled',
+    'pair.failed', 'pair.failed.relay', 'pair.failed.peer', 'pair.failed.timeout', 'pair.failed.expired',
+    'pair.failed.handshake', 'pair.failed.interrupted', 'pair.failed.different-network',
+    'pair.failed.create-first', 'pair.failed.duplicate', 'pair.failed.changed', 'pair.failed.read-failed',
+    'pair.failed.save-failed', 'pair.failed.unconfirmed',
     'peer.online', 'peer.disconnected', 'peer.interrupted', 'peer.sleep_gap',
     'heartbeat.sent', 'heartbeat.ack', 'heartbeat.failed', 'heartbeat.timeout', 'snapshot.confirmed'
 ] as const;
 
 type EventName = typeof events[number];
+export type PairLogEvent = Extract<EventName, `pair.${string}`>;
 interface Details {
     relay?: number;
     peerSlot?: number;

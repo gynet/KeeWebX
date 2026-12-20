@@ -1,12 +1,4 @@
 .device-sync__network-header { container-type: inline-size; }
-.device-sync__toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--kx-space-3);
-    min-height: var(--kx-hit);
-    cursor: pointer;
-}
-.device-sync__toggle > span:first-child { margin-inline-end: auto; }
 
 .device-sync__summary {
     display: flex;
@@ -81,10 +73,16 @@
     font-weight: var(--kx-weight-title);
 }
 .device-sync__added svg { color: var(--kx-ok); }
-.device-sync .device-sync__setup img {
+.device-sync .device-sync__setup :is(img, .mesh-qr-pending) {
     justify-self: center;
-    width: min(100%, 360px, 50vh);
+    width: min(100%, 360px, 50dvh);
+    aspect-ratio: 1;
     image-rendering: pixelated;
+}
+.mesh-qr-pending {
+    display: grid;
+    place-items: center;
+    color: var(--kx-muted);
 }
 .device-sync__setup video {
     width: min(100%, 360px, 48vh);

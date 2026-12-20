@@ -1,5 +1,6 @@
 import { check, encode, hash, Identity, isDigest, nonce } from '@keewebx/crypto';
 import { connect, normalizeDeviceName, Session } from './session';
+import { UnansweredRelay } from './relay-fallback';
 import { checkTurn, type DiscoveryMode, type Network, type PairTransport, type Route } from './transport';
 
 export interface PairMembership {
@@ -25,6 +26,8 @@ const pairingStepMs = 15000;
 // Each endpoint may spend up to 15 seconds gathering before it can signal.
 const bundledMs = 45000;
 export type PairFailure = 'relay' | 'peer' | 'timeout' | 'expired' | 'handshake' | 'interrupted' | 'different-network';
+export type PairStage = 'negotiating' | 'retry' | 'turn_unanswered' | 'direct_connected' |
+    'turn_connected' | 'custom_connected';
 
 export function checkInvitationExpiry(expiry: number) {
     const remaining = expiry - Date.now();
@@ -119,6 +122,8 @@ export interface PairEvents {
     paired(pair: Pair, kind?: 'headless', name?: string): Promise<void>;
     /** Called only after local persistence and a verified receipt from the peer. */
     complete(): void;
+    /** Diagnostic events carry no invitation, code, address or peer identity. */
+    progress?(stage: PairStage): void;
     negotiating?(): void;
     retrying?(): void;
     failed(reason?: PairFailure): void;
@@ -190,6 +195,18 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     function watchStep() {
         watch(pairingStepMs, () => fail('interrupted'));
     }
+    function promoteListener(next: Session) {
+        const previous = session;
+        session = next;
+        listener = undefined;
+        retried = true;
+        // The scanner has moved to its one retry. Retire the original
+        // session (including any TURN deadline) before it can cancel this one.
+        void previous.close().catch(() => {});
+    }
+    function progress(stage: PairStage) {
+        try { events.progress?.(stage); } catch { /* Diagnostics cannot interrupt pairing. */ }
+    }
     async function retry(reason: 'relay' | 'peer' | 'timeout') {
         if (finished || connected) return;
         if (reason === 'peer') found = true;
@@ -201,6 +218,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
             if (issuing && reason === 'relay') {
                 if (renewed) return fail('relay');
                 renewed = true;
+                progress('retry');
                 await Promise.all([session.close(), listener?.close()]);
                 if (finished) return;
                 current();
@@ -210,19 +228,17 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                 return;
             }
             retried = true;
+            progress('retry');
             events.retrying?.();
             watch(bundledMs + (issuing ? directMs : 0), () => fail('timeout'));
-            const leaving = session.close();
             if (listener && !listenerFailed && reason === 'peer') {
                 // The scanner may already be negotiating with our passive listener.
-                session = listener;
-                listener = undefined;
-                await leaving;
+                promoteListener(listener);
             } else {
                 // Release both relay leases and the old room name before rejoining.
                 const standby = listener;
                 listener = undefined;
-                await Promise.all([leaving, standby?.close()]);
+                await Promise.all([session.close(), standby?.close()]);
                 if (finished) return;
                 current();
                 session = open('bundled');
@@ -289,7 +305,9 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
             deviceName,
             negotiating() {
                 if (finished || connected || negotiating) return;
+                if (attempt === listener) promoteListener(attempt);
                 negotiating = found = true;
+                progress('negotiating');
                 events.negotiating?.();
                 // Allow ICE a full attempt even when discovery was slow.
                 if (!mode && !retried) watch(directMs, () => void retry('peer'));
@@ -312,13 +330,13 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                 void retry(reason);
             },
             connected() {
-                // Commit to exactly one direct channel before sending the first hello.
+                // Some adapters connect without first reporting negotiation.
                 connected = true;
-                if (attempt === listener) {
-                    void session.close();
-                    session = attempt;
-                } else void listener?.close();
+                if (attempt === listener) promoteListener(attempt);
+                else void listener?.close();
                 listener = undefined;
+                progress(relaying || network.turn?.kind === 'keewebx' ? 'turn_connected' :
+                    network.turn ? 'custom_connected' : 'direct_connected');
                 watch(pairingStepMs, () => fail('handshake'));
             },
             async ready(peer, code) {
@@ -387,6 +405,13 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
             },
             closed(error) {
                 if (error === undefined && onIssuerLeave) return onIssuerLeave();
+                // A lost answer can send just one side into the TURN room.
+                // Reuse the original invitation's standby once, never after
+                // a grant refusal, a successful connection or a second attempt.
+                if (!connected && error instanceof UnansweredRelay) {
+                    progress('turn_unanswered');
+                    if (!mode) return void retry('peer');
+                }
                 fail(!connected && relaying ? 'peer' : connected && !key ? 'handshake' : 'interrupted');
             }
         }, mode);

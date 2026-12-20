@@ -32,7 +32,7 @@
 }
 .device-sync small, .device-sync time { font-size: var(--kx-font-sm); line-height: var(--kx-leading); }
 .device-sync time { font-variant-numeric: tabular-nums; }
-.device-sync label:not(.cardlist__row, .device-sync__toggle) { display: grid; gap: var(--kx-space-2); min-width: 0; }
+.device-sync label:not(.cardlist__row, .kx-switch-target) { display: grid; gap: var(--kx-space-2); min-width: 0; }
 .device-sync input:not([type=checkbox], [type=radio]), .device-sync textarea, .device-sync__turn select, .vault-sharing select.mesh-sharing-mode {
     min-width: 0;
     width: 100%;

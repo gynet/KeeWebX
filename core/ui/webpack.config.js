@@ -52,10 +52,16 @@ module.exports = (env, argv) => {
             'connect-port/worker': path.join(bridgeDir, 'worker.js') },
         output: {
             path: path.resolve(rootDir, '../../dist'),
+            publicPath: '',
+            chunkFilename: 'js/[name].js',
             filename: ({ chunk }) => chunk?.name === 'service-worker' || chunk?.name?.startsWith('connect-port/') ? '[name].js' : 'js/[name].js',
             clean: true
         },
         target: 'web',
+        // Workers in the offline shell must not depend on uncached vendor chunks.
+        optimization: {
+            splitChunks: { chunks: chunk => !chunk.canBeInitial() && chunk.name !== 'mesh-qr' }
+        },
         devServer: {
             host: '127.0.0.1',
             port: Number(process.env.PORT || 8085),
