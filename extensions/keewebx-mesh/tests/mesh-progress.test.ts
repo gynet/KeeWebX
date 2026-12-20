@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
-import { backupState, progressFor, vaultDeviceProgress, type BackupReceipt, type Receipt } from '../progress';
+import { backupState, progressFor, receivedMembers, vaultDeviceProgress, type BackupReceipt, type Receipt } from '../progress';
+import type { Device } from '../store';
 
 function receipt(key: string, fields: Partial<Receipt> = {}): Receipt {
     return { name: 'Phone', key, confirmed: 123, head: 'v1', pending: false, ...fields };
@@ -12,7 +13,7 @@ function backup(key: string, state: BackupReceipt['backup'] = 'confirmed'): Back
 }
 
 test('the sidebar counts backup receipts, independent of online presence', () => {
-    expect(vaultDeviceProgress([], [], [])).toEqual({ peers: [], backups: [], total: 0, confirmedCount: 0 });
+    expect(vaultDeviceProgress([], [], [])).toEqual({ peers: [], backups: [], members: [], total: 0, confirmedCount: 0 });
     const online = backup('a', 'unconfirmed');
     const offline = { ...backup('b'), status: 'disconnected' as const };
     expect(vaultDeviceProgress([], [], [online])).toMatchObject({ total: 1, confirmedCount: 0 });
@@ -27,10 +28,57 @@ test('a mixed sidebar counts each device once and keeps manual editor results on
     const node = backup('a');
     const report = vaultDeviceProgress([legacy, phone], [phone], [node]);
     expect(report).toEqual({
-        peers: [phone], backups: [{ node, peer: legacy }], total: 2, confirmedCount: 1
+        peers: [phone], backups: [{ node, peer: legacy }], members: [], total: 2, confirmedCount: 1
     });
     expect(vaultDeviceProgress([legacy], [legacy], [backup('a', 'unconfirmed')]).confirmedCount).toBe(0);
     expect(vaultDeviceProgress([legacy], [legacy], [node]).confirmedCount).toBe(1);
+});
+
+function device(key: string): Device {
+    return { key, name: 'Phone', secret: key + '-link' };
+}
+
+test('owner-reported members are distinct by device, not by name or number of reports', () => {
+    const phone = receipt('phone');
+    const first = { device: device('one'), confirmed: 123, head: 'v1' };
+    const second = { device: device('two') };
+    const { members } = receivedMembers([first, first, second], [phone], [], 'v1');
+    expect(members.map(member => member.key)).toEqual(['one', 'two']);
+    expect(vaultDeviceProgress([phone], [phone], [], members)).toMatchObject({
+        peers: [phone], total: 3, confirmedCount: 2
+    });
+});
+
+test('an owner report cannot override a direct editor, pending review or a stopped link', () => {
+    const peers = [receipt('normal'), receipt('review', { pending: true }), receipt('removed', { removed: true })];
+    const reports = peers.map(({ key }) => ({ device: device(key), confirmed: 123, head: 'v1' }));
+    const { selected, confirmed, reviewCount } = live(peers, 'v1');
+    const { members } = receivedMembers(reports, peers, [], 'v1');
+    expect(members).toHaveLength(0);
+    expect(reviewCount).toBe(1);
+    expect(vaultDeviceProgress(selected, confirmed, [], members)).toMatchObject({ total: 2, confirmedCount: 1 });
+});
+
+test('a reported receipt requires a valid time and the exact current saved version', () => {
+    const progress = (current: string, confirmed?: number, head?: string) => {
+        const { members } = receivedMembers([{ device: device('one'), confirmed, head }], [], [], current);
+        return vaultDeviceProgress([], [], [], members);
+    };
+    for (const time of [undefined, 0, -1, Number.NaN, Number.MAX_SAFE_INTEGER]) {
+        expect(progress('v1', time, 'v1')).toMatchObject({ total: 1, confirmedCount: 0 });
+    }
+    expect(progress('v1', 123)).toMatchObject({ total: 1, confirmedCount: 0 });
+    expect(progress('', 123, 'v1')).toMatchObject({ total: 1, confirmedCount: 0 });
+    expect(progress('v2', 123, 'v1')).toMatchObject({ total: 1, confirmedCount: 0, members: [{ version: 'different' }] });
+    expect(progress('v1', 123, 'v1')).toMatchObject({ total: 1, confirmedCount: 1, members: [{ version: 'same' }] });
+});
+
+test('only a direct node offer supplies backup evidence even when the owner also reports the node', () => {
+    const node: Device = { ...device('mini'), kind: 'headless' };
+    const report = { device: node, head: 'v1', confirmed: 123 };
+    expect(receivedMembers([report, report], [], [], 'v1')).toEqual({ members: [], nodes: [{ node }] });
+    const direct = { node, head: 'old' };
+    expect(receivedMembers([report], [], [direct], 'v1')).toEqual({ members: [], nodes: [direct] });
 });
 
 test('a confirmed backup never hides an editor conflict or counts it as confirmed', () => {

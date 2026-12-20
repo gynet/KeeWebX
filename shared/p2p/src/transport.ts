@@ -54,6 +54,8 @@ export interface ChannelEvents {
     liveCatalog?: boolean;
     /** Interactive offers have no automatic download or storage receipts. */
     interactiveCatalog?: boolean;
+    /** Optional per-vault reports between interactive members of a Mesh. */
+    vaultReports?: boolean;
     /** Advertise the protocol version only, never a name. */
     deviceNames?: boolean;
     /** A capability flag only. The actual client version belongs to the paired session. */
@@ -79,6 +81,7 @@ export interface Channel {
     /** True only after the current peer advertises live catalog support. */
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
+    readonly vaultReports?: boolean;
     readonly deviceNames?: boolean;
     readonly deviceVersions?: boolean;
     readonly componentVersions?: boolean;

@@ -68,10 +68,11 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
             receive: (ctx: Partial<ActionReceiveContext>) => admit({ peerId: 'a', ...ctx })
         };
     }
-    const live = capability(), picker = capability(), names = capability();
+    const live = capability(), picker = capability(), vaultReports = capability(), names = capability();
     const deviceVersions = capability(), componentVersions = capability(), ownerTransfer = capability(), offlineVaults = capability();
     return {
-        peer, ice, sent, action, connection, live, picker, names, deviceVersions, componentVersions, ownerTransfer, offlineVaults,
+        peer, ice, sent, action, connection, live, picker, vaultReports, names,
+        deviceVersions, componentVersions, ownerTransfer, offlineVaults,
         ping: mock(async (_target: string) => 23),
         feature: live.message, admitFeature: live.receive,
         receive: (ctx: Partial<ActionReceiveContext>) => receive({ peerId: 'a', ...ctx }),
@@ -85,6 +86,7 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
             switch (name) {
                 case 'kwxLive': return live;
                 case 'kwxPicker': return picker;
+                case 'kwxReports': return vaultReports;
                 case 'kwxName': return names;
                 case 'kwxVersion': return deviceVersions;
                 case 'kwxVersion2': return componentVersions;
@@ -454,7 +456,7 @@ test('name support is separate from live catalog support and never broadcasts an
     } finally { await channel.close(); }
 });
 
-const independentFeatures = ['deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'] as const;
+const independentFeatures = ['deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults', 'vaultReports'] as const;
 test.each(independentFeatures)('%s announces just its own capability to the selected peer', async feature => {
     const channel = await joined(stats(), { [feature]: true });
     const announcement = latest[feature];

@@ -855,7 +855,8 @@ test('wrong vault scope and a different pinned peer both reject the handshake', 
     await expect(session('peer')).rejects.toThrow();
 });
 
-test.each(['ownerTransfer', 'offlineVaults'] as const)('%s is pinned to the proven session, never pairing or a late announcement', async feature => {
+const pairedCapabilities = ['ownerTransfer', 'offlineVaults', 'vaultReports'] as const;
+test.each(pairedCapabilities)('%s is pinned to the proven session, never pairing or a late announcement', async feature => {
     const wire = link(), address = await route(nonce(), network, 'catalog');
     const keys = await Promise.all([me(), me()]);
     for (const mode of ['unpaired', 'supported', 'legacy'] as const) {

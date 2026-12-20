@@ -30,8 +30,8 @@ const modules = new Map([
         ...suites(mesh, 'mesh-host')
     ]],
     ['sync', [
-        ...suites('core/ui', 'sync-contribution'),
-        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'received-backups', 'mesh-services', 'connection-log', 'network-diagnostics'),
+        ...suites('core/ui', 'sync-contribution', 'vault-sync-host'),
+        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'received-backups', 'vault-reports', 'mesh-services', 'connection-log', 'network-diagnostics'),
         ...suites(sync, 'offline', 'offline-catalog', 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [

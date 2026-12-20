@@ -1674,6 +1674,126 @@ test('one vault checkbox shares with both members and withdraws both offers', as
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
+test('a received vault counts a later member only after sharing and version confirmation', async ({ browser, baseURL }) => {
+    test.setTimeout(120000);
+    const server = relay();
+    const stun = await startLoopbackStun();
+    const contexts: BrowserContext[] = [];
+    try {
+        async function device(name: string, width: number, owner = false) {
+            const context = await browser.newContext({ baseURL, serviceWorkers: 'block', viewport: { width, height: 844 } });
+            contexts.push(context);
+            await server.install(context);
+            const page = await context.newPage();
+            await visitApp(page);
+            if (owner) await open(page, await vault('Travel'));
+            await configure(page, name, !owner, stun.url);
+            return page;
+        }
+        async function receive(page: Page) {
+            await selectMeshTab(page, 'Vaults');
+            await button(page, 'Open shared vault').click({ timeout: 30000 });
+            await page.locator('#password').fill(password);
+            await page.locator('#unlock').click();
+            await expect(row(page, 'Travel Maps')).toBeVisible();
+        }
+        const phone = await device('iPhone', 390, true);
+        const tablet = await device('iPad', 1024);
+        await createNetwork(phone);
+        await inviteMember(phone, tablet, { viaFile: true });
+        await selectMeshTab(phone, 'Vaults');
+        const share = shareAll(phone);
+        await share.click();
+        await receive(tablet);
+        const summary = tablet.locator('.vault-p2p summary');
+        await expect(summary).toHaveText('Mesh · 1 of 1 confirmed', { timeout: 30000 });
+
+        const laptop = await device('Laptop', 1280);
+        await selectMeshTab(phone, 'Devices');
+        await inviteMember(phone, laptop, { viaFile: true });
+        await openMeshFromExtensions(tablet);
+        await expectMembers(tablet, ['iPhone', 'Laptop']);
+        const received = await expandVaultDetails(tablet, 'Travel');
+        await expect(received.locator('.vault-device-row')).toHaveCount(1);
+        await selectMeshTab(phone, 'Vaults');
+        await expect(share).toHaveJSProperty('indeterminate', true);
+        await share.click();
+        await expect(share).toBeChecked();
+
+        const laptopRow = received.locator('.vault-device-row').filter({ hasText: 'Laptop' });
+        await expect(received.getByText('Mesh · 1 of 2 confirmed')).toBeVisible({ timeout: 30000 });
+        await expect(laptopRow).toContainText('Waiting for vault confirmation');
+        await expect(received.getByLabel('Sync Travel with Laptop')).toHaveCount(0);
+        await backFromSyncPanel(tablet);
+        await expect(summary).toHaveText('Mesh · 1 of 2 confirmed');
+        await receive(laptop);
+        await expectBrowserReceipts(phone, ['iPad', 'Laptop'], 'Confirmed');
+        await expect(summary).toHaveText('Mesh · 2 of 2 confirmed', { timeout: 30000 });
+        await openMeshFromExtensions(tablet);
+        await expandVaultDetails(tablet, 'Travel');
+        await expect(received.getByText('Mesh · 2 of 2 confirmed')).toBeVisible();
+        await expect(laptopRow.getByText('Confirmed', { exact: true })).toBeVisible();
+    } finally {
+        stun.close();
+        await Promise.all(contexts.map(context => context.close()));
+    }
+});
+
+test('renaming a shared vault updates both the pending offer and the saved recipient copy', async ({ browser, baseURL }) => {
+    test.setTimeout(120000);
+    const server = relay();
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    const stun = await startLoopbackStun();
+    try {
+        const { a: owner, b: recipient, openShared, confirmed } = await shareWithEmptyDevice(contexts, server, stun.url);
+        async function nameField(page: Page) {
+            await activateVaultUtility(page, 'Settings');
+            await page.getByRole('tab', { name: 'Database', exact: true }).click();
+            return page.getByLabel('Vault name', { exact: true });
+        }
+        async function rename(name: string) {
+            await owner.bringToFront();
+            await (await nameField(owner)).fill(name);
+            await button(owner, 'Save database settings').click();
+            await expect(owner.getByText('Saved in browser storage. Download KDBX to update your external copy.')).toBeVisible();
+            await owner.locator('#settings-back').click();
+            await expect(owner.locator('.side__vault-name')).toHaveText(name + '.kdbx');
+        }
+        await backFromSyncPanel(owner);
+        const offer = recipient.locator('.vault-offer strong');
+        await expect(offer).toHaveText('Travel');
+        await rename('Team travel');
+        await expect(offer).toHaveText('Team travel', { timeout: 30000 });
+        await openShared.click();
+        await recipient.locator('#password').fill(password);
+        await recipient.locator('#unlock').click();
+        await expect(row(recipient, 'Travel Maps')).toBeVisible();
+        await recipient.setViewportSize({ width: 1200, height: 800 });
+        await confirmed();
+        await expect(recipient.locator('.side__vault-name')).toHaveText('Team travel.kdbx');
+
+        await rename('Atlas');
+        await expect(recipient.locator('.side__vault-name')).toHaveText('Atlas.kdbx', { timeout: 30000 });
+        await confirmed();
+        await openMeshFromExtensions(recipient);
+        await selectMeshTab(recipient, 'Vaults');
+        await expect(recipient.locator('.device-sync__vault h3')).toHaveText('Atlas');
+        await expect(recipient.locator('.vault-offer')).toHaveCount(0);
+        await backFromSyncPanel(recipient);
+        await activateVaultUtility(recipient, 'Lock');
+        await expect(recipient.locator('#password')).toBeVisible();
+        await recipient.reload();
+        await expect(recipient.locator('.vault-row__name')).toHaveText('Atlas.kdbx');
+        await recipient.locator('#password').fill(password);
+        await recipient.locator('#unlock').click();
+        await expect(row(recipient, 'Travel Maps')).toBeVisible();
+        await expect(await nameField(recipient)).toHaveValue('Atlas');
+    } finally {
+        stun.close();
+        await Promise.all(contexts.map(context => context.close()));
+    }
+});
+
 test('withdrawing an unopened share removes the offer and stops owner sync', async ({ browser, baseURL }) => {
     test.setTimeout(100000);
     const server = relay();

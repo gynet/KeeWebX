@@ -130,7 +130,7 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
     const here = selected.some(peer => peer.key === source?.key) ||
         listings.some(({ view }) => view?.available.some(offer => view.matches.get(offer.id) === file));
     const backupConfirmed = !report.received && report.nodes.length > 0 && report.nodes.every(node => node.backup === 'confirmed');
-    const mixed = !!report.nodes.length && selected.length > 0;
+    const mixed = selected.length > 0 && (report.nodes.length > 0 || report.deviceProgress.members.length > 0);
     const subtitle = report.received ? t('Original owner · {}', owner) :
         backupConfirmed && !mixed ? t('Backup confirmed for this version') :
             report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');

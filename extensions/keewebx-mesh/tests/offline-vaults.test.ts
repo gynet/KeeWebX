@@ -305,7 +305,68 @@ test('backup-only keeps a confirmed snapshot for later sharing, but full withdra
     expect(link.frames).toHaveLength(0);
 });
 
-test('a newer backup supersedes a snapshot still being signed, and a failed permission read withdraws access', async () => {
+test('a new roster renews the existing recipient without sharing the backup with the new member', async () => {
+    const newcomer = { ...recipient, key: (await signer()).publicKey, secret: nonce(), name: 'Laptop', admission: nonce() };
+    const next = await issueDeviceRoster(admin, networkId, 4, [...roster.members,
+        { key: newcomer.key, admission: newcomer.admission, name: newcomer.name }]);
+    const sender = fixture(author, [{ fileId, sourceId, recipients: [{ key: recipient.key, id }] }]);
+    const link = sender.connect();
+    await link.receive('retain');
+    link.rosterSent(roster.signature);
+    link.backedUp(sourceId, snapshot);
+    await link.receive('access', sourceId);
+    sender.access.members.push(newcomer);
+    sender.access.roster = next;
+    // Member browsers can learn the roster before forwarding it to Headless.
+    // No grant for the new membership may overtake that roster frame.
+    sender.vaults.changed();
+    expect((await link.receive('retain')).body).toEqual([{ sourceId, ids: [id] }]);
+    link.rosterSent(next.signature);
+    const grants = (await link.receive('access', sourceId)).body as unknown[];
+    expect(grants).toHaveLength(1);
+    const replacement = await verifyOfflineGrant(grants[0]);
+    expect(replacement).toMatchObject({ ...input, owner: owner.key, roster: next.signature });
+    // A verified listing can also reach a recipient before its own directory.
+    const viewer = await reader();
+    await viewer.list(replacement);
+    expect(viewer.vaults.backups()).toEqual([]);
+    viewer.access.roster = next;
+    const refreshed = Promise.withResolvers<void>();
+    viewer.notify.mockImplementationOnce(() => refreshed.resolve());
+    viewer.rosterSent(next.signature);
+    await refreshed.promise;
+    expect(viewer.vaults.backups()).toEqual([{ owner, node, grant: replacement }]);
+    const reads = sender.permissions.mock.calls.length;
+    link.rosterSent(next.signature);
+    // An explicit withdrawal also serves as a barrier for queued reconciliations.
+    sender.access.shares = [];
+    sender.vaults.changed();
+    expect((await link.receive('retain')).body).toEqual([]);
+    expect(sender.permissions.mock.calls.length).toBe(reads + 1);
+    expect(link.frames).toHaveLength(0);
+});
+
+test('the owner reissues only after sending a roster, even without a local grant change', async () => {
+    const { connect, access, permissions } = fixture(author, [{ fileId, sourceId, recipients: [{ key: recipient.key, id }] }]);
+    const link = connect();
+    await link.receive('retain');
+    link.rosterSent(roster.signature);
+    link.backedUp(sourceId, snapshot);
+    await link.receive('access', sourceId);
+    access.roster = updated;
+    link.rosterSent(updated.signature);
+    const grants = (await link.receive('access', sourceId)).body as unknown[];
+    expect(await verifyOfflineGrant(grants[0])).toMatchObject({ ...input, owner: owner.key, roster: updated.signature });
+    const next = connect();
+    await next.receive('retain');
+    const reads = permissions.mock.calls.length;
+    link.rosterSent(roster.signature);
+    next.rosterSent(updated.signature);
+    expect(permissions.mock.calls.length).toBe(reads);
+    expect(next.frames).toHaveLength(0);
+});
+
+function delayedAuthor() {
     const signing = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
     const delayed: Identity = {
         publicKey: author.publicKey,
@@ -315,6 +376,41 @@ test('a newer backup supersedes a snapshot still being signed, and a failed perm
             return author.sign(message);
         }
     };
+    return { delayed, signing, resume };
+}
+
+test('a roster dispatched during signing supersedes the previous grant without reviving a withdrawn share', async () => {
+    const { delayed, signing, resume } = delayedAuthor();
+    const share = { fileId, sourceId, recipients: [{ key: recipient.key, id }] };
+    const { connect, access, vaults } = fixture(delayed, [share]);
+    const link = connect();
+    link.rosterSent(roster.signature);
+    await link.receive('retain');
+    link.backedUp(sourceId, snapshot);
+    await signing.promise;
+    access.roster = updated;
+    link.rosterSent(updated.signature);
+    resume.resolve();
+    const grants = (await link.receive('access', sourceId)).body as unknown[];
+    expect(await verifyOfflineGrant(grants[0])).toMatchObject({ ...input, roster: updated.signature });
+
+    // A withdrawal between committing and dispatching another roster must
+    // remove even the snapshot whose grants cannot currently be signed.
+    access.roster = await issueDeviceRoster(admin, networkId, 5, roster.members);
+    access.shares = [];
+    vaults.changed();
+    expect((await link.receive('retain')).body).toEqual([]);
+    access.shares = [share];
+    link.rosterSent(access.roster.signature);
+    vaults.changed();
+    vaults.changed();
+    await link.receive('retain');
+    await link.receive('retain');
+    expect(link.frames).toHaveLength(0);
+});
+
+test('a newer backup supersedes a snapshot still being signed, and a failed permission read withdraws access', async () => {
+    const { delayed, signing, resume } = delayedAuthor();
     const { connect, permissions, vaults } = fixture(delayed, [{ fileId, sourceId, recipients: [{ key: recipient.key, id }] }]);
     const link = connect();
     await link.receive('retain');
@@ -329,4 +425,42 @@ test('a newer backup supersedes a snapshot still being signed, and a failed perm
     permissions.mockRejectedValueOnce(Error('Directory unavailable'));
     vaults.changed();
     expect((await link.receive('retain')).body).toEqual([]);
+});
+
+test('missing backup detection waits for a catalog from the admitted node and clears on delivery', async () => {
+    const { vaults, connect } = fixture();
+    const link = connect();
+    const members = new Map([[node.key, { admission: node.admission }]]);
+    expect(vaults.missing(owner, id, members)).toBe(false);
+    await link.list();
+    expect(vaults.missing(owner, id, members)).toBe(true);
+    expect(vaults.missing(owner, id, new Map())).toBe(false);
+    expect(vaults.missing(owner, id, new Map([[node.key, { admission: nonce() }]]))).toBe(false);
+    await link.list(grant);
+    expect(vaults.missing(owner, id, members)).toBe(false);
+    link.events.closed();
+    expect(vaults.missing(owner, nonce(), members)).toBe(false);
+});
+
+test('a backup recheck can only reissue current local grants for that stored vault', async () => {
+    const share = { fileId, sourceId, recipients: [{ key: recipient.key, id }] };
+    const { connect, vaults, access, permissions } = fixture(author, [share]);
+    const link = connect();
+    await link.receive('retain');
+    link.backedUp(sourceId, snapshot);
+    await link.receive('access', sourceId);
+    vaults.recheck(nonce());
+    vaults.recheck(fileId);
+    const list = (await link.receive('access', sourceId)).body as unknown[];
+    expect(list).toHaveLength(1);
+    expect(await verifyOfflineGrant(list[0])).toMatchObject(input);
+    access.shares = [];
+    vaults.recheck(fileId);
+    vaults.changed();
+    expect((await link.receive('retain')).body).toEqual([]);
+    permissions.mockClear();
+    vaults.recheck(fileId);
+    await Promise.resolve();
+    expect(permissions).not.toHaveBeenCalled();
+    expect(link.frames).toHaveLength(0);
 });

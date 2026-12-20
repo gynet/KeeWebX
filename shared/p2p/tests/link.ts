@@ -17,6 +17,8 @@ export function link() {
                 get deviceVersions() { return !entry.closed && peer()?.events.deviceVersions === true; },
                 get componentVersions() { return !entry.closed && peer()?.events.componentVersions === true; },
                 get ownerTransfer() { return !entry.closed && peer()?.events.ownerTransfer === true; },
+                get interactiveCatalog() { return !entry.closed && peer()?.events.interactiveCatalog === true; },
+                get vaultReports() { return !entry.closed && peer()?.events.vaultReports === true; },
                 get offlineVaults() {
                     const remote = peer()?.events;
                     return !entry.closed && remote?.offlineVaults === true &&

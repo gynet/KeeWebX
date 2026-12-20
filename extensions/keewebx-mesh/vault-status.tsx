@@ -14,8 +14,8 @@ import { hasPendingDrafts } from 'app/pending-drafts';
 import { hasSavedVersion, eligible, ownsVault, recoveryGuard } from './host';
 import { memberIcon, presence, type Presence } from './member-state';
 import {
-    backupState, confirmationDate, progressFor, receivedBackups, vaultDeviceProgress,
-    type BackupReceipt, type ConnectionState, type Receipt
+    backupState, confirmationDate, progressFor, receivedBackups, receivedMembers, vaultDeviceProgress,
+    type BackupReceipt, type ConnectionState, type MemberReceipt, type Receipt
 } from './progress';
 import { runtime } from './runtime';
 import { isRosterMember } from './device-groups';
@@ -261,7 +261,8 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     const queued = (ready || linked) && valid ? record.queued : undefined;
     const storage = current ? record.storage : undefined;
     const peers = record?.peers ?? [];
-    const progress = progressFor(peers, current ? record.head : '',
+    const currentHead = current ? record.head : '';
+    const progress = progressFor(peers, currentHead,
         peer => sync.config.enabled ? sync.status(file, peer) : undefined, record?.sharing);
     const nodes = Array.from(record?.sharing?.backups ?? [], ([key, name]): BackupReceipt => ({
         key, name, status: nodePresence(model, key),
@@ -270,22 +271,27 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     // A node may report a stored snapshot while the owner is offline.
     // Recheck live reports on each catalog update without rereading the file.
     const incoming = record?.incoming;
+    let members: MemberReceipt[] = [];
     if (incoming && received && incoming.source.id === received.id && incoming.source.owner === received.owner &&
         record.directoryVersion === directoryVersion && sync.config.enabled) {
-        const offers = sync.offlineVaults.backups();
-        for (const { node, head } of receivedBackups(received.id, incoming.owner, incoming.directory, offers)) {
+        const { owner, directory } = incoming;
+        const backups = receivedBackups(received.id, owner, directory, sync.offlineVaults.backups());
+        const reports = sync.peerSessions.vaultReports.members(received.id, owner, directory);
+        const shared = receivedMembers(reports, peers, backups, currentHead);
+        members = shared.members;
+        for (const { node, head } of shared.nodes) {
             const status = nodePresence(model, node.key);
-            const comparable = current && !!record.head && status === 'online';
+            const comparable = !!currentHead && !!head && status === 'online';
             nodes.push({
                 key: node.key, name: deviceName(node), status,
-                backup: comparable && head !== record.head ? 'different' : backupState(ready, comparable, head === record.head)
+                backup: comparable && head !== currentHead ? 'different' : backupState(ready, comparable, head === currentHead)
             });
         }
     }
     const names = record?.sharing?.names.join(', ');
     const published = usePublishedHistory(model, file);
     const withdrawn = received && peers.some(peer => peer.key === record?.sharing?.source && peer.removed);
-    const deviceProgress = vaultDeviceProgress(progress.selected, progress.confirmed, nodes);
+    const deviceProgress = vaultDeviceProgress(progress.selected, progress.confirmed, nodes, members);
     const confirmations = t('Mesh · {} of {} confirmed',
         String(deviceProgress.confirmedCount), String(deviceProgress.total));
     const direction = withdrawn ? t('Sharing stopped') : received ? t('Received') : names ? t('Shared') : published ? t('History shared') : '';
@@ -328,6 +334,18 @@ function NodeBackup({ node, children }: { node: BackupReceipt; children?: Compon
     </div>;
 }
 
+function ReceiptLine({ message, date, current }: { message: string; date?: Date; current: boolean }) {
+    const last = date && t('Last confirmed {}', date.toLocaleString());
+    return <small class="muted vault-receipt">
+        <span title={current ? t('Current version confirmed') : undefined}>{message}</span>
+        {date && <time title={last} aria-label={last} dateTime={date.toISOString()}>
+            {date.toDateString() === new Date().toDateString()
+                ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+                : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        </time>}
+    </small>;
+}
+
 export function DeviceReceipt({ model, file, peer, status, confirmed, ready, lastVersion }: {
     model: AppModel; file: FileModel; peer: Receipt; status: ConnectionState | undefined;
     confirmed: boolean; ready: boolean; lastVersion?: 'same' | 'different';
@@ -339,17 +357,8 @@ export function DeviceReceipt({ model, file, peer, status, confirmed, ready, las
         isCurrent ? t('Confirmed') :
         status === 'failed' ? t('Vault sync interrupted') : status === 'syncing' ? t('Syncing…') :
         nodePresence(model, peer.key) === 'online' ? t('Waiting for vault confirmation') : t('Waiting for the other device');
-    const date = confirmationDate(peer.confirmed);
-    const last = date && t('Last confirmed {}', date.toLocaleString());
     return <>
-        <small class="muted vault-receipt">
-            <span title={isCurrent ? t('Current version confirmed') : undefined}>{message}</span>
-            {date && <time title={last} aria-label={last} dateTime={date.toISOString()}>
-                {date.toDateString() === new Date().toDateString()
-                    ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-                    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-            </time>}
-        </small>
+        <ReceiptLine message={message} date={confirmationDate(peer.confirmed)} current={isCurrent} />
         {!confirmed && lastVersion && <small class="muted">
             {lastVersion === 'same' ? t('Last confirmation matches this saved version') :
                 t('Last confirmation was for a different version')}
@@ -359,26 +368,38 @@ export function DeviceReceipt({ model, file, peer, status, confirmed, ready, las
     </>;
 }
 
+function BrowserRow({ model, device, children }: {
+    model: AppModel; device: Pick<Device, 'key' | 'name' | 'kind' | 'reportedForm'>; children: ComponentChildren;
+}) {
+    const status = nodePresence(model, device.key);
+    return <div class="vault-device-row" role="status" data-presence={status}>
+        <Icon name={memberIcon(device.kind, device.reportedForm)} size={16} />
+        <strong>{deviceName(device)}</strong>
+        <span>{statusLabel(status)}</span>
+        {children}
+    </div>;
+}
+
 // The sidebar and the vault panel show the same receipts. An active link
 // belongs here, outside the controls for connecting separate copies.
 export function VaultDeviceRows({ model, file, report }: {
     model: AppModel; file: FileModel; report: ReturnType<typeof useVaultReport>;
 }) {
-    const { states, lastVersion, confirmed, ready, deviceProgress: { peers, backups } } = report;
+    const { states, lastVersion, confirmed, ready, deviceProgress: { peers, backups, members } } = report;
     const receipt = (peer: Receipt) => <DeviceReceipt model={model} file={file} peer={peer} status={states.get(peer)}
         lastVersion={lastVersion.get(peer)} confirmed={confirmed.includes(peer)} ready={ready} />;
     return <>
         {backups.map(({ node, peer }) => <NodeBackup key={node.key} node={node}>
             {peer && receipt(peer)}
         </NodeBackup>)}
-        {peers.map(peer => {
-            const presence = nodePresence(model, peer.key);
-            return <div class="vault-device-row" key={peer.key} role="status" data-presence={presence}>
-                <Icon name={memberIcon(peer.kind, peer.reportedForm)} size={16} />
-                <strong>{deviceName(peer)}</strong>
-                <span>{statusLabel(presence)}</span>
-                {receipt(peer)}
-            </div>;
+        {peers.map(peer => <BrowserRow key={peer.key} model={model} device={peer}>{receipt(peer)}</BrowserRow>)}
+        {members.map(member => {
+            const message = !ready ? t('Unsaved changes') : member.version === 'same' ? t('Confirmed') :
+                member.version === 'different' ? t('Last confirmation was for a different version') :
+                    t('Waiting for vault confirmation');
+            return <BrowserRow key={member.key} model={model} device={member}>
+                <ReceiptLine message={message} date={member.date} current={member.version === 'same'} />
+            </BrowserRow>;
         })}
     </>;
 }
@@ -406,9 +427,10 @@ function VaultStatus({ model, file }: { model: AppModel; file: FileModel }) {
         {queued ? t('Queued uploads · {}', String(queued)) : receipts ?? t('Storage destination selected')}
     </small>;
     const overview = <>{badge}{destination}</>;
-    const { peers, total, confirmedCount } = report.deviceProgress;
+    const { peers, members, total, confirmedCount } = report.deviceProgress;
     if (!total) return overview;
-    const waitingForDevice = !nodes.length && waiting && !peers.some(peer => nodePresence(model, peer.key) === 'online');
+    const waitingForDevice = !nodes.length && !members.length && waiting &&
+        !peers.some(peer => nodePresence(model, peer.key) === 'online');
     const status = review ? 'review' : confirmedCount === total ? 'confirmed' : 'waiting';
     return <>{overview}<details class="vault-p2p" data-status={status}
         open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>

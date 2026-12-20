@@ -18,7 +18,23 @@ export interface CatalogRoster {
     /** Protocol support only. The host still validates identity, authority and contents. */
     ownerTransfer?: boolean;
     send(canTransferOwnership: boolean): Promise<string | undefined>;
+    /** A new roster was dispatched on this channel. This is not an acknowledgement. */
+    sent?(): void;
     receive(message: string, canTransferOwnership: boolean): Promise<void>;
+}
+
+// The picker consumes an offer on download. Reports about the same vault
+// continue for the lifetime of this channel. The host checks the audience
+// and saved version independently of the picker's transient offer list.
+export interface VaultReportEvents {
+    ready(send: (id: string, payload: ArrayBuffer, signal?: AbortSignal) => Promise<void>): void;
+    message(id: string, payload: ArrayBuffer): void;
+    closed(): void;
+}
+
+function validateReport(id: string, payload?: ArrayBuffer): asserts payload is ArrayBuffer {
+    check(isDigest(id) && payload instanceof ArrayBuffer && payload.byteLength > 0 &&
+        payload.byteLength <= 32 * 1024, 'invalid vault report');
 }
 
 export type OfflineSend = (fields: string[], bytes?: ArrayBuffer, signal?: AbortSignal) => Promise<void>;
@@ -82,6 +98,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         current(): boolean;
         /** The host validates membership and supplies snapshots only for opted-in pairings. */
         roster?: CatalogRoster;
+        vaultReports?: VaultReportEvents;
         offline?: OfflineEvents;
         unreachable?(reason: 'relay' | 'peer'): void;
         requestTimeout?(): void;
@@ -111,6 +128,8 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const interactive = events.interactive === true;
     const backup = interactive ? undefined : events;
     const roster = peer.roster === true ? events.roster : undefined;
+    const reports = revocable && interactive && events.role === 'browser' ? events.vaultReports : undefined;
+    let reportsReady = false;
     const offline = revocable && !interactive && (events.role === 'browser' || events.role === 'headless') ?
         events.offline : undefined;
     let offlineReady = false;
@@ -141,6 +160,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         listing.clear();
         if (reason !== 'closed') void session.close().catch(() => {});
         try {
+            if (reportsReady) reports?.closed();
             if (offlineReady) offline?.closed();
         } finally {
             if (reason !== 'stopped') events.closed();
@@ -160,6 +180,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
             check(bytes.byteLength <= maxRosterBytes, 'roster size');
             await session.send(['roster'], bytes.buffer);
             lastRoster = message;
+            roster.sent?.();
         });
         // Report failures to the caller while permitting a new snapshot
         // after a transient local read failure.
@@ -271,6 +292,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         componentVersion: events.componentVersion,
         versioned: events.versioned,
         ownerTransfer: roster?.ownerTransfer === true,
+        vaultReports: !!reports,
         offlineVaults: !!offline,
         offlineRole: offline && events.role,
         liveCatalog: !!(backup?.offered || backup?.stored),
@@ -293,6 +315,15 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 await refreshRoster();
                 guard();
             }
+            if (reports && session.vaultReports && session.interactiveCatalog) {
+                reportsReady = true;
+                reports.ready(async (id, payload, signal) => {
+                    guard();
+                    validateReport(id, payload);
+                    await session.send(['vault-report-v1', id], payload, undefined, signal);
+                });
+                guard();
+            }
             const offers = await events.list();
             guard();
             check(offers.length <= 128, 'catalog size');
@@ -304,6 +335,13 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         async message(fields, bytes) {
             const [kind, id, name] = fields;
+            if (kind === 'vault-report-v1') {
+                check(reportsReady && reports, 'vault reports unavailable');
+                check(fields.length === 2, 'invalid vault report');
+                validateReport(id, bytes);
+                reports.message(id, bytes);
+                return;
+            }
             if (kind === 'offline-v1') {
                 check(offlineReady && offline, 'offline vaults unavailable');
                 const content = fields.slice(1);

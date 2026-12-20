@@ -72,6 +72,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         const channel: Channel = transport.open(address, {
             liveCatalog: events.liveCatalog,
             interactiveCatalog: events.interactiveCatalog,
+            vaultReports: events.vaultReports,
             deviceNames: events.deviceNames,
             deviceVersions: events.deviceVersions,
             componentVersions: events.componentVersions,
@@ -121,6 +122,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         get pendingLocalOffer() { return !matched && !connected && active?.pendingLocalOffer === true; },
         get liveCatalog() { return connected && active?.liveCatalog === true; },
         get interactiveCatalog() { return connected && active?.interactiveCatalog === true; },
+        get vaultReports() { return connected && active?.vaultReports === true; },
         get deviceNames() { return connected && active?.deviceNames === true; },
         get deviceVersions() { return connected && active?.deviceVersions === true; },
         get componentVersions() { return connected && active?.componentVersions === true; },

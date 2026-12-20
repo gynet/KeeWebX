@@ -1,7 +1,7 @@
 import { Storage } from 'storage';
 import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
 import { vaultDisplayName } from './vault-location';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { applyDatabaseSettings, readDatabaseSettings } from 'comp/app/database-settings';
@@ -50,7 +50,13 @@ export function DatabaseSettingsEditor({ model, file, onCancel, onClose }: { mod
             return true;
         } catch (error) { setMessage((error as Error).message); return false; }
     };
-    usePendingDraft(JSON.stringify(draft) !== baseline, apply, reset, 'database', file.id);
+    const dirty = JSON.stringify(draft) !== baseline;
+    usePendingDraft(dirty, apply, reset, 'database', file.id);
+    // The settings panel can stay mounted while another device renames the
+    // vault. Follow committed changes without overwriting a draft.
+    useLayoutEffect(() => {
+        if (!dirty && !busy && draft.name !== file.name) reset();
+    }, [file.name, file.db, dirty, busy]);
     const download = async () => {
         if (busy || credentialBusy || !model.settings.canSaveTo) return;
         const readable = () => mounted.current && model.files.get(file.id) === file && file.active && getSessionAccess(model).state === 'open';

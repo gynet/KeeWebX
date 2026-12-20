@@ -81,7 +81,10 @@ mock.module('../revisions/resume', () => ({
     }
 }));
 
-mock.module('app/vault-sync-host', () => ({ isWritableLocalVault: allowed, vaultRoot: (file: FileModel) => file.id }));
+const reconcileVaultName = mock(() => false);
+mock.module('app/vault-sync-host', () => ({
+    isWritableLocalVault: allowed, vaultRoot: (file: FileModel) => file.id, reconcileVaultName
+}));
 mock.module('comp/app/session-access', () => ({
     getSessionAccess: () => ({
         state: 'open',
@@ -1772,5 +1775,32 @@ test('editing the device type does not restart sync and a late write is refused 
         release();
         await expect(pending).rejects.toThrow('stale pairing');
         expect(sync.deviceNameVersion).toBe(names);
+    } finally { detach(); }
+});
+
+test('a saved rename replaces only its pinned offer on both browser and Headless catalogs', async () => {
+    streaming = true;
+    installed = [{ ...device, roster: true }, { ...additional, roster: true, kind: 'headless' }];
+    const file = { ...files[0], name: 'Travel', editSeq: 1 } as FileModel;
+    const grants = await Promise.all(installed.map(async peer =>
+        ({ key: peer.key, id: await offerId(peer, file.id), sync: true as const })));
+    const sync = profile([]);
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        for (const room of catalogs) ready(room.hooks);
+        sync.peerSessions.track(file, grants);
+        for (const room of catalogs) room.refresh.mockClear();
+        file.name = 'Atlas';
+        file.editSeq++;
+        sync.peerSessions.savedVersion(file);
+        sync.peerSessions.savedVersion(file);
+        for (const room of catalogs) {
+            const id = grants.find(grant => grant.key === room.key)!.id;
+            expect(room.withdraw.mock.calls).toEqual([[id]]);
+            expect(room.refresh.mock.calls).toEqual([[id]]);
+            expect(room.stop).not.toHaveBeenCalled();
+            expect(sync.peerSessions.status(room.key)).toBe('online');
+        }
     } finally { detach(); }
 });

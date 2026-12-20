@@ -82,6 +82,45 @@ export function hasSavedVault(model: AppModel, file: FileModel) {
         !file.created && !file.dirty && !file.modified && !file.syncing && !file.syncError;
 }
 
+function vaultBaseName(value: string) {
+    return value.trim().replace(/\.kdbx$/i, '').trim();
+}
+
+function vaultName(value: string | undefined) {
+    if (typeof value !== 'string' || /[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}/\\:]/u.test(value)) return;
+    const name = vaultBaseName(value);
+    if (name.length <= 120 && !/^[.\s\p{Cf}]*$/u.test(name)) return name;
+}
+
+/** Use the same disambiguation as a new received copy, excluding the copy itself. */
+export function browserVaultName(model: AppModel, file: FileModel, proposed: string | undefined) {
+    const info = model.fileInfos.get(file.id);
+    if (!info || info.id !== file.id || model.files.get(file.id) !== file ||
+        file.storage || file.path || info.storage || info.path) return;
+    const base = vaultName(proposed);
+    if (!base) return;
+    const taken = new Set<string>();
+    for (const other of [...model.files, ...model.fileInfos]) {
+        if (other.id !== file.id && other.name) taken.add(vaultBaseName(other.name).toLowerCase());
+    }
+    let name = base;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = base + ' (' + i + ')';
+    return name;
+}
+
+/** Repair an old received label only when the saved database corroborates the offer. */
+export function reconcileVaultName(model: AppModel, file: FileModel, offeredName: string): boolean {
+    const info = model.fileInfos.get(file.id);
+    if (!info?.shareSource || info.modified || !hasSavedVault(model, file) || blocksVaultReplacement(file.id)) return false;
+    const name = browserVaultName(model, file, offeredName);
+    if (!name || vaultName(file.db.meta.name) !== vaultName(offeredName) ||
+        (file.name === name && info.name === name)) return false;
+    info.set({ name });
+    file.set({ name });
+    model.fileInfos.save();
+    return true;
+}
+
 // A grant belongs to one unlock, file, database and credential generation.
 // Only a successful commit by this grant can advance its database and edit sequence.
 function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
@@ -119,13 +158,17 @@ function bindVault(model: AppModel, file: FileModel, access: VaultSyncAccess) {
     }
     function publish(candidate: Kdbx, bytes: ArrayBuffer) {
         guard();
+        // A committed rename is already in the KDBX. setName would create another local edit.
+        const name = candidate.meta.name !== database.meta.name
+            ? browserVaultName(model, file, candidate.meta.name) : undefined;
+        const rename = name ? { name } : {};
         file.db = database = candidate;
         rememberLocalSave(model, file, bytes);
-        file.set({ editSeq: ++seq, syncDate: new Date() });
+        file.set({ editSeq: ++seq, syncDate: new Date(), ...rename });
         file.setOpenFile({ passwordLength: file.passwordLength });
         file.reload();
         const info = model.fileInfos.get(id)!;
-        info.set({ editState: file.getLocalEditState(), syncDate: file.syncDate });
+        info.set({ editState: file.getLocalEditState(), syncDate: file.syncDate, ...rename });
         model.fileInfos.save();
         guard();
     }

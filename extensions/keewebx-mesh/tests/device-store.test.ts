@@ -1047,6 +1047,47 @@ test('a withdrawal before first unlock preserves the copy but disables only its 
     expect((await withdrawals(peer.key)).size).toBe(0);
 });
 
+test.each(['owner', 'member'] as const)('%s renews Headless access only after dispatching the signed roster', async view => {
+    const { issuer, observer, published, directory, members, contact } = await ownershipChange(view);
+    const me = view === 'owner' ? issuer : observer;
+    const node = directory.devices.find(device => device.kind === 'headless')!;
+    const sent = mock((_signature: string) => {});
+    const changed = mock(() => {});
+    let active = true;
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    const channel = rosterSync(me, node, () => active, changed, exchange, undefined, sent)!;
+    const first = JSON.parse((await channel.send(true))!);
+    expect(JSON.parse(first.message).roster).toEqual(published.roster);
+    expect(sent).not.toHaveBeenCalled();
+    channel.sent();
+    expect(sent).toHaveBeenCalledWith(published.roster.signature);
+
+    const newcomer = { ...members[0], key: (await identity(await generateIdentity())).publicKey,
+        admission: nonce(), secret: nonce() };
+    if (view === 'owner') {
+        await addDevice(newcomer, current, undefined, directory.network);
+    } else {
+        const next = await publishRoster(issuer, published.roster.networkId, published.roster.version + 1,
+            [...members, newcomer], published);
+        const ownerLink = rosterSync(me, contact, current, changed)!;
+        const recipient = members.find(member => member.key === me.publicKey)!;
+        await ownerLink.receive(rosterMessage(next, recipient), false);
+        expect(changed).toHaveBeenCalledWith([], false);
+    }
+    const next = JSON.parse((await channel.send(true))!);
+    const snapshot = (await storedRoster())!.roster;
+    expect(snapshot.signature).not.toBe(published.roster.signature);
+    expect(JSON.parse(next.message).roster).toEqual(snapshot);
+    expect(sent).toHaveBeenCalledTimes(1);
+    channel.sent();
+    expect(sent).toHaveBeenLastCalledWith(snapshot.signature);
+    expect(sent).toHaveBeenCalledTimes(2);
+    await channel.send(false);
+    active = false;
+    channel.sent();
+    expect(sent).toHaveBeenCalledTimes(2);
+});
+
 test('a device form is a local display hint and never changes the role, roster or backup type', async () => {
     const { db, issuer, contact, members, previous, directory } = await ownershipChange('owner');
     const changed = mock(() => {});

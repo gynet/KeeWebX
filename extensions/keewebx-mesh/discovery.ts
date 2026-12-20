@@ -1,7 +1,7 @@
 import { vaultRoot } from 'app/vault-sync-host';
 import { seedBase, syncGrant } from './enrollment';
 import { catalog, offerId, validName, type CatalogState, type DiscoveryRecovery, type HeartbeatEvent,
-    type Offer } from '@keewebx/sync/catalog';
+    type Offer, type VaultReportEvents } from '@keewebx/sync/catalog';
 import { check } from '@keewebx/crypto';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import type { FileModel } from 'models/file-model';
@@ -52,6 +52,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     rosterChanged?: RosterChanged;
     ownership?: OwnershipExchange;
     offlineVaults?: OfflineVaults;
+    vaultReports?: VaultReportEvents;
     recovery?: DiscoveryRecovery;
     idle?(): void;
     refreshRoster?(): void;
@@ -82,9 +83,10 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     check(current(), 'inactive');
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
-        offline: offline?.events, deviceName: selfName(), named: hooks.named,
+        offline: offline?.events, vaultReports: hooks.vaultReports, deviceName: selfName(), named: hooks.named,
         deviceVersion: RuntimeInfo.version, componentVersion: manifest.version, versioned: hooks.versioned,
-        roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership, hooks.refreshRoster),
+        roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership,
+            hooks.refreshRoster, offline?.rosterSent),
         recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat, timeout: hooks.timeout,
         stored: hooks.stored && ((offer, head) => {

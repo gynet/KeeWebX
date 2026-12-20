@@ -1,6 +1,7 @@
 import type { Presence } from './member-state';
 import type { Device, Peer } from './store';
 import type { OfflineOffer } from './offline-vaults';
+import type { ReportedMember } from './vault-reports';
 import { isRosterMember, sameLink } from './device-groups';
 
 export type Receipt = Pick<Peer, 'name' | 'key' | 'head' | 'pendingHead' | 'paused' | 'removed' | 'confirmed'> &
@@ -18,6 +19,13 @@ export interface BackupReceipt {
     name: string;
     status: Presence;
     backup: ReturnType<typeof backupState> | 'different';
+}
+
+// A report from the original owner is read-only. It neither selects a new
+// editor in this browser nor establishes a route for retrying sync.
+export interface MemberReceipt extends Pick<Device, 'key' | 'name' | 'kind' | 'reportedForm'> {
+    date?: Date;
+    version?: 'same' | 'different';
 }
 
 // The recipient never uploads this copy. Its evidence is the snapshot the
@@ -38,9 +46,32 @@ export function receivedBackups(id: string, owner: Device, directory: readonly D
     });
 }
 
+export function receivedMembers(reports: readonly ReportedMember[], peers: readonly Receipt[],
+    backups: readonly { node: Device; head: string }[], head: string) {
+    const known = new Set([...peers.map(peer => peer.key), ...backups.map(({ node }) => node.key)]);
+    const members: MemberReceipt[] = [];
+    const nodes: { node: Device; head?: string }[] = [...backups];
+    for (const report of reports) {
+        const { device, confirmed } = report;
+        if (known.has(device.key)) continue;
+        known.add(device.key);
+        if (device.kind === 'headless') {
+            // Only the node's own offer above can confirm a stored snapshot.
+            nodes.push({ node: device });
+            continue;
+        }
+        const { key, name, kind, reportedForm } = device;
+        const date = report.head ? confirmationDate(confirmed) : undefined;
+        const version = date && head ? report.head === head ? 'same' : 'different' : undefined;
+        members.push({ key, name, kind, reportedForm, date, version });
+    }
+    return { members, nodes };
+}
+
 // Count devices, not sessions. A legacy node can also have a separate editor
 // link. Keep both outcomes on its row and require both receipts to count it.
-export function vaultDeviceProgress(selected: readonly Receipt[], confirmed: readonly Receipt[], nodes: readonly BackupReceipt[]) {
+export function vaultDeviceProgress(selected: readonly Receipt[], confirmed: readonly Receipt[], nodes: readonly BackupReceipt[],
+    members: readonly MemberReceipt[] = []) {
     const editors = new Map(selected.map(peer => [peer.key, peer]));
     const synced = new Set(confirmed);
     const backups = nodes.map(node => {
@@ -50,8 +81,9 @@ export function vaultDeviceProgress(selected: readonly Receipt[], confirmed: rea
     });
     const peers = [...editors.values()];
     const confirmedCount = peers.filter(peer => synced.has(peer)).length +
+        members.filter(member => member.version === 'same').length +
         backups.filter(({ node, peer }) => node.backup === 'confirmed' && (!peer || synced.has(peer))).length;
-    return { peers, backups, confirmedCount, total: peers.length + backups.length };
+    return { peers, backups, members, confirmedCount, total: peers.length + backups.length + members.length };
 }
 
 export function confirmationDate(timestamp: number | undefined): Date | undefined {

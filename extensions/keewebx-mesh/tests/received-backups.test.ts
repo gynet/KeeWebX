@@ -7,11 +7,13 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { OfflineOffer } from '../offline-vaults';
 import type { Device, Peer } from '../store';
+import type { ReportedMember } from '../vault-reports';
 import { container } from './mesh-dom';
 
 const mesh = { networkId: 'mesh', ownerKey: 'phone', roster: true } as const;
 const owner: Device = { ...mesh, key: 'phone', secret: 'phone-link', name: 'iPhone' };
 const node: Device = { ...mesh, key: 'mini', secret: 'mini-link', name: 'Mac mini', kind: 'headless' };
+const laptop: Device = { ...mesh, key: 'laptop', secret: 'laptop-link', name: 'Laptop', kind: 'desktop' };
 const file = { id: 'received', db: {}, editSeq: 0 } as FileModel;
 const vault = 'work-root';
 const id = await offerId(owner, vault);
@@ -26,25 +28,32 @@ const model = { fileInfos: { get: () => ({ shareSource: source }) } } as unknown
 let peer: Peer;
 let directory: Device[];
 let offers: readonly OfflineOffer[];
+let reports: readonly ReportedMember[];
+let draft: boolean;
+let openHead: string;
 const online = new Set<string>();
 let ownerConfirmed: boolean;
 let root: Element;
 let reportReady: ReturnType<typeof Promise.withResolvers<void>>;
 
-// The received copy has a direct editor link only to the phone. The node's
-// separate evidence comes from its catalog, never an upload from this iPad.
+// The received copy has one direct editor link. The other browsers are
+// reported by the owner and the backup evidence comes from the node.
+const reportedMembers = mock(() => reports);
 const sync = {
     config: { enabled: true }, deviceListVersion: 0,
     receiptVersion: () => 'saved',
     async openedContentHash() {
         reportReady.resolve();
-        return head;
+        return openHead;
     },
-    status: (_file: FileModel, { key }: Pick<Peer, 'key'>) =>
-        online.has(key) && ownerConfirmed ? 'confirmed' : undefined,
+    status: (_file: FileModel, { key }: Pick<Peer, 'key'>) => {
+        if (key !== owner.key) throw Error('unexpected editor link');
+        return online.has(key) && ownerConfirmed ? 'confirmed' : undefined;
+    },
     peerSessions: {
         status: (key: string) => online.has(key) ? 'online' : 'disconnected',
-        confirmed: () => false
+        confirmed: () => false,
+        vaultReports: { members: reportedMembers }
     },
     offlineVaults: { backups: () => offers }
 };
@@ -53,13 +62,16 @@ mock.module('../host', () => ({
     eligible: () => true, ownsVault: () => false, hasSavedVersion: () => true, recoveryGuard: mock()
 }));
 mock.module('app/vault-sync-host', () => ({ vaultRoot: () => vault }));
-mock.module('app/pending-drafts', () => ({ hasPendingDrafts: () => false }));
+mock.module('app/pending-drafts', () => ({ hasPendingDrafts: () => draft }));
 mock.module('storage', () => ({ Storage: {} }));
 const store = await import('../store');
 spyOn(store, 'cacheDb').mockResolvedValue({} as IDBDatabase);
 spyOn(store, 'devices').mockImplementation(async () => directory);
 spyOn(await import('../revisions/report'), 'savedReport').mockImplementation(async () => ({
     record: { peers: [peer] }, bytes
+}));
+spyOn(await import('../revisions/report'), 'unsavedReport').mockImplementation(async () => ({
+    record: { peers: [peer] }
 }));
 spyOn(await import('../revisions/report-changes'), 'watchReport').mockReturnValue(() => {});
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
@@ -75,6 +87,10 @@ beforeEach(() => {
     peer = { key: owner.key, secret: 'vault-link', name: owner.name, source, head, confirmed: 123 };
     directory = [owner, node];
     offers = [backup];
+    reports = [];
+    reportedMembers.mockClear();
+    draft = false;
+    openHead = head;
     ownerConfirmed = true;
     online.clear();
     online.add(node.key);
@@ -98,6 +114,78 @@ async function changeDirectory(devices: Device[]) {
 function summary() {
     return root.getElementsByTagName('summary')[0]?.textContent;
 }
+
+test('a later member counts after sharing, and confirms only when the owner reports this version', async () => {
+    online.add(owner.key);
+    online.add(laptop.key);
+    await show();
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    await changeDirectory([owner, node, laptop]);
+    expect(root.textContent).not.toContain(laptop.name);
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    reports = [{ device: node }, { device: laptop }];
+    await show();
+    expect(reportedMembers).toHaveBeenLastCalledWith(id, owner, directory);
+    expect(root.textContent).toContain(laptop.name);
+    expect(root.textContent).toContain('Waiting for vault confirmation');
+    expect(summary()).toBe('Mesh · 2 of 3 confirmed');
+    reports = [{ device: node }, { device: laptop, head, confirmed: 123 }];
+    await show();
+    expect(summary()).toBe('Mesh · 3 of 3 confirmed');
+    expect(root.getElementsByTagName('strong')).toHaveLength(3);
+    expect(root.textContent).not.toContain('Retry connection');
+    reports = [{ device: node }];
+    await show();
+    expect(root.textContent).not.toContain(laptop.name);
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+});
+
+test('the owner can confirm a browser with no direct route or Headless node on the recipient', async () => {
+    online.add(owner.key);
+    directory = [owner, laptop];
+    offers = [];
+    reports = [{ device: laptop, head, confirmed: 123 }];
+    await show();
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    expect(root.textContent).toContain('Not connected');
+    expect(root.textContent).not.toContain('Waiting for the other device');
+    expect(root.getElementsByTagName('time')).toHaveLength(2);
+    reports = [{ device: laptop, head: 'old', confirmed: 123 }];
+    await show();
+    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(root.textContent).toContain('Last confirmation was for a different version');
+    reports = [{ device: laptop, head, confirmed: 123 }];
+    draft = true;
+    await show();
+    expect(summary()).toBe('Mesh · 0 of 2 confirmed');
+    expect(root.textContent).toContain('Unsaved changes');
+});
+
+test('a listed node remains unconfirmed until it supplies its own matching snapshot', async () => {
+    online.add(owner.key);
+    reports = [{ device: node }];
+    offers = [];
+    await show();
+    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(root.textContent).toContain('Backup not confirmed');
+    offers = [backup];
+    await show();
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
+    offers = [];
+    await show();
+    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(root.textContent).not.toContain('Backup confirmed for this version');
+});
+
+test('replaced browser data cannot confirm any member against the still-open version', async () => {
+    online.add(owner.key);
+    directory = [owner, node, laptop];
+    reports = [{ device: laptop, head, confirmed: 123 }];
+    openHead = 'another-version';
+    await show();
+    expect(summary()).toBe('Mesh · 0 of 3 confirmed');
+    expect(root.textContent).not.toContain('Backup confirmed for this version');
+});
 
 test('a received vault counts the matching node while its original owner is offline', async () => {
     await show();
@@ -174,10 +262,14 @@ test.each([
     ['paused', { paused: true }],
     ['removed', { removed: true }]
 ] as const)('a cached offer cannot restore an inactive or unrelated source (%s)', async (_, changes) => {
+    directory = [owner, laptop, node];
+    reports = [{ device: laptop, head, confirmed: 123 }];
     Object.assign(peer, changes);
     await show();
     expect(root.textContent).toContain(peer.removed ? 'Sharing stopped' : 'Received');
     expect(root.textContent).not.toContain(node.name);
+    expect(root.textContent).not.toContain(laptop.name);
+    expect(reportedMembers).not.toHaveBeenCalled();
     expect(root.textContent).not.toContain('Backup confirmed for this version');
 });
 

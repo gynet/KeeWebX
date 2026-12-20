@@ -4,7 +4,8 @@ import { route } from '@keewebx/p2p/pairing';
 import { connect } from '@keewebx/p2p/session';
 import { maxBytes, type PairTransport } from '@keewebx/p2p/transport';
 import { link, me, network } from '../../p2p/tests/link';
-import { catalog, offerId, ownerTag, validName, type CatalogRoster, type CatalogState, type Offer } from '../src/catalog';
+import { catalog, offerId, ownerTag, validName, type CatalogRoster, type CatalogState, type Offer,
+    type VaultReportEvents } from '../src/catalog';
 
 test('catalog offer IDs are stable for one pairing and vault only', async () => {
     const peer = { key: (await me()).publicKey, secret: nonce() };
@@ -64,10 +65,114 @@ async function catalogs(offers: Offer[] = [{ id: nonce(), name: 'Work' }], pinne
     return { wire, owner, guest, sender, receiver, offer: offers[0] };
 }
 
+function reportHost() {
+    return {
+        ready: mock((_send: Parameters<VaultReportEvents['ready']>[0]) => {}),
+        message: mock((_id: string, _payload: ArrayBuffer) => {}),
+        closed: mock(() => {})
+    };
+}
+
+async function reportCatalogs(mode: 'legacy' | 'old' | 'headless' | 'passive' | 'current' = 'current') {
+    const wire = link();
+    const [a, b] = await Promise.all([me(), me()]);
+    const pair = { secret: nonce(), roster: mode === 'legacy' ? undefined : true as const };
+    const offer = { id: nonce(), name: 'Work' };
+    const owner = catalogHost([offer]), guest = catalogHost();
+    const left = reportHost(), right = reportHost();
+    const sender = await catalog(wire.transport, a, network, { key: b.publicKey, ...pair }, {
+        ...owner, role: 'browser', interactive: true, vaultReports: left
+    });
+    const receiver = await catalog(wire.transport, b, network, { key: a.publicKey, ...pair }, {
+        ...guest, role: mode === 'headless' ? 'headless' : 'browser', interactive: mode !== 'passive',
+        vaultReports: mode === 'old' ? undefined : right
+    });
+    return { wire, left, right, guest, offer, sender, receiver, [Symbol.dispose]() { sender.stop(); receiver.stop(); } };
+}
+
+test.each(['legacy', 'old', 'headless', 'passive'] as const)(
+    'catalog downloads still work without vault reports (%s)', async mode => {
+        using peers = await reportCatalogs(mode);
+        await peers.wire.handshake();
+        expect(peers.left.ready).not.toHaveBeenCalled();
+        expect(peers.right.ready).not.toHaveBeenCalled();
+        expect(peers.guest.state.available).toEqual([peers.offer]);
+        await peers.receiver.request(peers.guest.state.available[0]);
+        await peers.wire.drain();
+        expect(peers.guest.copies).toEqual([{ offer: peers.offer, bytes: kdbx() }]);
+    });
+
+test('vault reports outlive the initial download, never the negotiated session', async () => {
+    using peers = await reportCatalogs();
+    const { wire, left, right, guest, sender, receiver, offer: { id } } = peers;
+    expect(left.ready).not.toHaveBeenCalled();
+    await wire.handshake();
+    expect(left.ready).toHaveBeenCalledTimes(1);
+    expect(right.ready).toHaveBeenCalledTimes(1);
+    const [send] = left.ready.mock.calls[0];
+    const payload = new Uint8Array([1, 2, 3]).buffer;
+    await send(id, payload);
+    await wire.drain();
+    expect(right.message).toHaveBeenCalledWith(id, payload);
+    expect(guest.copies).toEqual([]);
+    await receiver.request(guest.state.available[0]);
+    await wire.drain();
+    expect(guest.state.available).toEqual([]);
+    expect(guest.copies).toHaveLength(1);
+    await expect(send('bad', payload)).rejects.toThrow('invalid vault report');
+    await expect(send(id, new ArrayBuffer(0))).rejects.toThrow('invalid vault report');
+    await expect(send(id, new ArrayBuffer(32769))).rejects.toThrow('invalid vault report');
+    const controller = new AbortController();
+    const cancelled = send(id, payload, controller.signal);
+    controller.abort();
+    await cancelled;
+    const update = new ArrayBuffer(32 * 1024);
+    await send(id, update);
+    await wire.drain();
+    expect(right.message.mock.calls).toEqual([[id, payload], [id, update]]);
+    expect(guest.state.available).toEqual([]);
+    sender.stop();
+    sender.stop();
+    wire.endpoints[1].events.closed();
+    receiver.stop();
+    expect(left.closed).toHaveBeenCalledTimes(1);
+    expect(right.closed).toHaveBeenCalledTimes(1);
+    await expect(send(id, payload)).rejects.toThrow('inactive');
+});
+
+test.each([true, false])('vault reports validate negotiated support and frame shape on receipt (%s)', async supported => {
+    const wire = link(), secret = nonce();
+    const [a, b] = await Promise.all([me(), me()]);
+    const reports = reportHost();
+    const host = await catalog(wire.transport, a, network, { key: b.publicKey, secret, roster: true }, {
+        ...catalogHost(), role: 'browser', interactive: true, vaultReports: reports
+    });
+    const peer = connect(wire.transport, await route(secret, network, 'catalog'), b, 'catalog-v1', a.publicKey, {
+        interactiveCatalog: true, vaultReports: supported, check() {}, closed() {}, async ready() {}, async message() {}
+    });
+    try {
+        await wire.handshake();
+        const fields = ['vault-report-v1', nonce()];
+        const payload = new ArrayBuffer(1);
+        if (!supported) {
+            await peer.send(fields, payload);
+            await expect(wire.step()).rejects.toThrow('vault reports unavailable');
+        } else {
+            for (const [message, bytes] of [[fields], [[fields[0], 'bad'], payload],
+                [[...fields, 'extra'], payload], [fields, new ArrayBuffer(32769)]] as const) {
+                await peer.send([...message], bytes);
+                await expect(wire.step()).rejects.toThrow('invalid vault report');
+            }
+        }
+        expect(reports.message).not.toHaveBeenCalled();
+    } finally { host.stop(); await peer.close(); }
+});
+
 function rosterHost(value?: string, ownerTransfer?: boolean) {
     return {
         ownerTransfer,
         send: mock(async (_canTransfer: boolean): Promise<string | undefined> => value),
+        sent: mock(() => {}),
         receive: mock(async (_message: string, _canTransfer: boolean) => {})
     };
 }
@@ -165,17 +270,34 @@ test('roster refresh serializes reads, coalesces identical snapshots and skips a
         await wire.handshake();
         expect(right.receive).not.toHaveBeenCalled();
         expect(left.receive).not.toHaveBeenCalled();
+        expect(left.sent).not.toHaveBeenCalled();
+        expect(right.sent).not.toHaveBeenCalled();
         left.send.mockReturnValueOnce(pending.promise).mockResolvedValue('B');
         const sends = Promise.all([sender.refreshRoster(), sender.refreshRoster(), sender.refreshRoster()]);
         await Promise.resolve();
         expect(left.send).toHaveBeenCalledTimes(2);
+        expect(left.sent).not.toHaveBeenCalled();
         pending.resolve('A');
         await sends;
+        expect(left.sent).toHaveBeenCalledTimes(2);
         expect(wire.queue).toHaveLength(2);
         expect(wire.queue.map(item => item.frame.slice(3))).toEqual([['roster'], ['roster']]);
         await wire.drain();
         expect(right.receive.mock.calls).toEqual([['A', false], ['B', false]]);
     } finally { pending.resolve('A'); sender.stop(); receiver.stop(); }
+});
+
+test('a failed roster dispatch never notifies the host to publish dependent updates', async () => {
+    const left = rosterHost('A'), right = rosterHost();
+    const { wire, sender, receiver } = await rosterCatalogs(left, right);
+    try {
+        await wire.handshake();
+        expect(left.sent).toHaveBeenCalledTimes(1);
+        receiver.stop();
+        left.send.mockResolvedValueOnce('B');
+        await expect(sender.refreshRoster()).rejects.toThrow('disconnected');
+        expect(left.sent).toHaveBeenCalledTimes(1);
+    } finally { sender.stop(); receiver.stop(); }
 });
 
 test('roster size is bounded in UTF-8 bytes and an invalid local snapshot does not poison later reads', async () => {

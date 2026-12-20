@@ -1,4 +1,4 @@
-import { isWritableLocalVault, vaultRoot } from 'app/vault-sync-host';
+import { isWritableLocalVault, reconcileVaultName, vaultRoot } from 'app/vault-sync-host';
 import { openedLocalHash, registerLocalSaves } from 'hooks/local-save';
 import { prepareLocalRevision } from './revisions/local-save';
 import { hasLocalVersions } from './revisions/snapshots';
@@ -22,6 +22,8 @@ import { devicePairing, type DevicePairingEvents } from './device-pairing';
 import { selfName, saveSelfName } from './device-name';
 import { JoinCoordinator } from './join-coordinator';
 import { saveJoinRequest } from './join-store';
+import { vaultAudience } from './vault-audience';
+import { VaultReports } from './vault-reports';
 import { PeerCatalogs } from './peer-catalogs';
 import { connectionLog } from './connection-log';
 import { beginLeave, finishLeave, createDeviceNetwork, createMeshWithBackup, deviceDirectory, type DeviceDirectory,
@@ -73,8 +75,12 @@ class Runtime {
     get config() { return this.current; }
     get turn() { return this.current.network.turn; }
     private removals = new RemovalDelivery();
-    readonly peerSessions = new PeerCatalogs(() => this.notify(), key => this.wakeFailedLinks(key),
+    readonly peerSessions: PeerCatalogs = new PeerCatalogs(() => this.notify(), key => {
+        this.wakeFailedLinks(key);
+        for (const link of this.links.values()) if (link.peer.key === key) this.reconcileName(link);
+    },
         (device, name, current) => this.proposed(device, name, current),
+        new VaultReports(file => this.audience(file), () => this.notify(), key => this.peerSessions.status(key) === 'online'),
         (revoked, removed, displayOnly) => {
             if (displayOnly) {
                 this.directoryRevision++;
@@ -154,6 +160,27 @@ class Runtime {
         // A peer locking its vault is normal. Show a manual retry only once
         // the automatic retry cycle has finished.
         return link?.retry ? 'waiting' : link?.status;
+    }
+    // Existing copies can already contain a renamed database under an old
+    // browser label. Both the editor receipt and owner catalog must agree;
+    // either channel can become ready first.
+    private reconcileName({ file, peer, status, stamp }: Link) {
+        if (!peer.source || status !== 'confirmed' || stamp !== file.editSeq) return;
+        const name = this.peerSessions.offeredName(peer.key, peer.source.id);
+        if (name) reconcileVaultName(this.model, file, name);
+    }
+
+    private async audience(file: FileModel) {
+        const owns = () => this.active(file) && ownsVault(this.model, file);
+        if (!owns()) return [];
+        const database = file.db, root = vaultRoot(file);
+        const [record, directory] = await Promise.all([state(file.id), devices()]);
+        const members = await vaultAudience(root, record, directory, peer => {
+            const link = this.links.get(this.index(file, peer.key));
+            return link?.status === 'confirmed' && link.stamp === file.editSeq && link.peer.secret === peer.secret &&
+                link.peer.grantId === peer.grantId;
+        });
+        return owns() && database === file.db && root === vaultRoot(file) ? members : [];
     }
     retryFailed(file: FileModel, peer: Pick<Peer, 'key'>) {
         const link = this.links.get(this.index(file, peer.key));
@@ -336,8 +363,11 @@ class Runtime {
     private async changeVault(file: FileModel, action: VaultChange, change: () => Promise<void | Peer[]>) {
         check(!this.mutations.has(file), 'vault change in progress');
         this.mutations.add(file);
+        this.peerSessions.vaultReports.suspend(file);
         if (action === 'withdrawAll') {
             this.withdrawals++;
+            // Other loaded vaults keep their selections and republish to new links.
+            this.peerSessions.vaultReports.track(file, false);
             this.peerSessions.reset();
         }
         const review = typeof action === 'object' && 'review' in action;
@@ -363,6 +393,7 @@ class Runtime {
             if (!review) this.removals.wake();
         } finally {
             this.mutations.delete(file);
+            this.peerSessions.vaultReports.resume(file);
             for (const release of releases) release?.();
             if (action === 'withdrawAll') this.withdrawals--;
             if (held && this.links.get(this.index(file, held.peer.key)) === held) {
@@ -398,6 +429,7 @@ class Runtime {
         this.networkManagement = undefined;
         this.catalogEpoch++;
         this.peerSessions.reset();
+        this.peerSessions.vaultReports.reset();
         this.permissions.suspend();
         if (resetNotices) this.removals.reset();
         for (const link of this.links.values()) {
@@ -849,6 +881,7 @@ class Runtime {
             const delay = retryDelay(link.failures);
             link.retry = delay === undefined ? undefined : Date.now() + delay;
             link.status = 'failed';
+            this.peerSessions.vaultReports.refresh(file);
             void link.session?.close();
             this.notify();
         };
@@ -906,6 +939,7 @@ class Runtime {
                 progress: status => {
                     verify();
                     link.status = status;
+                    this.peerSessions.vaultReports.refresh(file);
                     if (status === 'syncing') watch();
                     else {
                         clearTimeout(link.timer);
@@ -916,6 +950,7 @@ class Runtime {
                             delete peer.awaitingConsent;
                         }
                         link.stamp = file.editSeq;
+                        this.reconcileName(link);
                     }
                     this.notify();
                 },

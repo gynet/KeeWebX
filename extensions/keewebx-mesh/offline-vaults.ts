@@ -28,8 +28,10 @@ interface Link {
     requests: Map<string, Request>;
     backups: Map<string, Snapshot>;
     listed: OfflineGrant[];
+    hasList?: boolean;
     visible: OfflineOffer[];
     writing: Promise<void>;
+    sentRoster?: string;
     revision: number;
 }
 
@@ -65,6 +67,29 @@ export class OfflineVaults {
         return this.offers().filter(({ grant }) => !this.unavailable.has(grant));
     }
 
+    // A node can receive a new roster before the introduction to a late
+    // member. Its first catalog may omit a grant it could not accept yet.
+    missing(owner: Device, id: string, members: ReadonlyMap<string, { admission?: string }>) {
+        for (const link of this.links.values()) {
+            const { node } = link;
+            const member = members.get(node.key);
+            if (!member || member.admission !== node.admission || node.networkId !== owner.networkId ||
+                !link.active() || !link.hasList) continue;
+            if (!link.visible.some(offer => offer.grant.id === id && offer.owner.key === owner.key)) return true;
+        }
+        return false;
+    }
+
+    // A request can only repeat a local, already stored snapshot. reconcile()
+    // reloads the current authorization instead of trusting the requester.
+    recheck(fileId: string) {
+        for (const link of this.links.values()) {
+            for (const [id, snapshot] of link.backups) {
+                if (link.active() && snapshot.fileId === fileId) this.reconcile(link, false, id);
+            }
+        }
+    }
+
     private async refresh(link: Link) {
         const revision = ++link.revision;
         let visible: OfflineOffer[] = [];
@@ -86,6 +111,7 @@ export class OfflineVaults {
     // A full intersection on reconnect propagates withdrawals committed
     // while the node was away, including for vaults that are now locked.
     private reconcile(link: Link, retain: boolean, only?: string) {
+        const dispatched = link.sentRoster;
         link.writing = link.writing.then(async () => {
             if (!link.active()) return;
             const state = await this.permissions(link.node, true);
@@ -97,7 +123,9 @@ export class OfflineVaults {
                 }));
                 await link.send(['retain'], encodeOffline(keep));
             }
-            if (!roster) return;
+            // A directory change can wake us before the new roster has left
+            // this browser. Withdrawals still take effect immediately.
+            const inOrder = () => dispatched === link.sentRoster && (!dispatched || dispatched === roster?.signature);
             for (const [sourceId, snapshot] of link.backups) {
                 if (only && only !== sourceId) continue;
                 const share = shares.find(item => item.sourceId === sourceId && item.fileId === snapshot.fileId);
@@ -105,10 +133,11 @@ export class OfflineVaults {
                     if (link.backups.get(sourceId) === snapshot) link.backups.delete(sourceId);
                     continue;
                 }
+                if (!roster || !inOrder()) continue;
                 const grants = await Promise.all(share.recipients.map(({ key, id }) =>
                     signOfflineGrant(link.me, { networkId: roster.networkId, roster: roster.signature,
                         node: link.node.key, recipient: key, sourceId, id, head: snapshot.head, name: snapshot.name })));
-                if (!link.active()) return;
+                if (!link.active() || !inOrder()) return;
                 if (link.backups.get(sourceId) === snapshot) await link.send(['access', sourceId], encodeOffline(grants));
             }
         }).catch(() => {
@@ -148,6 +177,7 @@ export class OfflineVaults {
                     check(Array.isArray(values) && values.length <= 128, 'offline offers');
                     const grants = await Promise.all(values.map(verifyOfflineGrant));
                     check(new Set(grants.map(g => g.id)).size === grants.length, 'duplicate offline offer');
+                    link.hasList = true;
                     link.listed = grants;
                     return this.refresh(link);
                 }
@@ -182,6 +212,14 @@ export class OfflineVaults {
         };
         return {
             events,
+            rosterSent: (signature: string) => {
+                if (!link?.active() || link.sentRoster === signature) return;
+                link.sentRoster = signature;
+                // Headless retires grants from the previous snapshot. Reissue
+                // only existing shares, in order on this same catalog link.
+                if (link.listed.length) void this.refresh(link);
+                if (link.backups.size) this.reconcile(link, false);
+            },
             backedUp: (sourceId: string, snapshot: Snapshot) => {
                 if (!link?.active()) return;
                 link.backups.set(sourceId, snapshot);

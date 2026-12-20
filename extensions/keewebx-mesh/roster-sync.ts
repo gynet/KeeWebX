@@ -57,11 +57,13 @@ function catchUp(snapshot: StoredRoster, remote: Cursor, peer: Device, localKey:
 }
 
 export function rosterSync(me: Identity, link: Device, current: () => boolean,
-    changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void) {
+    changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void,
+    rosterSent?: (signature: string) => void) {
     if (!link.roster) return;
     const joins = joinForwarding(me.publicKey, current);
     let remote: Cursor | undefined;
     let withdrawn: string | undefined;
+    let outgoingRoster: string | undefined;
     async function read(): Promise<Pinned> {
         const { network, devices } = await deviceDirectory();
         // Role changes preserve the session. Resolve its current directory
@@ -91,7 +93,15 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
 
     return {
         ownerTransfer: !!ownership,
+        // The catalog serializes sends and skips duplicate envelopes. Only
+        // a dispatched roster can precede grants for its new membership.
+        sent() {
+            const signature = outgoingRoster;
+            outgoingRoster = undefined;
+            if (signature && current()) rosterSent?.(signature);
+        },
         send: (supported: boolean) => serialized(async () => {
+            outgoingRoster = undefined;
             const directory = await read();
             const { peer, network } = directory;
             const snapshot = await snapshotFor(directory);
@@ -126,6 +136,7 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
             if (snapshot && (!latest || admittedSince || remote?.ownerKey === network.ownerKey)) {
                 if (network.role === 'owner') message = rosterMessage(snapshot, peer);
                 else if (peer.key !== network.ownerKey) message = JSON.stringify({ roster: snapshot.roster });
+                if (message) outgoingRoster = snapshot.roster.signature;
             }
             if (!capable) return message;
             const receipt = latest?.offer.from === peer.key && network.role === 'owner' ? latest.offer.id : undefined;

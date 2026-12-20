@@ -7,6 +7,7 @@ import { openCatalog } from './discovery';
 import { connectionLog } from './connection-log';
 import { LastSeen } from './last-seen';
 import { DeviceVersions } from './device-versions';
+import { VaultReports } from './vault-reports';
 import { OfflineVaults } from './offline-vaults';
 import { OwnershipExchange } from './ownership';
 import type { RosterChanged } from './roster-sync';
@@ -43,7 +44,10 @@ interface Confirmation {
 // connection to its offers, file receipts and optional UI observers.
 export class PeerCatalogs {
     private readonly roster: PeerRoster<Device, CatalogLink>;
-    readonly offlineVaults = new OfflineVaults(() => this.notify());
+    readonly offlineVaults: OfflineVaults = new OfflineVaults(() => {
+        this.vaultReports.nodeListed(this.offlineVaults);
+        this.notify();
+    });
     readonly ownership = new OwnershipExchange(peer => {
         const active = this.roster.link(peer.key);
         return !!active && active.device.secret === peer.secret && this.status(peer.key) === 'online' &&
@@ -52,12 +56,12 @@ export class PeerCatalogs {
     private readonly sightings = new LastSeen(recordDeviceActivity);
     private readonly versions = new DeviceVersions(recordDeviceActivity, () => this.notify());
     private observers = new Map<string, Observer>();
-    private saved = new WeakMap<FileModel, { stamp: number; keys: Map<string, string> }>();
+    private saved = new WeakMap<FileModel, { stamp: number; name: string; keys: Map<string, string> }>();
     private receipts = new WeakMap<FileModel, Map<string, Confirmation>>();
 
     constructor(private notify: () => void, connected: (key: string) => void,
         private named: (device: Device, name: string, current: () => boolean) => Promise<void>,
-        private rosterChanged?: RosterChanged) {
+        readonly vaultReports: VaultReports, private rosterChanged?: RosterChanged) {
         this.roster = new PeerRoster<Device, CatalogLink>({
             role: 'browser', read: devices, changed: notify, connected,
             retry: (peerSlot, retryMs) => connectionLog.record('discovery.retry', { peerSlot, retryMs }),
@@ -81,6 +85,7 @@ export class PeerCatalogs {
     }
 
     broadcastRoster() {
+        this.vaultReports.refresh();
         for (const link of this.roster.links()) this.refreshRoster(link.device.key);
     }
 
@@ -145,6 +150,11 @@ export class PeerCatalogs {
         };
     }
 
+    offeredName(key: string, id: string) {
+        const view = this.roster.link(key)?.view;
+        return view?.ready ? view.available.find(offer => offer.id === id)?.name : undefined;
+    }
+
     accepted(key: string, id: string) {
         const link = this.roster.link(key);
         if (link?.awaitingUnlock === id) link.awaitingUnlock = undefined;
@@ -153,12 +163,17 @@ export class PeerCatalogs {
     // Save notifications only wake a previously authorized listing. The
     // catalog still checks the actual pairing, root and grant at each read.
     track(file: FileModel, grants: VaultState['copyGrants']) {
+        this.vaultReports.track(file, !!grants?.some(g => g.sync));
         const keys = new Map(grants?.map(grant => [grant.key, grant.id]));
         const previous = this.saved.get(file);
-        this.saved.set(file, { stamp: file.editSeq, keys });
+        this.saved.set(file, { stamp: file.editSeq, name: file.name, keys });
         for (const [key, id] of keys) {
             const link = this.roster.link(key);
             if (!link) continue;
+            if (previous?.keys.get(key) === id && previous.name !== file.name) {
+                this.replaceOffer(link, id);
+                continue;
+            }
             // The first listing reads grants directly. The runtime can finish
             // loading the same grant after Headless has requested its copy.
             const read = link.reads.get(id);
@@ -168,11 +183,13 @@ export class PeerCatalogs {
     }
 
     forgetGrant(file: FileModel, key: string) {
+        this.vaultReports.refresh(file);
         this.receipts.get(file)?.delete(key);
         this.saved.get(file)?.keys.delete(key);
     }
 
     closedVault(file: FileModel) {
+        this.vaultReports.track(file, false);
         const saved = this.saved.get(file);
         this.receipts.delete(file);
         this.saved.delete(file);
@@ -185,23 +202,34 @@ export class PeerCatalogs {
     }
 
     added(file: FileModel, key: string, id: string) {
+        this.vaultReports.track(file, true);
         this.receipts.get(file)?.delete(key);
         this.saved.get(file)?.keys.set(key, id);
         this.roster.link(key)?.refresh(id);
+    }
+
+    // A live offer pins its original name until consumed. A renamed vault
+    // keeps the same identity but needs a fresh, revocable picker entry.
+    private replaceOffer(link: CatalogLink, id: string) {
+        if (!link.channel.canWithdraw) return this.restart(link.device.key);
+        link.withdraw(id);
+        link.refresh(id);
     }
 
     savedVersion(file: FileModel) {
         const saved = this.saved.get(file);
         if (!saved) return;
         const edited = saved.stamp !== file.editSeq;
+        const renamed = saved.name !== file.name;
         saved.stamp = file.editSeq;
+        saved.name = file.name;
         for (const [key, id] of saved.keys) {
             const link = this.roster.link(key);
             // The initial listing can race a draft. Once the vault is clean,
             // offer it even if cancelling the draft left the version unchanged.
-            if (link && (link.deferred?.delete(id) || (edited && link.device.kind === 'headless'))) {
-                link.refresh(id);
-            }
+            if (!link) continue;
+            if (renamed) this.replaceOffer(link, id);
+            else if (link.deferred?.delete(id) || (edited && link.device.kind === 'headless')) link.refresh(id);
         }
     }
 
@@ -239,6 +267,7 @@ export class PeerCatalogs {
                 attempt.idle();
             },
             offlineVaults: this.offlineVaults,
+            vaultReports: this.vaultReports.session(device, current, this.offlineVaults),
             ownership: this.ownership, refreshRoster: () => this.refreshRoster(key),
             current, rosterChanged: this.rosterChanged,
             negotiating() {

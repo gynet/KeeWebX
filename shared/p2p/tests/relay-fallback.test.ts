@@ -70,7 +70,9 @@ test('absent peers, discovery failures and successful direct sessions never requ
     } finally { await Promise.all(sessions.map(session => session.close())); }
 });
 
-const features = ['liveCatalog', 'interactiveCatalog', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'] as const;
+const features = [
+    'liveCatalog', 'interactiveCatalog', 'vaultReports', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'
+] as const;
 test.each(features)('relay fallback negotiates %s and keeps pings out of band', async feature => {
     const grant = temporaryRelay();
     const wire = observedLink();
