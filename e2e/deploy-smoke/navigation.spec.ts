@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { activateDatabaseAction } from '../database-actions';
 import { activateEntryAction } from '../entry-actions';
 import { expect, test } from '@playwright/test';
@@ -61,7 +63,12 @@ test('default Extensions keeps preview installs and backup creation out of view'
     await page.getByRole('button', { name: 'Extensions', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Built-in extensions' })).toBeVisible();
     await page.getByRole('button', { name: 'Themes', exact: true }).click();
-    await expect(page.getByText(/^Bundled with KeeWebX /)).toBeVisible();
+    const version = (folder: string): string =>
+        JSON.parse(readFileSync(resolve(__dirname, '../..', folder, 'package.json'), 'utf8')).version;
+    const themes = page.getByRole('region', { name: 'Themes', exact: true });
+    await expect(themes.getByText(
+        `v${version('extensions/themes')} · Bundled with KeeWebX ${version('core/ui')}`, { exact: true }
+    )).toBeVisible();
     await expect(page.getByRole('button', { name: 'Browse themes', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to extensions', exact: true }).click();
     await page.getByRole('button', { name: 'Browse', exact: true }).click();
