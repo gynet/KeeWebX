@@ -24,6 +24,33 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     await expect(empty).toHaveCount(0);
 });
 
+test('opening the same KDBX again keeps pairings hidden until the original saved copy is unlocked', async ({ page }) => {
+    await simulateOffline(page);
+    const { db, password, enabled } = await openSettings(page);
+    const { other } = await configuredDevices(page, db.getDefaultGroup().uuid.id);
+    await other.close();
+    await enabled.check();
+    await expectOfflineDevices(page);
+    await page.reload();
+    await page.locator('#open-file-input').setInputFiles({
+        name: 'Tasks.kdbx', mimeType: 'application/octet-stream', buffer: Buffer.from(await db.save())
+    });
+    await openSavedEditor(page, password, 'Travel');
+    await openSyncPanel(page);
+    await expect(page.locator('.device-sync__peer')).toHaveCount(0);
+    await expect(page.getByText('No paired devices in this browser profile.')).toHaveCount(0);
+    await expect(page.getByText(/Importing the same file again/)).toBeVisible();
+    await page.getByRole('button', { name: 'Unlock a saved vault' }).click();
+    const picker = page.getByRole('dialog', { name: 'Open another vault' });
+    await picker.locator('[data-vault="Tasks"]').click();
+    await picker.locator('#password').fill(password);
+    await picker.locator('#unlock').click();
+    await expect(picker).toHaveCount(0);
+    await openSyncPanel(page);
+    await expectOfflineDevices(page);
+    await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
+});
+
 test('a lost browser storage connection after unlocking recovers the saved Headless rows without pairing again', async ({ page }) => {
     await simulateOffline(page);
     const { db, password, enabled } = await openSettings(page);
@@ -69,11 +96,11 @@ test('locked, unreadable and empty profiles are distinct and a restored profile 
     const failure = page.getByRole('alert').filter({ hasText: 'Could not read paired devices from browser storage.' });
     await expect(failure).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('restore-profile-storage')));
-    await expect(page.getByText('Unlock a vault to share it or manage previously paired devices.')).toBeVisible();
+    await expect(page.getByText('To see paired devices, unlock a saved vault under Your vaults.')).toBeVisible();
     await expect(failure).toHaveCount(0);
     await expect(page.locator('.device-sync__peer')).toHaveCount(0);
     await expect(page.getByText('No paired devices in this browser profile.')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Back to vault' }).click();
+    await page.getByRole('button', { name: 'Unlock a saved vault' }).click();
     await openSavedEditor(page, password, 'Travel');
 
     // Keep all device reads unavailable until the user retries, without

@@ -617,7 +617,7 @@ test('a new import cannot reveal or remove devices paired with a locked profile'
         await open(a, await vault('Unrelated'));
         const expectHidden = async () => {
             await settings(a);
-            await expect(a.getByText('Unlock a vault to share it or manage previously paired devices.')).toBeVisible();
+            await expect(a.getByText(/To see earlier pairings, unlock the original copy/)).toBeVisible();
             await expect(button(a, 'Invite device Show QR code')).toBeVisible();
             await expect(button(a, 'Remove device')).toHaveCount(0);
             await expect(a.getByText('Private phone', { exact: true })).toHaveCount(0);
@@ -1461,7 +1461,7 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await expect(button(a, 'Pair a device')).toBeVisible();
         await button(a, 'Extensions').click();
         await button(a, 'Mesh').click();
-        await expect(a.getByText('Unlock a vault to share it or manage previously paired devices.')).toBeVisible();
+        await expect(a.getByText('To see paired devices, unlock a saved vault under Your vaults.')).toBeVisible();
         await expect(a.locator('.device-sync__peer')).toHaveCount(0);
         await expect(a.locator('.device-sync__vault')).toHaveCount(0);
         const fresh = await browser.newContext({ baseURL, serviceWorkers: 'block' });
@@ -1471,11 +1471,27 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await c.goto('/next.html');
         await configure(c, 'Tablet', true);
         await pair(a, c, undefined, true);
+        await expect(a.getByText(/Pairing saved. Unlock a previously saved vault/)).toBeVisible();
         await expect(a.locator('.device-sync__peer')).toHaveCount(1);
         await expect(a.locator('.device-sync__peer')).toContainText('Tablet');
         await expect(a.locator('.device-sync__peer')).not.toContainText('Phone');
         await expect(c.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
         await expect(c.locator('.device-sync')).not.toContainText('Travel');
+
+        // A pairing completed on the locked start screen must outlive that
+        // panel. Unlock the original browser copy before reading the list.
+        await a.reload();
+        await button(a, 'Pair a device').click();
+        await expect(a.locator('.device-sync__peer')).toHaveCount(0);
+        await button(a, 'Unlock a saved vault').click();
+        await a.locator('[data-vault="Travel"]').click();
+        await a.locator('#password').fill(password);
+        await a.locator('#unlock').click();
+        await expect(row(a, 'Travel Maps')).toBeVisible();
+        await settings(a);
+        await expect(a.locator('.device-sync__peer')).toHaveCount(2);
+        await expect(a.locator('.device-sync__peer').filter({ hasText: 'Tablet' })).toBeVisible();
+        await expect(a.locator('.device-sync__peer').filter({ hasText: 'Phone' })).toBeVisible();
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 

@@ -10,7 +10,7 @@ import { ServiceWorkerClient } from 'comp/browser/service-worker-client';
 import { canUseAppUpdates } from 'comp/browser/app-update-policy';
 import { UpdateNotice } from './update-notice';
 import { Unlock } from './unlock';
-import { ReceiveVault, type ReceivedVault } from './extension-host/sync-contribution';
+import { OpenVault, type ReceivedVault } from './extension-host/sync-contribution';
 import { Vault } from './vault';
 import { Settings } from './settings';
 import { useVaultVersion } from './vault-state';
@@ -241,13 +241,13 @@ function App({ model }: { model: AppModel }) {
         onExtensions={openExtensions} onBack={() => {
             if (!model.files.hasOpenFiles() || confirmDiscardDrafts('database')) setSettingsOpen(false);
         }} />;
-    const extensionPage = showExtensions && <ReceiveVault.Provider value={copy => {
+    const extensionPage = showExtensions && <OpenVault.Provider value={copy => {
         if (gate || access.state !== 'open' || openingAnother || closingFile) return;
         setReceived(copy);
         showUnlockView();
         if (model.files.hasOpenFiles()) setOpeningAnother(true);
     }}><ExtensionsPage model={model} route={extensionsRoute}
-        fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></ReceiveVault.Provider>;
+        fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></OpenVault.Provider>;
     return (
         <>
         <PreferenceEffects />

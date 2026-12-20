@@ -9,7 +9,9 @@ export interface ReceivedVault {
     bytes: ArrayBuffer;
 }
 
-export const ReceiveVault = createContext<((copy: ReceivedVault) => void) | undefined>(undefined);
+// The host owns vault selection and unlocking. Without an incoming copy,
+// return to the saved vaults picker without importing or replacing anything.
+export const OpenVault = createContext<((copy?: ReceivedVault) => void) | undefined>(undefined);
 
 type Workspace = { model: AppModel };
 type Vault = Workspace & { file: FileModel };

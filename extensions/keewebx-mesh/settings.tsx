@@ -12,7 +12,7 @@ import { linkedFilePermission, linkedFileStorage } from '@keewebx/linked-local-f
 import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { ReceiveVault } from 'app/extension-host/sync-contribution';
+import { OpenVault } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { allowed, clean, eligible, recoveryGuard } from './host';
 import { usePairedDevices } from './paired-devices';
@@ -184,7 +184,7 @@ function ExistingStorage({ model, file, onManageLocalFile }: Props & { onManageL
 
 export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; onManageLocalFile(): void }) {
     const sync = runtime(model);
-    const receive = useContext(ReceiveVault);
+    const openVault = useContext(OpenVault);
     const { canPair, canManage, paired, added, removed, list, failed, loading, retry } = usePairedDevices(model);
     const [, repaint] = useState(0);
     const { register, canShare, selectedVaults } = useStorageTargets();
@@ -232,8 +232,16 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
                         e.currentTarget.checked = sync.config.enabled;
                     }} />
             </label>
-            {!enabled && !list.length && !failed && !loading && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
+            {!enabled && canManage && !list.length && !failed && !loading && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
         </div>
+        {canPair && !canManage && !failed && <>
+            <p role="status">{latestPair ? t('Pairing saved. Unlock a previously saved vault to see this device after leaving Mesh.') :
+                model.files.hasOpenFiles() ? t('To see earlier pairings, unlock the original copy under Your vaults. Importing the same file again creates a separate copy.') :
+                    t('To see paired devices, unlock a saved vault under Your vaults.')}</p>
+            {openVault && <button type="button" class="pill pill--tinted" onClick={() => openVault()}>
+                {t('Unlock a saved vault')}
+            </button>}
+        </>}
         {enabled && canPair && <ThisDevice model={model} />}
         {sync.temporaryPause && <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p>}
         {!enabled && list.length > 0 && <small class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
@@ -251,17 +259,16 @@ export function MeshSettings({ model, onManageLocalFile }: { model: AppModel; on
         {canPair && list.length > 0 && <Members model={model} list={list}
             offline={offline} selectedVaults={selectedVaults}
             manage={canManage} failed={() => setError(true)} removed={removed} />}
-        {enabled && canPair && receive && list.map(device =>
-            <DeviceCatalog key={device.key} model={model} device={device} receive={receive}
+        {enabled && canPair && openVault && list.map(device =>
+            <DeviceCatalog key={device.key} model={model} device={device} receive={openVault}
                 firstImport={!canManage && paired?.key === device.key} publish={publish} />)}
         {enabled && canManage && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}
         {list.length > 0 && files.some(file => !file.storage) &&
             <div class="device-sync__heading">
                 <h3>{t('Vaults')}</h3>
             </div>}
-        {canPair && !canManage && !failed && <small class="muted">{t('Unlock a vault to share it or manage previously paired devices.')}</small>}
         {!files.length && !canPair && <p>{t('Pairing is unavailable in this session.')}</p>}
-        {enabled && receive && canPair && <VaultOffers model={model} listings={listings} browse={browse} toggle={expand} />}
+        {enabled && openVault && canPair && <VaultOffers model={model} listings={listings} browse={browse} toggle={expand} />}
         {files.map(file => file.storage ? <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
             <SyncVault key={file.id} model={model} file={file} list={list} offline={offline} register={register}
                 canShare={canShare} listings={listings} />)}
