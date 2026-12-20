@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from 'bun:test';
-import { browserKind, saveSelfName, selfName, storedName } from '../device-name';
+import { browserForm, browserKind, saveSelfName, selfName, storedName } from '../device-name';
 
 const key = 'deviceSync.localName.v1';
 const original = ['navigator', 'localStorage'].map(name =>
@@ -24,6 +24,24 @@ function profile() {
     install('navigator', { userAgent: 'Desktop', platform: 'MacIntel', maxTouchPoints: 0 });
     return { values, setItem, removeItem };
 }
+
+test('tablets use a separate display hint while retaining the mobile browser role', () => {
+    profile();
+    expect(browserForm()).toBe('desktop');
+    for (const userAgent of ['iPad Mobile Safari', 'Android 14 Safari', 'Tablet']) {
+        install('navigator', { userAgent });
+        expect(browserForm()).toBe('tablet');
+        expect(browserKind()).toBe('mobile');
+    }
+    install('navigator', { userAgent: 'Safari', platform: 'MacIntel', maxTouchPoints: 5 });
+    expect(browserForm()).toBe('tablet');
+    for (const userAgent of ['Android Mobile', 'iPhone Safari']) {
+        install('navigator', { userAgent });
+        expect(browserForm()).toBe('mobile');
+    }
+    install('navigator', undefined);
+    expect(browserForm()).toBe('desktop');
+});
 
 test('automatic names are generic and localized placeholders never become stored or advertised names', () => {
     const { values } = profile();

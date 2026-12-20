@@ -66,7 +66,7 @@ function confirmRemoval(file: RecentFile): boolean {
         ? t('Forget the link to {} and its browser copy? The original file will stay on disk.', name)
         : file.storage
             ? t('Forget {} on this browser? Its cached copy and saved connection details will be removed. The remote database will not be deleted.', name)
-            : t('Remove {} from this browser? This deletes the local copy and stops sync for this vault. Paired devices keep their copies. Back up your vault first if this is your only copy.', name);
+            : t('Remove {} from this browser? This deletes the local copy and stops sync for this vault. Other devices keep their copies. Back up your vault first if this is your only copy.', name);
     const details = t('This also deletes the local version history, recovery copies and queued uploads for this vault.');
     return window.confirm(`${message}\n\n${details}`);
 }
@@ -465,7 +465,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                         {providers.map(provider => <StartAction key={provider.name} icon="cloud" label={providerTitle(provider.name)}
                             disabled={busy} onClick={() => selectPane({ kind: 'provider', provider: provider.name })} />)}
                         {!additional && onMesh && !extensionRequest &&
-                            <StartAction icon="mobile" label={t('Pair a device')} disabled={busy}
+                            <StartAction icon="mobile" label={t('Set up Mesh')} disabled={busy}
                                 onClick={event => launch(onMesh)?.(event.currentTarget)} />}
                         {(model.settings.canImportXml || model.settings.canImportCsv) &&
                             <StartAction id="import-vault" icon="file" label={t('Import XML or CSV')}

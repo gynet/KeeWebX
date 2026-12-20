@@ -6,10 +6,10 @@ import { container } from './mesh-dom';
 mock.module('app/i18n', () => ({ t: (text: string) => text }));
 const { MeshTabs } = await import('../mesh-tabs');
 
-test('an active pairing keeps its panel visible until completion without remounting it', async () => {
+test('an active invitation keeps its panel visible until completion without remounting it', async () => {
     const root = container();
-    const update = (pairing: boolean) => act(() => render(h(MeshTabs, {
-        pairing, devices: h('section', {}, 'Invitation'), vaults: 'Sharing', settings: 'Preferences'
+    const update = (setupBusy: boolean) => act(() => render(h(MeshTabs, {
+        setupBusy, devices: h('section', {}, 'Invitation'), vaults: 'Sharing', settings: 'Preferences'
     }), root));
     await update(true);
     const [devices, vaults, settings] = Array.from(root.getElementsByTagName('button'));

@@ -28,6 +28,20 @@ export async function selectMeshTab(page: Page, name: 'Devices' | 'Vaults' | 'Se
     return panel;
 }
 
+export async function expectMemberInvite(page: Page) {
+    const setup = page.locator('.device-sync__setup');
+    const invite = setup.getByRole('button', { name: 'Invite device Show QR code', exact: true });
+    await expect(invite).toBeVisible();
+    await expect(invite).toBeEnabled();
+    await expect(setup.getByText('The network owner must approve new devices. You can invite another browser.',
+        { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', {
+        name: /^(Add device|Create network|Join existing network|Add Headless|Choose QR photo or file)/,
+        includeHidden: true
+    })).toHaveCount(0);
+    await expect(setup.locator('input[type=file]')).toHaveCount(0);
+}
+
 async function ensureExpanded(toggle: Locator) {
     if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -40,19 +54,22 @@ export async function expandVaultDetails(page: Page, name: string) {
     return vault;
 }
 
-/** Preserve a member list that is already open after pairing. */
-export async function expandMembers(page: Page) {
-    await selectMeshTab(page, 'Devices');
-    const heading = page.getByRole('region', { name: 'Paired devices', exact: true })
-        .getByRole('button', { name: /^Paired devices/ });
+type DeviceSection = 'Mesh members' | 'Local backups' | 'Linked devices';
+
+/** Scope actions to one list even when a local link shares a member's name. */
+export async function expandMembers(page: Page, name: DeviceSection = 'Mesh members') {
+    const panel = await selectMeshTab(page, 'Devices');
+    const section = panel.getByRole('region', { name, exact: true });
+    const heading = section.getByRole('button', { name, exact: true });
     await expect(heading).toBeVisible({ timeout: 15000 });
     await ensureExpanded(heading);
+    return section;
 }
 
-export async function expandDeviceOptions(page: Page, name?: string) {
-    await expandMembers(page);
+export async function expandDeviceOptions(page: Page, name?: string, section?: DeviceSection) {
+    const devices = await expandMembers(page, section);
     // Playwright enforces a single matching peer if its reported name is still arriving.
-    const toggle = page.getByRole('button', name === undefined
+    const toggle = devices.getByRole('button', name === undefined
         ? { name: /^Device options for / } : { name: 'Device options for ' + name, exact: true });
     await ensureExpanded(toggle);
 }

@@ -3,11 +3,17 @@ import { storageKey } from 'comp/settings/storage-namespace';
 
 const key = storageKey('deviceSync.localName.v1');
 
-export function browserKind(): 'desktop' | 'mobile' {
+export function browserForm(): 'desktop' | 'mobile' | 'tablet' {
     const browser = globalThis.navigator;
-    const mobile = browser && (/Android|iPhone|iPad|Mobile/i.test(browser.userAgent) ||
-        (browser.platform === 'MacIntel' && browser.maxTouchPoints > 1));
-    return mobile ? 'mobile' : 'desktop';
+    if (!browser) return 'desktop';
+    const { userAgent, platform, maxTouchPoints } = browser;
+    if (/iPad|Tablet/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1) ||
+        (/Android/i.test(userAgent) && !/Mobile/i.test(userAgent))) return 'tablet';
+    return /Android|iPhone|Mobile/i.test(userAgent) ? 'mobile' : 'desktop';
+}
+
+export function browserKind(): 'desktop' | 'mobile' {
+    return browserForm() === 'desktop' ? 'desktop' : 'mobile';
 }
 
 // Only a name chosen in this browser is persisted. The editor can show a

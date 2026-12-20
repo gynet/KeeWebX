@@ -71,7 +71,7 @@ async function runDemo() {
 
     // Inspect the two entry points without creating an invitation, contacting
     // a relay, requesting camera access or recording a pairing secret.
-    const pairing = By.xpath("//button[normalize-space(.)='Pair a device']");
+    const pairing = By.xpath("//button[normalize-space(.)='Set up Mesh']");
     await activate(await driver.wait(until.elementLocated(pairing), 10000));
     const toggle = await visible('.device-sync__toggle input');
     const tabs = await driver.findElements(By.css('[role="tablist"][aria-label="Mesh"] [role="tab"]'));

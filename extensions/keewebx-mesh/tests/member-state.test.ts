@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { browserLabel, deviceNames, memberAlias, memberKind, memberName, normalizeMemberName, presence } from '../member-state';
+import { browserLabel, deviceNames, memberAlias, memberIcon, memberKind, memberName, normalizeMemberName, presence } from '../member-state';
 
 test('local device labels are trimmed, bounded and may be cleared', () => {
     expect(normalizeMemberName('  Office phone  ')).toBe('Office phone');
@@ -29,6 +29,16 @@ test('current aliases override historical names even when cleared, without chang
 test('member labels are explicit and unknown types stay unclassified', () => {
     for (const kind of ['desktop', 'mobile', 'headless'] as const) expect(memberKind(kind)).toBe(kind);
     for (const value of [true, undefined, 'phone', {}, '']) expect(memberKind(value)).toBeUndefined();
+});
+
+test('icons reflect the device even when it changes sync state or runs desktop-mode iPadOS', () => {
+    expect(memberIcon('mobile', 'tablet')).toBe('tablet');
+    expect(memberIcon(undefined, 'tablet')).toBe('tablet');
+    expect(memberIcon('mobile')).toBe('mobile');
+    expect(memberIcon(undefined, 'desktop')).toBe('desktop');
+    expect(memberIcon('desktop', 'mobile')).toBe('desktop');
+    expect(memberIcon('headless', 'tablet')).toBe('server');
+    expect(memberIcon()).toBe('browser');
 });
 
 test('only browser labels can be changed or cleared and malformed labels never act as a clear', () => {

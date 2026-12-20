@@ -1,12 +1,33 @@
 import { check, isDigest, type Identity } from '@keewebx/crypto';
 import type { OwnerTransfer } from '@keewebx/mesh';
+import { networkDevices } from './device-groups';
+import { browserForm } from './device-name';
+import { joinForwarding } from './join-forwarding';
 import { publishRoster, receiveRoster, rosterMessage } from './roster-delivery';
 import type { OwnershipExchange } from './ownership';
-import { acknowledgeOwnership, commitOwnership, deviceDirectory, storedRoster, storeRoster, updatePendingOffer,
+import { acknowledgeOwnership, commitOwnership, deviceDirectory, recordDeviceActivity, storedRoster, storeRoster, updatePendingOffer,
     type Device, type DeviceDirectory, type StoredRoster } from './store';
 
 type Pinned = DeviceDirectory & { network: { ownerKey: string; networkId: string }; peer: Device };
 interface Cursor { ownerKey: string; version: number }
+export type RosterChanged = (withdrawn: string[], removed: boolean, displayOnly?: boolean) => void;
+
+// Keep local display metadata out of the shared roster and off the critical
+// delivery path. A delayed write must never label a replacement pairing.
+function reportForm(peer: Device, form: unknown, current: () => boolean, changed: RosterChanged) {
+    if (peer.kind === 'headless' || peer.reportedForm === form ||
+        (form !== 'mobile' && form !== 'tablet' && form !== 'desktop')) return;
+    let saved = false;
+    void recordDeviceActivity(list => {
+        const existing = list.find(device => device.key === peer.key && device.secret === peer.secret);
+        if (!current() || !existing?.roster || existing.kind === 'headless' || existing.reportedForm === form) return false;
+        existing.reportedForm = form;
+        saved = true;
+        return true;
+    }).then(() => {
+        if (saved && current()) changed([], false, true);
+    }).catch(() => { /* A later sync can retry this optional display hint. */ });
+}
 
 // Multiple links can come up in the same turn. Serialize roster edits in this
 // tab and use the store's compare-and-set when another tab wins the commit.
@@ -35,18 +56,19 @@ function catchUp(snapshot: StoredRoster, remote: Cursor, peer: Device, localKey:
     return JSON.stringify({ ownership: 'commit', transfer, introductions });
 }
 
-export function rosterSync(me: Identity, paired: Device, current: () => boolean,
-    changed: (withdrawn: string[], removed: boolean) => void, ownership?: OwnershipExchange, refresh?: () => void) {
-    if (!paired.roster) return;
+export function rosterSync(me: Identity, link: Device, current: () => boolean,
+    changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void) {
+    if (!link.roster) return;
+    const joins = joinForwarding(me.publicKey, current);
     let remote: Cursor | undefined;
     let withdrawn: string | undefined;
     async function read(): Promise<Pinned> {
         const { network, devices } = await deviceDirectory();
         // Role changes preserve the session. Resolve its current directory
         // record instead of trusting the owner at the time the link opened.
-        const peer = devices.find(d => d.key === paired.key && d.secret === paired.secret);
+        const peer = devices.find(d => d.key === link.key && d.secret === link.secret);
         check(current() && network.phase === 'joined' && network.ownerKey && peer?.roster &&
-            network.networkId === paired.networkId && network.ownerKey === peer.ownerKey, 'stale membership');
+            network.networkId === link.networkId && network.ownerKey === peer.ownerKey, 'stale membership');
         return { devices, peer, network: { ...network, ownerKey: network.ownerKey } };
     }
 
@@ -99,9 +121,9 @@ export function rosterSync(me: Identity, paired: Device, current: () => boolean,
             // Exchange cursors before forwarding a list from a changed pin.
             let message: string | undefined;
             const latest = snapshot?.transfers?.at(-1)?.transfer;
-            const pairedSince = !capable && network.role === 'owner' &&
+            const admittedSince = !capable && network.role === 'owner' &&
                 !latest?.next.members.some(item => item.admission === peer.admission);
-            if (snapshot && (!latest || pairedSince || remote?.ownerKey === network.ownerKey)) {
+            if (snapshot && (!latest || admittedSince || remote?.ownerKey === network.ownerKey)) {
                 if (network.role === 'owner') message = rosterMessage(snapshot, peer);
                 else if (peer.key !== network.ownerKey) message = JSON.stringify({ roster: snapshot.roster });
             }
@@ -110,9 +132,10 @@ export function rosterSync(me: Identity, paired: Device, current: () => boolean,
             // The catalog coalesces identical messages. A query at the
             // deadline must still follow an early query from a second tab.
             const query = resolving?.peerKey === peer.key ? resolving : undefined;
-            return JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey,
+            const forwarding = !remote || remote.ownerKey === network.ownerKey ? await joins.send(directory) : undefined;
+            return JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey, form: browserForm(),
                 version: snapshot?.roster.version ?? 0, receipt, message,
-                resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt });
+                resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding });
         }),
         receive: (message: string, supported: boolean) => serialized(async () => {
             const directory = await read();
@@ -160,6 +183,7 @@ export function rosterSync(me: Identity, paired: Device, current: () => boolean,
                 }
                 check(typeof packet.ownerKey === 'string' && Number.isSafeInteger(packet.version) &&
                     packet.version >= 0, 'invalid membership cursor');
+                reportForm(peer, packet.form, current, changed);
                 const moved = remote?.ownerKey !== packet.ownerKey || remote?.version !== packet.version;
                 remote = { ownerKey: packet.ownerKey, version: packet.version };
                 if (packet.resolving !== undefined && network.role === 'owner' &&
@@ -176,7 +200,8 @@ export function rosterSync(me: Identity, paired: Device, current: () => boolean,
                         withdrawn = packet.resolving;
                     }
                 }
-                if (moved || withdrawn) refresh?.();
+                const respond = remote.ownerKey === network.ownerKey && await joins.receive(directory, packet);
+                if (moved || withdrawn || respond) refresh?.();
                 if (previous?.awaitingReceipt && peer.key === network.ownerKey && remote.ownerKey === peer.key &&
                     remote.version >= previous.roster.version && packet.receipt === previous.awaitingReceipt &&
                     await acknowledgeOwnership(peer, packet.receipt, current)) {
@@ -188,7 +213,8 @@ export function rosterSync(me: Identity, paired: Device, current: () => boolean,
                 message = packet.message;
             }
             check(network.role === 'member', 'owner does not accept roster updates');
-            const result = await receiveRoster(network, me.publicKey, peer, directory.devices,
+            const members = networkDevices(directory.devices);
+            const result = await receiveRoster(network, me.publicKey, peer, members,
                 previous?.roster, message);
             if (!result) return;
             const snapshot = { roster: result.roster, tickets: [] };
@@ -196,7 +222,7 @@ export function rosterSync(me: Identity, paired: Device, current: () => boolean,
             if (previous?.pendingOffer && previous.roster.signature !== result.roster.signature) {
                 ownership?.withdrawn(previous.pendingOffer.peerKey, previous.pendingOffer.id);
             }
-            const revoked = directory.devices.filter(old => !result.devices.some(d =>
+            const revoked = members.filter(old => !result.devices.some(d =>
                 d.key === old.key && d.secret === old.secret));
             changed(revoked.map(device => device.key), result.removed);
         })

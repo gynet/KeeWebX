@@ -17,7 +17,7 @@ const { browser, cache, access, session, preferences } = installVaultFixtures(()
         afterCommit();
     }
 }), id => draft === id, () => beforeCommit());
-const { allowed, canPairDevice, clean, eligible, vaultHost, reviewPlan, readSharedCopy, recoveryGuard }:
+const { allowed, canAccessDevices, clean, eligible, vaultHost, reviewPlan, readSharedCopy, recoveryGuard }:
     typeof import('../host') = require('../host');
 const { listShared, matchOpenVaults }: typeof import('../discovery') = require('../discovery');
 
@@ -79,7 +79,7 @@ test('embedded, insecure and policy-restricted contexts deny transfers', () => {
 test('a closed vault with a copy grant keeps devices available but cannot be offered', async () => {
     const { model, files, file, device, id } = await sharedFixture();
     files.length = 0;
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     expect((await listShared(model, device)).offers).toEqual([]);
     files.push(file);
     expect((await listShared(model, device)).offers).toEqual([{ id, name: 'Personal' }]);
@@ -88,10 +88,10 @@ test('a closed vault with a copy grant keeps devices available but cannot be off
 test('disabled offline storage blocks discovery and device management, even on a blank profile', async () => {
     const { model, files, fileInfos, settings, device } = await sharedFixture();
     settings.disableOfflineStorage = true;
-    expect(canPairDevice(model)).toBe(false);
+    expect(canAccessDevices(model)).toBe(false);
     expect((await listShared(model, device)).offers).toEqual([]);
     files.length = fileInfos.length = 0;
-    expect(canPairDevice(model)).toBe(false);
+    expect(canAccessDevices(model)).toBe(false);
 });
 test('an old name-only grant does not grant access to a copy', async () => {
     const { model, device, id } = await sharedFixture();

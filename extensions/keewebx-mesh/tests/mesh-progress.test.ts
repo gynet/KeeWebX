@@ -1,11 +1,47 @@
 import { test, expect } from 'bun:test';
-import { backupState, type Receipt, progressFor } from '../progress';
+import { backupState, progressFor, vaultDeviceProgress, type BackupReceipt, type Receipt } from '../progress';
 
 function receipt(key: string, fields: Partial<Receipt> = {}): Receipt {
     return { name: 'Phone', key, confirmed: 123, head: 'v1', pending: false, ...fields };
 }
 
 const live = (peers: Receipt[], head: string) => progressFor(peers, head, () => 'confirmed');
+
+function backup(key: string, state: BackupReceipt['backup'] = 'confirmed'): BackupReceipt {
+    return { key, name: 'Studio', status: 'online', backup: state };
+}
+
+test('the sidebar counts backup receipts, independent of online presence', () => {
+    expect(vaultDeviceProgress([], [], [])).toEqual({ peers: [], backups: [], total: 0, confirmedCount: 0 });
+    const online = backup('a', 'unconfirmed');
+    const offline = { ...backup('b'), status: 'disconnected' as const };
+    expect(vaultDeviceProgress([], [], [online])).toMatchObject({ total: 1, confirmedCount: 0 });
+    expect(vaultDeviceProgress([], [], [offline])).toMatchObject({ total: 1, confirmedCount: 1 });
+    // Same display name, different devices.
+    expect(vaultDeviceProgress([], [], [online, offline, backup('c', 'unsaved')]))
+        .toMatchObject({ total: 3, confirmedCount: 1 });
+});
+
+test('a mixed sidebar counts each device once and keeps manual editor results on its backup row', () => {
+    const legacy = receipt('a'), phone = receipt('b');
+    const node = backup('a');
+    const report = vaultDeviceProgress([legacy, phone], [phone], [node]);
+    expect(report).toEqual({
+        peers: [phone], backups: [{ node, peer: legacy }], total: 2, confirmedCount: 1
+    });
+    expect(vaultDeviceProgress([legacy], [legacy], [backup('a', 'unconfirmed')]).confirmedCount).toBe(0);
+    expect(vaultDeviceProgress([legacy], [legacy], [node]).confirmedCount).toBe(1);
+});
+
+test('a confirmed backup never hides an editor conflict or counts it as confirmed', () => {
+    const peer = receipt('a', { pending: true });
+    const { selected, confirmed, review } = live([peer], 'v1');
+    expect(review).toBe(true);
+    const report = vaultDeviceProgress(selected, confirmed, [backup('a')]);
+    expect(report.backups[0].peer).toBe(peer);
+    expect(report.total).toBe(1);
+    expect(report.confirmedCount).toBe(0);
+});
 
 test('a copy target cannot put an editor into waiting or count as a two-way confirmation', () => {
     const editor = receipt('editor'), node = receipt('node');

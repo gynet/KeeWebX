@@ -11,12 +11,12 @@ function suites(workspace: string, ...names: string[]) {
 
 const modules = new Map([
     ['pairing', [
-        ...suites(mesh, 'catalog-invitation', 'mesh-invitation', 'pairing-focus', 'pairing-record', 'device-pairing'),
+        ...suites(mesh, 'catalog-invitation', 'mesh-invitation', 'member-invitation', 'pairing-focus', 'pairing-record', 'device-pairing'),
         ...suites('shared/p2p', 'pairing', 'device-names', 'rtc-discovery')
     ]],
     ['members', [
         ...suites(mesh, 'member-state', 'members', 'mesh-tabs', 'device-name', 'device-versions', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
-        ...suites(mesh, 'ownership', 'leave-network'),
+        ...suites(mesh, 'ownership', 'leave-network', 'shared-vaults', 'join-channel', 'join-coordinator', 'join-forwarding', 'join-requests'),
         ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog',
             'owner-transfer', 'roster-delivery')
     ]],

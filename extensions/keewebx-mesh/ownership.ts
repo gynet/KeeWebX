@@ -1,6 +1,7 @@
 import { check, nonce, type Identity } from '@keewebx/crypto';
 import { acceptTransfer, authorizeTransfer, makeTransferOffer, validateTransferOffer,
     type DeviceRoster, type OwnerTransfer, type TransferOffer } from '@keewebx/mesh';
+import { networkDevices } from './device-groups';
 import { browserKind, selfName } from './device-name';
 import type { Device, DeviceDirectory, StoredRoster } from './store';
 
@@ -16,9 +17,19 @@ function liveMember(device: Device, expected: Device) {
 }
 
 function completeDirectory({ devices }: DeviceDirectory, roster: DeviceRoster, localKey: string) {
-    return devices.length === roster.members.length && roster.members.every(member =>
-        member.key === localKey || devices.some(device => member.key === device.key && device.roster &&
-            member.admission === device.admission && device.ownerKey === roster.ownerKey));
+    const links = networkDevices(devices);
+    if (links.length !== roster.members.length) return false;
+    // The roster omits the owner while the local directory omits this device.
+    // Every other member must have the expected admission in this Mesh.
+    const expected = new Map<string, string | undefined>(
+        roster.members.map(member => [member.key, member.admission]));
+    expected.set(roster.ownerKey, undefined);
+    if (!expected.delete(localKey)) return false;
+    for (const device of links) {
+        if (!device.roster || device.networkId !== roster.networkId || device.ownerKey !== roster.ownerKey ||
+            expected.get(device.key) !== device.admission || !expected.delete(device.key)) return false;
+    }
+    return !expected.size;
 }
 
 /** Live prompts belong to a session. A recorded acceptance survives the

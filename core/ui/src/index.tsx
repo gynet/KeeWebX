@@ -251,7 +251,7 @@ function App({ model }: { model: AppModel }) {
     const syncNotices = webDavSyncNotices(model);
     const showExtensions = extensionsRoute !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
-    const openMesh = syncId && vaultSync?.canPair(model)
+    const openMesh = syncId && vaultSync?.canAccessDevices(model)
         ? (trigger: HTMLButtonElement) => openExtensions(syncId, trigger) : undefined;
     const settingsPage = showSettings && <Settings model={model} onCloseVault={closeFile}
         hidden={showExtensions} passkeyVaultId={passkeySettingsId} credentialVaultId={credentialSettingsId}

@@ -7,8 +7,8 @@ test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
 async function expectOfflineDevices(page: Page) {
     const panel = await selectMeshTab(page, 'Devices');
-    const members = panel.getByRole('region', { name: 'Paired devices' });
-    await expect(members.getByRole('button', { name: /^Paired devices/ })).toHaveAttribute('aria-expanded', 'true');
+    const members = panel.getByRole('region', { name: 'Local backups', exact: true });
+    await expect(members.getByRole('button', { name: 'Local backups', exact: true })).toHaveAttribute('aria-expanded', 'true');
     await expect(members.getByText('Studio', { exact: true })).toBeVisible();
     await expect(members.getByText('Tablet', { exact: true })).toBeVisible();
     await expect(members.getByText('Headless node', { exact: true })).toHaveCount(2);
@@ -22,7 +22,7 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     const { db, enabled } = await openSettings(page);
     await enabled.check();
     await selectMeshTab(page, 'Devices');
-    const empty = page.getByText('No paired devices in this browser profile.');
+    const empty = page.getByText('No other devices in this browser profile.');
     await expect(empty).toBeVisible();
     await expect(page.locator('.device-sync__devices')).toHaveCount(0);
     await page.getByText('Missing a device?', { exact: true }).click();
@@ -33,7 +33,7 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     const members = await expectOfflineDevices(page);
     await expect(empty).toHaveCount(0);
     await expect(page.getByText('Missing a device?')).toHaveCount(0);
-    const toggle = members.getByRole('button', { name: /^Paired devices/ });
+    const toggle = members.getByRole('button', { name: 'Local backups', exact: true });
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(members.getByText('0 of 2 online', { exact: true })).toBeVisible();
@@ -78,7 +78,7 @@ test('a locked vault and a separately imported copy both retain the browser devi
     await enabled.check();
     await expectOfflineDevices(page);
     await page.reload();
-    await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up Mesh', exact: true }).click();
     await expectOfflineDevices(page);
     await expect(page.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
@@ -92,7 +92,7 @@ test('a locked vault and a separately imported copy both retain the browser devi
     const vaults = await selectMeshTab(page, 'Vaults');
     await expect(vaults.locator('.device-sync__vault')).toHaveCount(1);
     await expect(vaults.locator('.device-sync__vault')).toBeVisible();
-    await expect(page.getByText('No paired devices in this browser profile.')).toHaveCount(0);
+    await expect(page.getByText('No other devices in this browser profile.')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
 });
 
@@ -129,7 +129,7 @@ test('an unreadable device list can be retried while the vault stays locked', as
     await other.close();
     await enabled.check();
     await page.reload();
-    const failure = page.getByRole('alert').filter({ hasText: 'Could not read paired devices from browser storage.' });
+    const failure = page.getByRole('alert').filter({ hasText: 'Could not read the device list from browser storage.' });
     // Keep all device reads unavailable until the user retries, without
     // modifying the saved devices or any vault records.
     const unblock = await page.evaluateHandle(() => {
@@ -142,9 +142,9 @@ test('an unreadable device list can be retried while the vault stays locked', as
         };
         return () => { IDBObjectStore.prototype.get = get; };
     });
-    await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up Mesh', exact: true }).click();
     await expect(failure).toBeVisible();
-    await expect(page.getByText('No paired devices in this browser profile.')).toHaveCount(0);
+    await expect(page.getByText('No other devices in this browser profile.')).toHaveCount(0);
     // Release the failing adapter on the same click as the manual retry.
     await unblock.evaluate(restore => window.addEventListener('click', restore, { capture: true, once: true }));
     await failure.getByRole('button', { name: 'Try again' }).click();

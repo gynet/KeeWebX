@@ -149,6 +149,7 @@ export const iconAssets = {
     desktop: phosphor(glyphDesktop),
     detective: phosphor(glyphDetective),
     'device-mobile': outline('M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1ZM11 18h2'),
+    'device-tablet': outline('M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM10 19h4'),
     'dots-three': outline('M5 12h.01M12 12h.01M19 12h.01', 3.2),
     'dots-three-vertical': phosphor(glyphDotsThreeVertical),
     'download-simple': phosphor(glyphDownloadSimple),

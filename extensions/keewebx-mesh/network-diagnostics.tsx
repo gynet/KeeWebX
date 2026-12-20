@@ -119,7 +119,7 @@ function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
             </>}
         </dl>
         {status.discovery === 'online' && <small class="muted">
-            {t('For device status, check Connection path and Paired devices.')}
+            {t('For device status, check Connection path and the Devices tab.')}
         </small>}
         {status.failure && <small role="status">{failures[status.failure]}</small>}
         <ConnectionLog />

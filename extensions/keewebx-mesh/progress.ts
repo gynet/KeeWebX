@@ -1,12 +1,37 @@
-import type { Peer } from './store';
+import type { Presence } from './member-state';
+import type { Device, Peer } from './store';
 
-export type Receipt = Pick<Peer, 'name' | 'key' | 'head' | 'pendingHead' | 'paused' | 'removed' | 'confirmed'> & { pending: boolean };
+export type Receipt = Pick<Peer, 'name' | 'key' | 'head' | 'pendingHead' | 'paused' | 'removed' | 'confirmed'> &
+    Pick<Device, 'kind' | 'reportedForm'> & { pending: boolean };
 export type ConnectionState = 'waiting' | 'syncing' | 'confirmed' | 'review' | 'failed';
 
 // Presence and two-way sync receipts cannot attest to a copy stored on a node.
 export function backupState(ready: boolean, current: boolean, confirmed: boolean) {
     if (!ready) return 'unsaved';
     return current && confirmed ? 'confirmed' : 'unconfirmed';
+}
+
+export interface BackupReceipt {
+    key: string;
+    name: string;
+    status: Presence;
+    backup: ReturnType<typeof backupState>;
+}
+
+// Count devices, not sessions. A legacy node can also have a separate editor
+// link. Keep both outcomes on its row and require both receipts to count it.
+export function vaultDeviceProgress(selected: readonly Receipt[], confirmed: readonly Receipt[], nodes: readonly BackupReceipt[]) {
+    const editors = new Map(selected.map(peer => [peer.key, peer]));
+    const synced = new Set(confirmed);
+    const backups = nodes.map(node => {
+        const peer = editors.get(node.key);
+        editors.delete(node.key);
+        return { node, peer };
+    });
+    const peers = [...editors.values()];
+    const confirmedCount = peers.filter(peer => synced.has(peer)).length +
+        backups.filter(({ node, peer }) => node.backup === 'confirmed' && (!peer || synced.has(peer))).length;
+    return { peers, backups, confirmedCount, total: peers.length + backups.length };
 }
 
 export function confirmationDate(timestamp: number | undefined): Date | undefined {

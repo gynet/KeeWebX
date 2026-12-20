@@ -11,7 +11,7 @@ export interface CatalogView {
     pending: { id: string; peer: string; expiry: number }[];
 }
 
-// Opening the panel is local. A paired device may never have joined a
+// Opening the panel is local. A listed device may never have joined a
 // catalog, and a joining editor may have a pending step but no catalog yet.
 export async function catalogView(current: () => void): Promise<CatalogView> {
     if (!await hasDeviceProfile()) return { pending: [] };

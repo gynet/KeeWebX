@@ -17,7 +17,7 @@ export function allowed(model: AppModel) {
 }
 // The browser profile owns the device list. Joining, managing and contacting
 // peers all use the app session, even with no vault open.
-export function canPairDevice(model: AppModel) {
+export function canAccessDevices(model: AppModel) {
     return allowed(model) && getSessionAccess(model).state === 'open';
 }
 export function eligible(model: AppModel, file: FileModel) {

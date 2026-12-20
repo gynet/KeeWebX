@@ -8,6 +8,7 @@ import { connectionLog } from './connection-log';
 import { LastSeen } from './last-seen';
 import { DeviceVersions } from './device-versions';
 import { OwnershipExchange } from './ownership';
+import type { RosterChanged } from './roster-sync';
 import type { SessionPresence } from './member-state';
 import { devices, recordDeviceActivity, type Device, type VaultState } from './store';
 
@@ -54,7 +55,7 @@ export class PeerCatalogs {
 
     constructor(private notify: () => void, connected: (key: string) => void,
         private named: (device: Device, name: string, current: () => boolean) => Promise<void>,
-        private rosterChanged?: (revoked: string[], removed: boolean) => void) {
+        private rosterChanged?: RosterChanged) {
         this.roster = new PeerRoster<Device, CatalogLink>({
             role: 'browser', read: devices, changed: notify, connected,
             retry: (peerSlot, retryMs) => connectionLog.record('discovery.retry', { peerSlot, retryMs }),

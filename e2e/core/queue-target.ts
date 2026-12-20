@@ -6,7 +6,7 @@ declare global {
     interface Window { networkAdmission: typeof networkAdmission }
 }
 
-// A fresh synthetic profile has two paired devices with the same display type.
+// A fresh synthetic profile has two linked devices with the same display type.
 // Only Studio is a storage member. Neither device is selected for this file.
 export async function configuredDevices(page: Page, root: string, provision?: (owner: string, vaultId: string) =>
     Promise<{ deviceId: string; proof: string; secret: string }>) {

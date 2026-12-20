@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
     checkSaved, editEntry, goOnline, historyRows, offlineEditor, openSettings, openSyncPanel,
     reopen, simulateOffline
@@ -7,17 +7,27 @@ import { relay } from './loopback-relay';
 import { connectDelivery } from './queue-delivery';
 import { configuredDevices } from './queue-target';
 import { revisionFixture } from './revision-fixture';
-import { backFromSyncPanel, expandDeviceOptions, expandMembers, expandVaultDetails } from './vault-utilities';
+import { backFromSyncPanel, expandDeviceOptions, expandMembers, expandVaultDetails, selectMeshTab } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
-async function sharingControl(vault: Locator) {
+async function sharingControls(vault: Locator, backup: string) {
     await expect(vault.locator('.vault-owner')).toHaveText(['Original owner · Desktop browser (This device)']);
     const sharing = vault.locator('.vault-sharing');
-    const share = sharing.getByRole('checkbox', { name: 'Share Tasks with all members', exact: true });
-    await expect(sharing.getByRole('checkbox')).toHaveCount(1);
-    await expect(share).toBeVisible();
-    return { sharing, share };
+    await expect(sharing.getByRole('checkbox', { name: 'Share Tasks with all members', exact: true })).toHaveCount(0);
+    const share = sharing.getByRole('checkbox', { name: 'Share Tasks with linked devices', exact: true });
+    const local = sharing.getByRole('checkbox', { name: 'Back up Tasks to ' + backup, exact: true });
+    await expect(local).toBeVisible();
+    return { sharing, share, local };
+}
+
+async function enableWithLocalDiscovery(page: Page) {
+    const enabled = await openSyncPanel(page, 'Settings');
+    await page.getByText('Advanced settings', { exact: true }).click();
+    await page.getByLabel('Device discovery relays (wss://)').fill('wss://relay.example.test');
+    await page.getByLabel('STUN servers (stun:)').fill('');
+    await page.getByRole('button', { name: 'Save connection settings' }).click();
+    await enabled.check();
 }
 
 test('an offline storage choice survives reload and stopping the destination keeps local history',
@@ -32,7 +42,7 @@ test('an offline storage choice survives reload and stopping the destination kee
     const tablet = page.locator('.device-sync__peer').filter({ hasText: 'Tablet' });
     const selected = 'Open vaults using this device for storage · 1';
     for (const [name, device] of [['Studio', studio], ['Tablet', tablet]] as const) {
-        await expandDeviceOptions(page, name);
+        await expandDeviceOptions(page, name, 'Local backups');
         await expect(device.locator('.device-sync__member')).toBeVisible();
         await expect(device).not.toContainText('Open vaults using this device for storage');
     }
@@ -44,9 +54,9 @@ test('an offline storage choice survives reload and stopping the destination kee
     await backup.click();
     await expect(backup).toBeChecked();
     await expect(vault).toContainText('Queued uploads · 0');
-    await expandDeviceOptions(page, 'Studio');
+    await expandDeviceOptions(page, 'Studio', 'Local backups');
     await expect(studio).toContainText(selected);
-    await expandDeviceOptions(page, 'Tablet');
+    await expandDeviceOptions(page, 'Tablet', 'Local backups');
     await expect(tablet).not.toContainText(selected);
     const grantId = await selection();
     if (!grantId) throw Error('Missing saved destination');
@@ -60,7 +70,7 @@ test('an offline storage choice survives reload and stopping the destination kee
     await expect(destination).toHaveText('Queued uploads · 1');
     await expect(destination).toHaveAttribute('title', 'Storage receipts for this version · 0 of 1');
     await openSyncPanel(page, 'Devices');
-    await expandDeviceOptions(page, 'Studio');
+    await expandDeviceOptions(page, 'Studio', 'Local backups');
     await expect(studio).toContainText(selected);
     await expandVaultDetails(page, 'Tasks');
     await expect(backup).toBeChecked();
@@ -95,7 +105,7 @@ test('an offline storage choice survives reload and stopping the destination kee
     // Pausing hides every device indicator. Re-enable before checking removal.
     await enabled.check();
     await expect(backup).not.toBeChecked();
-    await expandDeviceOptions(page, 'Studio');
+    await expandDeviceOptions(page, 'Studio', 'Local backups');
     await expect(studio).not.toContainText(selected);
     await backFromSyncPanel(page);
     await expect(page.locator('.entry-row').filter({ hasText: 'Offline edit' })).toBeVisible();
@@ -126,8 +136,9 @@ test('storage receipts stay visible after delivery but never apply to a draft or
     await expect(destination).toHaveAttribute('title', 'Storage receipts for this version · 0 of 1');
 });
 
-test('one vault checkbox covers both desktop sync and Headless backup', async ({ page, context }) => {
+test('a linked browser and a local Headless backup have independent controls', async ({ page, context }) => {
     await simulateOffline(page);
+    await relay().install(context);
     const { password, vault } = await openSettings(page);
     const other = await context.newPage();
     await revisionFixture('storage', new URL(page.url()).origin)(other);
@@ -144,37 +155,76 @@ test('one vault checkbox covers both desktop sync and Headless backup', async ({
     });
     await other.close();
     await reopen(page, password, 'Travel');
-    await (await openSyncPanel(page, 'Devices')).check();
-    const peers = page.getByRole('region', { name: 'Paired devices' });
-    const toggle = peers.getByRole('button', { name: 'Paired devices', exact: true });
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toHaveAccessibleDescription('0 of 2 online');
-    await expect(peers.locator('.device-sync__member-list')).toBeHidden();
-    await expandMembers(page);
-    await expect(peers.locator('.device-sync__member-name strong')).toHaveText(['Laptop', 'Archive']);
-    await expect(peers.locator('.mesh-device-version')).toHaveText(['Version unknown', 'Version unknown']);
-    await expandDeviceOptions(page, 'Laptop');
-    const kind = peers.getByRole('combobox', { name: 'Device type for Laptop' });
-    await expect(kind.locator('option')).toHaveText(['Choose device type', 'Desktop browser', 'Mobile browser']);
-    await kind.selectOption('mobile');
-    await expect(kind).toHaveValue('mobile');
-    await expect(peers.getByRole('combobox')).toHaveCount(1);
-    await expect(peers.locator('span.device-sync__member-kind')).toHaveText(['Mobile browser', 'Headless node']);
-    await expandDeviceOptions(page, 'Archive');
-    await expect(peers.getByRole('combobox')).toHaveCount(0);
-    await expect(peers.locator('.device-sync__member [data-presence]')).toHaveCount(2);
-    await expect(peers.locator('.vault-owner, .vault-sharing, .shared-vaults, input[type=checkbox]')).toHaveCount(0);
-    await expect(peers).not.toContainText('Pairing alone does not send files.');
+    await enableWithLocalDiscovery(page);
+    const panel = await selectMeshTab(page, 'Devices');
+    await expect(panel.getByRole('region', { name: 'Mesh members', exact: true })).toHaveCount(0);
+    for (const [section, name] of [['Linked devices', 'Laptop'], ['Local backups', 'Archive']] as const) {
+        const peers = panel.getByRole('region', { name: section, exact: true });
+        const toggle = peers.getByRole('button', { name: section, exact: true });
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(toggle).toHaveAccessibleDescription('0 of 1 online');
+        await expect(peers.locator('.device-sync__member-list')).toBeHidden();
+        await expandMembers(page, section);
+        await expect(peers.locator('.device-sync__member-name strong')).toHaveText([name]);
+        await expect(peers.locator('.mesh-device-version')).toHaveText(['Version unknown']);
+        await expandDeviceOptions(page, name, section);
+        if (name === 'Laptop') {
+            const kind = peers.getByRole('combobox', { name: 'Device type for Laptop' });
+            await expect(kind.locator('option')).toHaveText(['Choose device type', 'Desktop browser', 'Mobile browser']);
+            await kind.selectOption('mobile');
+            await expect(kind).toHaveValue('mobile');
+            await expect(peers.getByRole('combobox')).toHaveCount(1);
+            await expect(peers.locator('span.device-sync__member-kind')).toHaveText('Mobile browser');
+        } else {
+            await expect(peers.getByRole('combobox')).toHaveCount(0);
+            await expect(peers.locator('span.device-sync__member-kind')).toHaveText('Headless node');
+            await expect(peers.getByText('Backs up this device only · Not a Mesh member', { exact: true })).toBeVisible();
+            await expect(peers.getByRole('button', { name: 'Disconnect backup' })).toBeVisible();
+            await expect(peers.getByRole('button', { name: 'Remove device' })).toHaveCount(0);
+        }
+        await expect(peers.locator('.device-sync__member [data-presence]')).toHaveCount(1);
+        await expect(peers.locator('.vault-owner, .vault-sharing, .shared-vaults, input[type=checkbox]')).toHaveCount(0);
+        await expect(peers).not.toContainText('Adding a device does not share any vaults.');
+    }
     await expandVaultDetails(page, 'Tasks');
-    const { sharing, share } = await sharingControl(vault);
-    await expect(share).not.toBeChecked();
-    await expect(share).toBeDisabled();
+    const { sharing, share, local } = await sharingControls(vault, 'Archive');
+    await expect(sharing.getByRole('checkbox')).toHaveCount(2);
+    for (const control of [share, local]) {
+        await expect(control).not.toBeChecked();
+        await expect(control).toBeDisabled();
+    }
     await expect(sharing).toContainText('Two-way sync');
     await expect(sharing).toContainText('Encrypted backup');
     await expect(vault.locator('.vault-headless')).toHaveCount(0);
     await expect(vault).not.toContainText('Backup confirmed for this version');
+    await goOnline(page);
+    await share.click();
+    await expect(share).toBeChecked();
+    await expect(local).not.toBeChecked();
+    await local.click();
+    await expect(local).toBeChecked();
+    await backFromSyncPanel(page);
+    const status = page.locator('.side__content > details.vault-p2p');
+    await expect(status.locator('summary')).toHaveText('Mesh · 0 of 2 confirmed');
+    await expect(status).toHaveJSProperty('open', false);
+    await expect(page.locator('.side__content > .vault-headless')).toHaveCount(0);
+    await status.locator('summary').click();
+    await expect(status.locator('strong')).toHaveText(['Archive', 'Laptop']);
+    await expect(status.locator('.vault-headless')).toContainText('Backup not confirmed');
+    await expect(status.getByRole('button', { name: 'Stop syncing this vault' })).toBeVisible();
+    await openSyncPanel(page);
+    await share.click();
+    await expect(share).not.toBeChecked();
+    await expect(local).toBeChecked();
+    await expect(vault.locator('.vault-headless')).toContainText('Archive');
+    await expect(vault.locator('.vault-headless')).toHaveAttribute('data-backup', 'unconfirmed');
+    await expect(sharing.getByText('Partially shared')).toHaveCount(0);
+    await reopen(page, password, 'Travel');
+    await openSyncPanel(page);
+    await expect(share).not.toBeChecked();
+    await expect(local).toBeChecked();
 });
 
 test('headless nodes only offer configured storage or explicit copy sharing', async ({ page }) => {
@@ -184,8 +234,10 @@ test('headless nodes only offer configured storage or explicit copy sharing', as
     await reopen(page, password, 'Travel');
     await (await openSyncPanel(page)).check();
     await expect(vault.getByLabel('Send new versions of Tasks to Studio')).toBeEnabled();
-    const { share } = await sharingControl(vault);
-    await expect(share).toBeDisabled();
+    const { sharing, share, local } = await sharingControls(vault, 'Tablet');
+    await expect(sharing.getByRole('checkbox')).toHaveCount(1);
+    await expect(share).toHaveCount(0);
+    await expect(local).toBeDisabled();
     await expect(vault.getByLabel('Share Tasks with Studio', { exact: true })).toHaveCount(0);
     await expect(vault.getByLabel('Sync Tasks with Tablet', { exact: true })).toHaveCount(0);
     await expect(page.locator('.vault-headless')).toHaveCount(0);
@@ -197,28 +249,25 @@ test('a legacy Headless node has a fixed role and sharing alone never confirms a
     const { db, password, vault } = await openSettings(page);
     await configuredDevices(page, db.getDefaultGroup().uuid.id);
     await reopen(page, password, 'Travel');
-    const enabled = await openSyncPanel(page, 'Settings');
-    await page.getByText('Advanced settings', { exact: true }).click();
-    await page.getByLabel('Device discovery relays (wss://)').fill('wss://relay.example.test');
-    await page.getByLabel('STUN servers (stun:)').fill('');
-    await page.getByRole('button', { name: 'Save connection settings' }).click();
-    await enabled.check();
-    await expandDeviceOptions(page, 'Tablet');
+    await enableWithLocalDiscovery(page);
+    await expandDeviceOptions(page, 'Tablet', 'Local backups');
     const tablet = page.locator('.device-sync__peer').filter({ hasText: 'Tablet' });
     await expect(tablet.locator('.device-sync__member-kind')).toHaveText('Headless node');
     await expect(tablet.locator('select')).toHaveCount(0);
     await expect(tablet.getByRole('button', { name: 'Rename Tablet', exact: true })).toBeVisible();
     await goOnline(page);
     await expandVaultDetails(page, 'Tasks');
-    const { sharing, share } = await sharingControl(vault);
+    const { sharing, share, local } = await sharingControls(vault, 'Tablet');
+    await expect(sharing.getByRole('checkbox')).toHaveCount(1);
+    await expect(share).toHaveCount(0);
     await expect(sharing).toContainText('Encrypted backup');
     await expect(vault.locator('details.vault-links')).toHaveCount(0);
-    await expect(share).toBeEnabled();
-    await expect(share).not.toBeChecked();
+    await expect(local).toBeEnabled();
+    await expect(local).not.toBeChecked();
     // The discovery fixture has no corresponding node. An explicit grant
     // alone must not count as delivery or create an editor waiting for sync.
-    await share.click();
-    await expect(share).toBeChecked();
+    await local.click();
+    await expect(local).toBeChecked();
     await expect(vault.getByLabel('Send new versions of Tasks to Studio')).not.toBeChecked();
     const node = vault.locator('.vault-headless');
     await expect(node).toHaveCount(1);
@@ -229,8 +278,16 @@ test('a legacy Headless node has a fixed role and sharing alone never confirms a
     await expect(vault).not.toContainText('Browser storage · Mesh off');
     await expect(vault).not.toContainText('Waiting for the other device');
     await backFromSyncPanel(page);
-    const summary = page.locator('.side__content > .vault-headless');
-    await expect(summary).toHaveAttribute('data-backup', 'unconfirmed');
-    await expect(summary).toContainText('Tablet');
-    await expect(page.locator('.vault-p2p')).toHaveCount(0);
+    const status = page.locator('.side__content > details.vault-p2p');
+    const summary = status.locator('summary');
+    await expect(summary).toHaveText('Mesh · 0 of 1 confirmed');
+    await expect(page.locator('.side__content > :is(.vault-headless, .vault-share)')).toHaveCount(0);
+    await expect(status).toHaveJSProperty('open', false);
+    const backup = status.locator('.vault-headless');
+    await expect(backup).toBeHidden();
+    await summary.click();
+    await expect(backup).toBeVisible();
+    await expect(backup).toHaveAttribute('data-backup', 'unconfirmed');
+    await expect(status.locator('strong')).toHaveText(['Tablet']);
+    await expect(backup).toContainText('Backup not confirmed');
 });

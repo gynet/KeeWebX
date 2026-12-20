@@ -92,7 +92,7 @@ mock.module('comp/app/session-access', () => ({
     })
 }));
 mock.module('../host', () => ({
-    allowed, canPairDevice: allowed, eligible: (_model: AppModel, file: FileModel) => allowed() && file.active,
+    allowed, canAccessDevices: allowed, eligible: (_model: AppModel, file: FileModel) => allowed() && file.active,
     clean: (_model: AppModel, file: FileModel) => allowed() && file !== pendingDraft,
     ownsVault: allowed, vaultHost: reviewHost, reviewPlan: async () => ({ apply: async () => new ArrayBuffer(1) }),
     recoveryGuard: (_model: AppModel, _file: FileModel, current: () => void) => current
@@ -130,15 +130,15 @@ const saveDeviceLabel = mock(async (_device: Device, _label: MemberLabel, curren
 const saveProposedName = mock(async (_device: Device, _name: string, _current: () => boolean) => false);
 const scan = mock(async () => [...pending]);
 mock.module('../store', () => ({
-    storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
-    createDeviceNetwork: mock(), upgradeHeadlessPairing: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
+    joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
+    createDeviceNetwork: mock(), createMeshWithBackup: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'joined', revision: 1, networkId: nonce(), ownerKey: identity.publicKey, role: 'owner' }, devices: [] }),
     cacheDb: async () => ({}),
     state: async (id: string) => structuredClone(records.get(id)),
     grantSecret: async (scope: string) => scope,
     inbox: async (_device: Device, recipient: string) => recipient,
     devices: readDevices, deviceIdentity: async () => identity,
-    assertPaired(_store: unknown, _read: unknown, members: readonly Device[]) {
+    assertDeviceLinks(_store: unknown, _read: unknown, members: readonly Device[]) {
         for (const member of members) {
             if (!installed.some(d => d.key === member.key && d.secret === member.secret)) throw Error('stale pairing');
         }
@@ -146,7 +146,7 @@ mock.module('../store', () => ({
     removalId: (key: string, vault: string) => key + '/' + vault,
     withdrawals: mock(), withdrawalKey: mock(), isCurrentRemoval: mock(),
     pendingRemovals: scan, clearRemoval: mock(), hasGrant: mock(), withdraw: mock(),
-    removeDevice: mock(), addDevice: mock(), pairedDevice: mock(), saveDeviceLabel, saveProposedName,
+    removeDevice: mock(), addDevice: mock(), findDevice: mock(), saveDeviceLabel, saveProposedName,
     stopGrants(_store: unknown, _id: string, record: VaultState, scope: string, selected?: Peer) {
         for (const peer of selected ? [selected] : record.peers) {
             peer.paused = true;
@@ -882,6 +882,41 @@ test('one share adds browser and Headless grants together and stops both without
     } finally { detach(); }
 });
 
+test('a Mesh share and an older Headless backup on the same vault can be stopped independently', async () => {
+    unshareAll();
+    const backup: Device = { ...device, kind: 'headless' };
+    const member: Device = { ...additional, networkId: nonce(), ownerKey: identity.publicKey, roster: true };
+    installed = [backup, member];
+    streaming = true;
+    const [file] = files;
+    const sync = profile(), detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [legacy, mesh] = catalogs;
+        ready(legacy.hooks);
+        ready(mesh.hooks);
+        const record = records.get(file.id)!;
+        await sync.allowCopies(file, [backup], true);
+        const original = [{ key: backup.key, id: await offerId(backup, file.id), sync: true }];
+        expect(record.copyGrants).toEqual(original);
+        await sync.allowCopies(file, [member], true);
+        await sync.allowCopies(file, [member], false);
+        expect(record.copyGrants).toEqual(original);
+        expect(record.peers.filter(p => !p.paused).map(p => p.key)).toEqual([backup.key]);
+        expect(legacy.stop).not.toHaveBeenCalled();
+        expect(legacy.withdraw).not.toHaveBeenCalled();
+        expect(mesh.withdraw).toHaveBeenCalledWith(await offerId(member, file.id));
+
+        await sync.allowCopies(file, [member], true);
+        await sync.allowCopies(file, [backup], false);
+        expect(record.copyGrants).toEqual([{ key: member.key, id: await offerId(member, file.id), sync: true }]);
+        expect(record.peers.filter(p => !p.paused).map(p => p.key)).toEqual([member.key]);
+        expect(mesh.withdraw).toHaveBeenCalledTimes(1);
+        expect(mesh.stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(member.key)).toBe('online');
+    } finally { detach(); }
+});
+
 test('two vaults can independently start and stop sharing with the same members at once', async () => {
     unshareAll();
     installed = [device, additional];
@@ -1462,7 +1497,7 @@ test('policy denial immediately ends pairing, notice listeners and the temporary
         sync.allowTurn(turnInput());
         const grant = sync.turn!;
         const failed = mock(() => {});
-        await sync.startPairing(undefined, {
+        await sync.startDeviceSetup(undefined, {
             current: () => true, invite() {}, compare() {}, paired() {}, retrying() {}, failed
         });
         await waitForRooms(3);
@@ -1486,14 +1521,14 @@ test('offline cancels both invitation rooms and reconnect starts only authorized
     const failed = mock(() => {});
     const events = { current: () => true, invite() {}, compare() {}, paired() {}, retrying() {}, failed };
     try {
-        await sync.startPairing(undefined, events);
+        await sync.startDeviceSetup(undefined, events);
         await waitForRooms(3);
         browser.dispatchEvent(new Event('offline'));
         expect(rooms.size).toBe(0);
         expect(failed).toHaveBeenCalledTimes(1);
         browser.dispatchEvent(new Event('online'));
         await waitForRooms(1);
-        const next = await sync.startPairing(undefined, events);
+        const next = await sync.startDeviceSetup(undefined, events);
         expect(rooms.size).toBe(3);
         next.stop();
     } finally { detach(); }

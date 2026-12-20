@@ -213,7 +213,7 @@ export function stopControls(page: Page) {
         ]);
         expect(message).toContain('Stop syncing Tasks');
         expect(message).toContain('cancels queued uploads');
-        expect(message).toContain('Saved files, version history and device pairings are kept');
+        expect(message).toContain('Saved files, version history and your device list are kept');
     }
     return { panel, stop, stopSync };
 }

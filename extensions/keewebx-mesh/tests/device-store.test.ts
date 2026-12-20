@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, expect, mock, setSystemTime, test } from 'bun:test';
 import { IoBrowserCache } from 'storage/io-browser-cache';
 import { Logger } from 'util/logger';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
@@ -10,17 +10,20 @@ import { OwnershipExchange } from '../ownership';
 import { watchReport } from '../revisions/report-changes';
 import { requestReader } from '../revisions/transaction';
 import { deviceKey, vaultStateKey } from '../records';
+import { maxRequestsPerMember } from '../join-request';
 
 const peer = { key: 'one', secret: 'original', name: 'Phone' };
 const current = () => true;
 const io = new IoBrowserCache({ cacheName: 'files', logger: new Logger('test', undefined, Logger.Level.Off) });
 mock.module('storage', () => ({ Storage: { cache: { io } } }));
-const { addDevice, devices, pairedDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
+const { addDevice, devices, findDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
     clearRemoval, deviceDirectory, grantSecret, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
     storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity,
-    canUpgradeHeadlessPairing, upgradeHeadlessPairing } = await import('../store');
+    canCreateMeshWithBackup, createMeshWithBackup } = await import('../store');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
 const { rosterSync } = await import('../roster-sync');
+const { acknowledgeJoinRequest, admitApplicant, cancelJoin, decideJoin, deliveredJoin, readJoinEntries,
+    receiveDecision, receiveJoinRequest, saveJoinRequest, watchJoinRequests } = await import('../join-store');
 
 // Only prefix ranges are used for scanning grant records and clearing queues.
 const originalRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
@@ -131,7 +134,7 @@ function profile(...initial: Device[]) {
 test('a damaged device record fails the read without returning an empty list or replacing the record', async () => {
     const db = profile(null as unknown as Device);
     await expect(devices()).rejects.toThrow('invalid device list');
-    await expect(pairedDevice(peer.key)).rejects.toThrow('invalid device list');
+    await expect(findDevice(peer.key)).rejects.toThrow('invalid device list');
     expect(db.writes()).toBe(0);
 });
 
@@ -140,16 +143,16 @@ const tablet = { key: 'two', secret: 'tablet', name: 'Tablet' };
 
 test('ambiguous records for one key never authorize a replacement', async () => {
     const db = profile(peer, { ...peer, secret: 'different' });
-    await expect(pairedDevice(peer.key)).rejects.toThrow('invalid device list');
+    await expect(findDevice(peer.key)).rejects.toThrow('invalid device list');
     await expect(addDevice(replacement, current, peer)).rejects.toThrow('invalid device list');
     expect(db.writes()).toBe(0);
 });
 
 test('a new pairing cannot silently replace a device or reuse consent for a different one', async () => {
     const db = profile(tablet);
-    expect(await pairedDevice(peer.key)).toBeUndefined();
+    expect(await findDevice(peer.key)).toBeUndefined();
     expect(await addDevice(peer, current)).toEqual(peer);
-    expect(await pairedDevice(peer.key)).toEqual(peer);
+    expect(await findDevice(peer.key)).toEqual(peer);
     await expect(addDevice(replacement, current)).rejects.toThrow('invalid pairing');
     await expect(addDevice(replacement, current, { ...peer, key: tablet.key })).rejects.toThrow('stale pairing');
     await expect(addDevice(peer, current, peer)).rejects.toThrow('stale pairing');
@@ -160,7 +163,7 @@ test('a new pairing cannot silently replace a device or reuse consent for a diff
 
 test('re-pairing keeps the latest alias and revokes only this device across every vault', async () => {
     const db = profile(peer, tablet);
-    const previous = await pairedDevice(peer.key);
+    const previous = await findDevice(peer.key);
     await saveDeviceLabel(peer, { name: 'Personal' }, current);
     const copy = { key: tablet.key, id: 'other' };
     const storage = { key: tablet.key, scope: 'v', grantId: 'other' };
@@ -304,7 +307,7 @@ test('the committed role is immutable for both legacy and network Headless pairi
         await saveDeviceLabel(browser, { kind: 'desktop' }, current);
         expect(await devices()).toEqual([{ ...node, name: 'Mini', alias: 'Mini' }, { ...browser, kind: 'desktop' }]);
         await saveDeviceLabel(browser, { kind: undefined }, current);
-        expect((await pairedDevice(browser.key))?.kind).toBeUndefined();
+        expect((await findDevice(browser.key))?.kind).toBeUndefined();
     }
 });
 
@@ -389,11 +392,11 @@ test('upgrading a single legacy Headless link preserves grants and allows a new 
         storageGrants: [{ key: legacyNode.key, grantId: nonce(), scope: nonce(), membershipDigest: nonce() }]
     };
     db.vaults.set('local', grants);
-    expect(canUpgradeHeadlessPairing(directory)).toBe(true);
+    expect(canCreateMeshWithBackup(directory)).toBe(true);
     const phone = { ...otherMember, ownerKey: browser.publicKey, roster: true as const };
     await expect(addDevice({ ...phone, networkId: directory.network.networkId }, current, undefined,
         directory.network)).rejects.toThrow('owner required');
-    await upgradeHeadlessPairing(directory, current);
+    await createMeshWithBackup(directory, current);
     const upgraded = await deviceDirectory();
     expect(upgraded.network).toMatchObject({ phase: 'joined', role: 'owner', ownerKey: browser.publicKey,
         revision: directory.network.revision + 1 });
@@ -401,9 +404,9 @@ test('upgrading a single legacy Headless link preserves grants and allows a new 
     expect(upgraded.devices).toEqual([legacyNode]);
     expect(db.deleted).toEqual([]);
     expect(db.notices()).toEqual([]);
-    expect(canUpgradeHeadlessPairing(upgraded)).toBe(false);
-    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('membership changed');
-    await expect(upgradeHeadlessPairing(upgraded, current)).rejects.toThrow('legacy Headless pairing required');
+    expect(canCreateMeshWithBackup(upgraded)).toBe(false);
+    await expect(createMeshWithBackup(directory, current)).rejects.toThrow('membership changed');
+    await expect(createMeshWithBackup(upgraded, current)).rejects.toThrow('legacy Headless pairing required');
     expect(await deviceDirectory()).toEqual(upgraded);
 
     const added = await addDevice({ ...phone, networkId: upgraded.network.networkId }, current, undefined, upgraded.network);
@@ -416,39 +419,195 @@ test('upgrading a single legacy Headless link preserves grants and allows a new 
     expect(published.tickets).toEqual([]);
 });
 
+test('admitting a Mesh device cannot replace the local backup or reuse its link', async () => {
+    const { db, directory } = await legacyProfile(legacyNode);
+    await createMeshWithBackup(directory, current);
+    const before = await deviceDirectory();
+    const node = { ...legacyNode, networkId: before.network.networkId, ownerKey: browser.publicKey, roster: true as const };
+    await expect(addDevice({ ...node, secret: nonce() }, current, legacyNode, before.network))
+        .rejects.toThrow('local backup conflict');
+    await expect(addDevice({ ...node, key: otherMember.key }, current, undefined, before.network))
+        .rejects.toThrow('local backup conflict');
+    expect(await deviceDirectory()).toStrictEqual(before);
+    expect(db.notices()).toEqual([]);
+});
+
+// Upgrade a pre-roster pairing, then add a browser through the normal
+// store APIs. Both links have live permissions on the same vault.
+async function handoffWithBackup() {
+    const { db, directory } = await legacyProfile(legacyNode);
+    await createMeshWithBackup(directory, current);
+    const { network } = await deviceDirectory();
+    const successor = await identity(await generateIdentity());
+    const phone = await addDevice({ ...otherMember, key: successor.publicKey, networkId: network.networkId,
+        ownerKey: browser.publicKey, roster: true, kind: 'mobile' }, current, undefined, network);
+    const before = await deviceDirectory();
+    const published = await publishRoster(browser, network.networkId!, before.network.revision, before.devices);
+    expect(await storeRoster(before, undefined, published, current)).toBe(true);
+    const now = Date.now();
+    const offer = makeTransferOffer(published.roster, phone.key,
+        { key: browser.publicKey, name: 'Browser', admission: nonce() }, now);
+    await updatePendingOffer(before, published, phone, offer.id, 'record', current, offer.expiresAt);
+    const next = await acceptTransfer(successor, published.roster, offer, now);
+    const transfer = await authorizeTransfer(browser, published.roster, offer, next, now);
+    const vault = nonce();
+    const grants = async ({ key, secret, name }: Device) => ({
+        peer: { key, name, secret: await grantSecret(vault, secret), scope: vault, grantId: nonce(), confirmed: 37 },
+        copy: { key, id: nonce(), sync: true as const },
+        storage: { key, grantId: nonce(), scope: vault, membershipDigest: nonce() }
+    });
+    const backup = await grants(legacyNode), mesh = await grants(phone);
+    const original = { peers: [backup.peer, mesh.peer], copyGrants: [backup.copy, mesh.copy],
+        storageGrants: [backup.storage, mesh.storage], previous: new Uint8Array([1, 2, 3]).buffer };
+    db.vaults.set('local', structuredClone(original));
+    await saveDeviceLabel(legacyNode, { name: 'Personal backup' }, current);
+    const local = (await findDevice(legacyNode.key))!;
+    const previous = await storedRoster();
+    expect(await commitOwnership(before, previous, browser.publicKey, transfer, current))
+        .toEqual({ removed: false, revoked: [] });
+    const installed = await deviceDirectory();
+    const owner = installed.devices.find(device => device.key === phone.key)!;
+    const { networkId, version, ownerKey } = transfer.next;
+    const former = { networkId, ownerKey, roster: true as const, key: browser.publicKey,
+        admission: offer.id, secret: owner.secret, name: 'Browser' };
+    const changed = mock((_revoked: string[], _removed: boolean) => {});
+    const link = rosterSync(browser, owner, current, changed)!;
+    async function addTablet(key = otherMember.key) {
+        const tablet = { ...former, key, admission: nonce(), secret: nonce(), name: 'Tablet' };
+        const published = await publishRoster(successor, networkId, version + 1, [former, tablet]);
+        return { tablet, roster: published.roster, message: rosterMessage(published, former) };
+    }
+    return { db, successor, owner, installed, transfer, local, original, mesh, backup, addTablet, link, changed };
+}
+
+test('a local Headless backup survives transfer and the next owner roster without being published', async () => {
+    const { db, installed, local, original, addTablet, link, changed } = await handoffWithBackup();
+    expect(installed.network.role).toBe('member');
+    expect(installed.devices).toHaveLength(2);
+    expect(await findDevice(local.key)).toStrictEqual(local);
+    expect(db.vaults.get('local')).toStrictEqual(original);
+    expect(JSON.stringify(await storedRoster())).not.toContain(local.key);
+    expect(rosterSync(browser, local, current, () => {})).toBeUndefined();
+    const { tablet, message, roster } = await addTablet();
+    await link.receive(message, false);
+    expect(changed).toHaveBeenCalledWith([], false);
+    expect((await storedRoster())?.roster).toEqual(roster);
+    expect(await findDevice(tablet.key)).toMatchObject({ admission: tablet.admission });
+    expect(await findDevice(local.key)).toStrictEqual(local);
+    expect(db.vaults.get('local')).toStrictEqual(original);
+    expect(db.notices()).toEqual([]);
+});
+
+test.each(['key', 'secret'] as const)('a new roster cannot reuse a local backup %s', async field => {
+    const { db, installed, local, original, addTablet, link, changed } = await handoffWithBackup();
+    const { tablet, roster } = await addTablet(field === 'key' ? local.key : undefined);
+    const previous = await storedRoster();
+    // A public snapshot may arrive before its private introductions.
+    const introductions = field === 'key' ? undefined : [{ key: tablet.key, secret: local.secret }];
+    await expect(link.receive(JSON.stringify({ roster, introductions }), false)).rejects.toThrow('local backup conflict');
+    expect(changed).not.toHaveBeenCalled();
+    expect(await deviceDirectory()).toEqual(installed);
+    expect(await storedRoster()).toEqual(previous);
+    expect(db.vaults.get('local')).toStrictEqual(original);
+    expect(db.notices()).toEqual([]);
+});
+
+test('a demoted owner can remove only its local backup without changing the Mesh or sending a notice', async () => {
+    const { db, owner, installed, local, original, mesh } = await handoffWithBackup();
+    const saved = await storedRoster();
+    await expect(removeDevice({ ...legacyNode, key: owner.key, secret: owner.secret }, current))
+        .rejects.toThrow('owner required');
+    await removeDevice(local, current);
+    expect(await deviceDirectory()).toEqual({ network: installed.network, devices: [owner] });
+    expect(await storedRoster()).toEqual(saved);
+    expect(db.vaults.get('local')).toStrictEqual({
+        peers: [mesh.peer], copyGrants: [mesh.copy], storageGrants: [mesh.storage], previous: original.previous
+    });
+    expect(db.notices()).toEqual([]);
+});
+
+for (const via of ['voluntary leave', 'owner notice', 'signed roster'] as const) {
+    test(via + ' preserves only the independent backup and allows a fresh Mesh after cleanup', async () => {
+        const { db, owner, successor, installed, transfer, local, original, backup, link } = await handoffWithBackup();
+        if (via === 'voluntary leave') {
+            expect(await acknowledgeOwnership(owner, transfer.offer.id, current)).toBe(true);
+        } else if (via === 'owner notice') {
+            await withdraw(owner, '', current);
+        } else {
+            const { networkId, version } = transfer.next;
+            const removed = await publishRoster(successor, networkId, version + 1, []);
+            await link.receive(JSON.stringify({ roster: removed.roster }), false);
+        }
+        const pending = await beginLeave(await deviceDirectory(), current);
+        expect(await devices()).toEqual([]);
+        db.failCommit();
+        await expect(finishLeave(pending, current, cleaned)).rejects.toThrow();
+        expect(db.vaults.get('local')).toStrictEqual(original);
+        expect(db.notices()).toEqual([]);
+        await finishLeave(pending, current, cleaned);
+        expect(db.notices().map(row => row.key)).toEqual(via === 'voluntary leave' ? [owner.key] : []);
+        const remaining = await deviceDirectory();
+        expect(remaining.devices).toStrictEqual([local]);
+        expect(canCreateMeshWithBackup(remaining)).toBe(true);
+        expect(remaining.network.revision).toBeGreaterThan(pending.revision);
+        expect(await storedRoster()).toBeUndefined();
+        const retained = { peers: [backup.peer], copyGrants: [backup.copy], storageGrants: [backup.storage],
+            previous: original.previous };
+        expect(db.vaults.get('local')).toStrictEqual(retained);
+        await createMeshWithBackup(remaining, current);
+        const fresh = await deviceDirectory();
+        expect(fresh.network.role).toBe('owner');
+        expect(fresh.network.networkId).not.toBe(installed.network.networkId);
+        expect(fresh.devices).toStrictEqual([local]);
+        expect(db.vaults.get('local')).toStrictEqual(retained);
+    });
+}
+
+test('removing the last standalone backup detaches the browser so it can join another network', async () => {
+    const { db, directory } = await legacyProfile(legacyNode);
+    await removeDevice(legacyNode, current);
+    const { devices, network } = await deviceDirectory();
+    expect(devices).toEqual([]);
+    expect(network.phase).toBe('detached');
+    expect(network.revision).toBeGreaterThan(directory.network.revision);
+    expect(db.notices()).toEqual([]);
+    await addDevice({ ...owner, networkId: nonce(), ownerKey: owner.key, roster: true }, current, undefined, network);
+    expect((await deviceDirectory()).network.role).toBe('member');
+});
+
 test('a Headless upgrade rejects missing identity, stale consent and interrupted writes without replacing the link', async () => {
     profile(legacyNode);
     const missing = await deviceDirectory();
-    await expect(upgradeHeadlessPairing(missing, current)).rejects.toThrow('existing identity required');
+    await expect(createMeshWithBackup(missing, current)).rejects.toThrow('existing identity required');
     expect(await deviceDirectory()).toEqual(missing);
 
     const { db, directory } = await legacyProfile(legacyNode);
-    await expect(upgradeHeadlessPairing(directory, () => false)).rejects.toThrow('legacy Headless pairing required');
+    await expect(createMeshWithBackup(directory, () => false)).rejects.toThrow('legacy Headless pairing required');
     db.failCommit();
-    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow();
+    await expect(createMeshWithBackup(directory, current)).rejects.toThrow();
     expect(await deviceDirectory()).toEqual(directory);
     const replacement = { ...legacyNode, secret: nonce() };
     await addDevice(replacement, current, legacyNode);
-    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('members changed');
+    await expect(createMeshWithBackup(directory, current)).rejects.toThrow('members changed');
     expect(await deviceDirectory()).toEqual({ ...directory, devices: [replacement] });
 });
 
 test('only a single stored Headless pairing without network authority can be upgraded', async () => {
     for (const list of [[], [member], [{ ...member, kind: 'desktop' as const }], [legacyNode, otherMember]]) {
         const { directory } = await legacyProfile(...list);
-        expect(canUpgradeHeadlessPairing(directory)).toBe(false);
-        await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('legacy Headless pairing required');
-        await expect(upgradeHeadlessPairing({ ...directory, devices: [legacyNode] }, current)).rejects.toThrow();
+        expect(canCreateMeshWithBackup(directory)).toBe(false);
+        await expect(createMeshWithBackup(directory, current)).rejects.toThrow('legacy Headless pairing required');
+        await expect(createMeshWithBackup({ ...directory, devices: [legacyNode] }, current)).rejects.toThrow();
         expect(await deviceDirectory()).toEqual(directory);
     }
     for (const invalid of [{ key: browser.publicKey }, { secret: 'damaged' }]) {
         const { directory } = await legacyProfile({ ...legacyNode, ...invalid });
-        await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('incompatible pairing');
+        await expect(createMeshWithBackup(directory, current)).rejects.toThrow('incompatible pairing');
         expect(await deviceDirectory()).toEqual(directory);
     }
     const { db, directory } = await legacyProfile(legacyNode);
     const network = db.join('member', owner.key);
-    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('membership changed');
+    await expect(createMeshWithBackup(directory, current)).rejects.toThrow('membership changed');
     expect(await deviceDirectory()).toEqual({ ...directory, network });
 });
 
@@ -456,7 +615,7 @@ test('a previously issued roster blocks a legacy upgrade and remains intact', as
     const { directory } = await legacyProfile(legacyNode);
     const published = snapshot(nonce(), 4);
     await grantWrite(store => store.put(published, ['device-sync-roster', 1]));
-    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow('incompatible pairing');
+    await expect(createMeshWithBackup(directory, current)).rejects.toThrow('incompatible pairing');
     expect(await deviceDirectory()).toEqual(directory);
     expect(await storedRoster()).toEqual(published);
 });
@@ -464,15 +623,15 @@ test('a previously issued roster blocks a legacy upgrade and remains intact', as
 test('a legacy upgrade cannot override an exit or adopt a row that acquired network metadata', async () => {
     const { directory } = await legacyProfile(legacyNode);
     const leaving = await beginLeave(directory, current);
-    await expect(upgradeHeadlessPairing(directory, current)).rejects.toThrow();
+    await expect(createMeshWithBackup(directory, current)).rejects.toThrow();
     expect((await deviceDirectory()).network.phase).toBe('leaving');
     await finishLeave(leaving, current, cleaned);
     expect((await deviceDirectory()).network.phase).toBe('detached');
-    for (const metadata of [{ ownerKey: owner.key }, { networkId: nonce() }, { admission: nonce() }, { roster: true }]) {
+    for (const metadata of [{ ownerKey: owner.key }, { networkId: nonce() }, { admission: nonce() }, { roster: true as const }]) {
         const { directory: before } = await legacyProfile(legacyNode);
         const changed = { ...legacyNode, ...metadata };
         await grantWrite(store => store.put([changed], ['device-sync-devices', 1]));
-        await expect(upgradeHeadlessPairing(before, current)).rejects.toThrow();
+        await expect(createMeshWithBackup(before, current)).rejects.toThrow();
         expect(await devices()).toEqual([changed]);
     }
 });
@@ -867,6 +1026,31 @@ test('a withdrawal before first unlock preserves the copy but disables only its 
     expect((await withdrawals(peer.key)).size).toBe(0);
 });
 
+test('a device form is a local display hint and never changes the role, roster or backup type', async () => {
+    const { db, issuer, contact, members, previous, directory } = await ownershipChange('owner');
+    const changed = mock(() => {});
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    const link = rosterSync(issuer, contact, current, changed, exchange)!;
+    const packet = { ownership: 'sync', ownerKey: issuer.publicKey, version: previous.roster.version };
+    expect(JSON.parse((await link.send(true))!).form).toBe('desktop');
+    const writes = db.writes();
+    const report = (form: unknown) => link.receive(JSON.stringify({ ...packet, form }), true);
+    await report('tablet');
+    await Bun.sleep(0);
+    expect(await findDevice(contact.key)).toEqual({ ...contact, reportedForm: 'tablet' });
+    expect(changed).toHaveBeenCalledWith([], false, true);
+    for (const form of ['tablet', undefined, 'headless', 'unknown', {}]) await report(form);
+    const backup = members.find(peer => peer.kind === 'headless')!;
+    const node = rosterSync(issuer, backup, current, changed, exchange)!;
+    await node.receive(JSON.stringify({ ...packet, form: 'desktop' }), true);
+    await Bun.sleep(0);
+    expect(await findDevice(backup.key)).toEqual(backup);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(db.writes()).toBe(writes + 1);
+    expect((await deviceDirectory()).network).toEqual(directory.network);
+    expect(await storedRoster()).toEqual(previous);
+});
+
 test('a tab opened before acceptance cannot leave while another tab is awaiting the owner decision', async () => {
     const { db, directory, contact, previous, transfer, vaults } = await ownershipChange('successor');
     const { id, from } = transfer.offer;
@@ -997,4 +1181,246 @@ test('a reconnect after owner demotion replays the committed decision and return
     const restored = await deviceDirectory({ includeRosterVersion: true });
     expect(restored.pendingOwnership).toBeUndefined();
     expect(restored.network).toMatchObject({ role: 'member', ownerKey: to });
+});
+
+// Each role owns a separate directory and durable queue. Switch the browser
+// cache only between completed transactions, as in the transfer tests above.
+function joinProfiles() {
+    const pin = { networkId: nonce(), ownerKey: owner.key };
+    const inviter: Device = { ...member, ...pin, roster: true, admission: nonce() };
+    const host: Device = { ...owner, ...pin, roster: true, secret: inviter.secret };
+    const request = { ...pin, inviterKey: inviter.key, applicantKey: otherMember.key, applicantName: 'Phone',
+        secret: nonce(), expiresAt: Date.now() + 60_000 };
+    function view(...devices: Device[]) {
+        const db = profile(...devices);
+        const cache = io.db!;
+        return { ...db, select() { io.db = cache; } };
+    }
+    const applicantView = view();
+    const memberView = view(host);
+    memberView.join('member', owner.key, pin.networkId);
+    const ownerView = view(inviter);
+    ownerView.join('owner', owner.key, pin.networkId);
+    return { pin, request, inviter, host, applicantView, memberView, ownerView };
+}
+
+test('a member forwards a request, only the owner admits it, and the applicant installs only the owner', async () => {
+    const { pin, request, inviter, host, applicantView, memberView, ownerView } = joinProfiles();
+    memberView.select();
+    await saveJoinRequest(request, inviter.key, current);
+    const [sent] = await readJoinEntries();
+    expect(sent).toMatchObject({ request, role: 'inviter', status: 'pending' });
+    await expect(decideJoin(sent, true, current)).rejects.toThrow('not awaiting approval');
+    await expect(admitApplicant(sent, current)).rejects.toThrow('not owner');
+
+    applicantView.select();
+    await saveJoinRequest(request, request.applicantKey, current);
+    const [waiting] = await readJoinEntries();
+    expect(waiting).toMatchObject({ request, role: 'applicant', status: 'pending' });
+    expect((await deviceDirectory()).network.phase).toBe('detached');
+    await expect(receiveDecision(waiting, { secret: request.secret, name: host.name }, current))
+        .rejects.toThrow('invalid device link');
+    expect(await devices()).toEqual([]);
+
+    ownerView.select();
+    const before = await deviceDirectory();
+    const grants: VaultState = { peers: [{ ...inviter, grantId: nonce() }] };
+    ownerView.vaults.set('private', grants);
+    expect(await receiveJoinRequest(sent.request, inviter, current)).toBe('pending');
+    expect(await receiveJoinRequest(sent.request, inviter, current)).toBe('pending');
+    const [decision] = await readJoinEntries();
+    expect(decision).toMatchObject({ request, role: 'owner', status: 'pending' });
+    await expect(admitApplicant(decision, current)).rejects.toThrow('approval required');
+    await decideJoin(decision, true, current);
+    await expect(decideJoin(decision, false, current)).rejects.toThrow('not awaiting approval');
+    expect(await deviceDirectory()).toEqual(before);
+    const secret = await admitApplicant(decision, current);
+    expect(secret).not.toBe(request.secret);
+    expect(await admitApplicant(decision, current)).toBe(secret);
+    const after = await deviceDirectory();
+    expect(after.network.revision).toBe(before.network.revision + 1);
+    expect(after.devices).toHaveLength(2);
+    expect(after.devices[1]).toMatchObject({ ...pin, roster: true, secret, key: request.applicantKey,
+        ...deviceNames('', request.applicantName) });
+    expect(after.devices[1].admission).toMatch(/^[0-9a-f]{64}$/);
+    expect(ownerView.vaults.get('private')).toEqual(grants);
+    await deliveredJoin(decision, current);
+    expect(await receiveJoinRequest(request, inviter, current)).toBe('admitted');
+    expect(await readJoinEntries()).toEqual([]);
+    expect(await readJoinEntries({ includeDelivered: true })).toMatchObject([{ request, status: 'admitted' }]);
+
+    applicantView.select();
+    const result = { secret, name: host.name };
+    await receiveDecision(waiting, result, current);
+    expect(await readJoinEntries()).toEqual([]);
+    await expect(receiveDecision(waiting, result, current)).rejects.toThrow('stale join request');
+    expect((await deviceDirectory()).network).toMatchObject({ ...pin, phase: 'joined', role: 'member' });
+    expect(await devices()).toEqual([{ ...host, secret, ...deviceNames('', host.name) }]);
+    expect(applicantView.vaults.size).toBe(0);
+
+    memberView.select();
+    await acknowledgeJoinRequest(request.secret, 'pending', host, current);
+    expect((await readJoinEntries())[0].status).toBe('delivered');
+    await expect(cancelJoin(sent, current)).rejects.toThrow('cannot cancel');
+    await acknowledgeJoinRequest(request.secret, 'admitted', host, current);
+    await acknowledgeJoinRequest(request.secret, 'pending', host, current);
+    expect((await readJoinEntries())[0].status).toBe('approved');
+    expect(await devices()).toEqual([host]);
+});
+
+test('declines survive repeat delivery and cannot be changed into an admission', async () => {
+    const { request, inviter, ownerView, applicantView } = joinProfiles();
+    ownerView.select();
+    await receiveJoinRequest(request, inviter, current);
+    const [decision] = await readJoinEntries();
+    await decideJoin(decision, false, current);
+    await expect(admitApplicant(decision, current)).rejects.toThrow('approval required');
+    await deliveredJoin(decision, current);
+    expect(await receiveJoinRequest(request, inviter, current)).toBe('declined');
+    expect(await readJoinEntries()).toEqual([]);
+    expect(await devices()).toEqual([inviter]);
+
+    applicantView.select();
+    await saveJoinRequest(request, request.applicantKey, current);
+    const [waiting] = await readJoinEntries();
+    await receiveDecision(waiting, undefined, current);
+    expect((await readJoinEntries())[0].status).toBe('declined');
+    await expect(receiveDecision(waiting, { secret: nonce(), name: 'Desktop' }, current)).rejects.toThrow('not waiting');
+    await cancelJoin(waiting, current);
+    expect(await readJoinEntries()).toEqual([]);
+    expect((await deviceDirectory()).network.phase).toBe('detached');
+});
+
+test('approval and application both expire without changing the directory', async () => {
+    const { request, inviter, ownerView, applicantView } = joinProfiles();
+    applicantView.select();
+    await saveJoinRequest(request, request.applicantKey, current);
+    const [waiting] = await readJoinEntries();
+    ownerView.select();
+    await receiveJoinRequest(request, inviter, current);
+    const [decision] = await readJoinEntries();
+    await decideJoin(decision, true, current);
+    try {
+        setSystemTime(request.expiresAt);
+        await expect(admitApplicant(decision, current)).rejects.toThrow('stale join request');
+        expect(await readJoinEntries()).toEqual([]);
+        expect(await devices()).toEqual([inviter]);
+        applicantView.select();
+        await expect(receiveDecision(waiting, { secret: nonce(), name: 'Desktop' }, current))
+            .rejects.toThrow('stale join request');
+        expect(await readJoinEntries()).toEqual([]);
+        expect(await devices()).toEqual([]);
+    } finally { setSystemTime(); }
+});
+
+test('a stale pairing, changed request or wrong role cannot authorize a join', async () => {
+    const { request, host, inviter, memberView, ownerView } = joinProfiles();
+    ownerView.select();
+    await expect(saveJoinRequest(request, owner.key, current)).rejects.toThrow('wrong endpoint');
+    await expect(receiveJoinRequest(request, inviter, () => false)).rejects.toThrow('stale request');
+    for (const stale of [{ ...inviter, secret: nonce() }, { ...inviter, admission: nonce() }, host]) {
+        await expect(receiveJoinRequest(request, stale, current)).rejects.toThrow('stale inviter');
+    }
+    await expect(receiveJoinRequest({ ...request, networkId: nonce() }, inviter, current))
+        .rejects.toThrow('stale membership');
+    expect(await readJoinEntries()).toEqual([]);
+    await receiveJoinRequest(request, inviter, current);
+    await expect(receiveJoinRequest({ ...request, applicantName: 'Changed' }, inviter, current))
+        .rejects.toThrow('request changed');
+    await expect(receiveJoinRequest({ ...request, secret: nonce() }, inviter, current))
+        .rejects.toThrow('duplicate or full queue');
+    expect(await readJoinEntries()).toHaveLength(1);
+
+    memberView.select();
+    await saveJoinRequest(request, inviter.key, current);
+    await expect(acknowledgeJoinRequest(request.secret, 'approved', { ...host, secret: nonce() }, current))
+        .rejects.toThrow('stale owner');
+    expect((await readJoinEntries())[0].status).toBe('pending');
+});
+
+test('the request limit counts distinct applicants but retries require no extra slot', async () => {
+    const { request, inviter, ownerView } = joinProfiles();
+    ownerView.select();
+    const next = () => ({ ...request, secret: nonce(), applicantKey: '04' + nonce() + nonce() });
+    await receiveJoinRequest(request, inviter, current);
+    for (let i = 1; i < maxRequestsPerMember; i++) await receiveJoinRequest(next(), inviter, current);
+    expect(await receiveJoinRequest(request, inviter, current)).toBe('pending');
+    await expect(receiveJoinRequest(next(), inviter, current)).rejects.toThrow('duplicate or full queue');
+    expect(await readJoinEntries()).toHaveLength(maxRequestsPerMember);
+});
+
+test.each(['leave', 'replace inviter', 'remove inviter'])('stale approval is discarded after %s', async action => {
+    const { request, inviter, ownerView } = joinProfiles();
+    ownerView.select();
+    await receiveJoinRequest(request, inviter, current);
+    const [decision] = await readJoinEntries();
+    await decideJoin(decision, true, current);
+    const directory = await deviceDirectory();
+    if (action === 'leave') await beginLeave(directory, current);
+    else if (action === 'replace inviter') {
+        await addDevice({ ...inviter, secret: nonce() }, current, inviter, directory.network);
+    } else await removeDevice(inviter, current);
+    await expect(admitApplicant(decision, current)).rejects.toThrow('stale join request');
+    expect(await readJoinEntries()).toEqual([]);
+    expect(await findDevice(request.applicantKey)).toBeUndefined();
+});
+
+test('removal before the receipt prevents an earlier admission retry from reinstalling the applicant', async () => {
+    const { request, inviter, ownerView } = joinProfiles();
+    ownerView.select();
+    await receiveJoinRequest(request, inviter, current);
+    const [entry] = await readJoinEntries();
+    await decideJoin(entry, true, current);
+    await admitApplicant(entry, current);
+    await removeDevice((await findDevice(request.applicantKey))!, current);
+    await expect(admitApplicant(entry, current)).rejects.toThrow();
+    expect(await receiveJoinRequest(request, inviter, current)).toBe('declined');
+    expect(await readJoinEntries()).toEqual([]);
+    expect(await devices()).toEqual([inviter]);
+});
+
+test('joining another Mesh retires the pending application before a delayed decision arrives', async () => {
+    const { request, applicantView } = joinProfiles();
+    applicantView.select();
+    await saveJoinRequest(request, request.applicantKey, current);
+    const [entry] = await readJoinEntries();
+    const replacement = { ...member, ownerKey: member.key, networkId: nonce(), roster: true as const };
+    await addDevice(replacement, current, undefined, (await deviceDirectory()).network);
+    await expect(receiveDecision(entry, { secret: nonce(), name: 'Desktop' }, current))
+        .rejects.toThrow('stale join request');
+    expect(await readJoinEntries()).toEqual([]);
+    expect(await devices()).toEqual([replacement]);
+});
+
+test('a failed commit rolls back the link, revision and queue together without a notification', async () => {
+    const { request, inviter, host, ownerView, applicantView } = joinProfiles();
+    ownerView.select();
+    await receiveJoinRequest(request, inviter, current);
+    const [entry] = await readJoinEntries();
+    await decideJoin(entry, true, current);
+    const original = await deviceDirectory();
+    const changed = mock(() => {});
+    const stop = watchJoinRequests(changed);
+    try {
+        ownerView.failCommit();
+        await expect(admitApplicant(entry, current)).rejects.toThrow();
+        expect(await deviceDirectory()).toEqual(original);
+        expect((await readJoinEntries())[0].status).toBe('approved');
+        expect(changed).not.toHaveBeenCalled();
+        const secret = await admitApplicant(entry, current);
+        expect(changed).toHaveBeenCalledTimes(1);
+        applicantView.select();
+        await saveJoinRequest(request, request.applicantKey, current);
+        const [waiting] = await readJoinEntries();
+        const result = { secret, name: host.name };
+        changed.mockClear();
+        applicantView.failCommit();
+        await expect(receiveDecision(waiting, result, current)).rejects.toThrow();
+        expect(await devices()).toEqual([]);
+        expect((await deviceDirectory()).network.phase).toBe('detached');
+        expect(await readJoinEntries()).toEqual([waiting]);
+        expect(changed).not.toHaveBeenCalled();
+        await receiveDecision(waiting, result, current);
+        expect(changed).toHaveBeenCalledTimes(1);
+    } finally { stop(); }
 });

@@ -29,7 +29,8 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
     useLifecycle(model: AppModel): boolean;
     /** Observe the enabled flag without starting another runtime. */
     useEnabled(model: AppModel): boolean;
-    canPair(model: AppModel): boolean;
+    /** Access to the directory is independent of vault locks and invitation rights. */
+    canAccessDevices(model: AppModel): boolean;
     refresh(model: AppModel): void;
     acceptCopy(model: AppModel, file: FileModel, source: ReceivedVault['source'], bytes: ArrayBuffer): Promise<void>;
     /** Received copies retired by their source belong in the provider's recovery view. */
@@ -41,7 +42,7 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
 
 const slots = [
     'describe', 'getSettings', 'Notice', 'Conflicts', 'Status', 'Pause',
-    'useLifecycle', 'useEnabled', 'canPair', 'refresh', 'acceptCopy',
+    'useLifecycle', 'useEnabled', 'canAccessDevices', 'refresh', 'acceptCopy',
     'useWithdrawnCopies', 'useSelection', 'beforeLink', 'beforeRemoval'
 ] as const satisfies readonly (keyof SyncContribution)[];
 

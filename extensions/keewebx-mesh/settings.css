@@ -6,7 +6,7 @@
     line-height: var(--kx-leading);
     overflow-wrap: anywhere;
 }
-.device-sync, .device-sync section, .device-sync__pair, .mesh-tab-panel, .mesh-overview, .mesh-vaults {
+.device-sync, .device-sync section, .device-sync__setup, .mesh-tab-panel, .mesh-overview, .mesh-vaults {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--kx-space-4);
@@ -123,6 +123,15 @@
 }
 .device-sync__members-toggle svg { color: var(--kx-acc); }
 .device-sync__members-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+@container (max-width: 340px) {
+    .device-sync button.device-sync__members-toggle {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 0;
+    }
+    .device-sync__members-toggle small { margin-inline-start: 0; text-align: start; }
+    .device-sync__members-toggle svg { grid-area: 1 / 2 / 3; }
+}
 .device-sync__peer { padding: var(--kx-space-3) var(--mesh-inset); }
 .device-sync__peer + .device-sync__peer { border-top: 1px solid var(--kx-divider); }
 .device-sync__roster-version {
@@ -230,7 +239,13 @@
     min-height: var(--kx-hit);
 }
 
-.device-sync .mesh-ownership, .mesh-transfer-review {
+.device-sync__choices > button:only-child { grid-column: 1 / -1; }
+.device-sync .mesh-join-requests { gap: 0; }
+.mesh-join-requests > h3 { padding: var(--mesh-inset); }
+.mesh-join-requests > small { padding: 0 var(--mesh-inset) var(--mesh-inset); }
+.mesh-join-request { border-block-start: 1px solid var(--kx-divider); }
+.mesh-join-request [role=alert] { color: var(--kx-error); }
+.device-sync .mesh-ownership, .mesh-transfer-review, .mesh-join-request {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--kx-space-2);
@@ -240,7 +255,7 @@
 .mesh-ownership h3 svg { color: var(--kx-acc); }
 .mesh-ownership[data-state="complete"] h3 svg { color: var(--kx-ok); }
 .mesh-ownership[data-state="failed"] h3 svg { color: var(--kx-error); }
-.device-sync :is(.mesh-ownership, .mesh-transfer-review) button.link { min-height: var(--kx-hit); }
+.device-sync :is(.mesh-ownership, .mesh-transfer-review, .mesh-join-request) button.link { min-height: var(--kx-hit); }
 .mesh-transfer-review {
     flex: 1 0 100%;
     box-sizing: border-box;
@@ -335,10 +350,10 @@
     background: color-mix(in srgb, currentColor 9%, transparent);
 }
 .vault-share[data-direction="in"] svg { transform: rotate(180deg); }
-.vault-headless {
+.vault-device-row {
     display: grid;
     grid-column: 1 / -1;
-    grid-template-columns: 14px minmax(0, 1fr) minmax(0, auto);
+    grid-template-columns: 16px minmax(0, 1fr) minmax(0, auto);
     gap: 3px 6px;
     align-items: center;
     color: var(--kx-muted);
@@ -347,10 +362,12 @@
     overflow-wrap: anywhere;
     padding: 6px;
 }
-.vault-headless strong { color: var(--kx-text); }
-.vault-headless small { grid-column: 2 / -1; font-size: inherit; }
+.vault-device-row strong { color: var(--kx-text); }
+.vault-device-row > :is(small, button) { grid-column: 2 / -1; font-size: inherit; }
+.vault-receipt time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vault-receipt time::before { content: ' · '; }
+.vault-device-row + .vault-device-row { border-top: 1px solid var(--kx-line); }
 .vault-headless[data-backup="confirmed"] svg { color: var(--kx-ok); }
-.side__content > .vault-headless { margin: 0 6px 6px; }
 .open-vaults__item > .vault-p2p { grid-column: 1 / -1; }
 .vault-p2p {
     min-width: 0;
@@ -394,17 +411,10 @@
     overscroll-behavior: contain;
     padding: 0 var(--kx-space-2) var(--kx-space-1);
 }
-.vault-p2p > div > div {
-    display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 3px 6px;
-    padding-block: var(--kx-space-2);
+.vault-p2p .vault-device-row {
+    padding: var(--kx-space-2) 0;
     border-top: 1px solid var(--kx-line);
 }
-.vault-p2p strong { color: var(--kx-text); }
-.vault-p2p time { grid-area: 1 / 3; font-variant-numeric: tabular-nums; }
-.vault-p2p small { font-size: inherit; grid-column: 2 / -1; }
 @media (pointer: coarse), (max-width: 760px) {
     :is(.vault-p2p, .vault-links, .vault-offers) > summary, .device-sync .vault-offer > button { min-height: var(--kx-hit); }
 }

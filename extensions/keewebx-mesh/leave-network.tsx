@@ -39,7 +39,7 @@ function nextSteps(item: LeaveVault, canRemove: boolean) {
 function leaveDescription(owner?: boolean) {
     return owner
         ? t('All devices will leave this network when they reconnect. Your own vaults and Headless backups will stay in place.')
-        : t('This browser will forget all paired devices. Your own vaults and Headless backups will stay in place.');
+        : t('This browser will leave the network. Your own vaults and Headless backups will stay in place.');
 }
 
 export function LeaveNetwork(props: Props) {

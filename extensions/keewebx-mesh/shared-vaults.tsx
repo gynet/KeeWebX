@@ -1,9 +1,11 @@
 import { vaultRoot } from 'app/vault-sync-host';
 import type { ReceivedVault } from 'app/extension-host/sync-contribution';
+import { Fragment } from 'preact';
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { validName, type Offer, type ShareSource } from '@keewebx/sync/catalog';
+import { groupDevices } from './device-groups';
 import { matchOpenVaults } from './discovery';
 import { prepareImport } from './enrollment';
 import type { CatalogSession } from './peer-catalogs';
@@ -137,46 +139,67 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
     if (!ownsVault(model, file)) return null;
     // Only the owner's local copy can be offered. Existing permissions can
     // always be withdrawn, even if a new offer would now be ambiguous.
-    const selected = list.filter(device => sharing.shared.has(device.key));
-    const pending = list.filter(device => !sharing.shared.has(device.key) &&
-        sharing.targets?.has(device.key) === false && !listings.some(({ device: peer, view }) =>
-            peer.key === device.key && view?.available.some(offer => view.matches.get(offer.id) === file)));
-    const members = [...selected, ...pending];
-    if (!members.length) return null;
-    const all = !pending.length;
-    const partial = !all && !!selected.length;
+    const available = list.filter(device => {
+        if (sharing.shared.has(device.key)) return true;
+        if (!sharing.targets || sharing.targets.has(device.key)) return false;
+        return !listings.some(({ device: peer, view }) =>
+            peer.key === device.key && view?.available.some(offer => view.matches.get(offer.id) === file));
+    });
+    if (!available.length) return null;
+    const name = vaultDisplayName(model, file);
     const root = vaultRoot(file);
     const ambiguous = model.files.some(other => other !== file && eligible(model, other) && vaultRoot(other) === root);
     const blocked = offline || ambiguous || !clean(model, file) || !validName(file.name.replace(/\.kdbx$/i, ''));
-    const modes = [
-        members.some(d => d.kind !== 'headless') && t('Two-way sync'),
-        members.some(d => d.kind === 'headless') && t('Encrypted backup')
-    ].filter(Boolean).join(' · ');
-    async function change(enabled: boolean) {
-        if (busy) return;
+    async function change(devices: Device[], enabled: boolean) {
+        if (busy || (enabled && blocked)) return;
         setBusy(true);
         setError(false);
-        try { await runtime(model).allowCopies(file, enabled ? pending : selected, enabled); }
+        try { await runtime(model).allowCopies(file, devices, enabled); }
         catch { setError(true); }
         finally { setBusy(false); }
     }
+    // A retained link belongs to this browser alone. Its grant must never
+    // contribute to the Mesh checkbox or be withdrawn by the group action.
+    const { members, backups, linked } = groupDevices(available);
+    function choice(group: Device[], key: string, title: string, label: string) {
+        if (!group.length) return null;
+        const selected = group.filter(device => sharing.shared.has(device.key));
+        const pending = group.filter(device => !sharing.shared.has(device.key));
+        const all = !pending.length;
+        const partial = !all && !!selected.length;
+        const modes = [
+            group.some(d => d.kind !== 'headless') && t('Two-way sync'),
+            group.some(d => d.kind === 'headless') && t('Encrypted backup')
+        ].filter(Boolean).join(' · ');
+        return <Fragment key={key}>
+            <label class="cardlist__row">
+                <span>{title}
+                    {partial && <small class="muted">{t('Partially shared')}</small>}
+                    {expanded && <small class="muted">{modes}</small>}
+                </span>
+                <input type="checkbox" aria-label={label}
+                    checked={all} ref={input => { if (input) input.indeterminate = partial; }}
+                    disabled={busy || (!all && blocked)}
+                    onChange={event => {
+                        event.currentTarget.checked = all;
+                        event.currentTarget.indeterminate = partial;
+                        void change(all ? selected : pending, !all);
+                    }} />
+            </label>
+            {partial && <button type="button" class="link" disabled={busy}
+                onClick={() => void change(selected, false)}>{t('Stop sharing')}</button>}
+        </Fragment>;
+    }
+    function backupChoice(device: Device) {
+        const target = deviceName(device);
+        return choice([device], device.key, t('Back up to {}', target), t('Back up {} to {}', name, target));
+    }
     return <div class="vault-sharing">
-        <label class="cardlist__row">
-            <span>{t('Share with all members')}
-                {partial && <small class="muted">{t('Partially shared')}</small>}
-                {expanded && <small class="muted">{modes}</small>}
-            </span>
-            <input type="checkbox" aria-label={t('Share {} with all members', vaultDisplayName(model, file))}
-                checked={all} ref={input => { if (input) input.indeterminate = partial; }}
-                disabled={busy || (!all && blocked)}
-                onChange={event => {
-                    event.currentTarget.checked = all;
-                    event.currentTarget.indeterminate = partial;
-                    void change(!all);
-                }} />
-        </label>
-        {partial && <button type="button" class="link" disabled={busy}
-            onClick={() => void change(false)}>{t('Stop sharing')}</button>}
+        {choice(members, 'members', t('Share with all members'), t('Share {} with all members', name))}
+        {expanded && members.length > 1 && members.filter(device =>
+            device.kind === 'headless' && !sharing.targets?.has(device.key)).map(backupChoice)}
+        {choice(linked, 'linked', t('Share with linked devices'), t('Share {} with linked devices', name))}
+        {backups.map(backupChoice)}
         {ambiguous && <small>{t('Multiple local copies')}</small>}
         {error && <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
     </div>;

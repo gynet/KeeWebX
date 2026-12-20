@@ -27,7 +27,7 @@
     font-size: var(--kx-font-md);
     line-height: var(--kx-leading-tight);
 }
-.device-sync__summary > .device-sync__pair { width: 100%; gap: var(--kx-space-2); }
+.device-sync__summary > .device-sync__setup { width: 100%; gap: var(--kx-space-2); }
 .device-sync__choices {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -70,23 +70,23 @@
     font-size: var(--kx-font-ui);
     text-align: start;
 }
-.device-sync__pair-hint {
+.device-sync__setup-hint {
     border-top: 1px solid var(--kx-divider);
     padding-top: var(--kx-space-3);
 }
-.device-sync__paired {
+.device-sync__added {
     display: flex;
     align-items: center;
     gap: var(--kx-space-2);
     font-weight: var(--kx-weight-title);
 }
-.device-sync__paired svg { color: var(--kx-ok); }
-.device-sync .device-sync__pair img {
+.device-sync__added svg { color: var(--kx-ok); }
+.device-sync .device-sync__setup img {
     justify-self: center;
     width: min(100%, 360px, 50vh);
     image-rendering: pixelated;
 }
-.device-sync__pair video {
+.device-sync__setup video {
     width: min(100%, 360px, 48vh);
     height: auto;
     aspect-ratio: 1;

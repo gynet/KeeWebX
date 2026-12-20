@@ -9,7 +9,7 @@ import { catalogView, type CatalogView } from './catalog-view';
 import { inviteEditor, type CatalogProgress } from './network/catalog-invitation';
 import { download } from './download';
 import { HistoryRepair } from './history-repair';
-import { canPairDevice } from './host';
+import { canAccessDevices } from './host';
 import { readInvitation } from './invitation';
 import { parseNetworkInvitation } from './network/pair';
 import { runtime } from './runtime';
@@ -73,7 +73,7 @@ function CatalogPanel({ model, offline, devices }: Props) {
         const controller = new AbortController();
         const current = () => {
             controller.signal.throwIfAborted();
-            if (!canPairDevice(model)) throw Error('catalog unavailable');
+            if (!canAccessDevices(model)) throw Error('catalog unavailable');
         };
         setView(undefined);
         let timer: number | undefined;
@@ -125,7 +125,7 @@ function CatalogPanel({ model, offline, devices }: Props) {
             }));
         });
     }
-    if (progress) return <div class="device-sync__pair">
+    if (progress) return <div class="device-sync__setup">
         {progress.kind === 'invite' ? <>
             <small>{t('On the other device, open Advanced settings → Shared history catalog. Choose the invitation file or a photo of this code. The invitation expires in 10 minutes.')}</small>
             <img src={image} alt={t('Catalog invitation')} />

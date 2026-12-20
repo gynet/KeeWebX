@@ -1,5 +1,5 @@
 import { check, generateDiscoveryKeys, generateIdentity, type Identity } from '@keewebx/crypto';
-import { shareKey } from '@keewebx/mesh';
+import { publishRoster, shareKey } from '@keewebx/mesh';
 import type { PairTransport } from '@keewebx/p2p';
 import { defaultNetwork } from '../services';
 import { deviceKey } from '../records';
@@ -473,7 +473,7 @@ async function seedEditor(root: string, parent: string) {
 export const networkAdmission = {
     useEditorFiles() { editorFiles = true; }, seedOwnerHistory, seedEditor, previewPublication, publishBranchHistory,
     catalog, seedLocalEdit, publishBranch, seedBranch, localProfile, offlineRegistry,
-    bindProfile, readProfile, generateIdentity,
+    bindProfile, readProfile, generateIdentity, publishRoster,
     retire, reconcile, advance, generateDiscoveryKeys, networkContact, reconcileMembers,
     start, state, finish, reconnect, browserAdmissions, initialize, device, networkSession, profileKey, deviceKey,
     accept() {

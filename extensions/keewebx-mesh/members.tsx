@@ -3,14 +3,13 @@ import type { AppModel } from 'models/app-model';
 import { currentLocale, t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import { Card, IconTile } from 'ui-kit/components';
-import { browserKind, selfName, storedName } from './device-name';
-import { browserKinds, memberAlias, memberKind, memberNameLimit, type MemberKind } from './member-state';
+import { groupDevices } from './device-groups';
+import { browserForm, browserKind, selfName, storedName } from './device-name';
+import { browserKinds, memberAlias, memberIcon, memberKind, memberNameLimit, type MemberKind } from './member-state';
 import { OfferOwnership } from './ownership-ui';
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName, nodePresence, statusLabel } from './vault-status';
-
-const icons = { desktop: 'desktop', mobile: 'mobile', headless: 'server' } as const;
 
 function kindLabel(kind?: MemberKind) {
     switch (kind) {
@@ -67,11 +66,11 @@ export function ThisDevice({ model }: { model: AppModel }) {
     const [editing, edit] = useState(false);
     return <Card class="device-sync__self">
         {editing ? <NameEditor name={storedName()} label={t('This device name')} placeholder={kindLabel(kind)}
-            hint={t('Paired devices can see this name.')}
+            hint={t('Other devices can see this name.')}
             save={value => { sync.renameSelf(value); }} close={() => edit(false)} /> :
             <button class="device-sync__self-edit" type="button" aria-label={t('Rename this device')}
                 aria-describedby={nameId} onClick={() => edit(true)}>
-                <Icon name={icons[kind]} size={20} />
+                <Icon name={memberIcon(kind, browserForm())} size={20} />
                 <span>{t('This device name')}</span>
                 <strong id={nameId}>{selfName(kindLabel(kind))}</strong>
                 <Icon name="forward" />
@@ -84,7 +83,7 @@ interface MembersProps {
     list: Device[];
     owner?: boolean;
     ownerKey?: string;
-    justPaired?: boolean;
+    justAdded?: boolean;
     rosterVersion?: number;
     version?(device: Device): string | undefined;
     meshVersion?(device: Device): string | undefined;
@@ -102,10 +101,10 @@ function LastSeen({ at }: { at: number }) {
 type MemberOptionsProps = Pick<MembersProps, 'model' | 'owner' | 'removed' | 'failed'> & {
     device: Device;
     destinations: number;
-    completeRoster: boolean;
+    localBackup: boolean;
 };
 
-function MemberOptions({ model, device, owner, destinations, completeRoster, removed, failed }: MemberOptionsProps) {
+function MemberOptions({ model, device, owner, destinations, localBackup, removed, failed }: MemberOptionsProps) {
     const sync = runtime(model);
     const { ownership } = sync.peerSessions;
     const [editing, edit] = useState(false);
@@ -133,44 +132,62 @@ function MemberOptions({ model, device, owner, destinations, completeRoster, rem
         <button class="link" type="button" aria-label={t('Rename {}', name)} onClick={() => edit(true)}>
             <Icon name="edit" size={18} />{t('Rename')}
         </button>
-        {owner && ownership.canOffer(device) && (completeRoster ?
-            <OfferOwnership name={name} send={() => ownership.offer(device)} /> :
-            <small class="muted">{t('Ownership transfer requires all paired devices to be Mesh members.')}</small>)}
-        {owner && <button type="button" class="link device-sync__remove" onClick={() => {
-            if (confirm(t('Remove {} from this network? Sharing and sync with this device will stop.', name))) {
-                void sync.revoke(device).then(() => removed(device)).catch(failed);
-            }
+        {owner && ownership.canOffer(device) && <OfferOwnership name={name} send={() => ownership.offer(device)} />}
+        {(owner || localBackup) && <button type="button" class="link device-sync__remove" onClick={() => {
+            const prompt = localBackup ? t('Disconnect {} from this device only? Existing backups will be kept.', name) :
+                t('Remove {} from this network? Sharing and sync with this device will stop.', name);
+            if (confirm(prompt)) void sync.revoke(device).then(() => removed(device)).catch(failed);
         }}>
-            <Icon name="times-circle" size={18} />{t('Remove device')}
+            <Icon name="times-circle" size={18} />{localBackup ? t('Disconnect backup') : t('Remove device')}
         </button>}
     </div>;
 }
 
-export function Members({ model, list, owner, ownerKey, justPaired, rosterVersion, version, meshVersion,
-    selectedVaults, removed, failed }: MembersProps) {
-    const sync = runtime(model);
-    const completeRoster = list.every(device => device.roster);
-    const listId = useId();
-    const summaryId = useId();
-    const [showMembers, setShowMembers] = useState(true);
+export function Members({ list, ...props }: MembersProps) {
+    const sync = runtime(props.model);
     const [expanded, expand] = useState<string>();
     const [, refresh] = useState(0);
     useLayoutEffect(() => {
-        if (justPaired) setShowMembers(true);
-    }, [justPaired]);
-    useLayoutEffect(() => {
-        // The session emits only on first contact and when the displayed minute changes.
+        // One subscription covers all groups, including local backups.
         return sync.peerSessions.onLastSeen(() => refresh(n => n + 1));
     }, [sync]);
+    const { members, backups, linked } = groupDevices(list);
+    const groups = [
+        { id: 'members', title: t('Mesh members'), list: members },
+        { id: 'backups', title: t('Local backups'), list: backups },
+        { id: 'linked', title: t('Linked devices'), list: linked }
+    ] as const;
+    return <>{groups.map(({ id, title, list }) => list.length > 0 &&
+        <DeviceGroup key={id} {...props} title={title} list={list} localBackup={id === 'backups'}
+            rosterVersion={id === 'members' ? props.rosterVersion : undefined}
+            justAdded={id === 'members' && props.justAdded} expanded={expanded} expand={expand} />)}</>;
+}
+
+type DeviceGroupProps = MembersProps & {
+    title: string;
+    localBackup: boolean;
+    expanded?: string;
+    expand(key?: string): void;
+};
+
+function DeviceGroup({ model, list, title, localBackup, owner, ownerKey, justAdded, rosterVersion, version, meshVersion,
+    selectedVaults, removed, failed, expanded, expand }: DeviceGroupProps) {
+    const sync = runtime(model);
+    const listId = useId();
+    const summaryId = useId();
+    const [showMembers, setShowMembers] = useState(true);
+    useLayoutEffect(() => {
+        if (justAdded) setShowMembers(true);
+    }, [justAdded]);
     const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
     const count = members.filter(({ status }) => status === 'online').length;
-    return <section class="device-sync__devices" aria-label={t('Paired devices')}>
+    return <section class="device-sync__devices" aria-label={title}>
         <Card class="device-sync__members-heading">
             <h3>
-                <button type="button" class="device-sync__members-toggle" aria-label={t('Paired devices')}
+                <button type="button" class="device-sync__members-toggle" aria-label={title}
                     aria-expanded={showMembers} aria-controls={listId} aria-describedby={summaryId}
                     onClick={() => setShowMembers(value => !value)}>
-                    <span>{t('Paired devices')}</span>
+                    <span>{title}</span>
                     <small id={summaryId} role="status">{t('{} of {} online', String(count), String(members.length))}</small>
                     <Icon name="chevron" />
                 </button>
@@ -189,7 +206,7 @@ export function Members({ model, list, owner, ownerKey, justPaired, rosterVersio
                     const lastSeen = (open || status !== 'online') && sync.peerSessions.lastSeen(device);
                     return <div key={device.key} class="device-sync__peer">
                         <div class="device-sync__member">
-                            <IconTile name={kind ? icons[kind] : 'user-lock'} size={20} />
+                            <IconTile name={memberIcon(kind, device.reportedForm)} size={20} />
                             <span class="device-sync__member-name">
                                 <strong title={name}>{name}</strong>
                                 {open && alias && device.proposedName && device.proposedName !== alias &&
@@ -197,7 +214,7 @@ export function Members({ model, list, owner, ownerKey, justPaired, rosterVersio
                                 <span class="mesh-member-meta">
                                     {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
                                     {kind && <span class="device-sync__member-kind">{kindLabel(kind)}</span>}
-                                    {kind === 'headless' && !device.roster && <span>{t('Paired with this device only')}</span>}
+                                    {localBackup && <span>{t('Backs up this device only · Not a Mesh member')}</span>}
                                     <span>KeeWebX <span class="mesh-device-version" title={versionLabel}>{versionLabel}</span></span>
                                     {kind !== 'headless' && (extension || open) && <span>{t('Mesh')}{' '}
                                         <span class="mesh-extension-version">{extension ? `v${extension}` : t('Version unknown')}</span>
@@ -213,7 +230,7 @@ export function Members({ model, list, owner, ownerKey, justPaired, rosterVersio
                                 <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
                             </button>
                         </div>
-                        {open && <MemberOptions model={model} device={device} owner={owner} completeRoster={completeRoster}
+                        {open && <MemberOptions model={model} device={device} owner={owner} localBackup={localBackup}
                             destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}
                     </div>;
                 })}

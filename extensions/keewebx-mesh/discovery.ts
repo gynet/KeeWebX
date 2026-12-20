@@ -6,9 +6,9 @@ import { check } from '@keewebx/crypto';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import type { FileModel } from 'models/file-model';
 import type { AppModel } from 'models/app-model';
-import { canPairDevice, clean, eligible, ownsVault, readSharedCopy } from './host';
+import { canAccessDevices, clean, eligible, ownsVault, readSharedCopy } from './host';
 import { deviceIdentity, devices, state, update, type Device } from './store';
-import { rosterSync } from './roster-sync';
+import { rosterSync, type RosterChanged } from './roster-sync';
 import type { OwnershipExchange } from './ownership';
 import { selfName } from './device-name';
 import { RuntimeInfo } from 'const/runtime-info';
@@ -48,7 +48,7 @@ export async function listShared(model: AppModel, peer: Device) {
 
 export async function openCatalog(model: AppModel, transport: PairTransport, network: Network, device: Device, hooks: {
     current(): boolean;
-    rosterChanged?(revoked: string[], removed: boolean): void;
+    rosterChanged?: RosterChanged;
     ownership?: OwnershipExchange;
     recovery?: DiscoveryRecovery;
     idle?(): void;
@@ -67,7 +67,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     received(offer: Offer, bytes: ArrayBuffer): void;
     closed(): void;
 }) {
-    const current = () => hooks.current() && canPairDevice(model);
+    const current = () => hooks.current() && canAccessDevices(model);
     const verifyPeer = async () => {
         const list = await devices();
         check(current() && list.some(d => d.key === device.key && d.secret === device.secret), 'removed');

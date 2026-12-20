@@ -1,8 +1,9 @@
 import { decodeInvitation, detailRegion, scanRegions } from '@keewebx/p2p/qr';
+import { maxDeviceInvitationBytes } from './member-invitation';
 
 export async function readInvitation(file: File, current: () => boolean) {
     if (!file.size) throw Error('file');
-    if (file.size <= 256 && !file.type.startsWith('image/')) return file.text();
+    if (file.size <= maxDeviceInvitationBytes && !file.type.startsWith('image/')) return file.text();
     if (file.size > 18 * 1024 * 1024) throw Error('size');
     if (!/^image\/(png|jpeg|webp|heif|heic)$/i.test(file.type) &&
         !((!file.type || file.type === 'application/octet-stream') && /\.(png|jpe?g|webp|heif|heic)$/i.test(file.name))) {

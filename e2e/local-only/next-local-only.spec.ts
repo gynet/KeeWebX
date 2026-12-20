@@ -26,7 +26,7 @@ test('without Mesh a standalone offline build edits and exports a readable vault
     db.createEntry(db.getDefaultGroup()).fields.set('Title', 'Original');
     await page.goto(pathToFileURL(resolve(dir, 'next.html')).href);
     await expect(page.locator('#open-file-input')).toBeAttached();
-    await expect(page.getByRole('button', { name: 'Pair a device' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Set up Mesh' })).toHaveCount(0);
     await page.locator('#open-file-input').setInputFiles({
         name: 'Offline.kdbx', mimeType: 'application/octet-stream', buffer: Buffer.from(await db.save())
     });

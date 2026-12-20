@@ -191,6 +191,36 @@ test('the issuer rechecks its local role when sending and the recipient declines
     expect(sender.exchange.state?.kind).toBe('failed');
 });
 
+test('only the two interactive devices need to be online, their private backups stay outside the roster', async () => {
+    const { sender, recipient, laptop, online, accept } = await group();
+    online.delete(laptop.key);
+    const localBackup = (): Device => ({ key: nonce(), secret: nonce(), kind: 'headless', name: 'Archive' });
+    const first = localBackup(), second = localBackup();
+    sender.directory.devices.push(first);
+    recipient.directory.devices.push(second);
+    const approval = await accept();
+    await sender.receive(approval);
+    expect(sender.commit).toHaveBeenCalledTimes(1);
+    const { next } = sender.commit.mock.calls[0][0];
+    expect(next.members.some(member => member.key === laptop.key)).toBe(true);
+    expect(next.members.some(member => member.key === first.key || member.key === second.key)).toBe(false);
+});
+
+test('a partial Headless record or a member in a different network cannot satisfy the roster check', async () => {
+    for (const bad of [{ networkId: nonce() }, { ownerKey: nonce() }, { admission: nonce() }, { roster: true as const }]) {
+        const { sender, phone } = await group();
+        sender.directory.devices.push({ key: nonce(), secret: nonce(), kind: 'headless', name: 'Old', ...bad });
+        sender.exchange.offer(phone);
+        expect(await sender.send()).toBeUndefined();
+        expect(sender.exchange.state?.kind).toBe('failed');
+    }
+    const { sender, laptop, phone } = await group();
+    sender.directory.devices[1] = { ...laptop, networkId: nonce() };
+    sender.exchange.offer(phone);
+    expect(await sender.send()).toBeUndefined();
+    expect(sender.exchange.state?.kind).toBe('failed');
+});
+
 test('an incomplete local directory prevents sending and declines an incoming proposal', async () => {
     const { sender, recipient, offer } = await group();
     const message = await offer();

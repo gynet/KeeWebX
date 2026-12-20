@@ -111,12 +111,12 @@ test('an offline tab cannot attribute a replacement file confirmation to its ope
     await expect(status).not.toContainText(different);
     await reopen(page, password, 'Saved in the other tab');
     await expect(status).toContainText(match);
-    await expect(status).not.toContainText('Current version confirmed');
+    await expect(status).not.toContainText('Confirmed');
     await expect(status).toContainText('Waiting for the other device');
     await editEntry(page, 'Saved in the other tab', 'My next edit');
     await expect(status).toContainText(different);
     await expect(status).not.toContainText(match);
-    await expect(status).not.toContainText('Current version confirmed');
+    await expect(status).not.toContainText('Confirmed');
 });
 
 test('the local device name follows the vault owner across offline reloads', { tag: '@member-settings' }, async ({ page }) => {
@@ -184,7 +184,7 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
     }
     async function rename(from: string, value: string, expected: string) {
         await openSyncPanel(page, 'Devices');
-        await expandDeviceOptions(page, from);
+        await expandDeviceOptions(page, from, 'Linked devices');
         const edit = member.getByRole('button', { name: 'Rename ' + from, exact: true });
         await expect(edit).toBeVisible();
         await edit.click();
@@ -199,8 +199,14 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
         await expandVaultDetails(page, 'Tasks');
         const links = vault.locator('details.vault-links');
         await expect(links).toHaveJSProperty('open', false);
+        const receipt = vault.locator('.vault-device-row');
+        await expect(receipt.locator('strong')).toHaveText(expected);
+        await expect(receipt.locator('time')).toBeVisible();
+        await expect(receipt.locator('time')).toHaveAttribute('datetime', confirmed);
+        await expect(receipt.getByText('Last confirmation matches this saved version')).toBeVisible();
         await links.locator('summary').click();
         await expect(links.getByRole('checkbox', { name: 'Sync Tasks with ' + expected, exact: true })).toBeChecked();
+        await expect(vault.locator('time')).toHaveCount(1);
         await expect(vault.locator('.vault-owner')).toHaveText(['Original owner · Desktop browser (This device)']);
         await backFromSyncPanel(page);
         await checkVault(expected);

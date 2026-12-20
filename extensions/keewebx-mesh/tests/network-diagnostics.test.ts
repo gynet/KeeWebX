@@ -76,7 +76,7 @@ test('opening discovery alone never reports a device path and collapsed diagnost
     expect(root.getElementsByTagName('dt')[1].textContent).toBe('Discovery service');
     expect(root.getElementsByTagName('dd')[1].textContent).toBe('Connected');
     expect(root.textContent).toContain('No active connection');
-    expect(root.textContent).toContain('check Connection path and Paired devices');
+    expect(root.textContent).toContain('check Connection path and the Devices tab');
     await act(() => { route = 'direct'; paths.forEach(listener => listener()); });
     expect(root.textContent).toContain('Connected directly');
     await toggle(false);

@@ -5,8 +5,11 @@ import type { AppModel } from 'models/app-model';
 import type { Device } from '../store';
 import { container } from './mesh-dom';
 
-const node: Device = { key: 'one', name: 'Archive', secret: 'first', kind: 'headless' };
-const laptop: Device = { key: 'two', name: 'Laptop', secret: 'second', kind: 'desktop', roster: true };
+const membership = { networkId: 'mesh', ownerKey: 'owner', roster: true as const };
+const node: Device = { ...membership, key: 'one', admission: 'a', name: 'Archive', secret: 'first', kind: 'headless' };
+const laptop: Device = { ...membership, key: 'two', admission: 'b', name: 'Laptop', secret: 'second', kind: 'desktop' };
+const backup: Device = { key: 'three', name: 'Mini', secret: 'third', kind: 'headless' };
+const linked: Device = { key: 'four', name: 'Tablet', secret: 'fourth', kind: 'mobile' };
 const online = new Set<string>();
 const unsubscribe = mock(() => {});
 const ownership = {
@@ -17,7 +20,8 @@ const ownership = {
     dismiss: mock(() => {})
 };
 const sightings = new Map<string, number>();
-const sync = { peerSessions: {
+const revoke = mock(async (_device: Device) => {});
+const sync = { revoke, peerSessions: {
     lastSeen: (device: Device) => sightings.get(device.key),
     onLastSeen: () => unsubscribe,
     ownership
@@ -33,7 +37,7 @@ mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text),
     currentLocale: () => 'en'
 }));
-const { Members } = await import('../members');
+const { Members, ThisDevice } = await import('../members');
 const { OwnershipNotice } = await import('../ownership-ui');
 
 let root: Element;
@@ -44,7 +48,11 @@ const props = {
 function show(extra: Partial<Parameters<typeof Members>[0]> = {}) {
     return act(() => render(h(Members, { ...props, ...extra }), root));
 }
-function toggle() { return root.getElementsByTagName('button')[0]; }
+function toggle(label = 'Mesh members') {
+    const control = button(label);
+    if (!control) throw Error('Missing device group ' + label);
+    return control;
+}
 function button(label: string) {
     return Array.from(root.getElementsByTagName('button')).find(el =>
         (el.getAttribute('aria-label') || el.textContent) === label);
@@ -54,8 +62,8 @@ async function click(label: string) {
     if (!action) throw Error('Missing button ' + label);
     await act(() => action.click());
 }
-function memberList() {
-    const id = toggle().getAttribute('aria-controls');
+function memberList(label = 'Mesh members') {
+    const id = toggle(label).getAttribute('aria-controls');
     const list = Array.from(root.getElementsByTagName('div')).find(el => el.getAttribute('id') === id);
     if (!list) throw Error('Missing member list');
     return list;
@@ -66,13 +74,24 @@ beforeEach(() => {
     online.clear();
     sightings.clear();
     unsubscribe.mockClear();
+    revoke.mockClear();
     for (const action of [ownership.offer, ownership.accept, ownership.cancel, ownership.dismiss]) action.mockClear();
 });
 afterEach(() => act(() => render(null, root)));
 
-test('a collapsed list continues to report presence and reveals the next pairing', async () => {
+test('the local name is visible to other devices while an alias is local to the browser', async () => {
+    await act(() => render(h(ThisDevice, { model: props.model }), root));
+    await click('Rename this device');
+    expect(root.textContent).toContain('Other devices can see this name.');
     await show();
-    await click('Paired devices');
+    await click('Device options for Laptop');
+    await click('Rename Laptop');
+    expect(root.textContent).toContain('This label stays in this browser.');
+});
+
+test('a collapsed list continues to report presence and reveals the next member', async () => {
+    await show();
+    await click('Mesh members');
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     expect(memberList().hasAttribute('hidden')).toBe(true);
     expect(toggle().textContent).toContain('0 of 2 online');
@@ -80,11 +99,11 @@ test('a collapsed list continues to report presence and reveals the next pairing
     await show();
     expect(toggle().textContent).toContain('1 of 2 online');
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    await show({ justPaired: true });
+    await show({ justAdded: true });
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     expect(memberList().hasAttribute('hidden')).toBe(false);
     await act(() => toggle().click());
-    await show({ justPaired: true });
+    await show({ justAdded: true });
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
 });
 
@@ -145,8 +164,8 @@ test('the device list shows a different reported name only in device details and
     expect(root.textContent).not.toContain('Work Mac');
 });
 
-test('a legacy Headless node can be renamed, only browsers offer editable type labels', async () => {
-    await show({ justPaired: true });
+test('a Headless member can be renamed, only browsers offer editable type labels', async () => {
+    await show({ justAdded: true });
     const list = memberList();
     expect(list.getElementsByTagName('select')).toHaveLength(0);
     await click('Device options for Laptop');
@@ -197,18 +216,96 @@ test('device options keep the destination count and unsaved rename local to the 
     expect(list.getElementsByTagName('input')).toHaveLength(0);
 });
 
-test('a retained backup pairing cannot be handed to another owner', async () => {
+test('member, backup and legacy groups count their own contacts and keep one device menu open', async () => {
+    online.add(backup.key);
+    online.add(linked.key);
+    const list = [backup, node, linked, laptop];
+    await show({ list, rosterVersion: 9 });
+    const headings = Array.from(root.getElementsByTagName('section'), item => item.getAttribute('aria-label'));
+    expect(headings).toEqual(['Mesh members', 'Local backups', 'Linked devices']);
+    expect(toggle().textContent).toContain('0 of 2 online');
+    expect(toggle('Local backups').textContent).toContain('1 of 1 online');
+    expect(toggle('Linked devices').textContent).toContain('1 of 1 online');
+    expect(memberList().textContent).toContain('Member list version · 9');
+    expect(memberList().textContent).not.toContain('Backs up this device only · Not a Mesh member');
+    expect(memberList('Local backups').textContent).toContain('Backs up this device only · Not a Mesh member');
+    expect(memberList('Local backups').textContent).not.toContain('Member list version');
+    expect(memberList('Linked devices').textContent).not.toContain('Member list version');
+    await click('Device options for Mini');
+    expect(button('Rename Mini')).toBeDefined();
+    expect(memberList('Local backups').getElementsByTagName('select')).toHaveLength(0);
+    await click('Device options for Tablet');
+    expect(button('Rename Mini')).toBeUndefined();
+    expect(button('Rename Tablet')).toBeDefined();
+    await click('Local backups');
+    await show({ list, justAdded: true });
+    expect(toggle('Local backups').getAttribute('aria-expanded')).toBe('false');
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    await act(() => render(null, root));
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+test('a standalone backup never appears as a Mesh member or a linked browser', async () => {
+    await show({ list: [backup] });
+    expect(button('Mesh members')).toBeUndefined();
+    expect(button('Linked devices')).toBeUndefined();
+    expect(toggle('Local backups').textContent).toContain('0 of 1 online');
+    await click('Device options for Mini');
+    await click('Rename Mini');
+    expect(memberList('Local backups').getElementsByTagName('input')).toHaveLength(1);
+});
+
+test('a non-owner can disconnect just their own offline backup after confirmation', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+    const confirm = mock((_message: string) => false);
+    const removed = mock((_device: Device) => {});
+    const failed = mock(() => {});
+    Object.defineProperty(globalThis, 'confirm', { configurable: true, value: confirm });
+    try {
+        await show({ list: [node, laptop, backup], owner: false, ownerKey: laptop.key, removed, failed });
+        await click('Device options for Archive');
+        expect(button('Remove device')).toBeUndefined();
+        expect(button('Disconnect backup')).toBeUndefined();
+        await click('Device options for Mini');
+        expect(button('Remove device')).toBeUndefined();
+        await click('Disconnect backup');
+        expect(confirm).toHaveBeenCalledWith('Disconnect Mini from this device only? Existing backups will be kept.');
+        expect(revoke).not.toHaveBeenCalled();
+        expect(removed).not.toHaveBeenCalled();
+        confirm.mockImplementation(() => true);
+        revoke.mockRejectedValueOnce(new Error('Stale device'));
+        await click('Disconnect backup');
+        expect(failed).toHaveBeenCalledTimes(1);
+        expect(removed).not.toHaveBeenCalled();
+        await click('Disconnect backup');
+        expect(revoke).toHaveBeenCalledTimes(2);
+        expect(revoke).toHaveBeenCalledWith(backup);
+        expect(removed).toHaveBeenCalledTimes(1);
+        expect(removed).toHaveBeenCalledWith(backup);
+    } finally {
+        if (original) Object.defineProperty(globalThis, 'confirm', original);
+        else Reflect.deleteProperty(globalThis, 'confirm');
+    }
+});
+
+test('a local backup does not block an ownership offer to an online Mesh member', async () => {
     online.add(laptop.key);
-    await show({ owner: true });
-    expect(root.textContent).toContain('Paired with this device only');
+    await show({ list: [backup, laptop], owner: true });
+    await click('Device options for Mini');
+    expect(button('Transfer ownership to Mini')).toBeUndefined();
+    expect(button('Remove device')).toBeUndefined();
+    expect(button('Disconnect backup')).toBeDefined();
     await click('Device options for Laptop');
-    expect(button('Transfer ownership to Laptop')).toBeUndefined();
-    expect(root.textContent).toContain('Ownership transfer requires all paired devices to be Mesh members.');
-    expect(ownership.offer).not.toHaveBeenCalled();
+    expect(button('Remove device')).toBeDefined();
+    expect(button('Disconnect backup')).toBeUndefined();
+    await click('Transfer ownership to Laptop');
+    await click('Send offer');
+    expect(ownership.offer).toHaveBeenCalledTimes(1);
+    expect(ownership.offer).toHaveBeenCalledWith(laptop);
 });
 
 test('the device list requires an explicit offer to an eligible device', async () => {
-    const options = { owner: true, justPaired: true, list: [{ ...node, roster: true as const }, laptop] };
+    const options = { owner: true, justAdded: true };
     online.add(node.key);
     await show(options);
     await click('Device options for Archive');

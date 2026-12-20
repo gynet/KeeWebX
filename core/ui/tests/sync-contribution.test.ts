@@ -10,6 +10,7 @@ test('the app binds the bundled provider through one stable set of hooks and UI 
     expect(provider.apiVersion).toBe(1);
     expect(Object.isFrozen(provider)).toBe(true);
     expect(Object.isFrozen(provider.extension)).toBe(true);
+    expect(typeof provider.canAccessDevices).toBe('function');
     expect(host.useVaultSync).toBe(provider.useLifecycle);
     expect(host.useVaultSyncEnabled).toBe(provider.useEnabled);
     expect(host.VaultSyncNotice).toBe(provider.Notice);

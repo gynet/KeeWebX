@@ -54,7 +54,7 @@ export function PauseVaultSync({ model, file }: {
         // Every entry point stops the entire vault, even if another tab
         // changed its destinations after the last report.
         const message = t('Stop syncing {} with all devices and storage destinations?', name) + '\n\n' +
-            t('This cancels queued uploads and clears local storage receipts. Saved files, version history and device pairings are kept.');
+            t('This cancels queued uploads and clears local storage receipts. Saved files, version history and your device list are kept.');
         if (!confirm(message)) return;
         setBusy(true);
         try { await runtime(model).pauseVault(file); }

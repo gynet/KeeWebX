@@ -1,8 +1,11 @@
 import { afterAll, expect, mock, test } from 'bun:test';
+import { nonce, type Identity } from '@keewebx/crypto';
 import { pair } from '@keewebx/p2p/pairing';
 import type { PairTransport } from '@keewebx/p2p/transport';
 import { link, me, network } from '../../../shared/p2p/tests/link';
 import { devicePairing } from '../device-pairing';
+import { requestLifetime, type JoinRequest } from '../join-request';
+import { parseDeviceInvitation, type MemberInvitationHost } from '../member-invitation';
 import type { Device } from '../store';
 
 const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -17,6 +20,194 @@ function hide(hidden: boolean) {
     page.hidden = hidden;
     page.dispatchEvent(new Event('visibilitychange'));
 }
+
+function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost>) {
+    const devices = { find: mock(async () => undefined), commit: mock(async (device: Device) => device) };
+    const installed = mock(() => {});
+    const events = {
+        current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string) => {}),
+        paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
+    };
+    const saveRequest = mock(async (request: JoinRequest, current: () => boolean) => {
+        expect(current()).toBe(true);
+        await options.saveRequest?.(request, current);
+    });
+    const attempt = devicePairing({
+        transport, network, name: 'Browser', membership: {}, ...options, saveRequest,
+        active: () => true, identity: async () => identity, devices, installed, ended() {}
+    }, events);
+    function expectNoDevice() {
+        expect(devices.find).not.toHaveBeenCalled();
+        expect(devices.commit).not.toHaveBeenCalled();
+        expect(installed).not.toHaveBeenCalled();
+        expect(events.paired).not.toHaveBeenCalled();
+    }
+    return { ...attempt, ...events, saveRequest, expectNoDevice };
+}
+
+async function memberInvite(names = true) {
+    const wire = link();
+    const transport: PairTransport = {
+        open: (...args) => ({ ...wire.transport.open(...args), deviceNames: names, liveCatalog: true })
+    };
+    const [owner, inviter, applicant] = await Promise.all([me(), me(), me()]);
+    const membership = { networkId: nonce(), ownerKey: owner.publicKey };
+    const member = browser(transport, inviter, { memberInvite: true, membership, name: 'Inviter' });
+    const issuer = await member.start();
+    const text = member.invite.mock.calls[0][0];
+    const parsed = parseDeviceInvitation(text);
+    if (parsed.version !== 'kwxm1') throw Error('expected member invitation');
+    return { wire, transport, membership, owner, inviter, applicant, member, issuer, text, parsed };
+}
+
+test('member and applicant stage the same request and report it only after mutual receipts', async () => {
+    const { wire, transport, membership, inviter, applicant, member, issuer, text, parsed } = await memberInvite();
+    const joining = browser(transport, applicant, { name: '  Mobile  ' });
+    try {
+        await joining.start(text);
+        await wire.handshake();
+        expect(member.compare.mock.calls[0][0]).toBe(joining.compare.mock.calls[0][0]);
+        expect(member.saveRequest).not.toHaveBeenCalled();
+        expect(joining.saveRequest).not.toHaveBeenCalled();
+        await issuer.accept!();
+        while (wire.queue.length && !member.saveRequest.mock.calls.length) await wire.step();
+        expect(member.requested).not.toHaveBeenCalled();
+        expect(joining.requested).not.toHaveBeenCalled();
+        await wire.drain();
+        wire.endpoints.at(-1)!.events.closed();
+        for (const side of [member, joining]) {
+            expect(side.saveRequest).toHaveBeenCalledTimes(1);
+            expect(side.requested).toHaveBeenCalledTimes(1);
+            expect(side.failed).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+        const [request, current] = member.saveRequest.mock.calls[0];
+        expect(current()).toBe(false);
+        expect(request).toEqual(joining.saveRequest.mock.calls[0][0]);
+        expect(request).toEqual({
+            ...membership, inviterKey: inviter.publicKey, applicantKey: applicant.publicKey, applicantName: 'Mobile',
+            expiresAt: parsed.expiry + requestLifetime, secret: expect.stringMatching(/^[a-f0-9]{64}$/)
+        });
+        expect(text).not.toContain(request.secret);
+    } finally { member.cancel(); joining.cancel(); }
+});
+
+test('an owner invitation still adds the device without staging a member request', async () => {
+    const wire = link();
+    const [owner, applicant] = await Promise.all([me(), me()]);
+    const membership = { networkId: nonce(), ownerKey: owner.publicKey };
+    const inviting = browser(wire.transport, owner, { membership });
+    const joining = browser(wire.transport, applicant, {});
+    try {
+        const issuer = await inviting.start();
+        const text = inviting.invite.mock.calls[0][0];
+        expect(parseDeviceInvitation(text).version).toBe('kwx3');
+        await joining.start(text);
+        await wire.handshake();
+        await issuer.accept!();
+        await wire.drain();
+        wire.endpoints.at(-1)!.events.closed();
+        for (const [side, peer] of [[inviting, applicant], [joining, owner]] as const) {
+            expect(side.paired).toHaveBeenCalledWith(expect.objectContaining({ ...membership, key: peer.publicKey, roster: true }));
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            expect(side.requested).not.toHaveBeenCalled();
+            expect(side.failed).not.toHaveBeenCalled();
+        }
+    } finally { inviting.cancel(); joining.cancel(); }
+});
+
+test.each(['network', 'owner', 'bare'])('the member handshake binds the intended target (%s)', async change => {
+    const { wire, transport, member, applicant, text, parsed } = await memberInvite();
+    const joining = browser(transport, applicant, {});
+    const tampered = change === 'network' ? text.replace(parsed.networkId, nonce()) :
+        change === 'owner' ? text.replace(parsed.ownerKey, (await me()).publicKey) : parsed.invitation;
+    try {
+        await joining.start(tampered);
+        await expect(wire.handshake()).rejects.toThrow('signature');
+        for (const side of [member, joining]) {
+            expect(side.compare).not.toHaveBeenCalled();
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+    } finally { member.cancel(); joining.cancel(); }
+});
+
+test('only members can issue requests and only detached browsers can scan them', async () => {
+    const { wire, transport, member, owner, applicant, membership, text, parsed } = await memberInvite();
+    const initial = wire.endpoints.length;
+    try {
+        for (const [identity, options, code] of [
+            [owner, { memberInvite: true, membership }, undefined],
+            [applicant, { memberInvite: true }, undefined],
+            [applicant, { memberInvite: true, membership }, parsed.invitation],
+            [applicant, { membership }, text],
+            [applicant, { membership: undefined }, text],
+            [owner, {}, text]
+        ] as const) {
+            const side = browser(transport, identity, options);
+            await expect(side.start(code)).rejects.toThrow();
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+        expect(wire.endpoints).toHaveLength(initial);
+    } finally { member.cancel(); }
+});
+
+test('a Headless approval in the request scope cannot trigger a browser join', async () => {
+    const wire = link();
+    const transport: PairTransport = {
+        open: (...args) => ({ ...wire.transport.open(...args), deviceNames: true, liveCatalog: true })
+    };
+    const [owner, node, applicant] = await Promise.all([me(), me(), me()]);
+    const target = ['kwxm1', nonce(), owner.publicKey];
+    const joining = browser(transport, applicant, {});
+    const nodeSaved = mock(async () => {});
+    let text = '';
+    const issuer = await pair(transport, node, JSON.stringify(target), network, undefined, {
+        role: 'headless', deviceName: 'Node', current: () => true, paired: nodeSaved,
+        invite(inner) { text = JSON.stringify([...target, parseDeviceInvitation(inner).expiry, inner]); },
+        compare() {}, failed() {}, complete() {}
+    });
+    try {
+        await joining.start(text);
+        await wire.handshake();
+        await issuer.accept!();
+        await wire.drain();
+        expect(joining.failed).toHaveBeenCalledWith('interrupted');
+        expect(nodeSaved).not.toHaveBeenCalled();
+        expect(joining.saveRequest).not.toHaveBeenCalled();
+        expect(joining.requested).not.toHaveBeenCalled();
+        joining.expectNoDevice();
+    } finally { issuer.stop(); joining.cancel(); }
+});
+
+test.each(['no-name', 'storage', 'cancel'])('incomplete request never reports admission (%s)', async action => {
+    const { wire, transport, member, issuer, applicant, text } = await memberInvite(action !== 'no-name');
+    const joining = browser(transport, applicant, {
+        async saveRequest() {
+            if (action === 'storage') throw Error('write failed');
+        }
+    });
+    try {
+        const scanner = await joining.start(text);
+        await wire.handshake();
+        if (action === 'cancel') scanner.stop();
+        await issuer.accept!();
+        if (action === 'storage') {
+            // A receipt queued by the inviter reaches the closed scanner.
+            await expect(wire.drain()).rejects.toThrow('closed');
+            expect(joining.saveRequest).toHaveBeenCalledTimes(1);
+            expect(joining.failed).toHaveBeenCalledWith('interrupted');
+        } else {
+            await wire.drain();
+            expect(joining.saveRequest).not.toHaveBeenCalled();
+        }
+        for (const side of [member, joining]) {
+            expect(side.requested).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+    } finally { member.cancel(); joining.cancel(); }
+});
 
 // Exercise the actual pairing protocol with an in-memory device directory.
 // Neither side has an app model, vault, catalog or sharing service.

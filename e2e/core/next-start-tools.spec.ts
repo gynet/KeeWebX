@@ -7,7 +7,7 @@ for (const width of [320, 390, 1280]) test(`vault actions and direct utilities a
     const side = page.locator('.start__side');
     const actions = side.locator('button.add-row');
     await expect(actions).toHaveText([
-        'Open a file', 'Create a vault', 'Connect to WebDAV', 'Pair a device', 'Import XML or CSV', 'Try the demo'
+        'Open a file', 'Create a vault', 'Connect to WebDAV', 'Set up Mesh', 'Import XML or CSV', 'Try the demo'
     ]);
     await expect(actions.locator('.add-row__icon svg')).toHaveCount(6);
     await expect(side.locator('summary')).toHaveCount(0);
@@ -34,7 +34,7 @@ for (const width of [320, 390, 1280]) test(`vault actions and direct utilities a
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    const pair = side.getByRole('button', { name: 'Pair a device', exact: true });
+    const pair = side.getByRole('button', { name: 'Set up Mesh', exact: true });
     await pair.click();
     const mesh = page.getByRole('main', { name: 'Mesh', exact: true });
     await expect(mesh.getByRole('tab', { selected: true })).toHaveAccessibleName('Devices');

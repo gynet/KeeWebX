@@ -20,7 +20,7 @@ export function MeshConflicts({ model }: { model: AppModel }) {
             const token = ++version;
             const epoch = access.epoch;
             const next: VaultConflict[] = [];
-            let paired: Device[] | undefined;
+            let directory: Device[] | undefined;
             if (sync.config.enabled) {
                 for (const file of model.files) if (eligible(model, file)) {
                     const record = await state(file.id);
@@ -29,13 +29,13 @@ export function MeshConflicts({ model }: { model: AppModel }) {
                         const { pending, pendingHead } = peer;
                         if (!pending || peer.paused || peer.removed) continue;
                         // Missing labels must never hide an outstanding review.
-                        paired ??= await devices().catch(() => []);
+                        directory ??= await devices().catch(() => []);
                         if (token !== version || !access.isCurrent(epoch)) return;
                         const noHistory = !peer.conflictBase && !peer.head && !peer.confirmed && !peer.base;
                         const ready = () => access.isCurrent(epoch) && sync.config.enabled && clean(model, file);
                         next.push({
                             id: [epoch, file.id, peer.key, peer.grantId, pendingHead, peer.conflictBase, file.editSeq, noHistory].join('/'),
-                            file, device: deviceName({ key: peer.key, name: memberName(peer, paired) }), ready,
+                            file, device: deviceName({ key: peer.key, name: memberName(peer, directory) }), ready,
                             async load() {
                                 const current = () => check(ready(), 'stale review');
                                 const host = vaultHost(model, file, peer, current, true);

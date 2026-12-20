@@ -33,7 +33,7 @@ let stage = 'enable';
 try {
     if (!/iPhone/.test(navigator.userAgent) || innerWidth >= 760) throw Error('Expected an iPhone');
     activateControl(await wait(() => [...document.querySelectorAll('.add-row')].find(el =>
-        !el.disabled && el.getClientRects().length && el.textContent.trim() === 'Pair a device')));
+        !el.disabled && el.getClientRects().length && el.textContent.trim() === 'Set up Mesh')));
     const toggle = await visible('.device-sync__toggle input');
     if (!toggle.checked) activateControl(toggle);
     await visible('.device-sync__choices button');

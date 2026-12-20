@@ -170,6 +170,7 @@ export const UI_ICON_MAP = {
     forward: 'caret-right',
     file: 'file-text',
     browser: 'browser',
+    tablet: 'device-tablet',
     'puzzle-piece': 'puzzle-piece',
     'file-lock': 'file-lock',
     cloud: 'cloud',

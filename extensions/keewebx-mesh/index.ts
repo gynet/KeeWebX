@@ -2,7 +2,7 @@ import type { SyncContribution } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { runtime, useMesh, useMeshEnabled } from './runtime';
 import { useWithdrawnCopies } from './withdrawn-copies';
-import { canPairDevice } from './host';
+import { canAccessDevices } from './host';
 import { queueRemovals } from './store';
 import { checkLocalFileChange, PauseVaultSync, useDeviceSelection } from './vault-sync-method';
 import { MeshNotice, VaultDeviceStatus } from './vault-status';
@@ -25,7 +25,7 @@ export const contribution = {
     Pause: PauseVaultSync,
     useLifecycle: useMesh,
     useEnabled: useMeshEnabled,
-    canPair: canPairDevice,
+    canAccessDevices,
     refresh: model => runtime(model).refresh(),
     acceptCopy: (model, file, source, bytes) => runtime(model).acceptCopy(file, source, bytes),
     useWithdrawnCopies,

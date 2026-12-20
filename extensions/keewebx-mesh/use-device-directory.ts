@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
-import { canPairDevice } from './host';
+import { canAccessDevices } from './host';
 import { runtime } from './runtime';
 import { deviceDirectory, type Device, type DeviceDirectory } from './store';
 
 const retryDelays = [500, 1500, 5000];
 const readTimeout = 5000;
-const samePair = (a: Device, b: Device) => a.key === b.key && a.secret === b.secret;
+const sameLink = (a: Device, b: Device) => a.key === b.key && a.secret === b.secret;
 
 // Read the profile's device list independently of vaults and peer presence.
-export function usePairedDevices(model: AppModel) {
+export function useDeviceDirectory(model: AppModel) {
     const sync = runtime(model);
     const version = sync.deviceListVersion;
     const access = getSessionAccess(model);
     const epoch = access.epoch;
-    const canPair = canPairDevice(model);
-    const [paired, setPaired] = useState<Device>();
+    const canManageDevices = canAccessDevices(model);
+    const [lastAdded, setLastAdded] = useState<Device>();
     const [known, setKnown] = useState<Partial<DeviceDirectory> & { version: string; devices: Device[] }>();
     const [failed, setFailed] = useState(false);
     const [request, refresh] = useState(0);
@@ -29,7 +29,7 @@ export function usePairedDevices(model: AppModel) {
         document.addEventListener('visibilitychange', resume);
         document.addEventListener('resume', resume);
         const stop = access.subscribeInvalidation(() => {
-            setPaired(undefined);
+            setLastAdded(undefined);
             setKnown(undefined);
             retry();
         });
@@ -43,8 +43,8 @@ export function usePairedDevices(model: AppModel) {
     }, [access, retry]);
 
     useEffect(() => {
-        if (!canPair) {
-            setPaired(undefined);
+        if (!canManageDevices) {
+            setLastAdded(undefined);
             setKnown(undefined);
             setFailed(false);
             return;
@@ -55,7 +55,7 @@ export function usePairedDevices(model: AppModel) {
         function read() {
             const id = ++attempt;
             const current = () => active && id === attempt && access.isCurrent(epoch) &&
-                version === sync.deviceListVersion && canPairDevice(model);
+                version === sync.deviceListVersion && canAccessDevices(model);
             if (!current()) return;
             const fail = () => {
                 if (!current()) return;
@@ -71,20 +71,20 @@ export function usePairedDevices(model: AppModel) {
                 clearTimeout(timer);
                 setFailed(false);
                 setKnown({ version, ...directory });
-                setPaired(previous => previous && directory.devices.some(d => samePair(d, previous)) ? previous : undefined);
+                setLastAdded(previous => previous && directory.devices.some(d => sameLink(d, previous)) ? previous : undefined);
             }, fail);
         }
         read();
         return () => { active = false; clearTimeout(timer); };
-    }, [model, sync, version, access, epoch, canPair, request]);
+    }, [model, sync, version, access, epoch, canManageDevices, request]);
 
     function added(device: Device) {
-        if (!access.isCurrent(epoch) || !canPairDevice(model)) return;
-        setPaired(device);
+        if (!access.isCurrent(epoch) || !canAccessDevices(model)) return;
+        setLastAdded(device);
         // Both sides have confirmed persistence. Do not wait on a second
         // storage read to show the row. Presence still comes from the session.
         setKnown(previous => {
-            if (previous?.devices.some(d => samePair(d, device))) return previous;
+            if (previous?.devices.some(d => sameLink(d, device))) return previous;
             const others = previous?.devices.filter(d => d.key !== device.key) ?? [];
             return { version: sync.deviceListVersion, devices: [...others, device],
                 network: previous?.network?.phase === 'joined' ? previous.network : undefined };
@@ -92,20 +92,20 @@ export function usePairedDevices(model: AppModel) {
         retry();
     }
     function removed(device: Device) {
-        setPaired(previous => previous && samePair(previous, device) ? undefined : previous);
+        setLastAdded(previous => previous && sameLink(previous, device) ? undefined : previous);
         setKnown(previous => previous && {
-            ...previous, rosterVersion: undefined, devices: previous.devices.filter(d => !samePair(d, device))
+            ...previous, rosterVersion: undefined, devices: previous.devices.filter(d => !sameLink(d, device))
         });
     }
-    const list = canPair ? known?.devices ?? [] : [];
+    const list = canManageDevices ? known?.devices ?? [] : [];
     function checkAgain() {
         if (!list.length) setKnown(undefined);
-        if (canPairDevice(model)) sync.peerSessions.rescan();
+        if (canAccessDevices(model)) sync.peerSessions.rescan();
         retry();
     }
-    return { list, paired, added, removed, canPair, retry: checkAgain,
-        network: canPair && !failed ? known?.network : undefined,
-        pendingOwnership: canPair && !failed ? known?.pendingOwnership : undefined,
-        rosterVersion: canPair && !failed ? known?.rosterVersion : undefined,
-        failed: canPair && failed, loading: canPair && !list.length && known?.version !== version };
+    return { list, lastAdded, added, removed, canManageDevices, retry: checkAgain,
+        network: canManageDevices && !failed ? known?.network : undefined,
+        pendingOwnership: canManageDevices && !failed ? known?.pendingOwnership : undefined,
+        rosterVersion: canManageDevices && !failed ? known?.rosterVersion : undefined,
+        failed: canManageDevices && failed, loading: canManageDevices && !list.length && known?.version !== version };
 }

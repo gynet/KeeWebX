@@ -204,8 +204,8 @@ test('offline history repair appears only for an editing member inside the advan
     await reopen(page, password, 'Travel');
     const enabled = await openSyncPanel(page, 'Devices');
     await enabled.check();
-    await expandMembers(page);
-    const peer = (name: string) => page.locator('.device-sync__peer').filter({ hasText: name });
+    const linked = await expandMembers(page, 'Linked devices');
+    const peer = (name: string) => linked.locator('.device-sync__peer').filter({ hasText: name });
     const action = { name: 'Repair version history', exact: true, includeHidden: true };
     for (const name of ['Maple', 'Birch', 'Pine']) await expect(peer(name)).toBeVisible();
     await expect(page.getByRole('button', action)).toHaveCount(0);

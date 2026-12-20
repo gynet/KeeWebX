@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { installVaultFixtures, modelFixture } from './vault-fixture';
 
 const { access, cache, preferences } = installVaultFixtures(() => { throw Error('Unexpected vault read'); });
-const { canPairDevice } = await import('../host');
+const { canAccessDevices } = await import('../host');
 
 beforeEach(() => {
     access.state = 'open';
@@ -13,27 +13,27 @@ beforeEach(() => {
 test('a browser can manage devices before opening a vault and after closing its last one', () => {
     const { model, file, files, fileInfos, info } = modelFixture();
     files.length = fileInfos.length = 0;
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     fileInfos.push(info);
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     files.push(file);
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     file.active = false;
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     files.length = 0;
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     const reloaded = modelFixture();
     reloaded.files.length = 0;
-    expect(canPairDevice(reloaded.model)).toBe(true);
+    expect(canAccessDevices(reloaded.model)).toBe(true);
 });
 
 test('demo files do not change the device policy', () => {
     const { model, file, fileInfos } = modelFixture();
     fileInfos.length = 0;
     file.demo = true;
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
     cache.enabled = false;
-    expect(canPairDevice(model)).toBe(false);
+    expect(canAccessDevices(model)).toBe(false);
 });
 
 test('device access never reads open files, saved vaults or a legacy vault binding', () => {
@@ -45,7 +45,7 @@ test('device access never reads open files, saved vaults or a legacy vault bindi
             return Reflect.get(target, name, receiver);
         }
     });
-    expect(canPairDevice(isolated)).toBe(true);
+    expect(canAccessDevices(isolated)).toBe(true);
     expect(preferences.get('deviceSync.management.v1')).toBe('invalid');
 });
 
@@ -53,9 +53,9 @@ test('device access pauses during app suspension and resumes on returning to the
     const { model, files } = modelFixture();
     for (const phase of ['securing', 'recovery-required', 'closed']) {
         access.state = phase;
-        expect(canPairDevice(model)).toBe(false);
+        expect(canAccessDevices(model)).toBe(false);
     }
     files.length = 0;
     access.state = 'open';
-    expect(canPairDevice(model)).toBe(true);
+    expect(canAccessDevices(model)).toBe(true);
 });

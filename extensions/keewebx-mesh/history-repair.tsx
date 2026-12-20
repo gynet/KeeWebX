@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from 'app/i18n';
 import type { AppModel } from 'models/app-model';
-import { canPairDevice } from './host';
+import { canAccessDevices } from './host';
 import { existingRegistry } from './network/registry';
 import { runtime } from './runtime';
 import { cacheDb } from './store';
@@ -29,7 +29,7 @@ export function HistoryRepair({ model, peer, offline }: { model: AppModel; peer:
         const current = () => view.signal.throwIfAborted();
         setStatus('hidden');
         async function inspect() {
-            if (!canPairDevice(model)) return;
+            if (!canAccessDevices(model)) return;
             const network = await existingRegistry(await cacheDb(), current);
             if (!network) return;
             try {

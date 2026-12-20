@@ -40,13 +40,22 @@ export function memberAlias(device: DeviceNames): string {
 interface NamedMember { key: string; name: string }
 
 // A cleared alias intentionally overrides the older name saved on a receipt.
-// Keep the historical name only when that device is no longer paired.
-export function memberName(peer: NamedMember, paired: readonly NamedMember[]) {
-    return paired.find(device => device.key === peer.key)?.name ?? peer.name;
+// Keep the historical name only when that device is no longer listed.
+export function memberName(peer: NamedMember, directory: readonly NamedMember[]) {
+    return directory.find(device => device.key === peer.key)?.name ?? peer.name;
 }
 
 export function memberKind(value: unknown): MemberKind | undefined {
     return value === 'headless' ? value : browserKinds.find(kind => kind === value);
+}
+
+// The reported form only refines the icon, never the role or the local label.
+export function memberIcon(kind?: MemberKind, form?: 'mobile' | 'tablet' | 'desktop') {
+    if (kind === 'headless') return 'server';
+    if (kind === 'desktop') return 'desktop';
+    if (form === 'tablet') return 'tablet';
+    if (kind === 'mobile' || form === 'mobile') return 'mobile';
+    return form === 'desktop' ? 'desktop' : 'browser';
 }
 
 // Headless is a pairing role, including for records that predate network IDs.

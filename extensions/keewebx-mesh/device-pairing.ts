@@ -1,6 +1,7 @@
 import type { Identity } from '@keewebx/crypto';
-import { pair, type PairEvents } from '@keewebx/p2p/pairing';
+import { pair, type PairEvents, type PairFailure } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
+import { pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
 import { PairingFocus } from './pairing-focus';
 import { pairingRecord, type ConfirmReplacement, type PairingFailure, type PairingStore } from './pairing-record';
 import type { Device } from './store';
@@ -10,13 +11,12 @@ export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'curren
     awaitingForeground?(): void;
     failed(reason?: PairingFailure): void;
     paired(device: Device): void;
+    requested?(): void;
 }
 
-interface PairingHost {
+interface PairingHost extends MemberInvitationHost {
     transport: PairTransport;
     network: Network;
-    name: string;
-    membership?: PairEvents['membership'];
     identity(): Promise<Identity>;
     devices: PairingStore;
     active(): boolean;
@@ -60,17 +60,38 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     }
     async function start(invitation?: string) {
         try {
+            const scanned = invitation === undefined ? undefined : parseDeviceInvitation(invitation);
             const identity = await host.identity();
             if (!visible()) throw Error('inactive pairing');
             document.addEventListener('visibilitychange', visibility);
-            job = await pair(host.transport, identity, 'device', host.network, invitation, {
+            const common = {
                 current: () => active() && (!document.hidden || focus.canWait),
-                role: 'browser', deviceName: host.name, membership: host.membership,
                 invite: events.invite, negotiating: events.negotiating, retrying: events.retrying,
-                compare(code) {
+                compare(code: string) {
                     if (invitation !== undefined) focus.showCode();
                     events.compare(code);
                 },
+                failed(reason?: PairFailure) {
+                    if (stopped) return;
+                    stop();
+                    events.failed(record.reason(reason));
+                }
+            };
+            if (host.memberInvite || scanned?.version === 'kwxm1') {
+                job = await pairForRequest(host.transport, identity, host.network, host, scanned, {
+                    ...common, visible,
+                    async beforeJoin() {
+                        try { return await foreground() && visible(); }
+                        finally { focus.stop(); }
+                    },
+                    complete() {
+                        if (!visible()) return cancel();
+                        stop();
+                        events.requested?.();
+                    }
+                });
+            } else job = await pair(host.transport, identity, 'device', host.network, invitation, {
+                ...common, role: 'browser', deviceName: host.name, membership: host.membership,
                 async beforeJoin(key, kind) {
                     try {
                         if (kind === 'headless' && host.membership && !host.membership.networkId) {
@@ -89,11 +110,6 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                     if (!record.installed || !visible()) return cancel();
                     stop();
                     events.paired(record.installed);
-                },
-                failed(reason) {
-                    if (stopped) return;
-                    stop();
-                    events.failed(record.reason(reason));
                 }
             });
             if (stopped) job.stop();

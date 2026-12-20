@@ -184,7 +184,7 @@ function nodeFixture(executable: string, root: string) {
         },
         checkDevices(count: number) {
             if (run('devices', '--profile', profile) !== 'Saved devices: ' + count + '.') {
-                throw Error('Unexpected number of paired devices');
+                throw Error('Unexpected number of saved device links');
             }
         },
         checkEmpty() {
@@ -260,13 +260,15 @@ test.beforeEach(async ({ page }) => {
 });
 
 function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
-    const panel = page.locator('.device-sync__pair');
+    const panel = page.locator('.device-sync__setup');
     const comparison = panel.locator('.device-sync__code');
-    const devices = page.getByRole('region', { name: 'Paired devices' });
+    const devices = page.getByRole('region', { name: 'Mesh members' });
     const member = devices.locator('.device-sync__member-name strong');
     const status = devices.locator('.device-sync__member [data-presence]');
     const meshBackup = page.locator('.device-sync__vault .vault-headless');
-    const homeBackup = page.locator(':is(.side__content, .open-vaults__item) > .vault-headless');
+    const home = page.locator(':is(.side__content, .open-vaults__item)');
+    const panelStatus = home.locator(':scope > details.vault-p2p');
+    const homeBackup = panelStatus.locator('.vault-headless');
     const share = page.getByRole('checkbox', { name: `Share ${vaultName} with all members`, exact: true });
     async function confirmed(backup: Locator, name = deviceName) {
         await expect(backup).toBeVisible({ timeout: 30_000 });
@@ -275,6 +277,18 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await expect(backup).toHaveAttribute('data-backup', 'confirmed', { timeout: 30_000 });
         await expect(backup).toContainText('Backup confirmed for this version');
         await expect(page.getByText('Waiting for the other device')).toHaveCount(0);
+    }
+    async function confirmedAtHome(initial = false) {
+        const summary = panelStatus.locator('summary');
+        await expect(summary).toHaveText('Mesh · 1 of 1 confirmed', { timeout: 30_000 });
+        await expect(home.locator(':scope > .vault-headless, :scope > .vault-share')).toHaveCount(0);
+        if (initial) await expect(panelStatus).toHaveJSProperty('open', false);
+        if (!await panelStatus.evaluate(el => (el as HTMLDetailsElement).open)) {
+            await expect(homeBackup).toBeHidden();
+            await summary.click();
+        }
+        await confirmed(homeBackup);
+        await expect(panelStatus.locator('strong')).toHaveText([deviceName]);
     }
     async function online(node: ReturnType<typeof startNode>) {
         await expandMembers(page);
@@ -288,11 +302,11 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await expect(mesh.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
     }
     async function approveReplacement() {
-        const replace = panel.getByRole('button', { name: 'Replace pairing', exact: true });
+        const replace = panel.getByRole('button', { name: 'Replace connection', exact: true });
         await replace.waitFor({ timeout: 45_000 });
         await expectLockedProfile();
         await expect(member).toHaveCount(1);
-        await expect(page.locator('.device-sync__paired')).toHaveCount(0);
+        await expect(page.locator('.device-sync__added')).toHaveCount(0);
         // The CLI has confirmed the code, but neither side may commit before consent.
         cli.checkDevices(0);
         await replace.click();
@@ -307,7 +321,7 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     async function resumeAfterApproval(displayed: string) {
         try {
             // Check both sides once the browser has actually received the approval.
-            await page.locator('.device-sync__pair[data-awaiting-foreground="true"]')
+            await page.locator('.device-sync__setup[data-awaiting-foreground="true"]')
                 .waitFor({ state: 'attached', timeout: 30_000 });
             if (await comparison.innerText({ timeout: 5000 }) !== displayed) throw Error('The comparison changed while hidden');
             await expect(member).toHaveCount(0);
@@ -342,12 +356,12 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         cli.checkDevices(1);
         return node;
     }
-    return { devices, member, status, meshBackup, homeBackup, share, confirmed,
+    return { devices, member, status, meshBackup, homeBackup, share, confirmed, confirmedAtHome,
         online, pair, expectLockedProfile };
 }
 
 test('start pairs once and stays online, restart reuses the pairing and unpair keeps the backup', async ({ page, cli }) => {
-    const { devices, member, status, meshBackup, homeBackup, share, confirmed, online, pair } =
+    const { devices, member, status, meshBackup, homeBackup, share, confirmed, confirmedAtHome, online, pair } =
         meshPanel(page, cli);
     // The same start process must pair, stay alive and accept the browser's first catalog.
     const first = await pair('new');
@@ -414,7 +428,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const browse = page.getByRole('button', { name: 'Browse vault', exact: true });
     const mobile = await browse.isVisible();
     if (mobile) await browse.click();
-    await confirmed(homeBackup);
+    await confirmedAtHome(true);
     checkInitialExport();
     cli.checkBackup();
 
@@ -429,7 +443,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
             await page.waitForTimeout(Math.max(0, 50_000 - (Date.now() - started)));
             await expect(homeBackup).not.toHaveAttribute('data-presence', 'online');
         });
-        await confirmed(homeBackup);
+        await confirmedAtHome();
         checkInitialExport();
         cli.checkBackup();
     }
@@ -447,7 +461,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await second.snapshot('saved');
     await expect(devices).toHaveCount(0);
     if (mobile) await browse.click();
-    await confirmed(homeBackup);
+    await confirmedAtHome();
     const checkEditedExport = await cli.verifyExport(title);
     if (mobile) await browse.click();
     await cli.expectDeliverySince(beforeEdit);
@@ -497,7 +511,7 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     // Keep both its identity and the browser's previous pairing intact.
     rmSync(cli.invitationFile);
     await page.reload();
-    await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up Mesh', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
     await expandMembers(page);
     await expectLockedProfile();
