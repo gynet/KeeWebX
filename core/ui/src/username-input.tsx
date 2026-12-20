@@ -39,7 +39,7 @@ export function UsernameInput({ model, value, hidden, onInput }: {
                 if (event.key === 'Enter' && open && suggestions[index]) { event.preventDefault(); choose(suggestions[index]); }
             }} />
         {suggestions.length > 0 && <span id="username-suggestions" role="listbox" aria-label={t('Username suggestions')}
-            style={{ display: 'block', border: '1px solid var(--kx-line)', borderRadius: '8px', padding: '4px', background: 'var(--kx-bg)' }}>
+            class="kx-options">
             {suggestions.map((name, i) => <button id={`username-suggestion-${i}`} type="button" role="option"
                 aria-selected={index === i} tabIndex={-1} class="nav-row" style={{ width: '100%', overflowWrap: 'anywhere' }}
                 onPointerDown={event => event.preventDefault()} onClick={() => choose(name)}>{name}</button>)}

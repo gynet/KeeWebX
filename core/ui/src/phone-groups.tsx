@@ -1,3 +1,4 @@
+import { Icon } from 'ui-kit/icons';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
@@ -45,15 +46,15 @@ export function PhoneGroups({ model, files, initial, initialActions = false, onC
         onClick={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}>
         <header class="phone-groups__header">
             <h2>{t('Groups')}</h2>
-            <button type="button" class="phone-groups__icon" aria-label={t('Close groups')} onClick={onClose}>×</button>
+            <button type="button" class="phone-groups__icon" aria-label={t('Close groups')} onClick={onClose}><Icon name="times" size={20} /></button>
         </header>
         <div class="phone-groups__location">
             <div class="phone-groups__title">
                 <button type="button" class="phone-groups__icon" aria-label={t('Parent group')} disabled={!group}
-                    onClick={() => navigate(group?.parentGroup ?? undefined)}>‹</button>
+                    onClick={() => navigate(group?.parentGroup ?? undefined)}><Icon name="back" size={20} /></button>
                 <h3 ref={heading} tabIndex={-1}>{group ? <><GroupIcon group={group} /><span class="phone-groups__name">{group.title}</span></> : t('Open vaults')}</h3>
                 {group && <button ref={more} type="button" class="phone-groups__icon" aria-label={t('Group actions')}
-                    aria-expanded={actions} aria-controls="phone-group-actions" onClick={() => setActions(!actions)}>⋯</button>}
+                    aria-expanded={actions} aria-controls="phone-group-actions" onClick={() => setActions(!actions)}><Icon name="ellipsis-h" size={21} /></button>}
             </div>
             {group && <p class="phone-groups__path">{file!.name} · {path}</p>}
         </div>
@@ -76,7 +77,7 @@ export function PhoneGroups({ model, files, initial, initialActions = false, onC
                 <p class="phone-groups__caption">{t(group ? 'Subgroups' : 'Choose a vault root')}</p>
                 {children.map(child => <button key={child.id} data-group-id={child.id} type="button" class="phone-groups__row" onClick={() => navigate(child)}>
                     <GroupIcon group={child} /><span>{child.title}{!group && <small>{(child.file as FileModel).name}</small>}</span>
-                    <span aria-hidden="true">›</span>
+                    <Icon name="forward" />
                 </button>)}
                 {group && !children.length && <p class="phone-groups__empty">{t('No subgroups')}</p>}
             </div>

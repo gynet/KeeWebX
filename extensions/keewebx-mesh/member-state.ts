@@ -1,7 +1,9 @@
 import { normalizeDeviceName } from '@keewebx/p2p/session';
 
-export type MemberKind = 'desktop' | 'mobile' | 'headless';
-export type MemberLabel = { kind: MemberKind | undefined } | { name: string };
+export const browserKinds = ['desktop', 'mobile'] as const;
+type BrowserKind = typeof browserKinds[number];
+export type MemberKind = BrowserKind | 'headless';
+export type MemberLabel = { kind: BrowserKind | undefined } | { name: string };
 export type SessionPresence = 'online' | 'connecting' | 'disconnected';
 export type Presence = SessionPresence | 'paused' | 'offline';
 
@@ -44,7 +46,14 @@ export function memberName(peer: NamedMember, paired: readonly NamedMember[]) {
 }
 
 export function memberKind(value: unknown): MemberKind | undefined {
-    return value === 'desktop' || value === 'mobile' || value === 'headless' ? value : undefined;
+    return value === 'headless' ? value : browserKinds.find(kind => kind === value);
+}
+
+// Headless is a pairing role, including for records that predate network IDs.
+export function browserLabel(current: MemberKind | undefined, value: unknown): BrowserKind | undefined {
+    const kind = memberKind(value);
+    if (current === 'headless' || kind === 'headless' || kind !== value) throw Error('fixed peer role');
+    return kind;
 }
 
 // Only current sessions count. A saved receipt, pending review or a reachable

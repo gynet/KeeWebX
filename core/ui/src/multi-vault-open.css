@@ -1,8 +1,47 @@
-.multi-vault-open { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--kx-bg); color: var(--kx-text); box-sizing: border-box; }
+.multi-vault-open {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: var(--kx-canvas, var(--kx-side));
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    color: var(--kx-text);
+}
 .multi-vault-open[open] { display: flex; flex-direction: column; }
-.multi-vault-open::backdrop { background: var(--kx-bg); }
-.multi-vault-open__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; padding: 12px 20px; border-bottom: 1px solid var(--kx-line); }
-.multi-vault-open__header h1 { margin: 0; font-size: 20px; }
-.multi-vault-open__header p { margin: 4px 0 0; font-size: 13px; }
+.multi-vault-open::backdrop { background: var(--kx-side); }
+.multi-vault-open__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kx-space-3);
+    flex: none;
+    padding: max(var(--kx-space-3), env(safe-area-inset-top)) var(--kx-gutter) var(--kx-space-3);
+    background: var(--kx-content, var(--kx-bg));
+    border-bottom: 1px solid var(--kx-line);
+    overflow-wrap: anywhere;
+}
+.multi-vault-open__header h1 {
+    margin: 0;
+    font-size: var(--kx-font-lg);
+    font-weight: var(--kx-weight-title);
+    letter-spacing: -.015em;
+}
+.multi-vault-open__header p {
+    margin: var(--kx-space-1) 0 0;
+    color: var(--kx-muted);
+    font-size: var(--kx-font-sm);
+}
+.multi-vault-open__header .pill { flex: none; max-width: 42%; }
 .multi-vault-open > .start { flex: 1; min-height: 0; height: auto; overflow: auto; }
-@media (max-width: 760px) { .multi-vault-open__header { padding: 10px 12px; } .multi-vault-open__header h1 { font-size: 17px; } }
+@media (max-width: 760px) {
+    .multi-vault-open__header h1 { font-size: var(--kx-font-md); }
+    .multi-vault-open__header p { font-size: var(--kx-font-xs); }
+    .multi-vault-open .start__main { padding-top: var(--kx-space-4); }
+}

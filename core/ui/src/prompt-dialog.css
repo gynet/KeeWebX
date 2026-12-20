@@ -1,29 +1,101 @@
-.prompt-dialog--closable { max-width: calc(100vw - 24px); }
+dialog[data-extension-prompt] { width: 520px; }
+dialog[data-extension-prompt] h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--kx-space-2);
+    min-height: var(--kx-hit);
+}
+dialog[data-extension-prompt] form > h2 { margin-bottom: var(--kx-space-3); }
+dialog.prompt-dialog--closable { overflow: hidden; padding: 0; }
+dialog.prompt-dialog--closable .prompt-dialog__header h2 {
+    font-size: clamp(calc(var(--kx-font-md) + 1px), 5vw, var(--kx-font-lg));
+}
+dialog.prompt-dialog--closable .kx-actions--footer { padding: 0 var(--kx-gutter) var(--kx-space-4); }
+.entry-appearance,
+.entry-history {
+    max-width: calc(100vw - var(--kx-space-6));
+    color: var(--kx-text);
+    font-size: var(--kx-font-base);
+    line-height: var(--kx-leading);
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+}
+/* Keep native dialogs hidden until opened. Only the body of a tall sheet scrolls. */
+.entry-history,
+.entry-appearance {
+    margin: auto;
+    padding: 0;
+    max-height: calc(100dvh - var(--kx-space-6));
+    overflow: hidden;
+    border: 1px solid var(--kx-line);
+    border-radius: var(--kx-radius-card);
+}
+.entry-history[open],
+.entry-appearance[open],
 .prompt-dialog--closable > form {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    max-height: calc(100dvh - 26px);
+}
+.prompt-dialog--closable > form {
+    /* Account for the native dialog's two border edges. */
+    max-height: calc(100dvh - var(--kx-space-6) - 2px);
+}
+.entry-history__header,
+.entry-appearance > h2,
+.prompt-dialog__header {
+    flex: none;
+    padding: var(--kx-space-3) var(--kx-gutter);
+    border-bottom: 1px solid var(--kx-divider);
 }
 .prompt-dialog__header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex: 0 0 auto;
-    padding: 12px;
-    border-bottom: 1px solid var(--kx-line);
+    gap: var(--kx-space-2);
+    padding: var(--kx-space-2) var(--kx-space-3) var(--kx-space-2) var(--kx-gutter);
+    border-bottom: 0;
+}
+.entry-history h2,
+.entry-appearance > h2,
+dialog[data-extension-prompt] h2 {
+    margin: 0;
+    font-size: var(--kx-font-lg);
+    font-weight: var(--kx-weight-title);
+    line-height: var(--kx-leading-tight);
+    letter-spacing: -0.015em;
 }
 .prompt-dialog__header h2 { flex: 1; min-width: 0; }
-.prompt-dialog__close {
-    flex: 0 0 44px;
-    width: 44px;
-    height: 44px;
-    font-size: 24px;
+/* The heading is the dialog's reading position, never a keyboard action. */
+.prompt-dialog__header h2[tabindex="-1"]:focus { outline: none; }
+.prompt-dialog__header h2 > svg { width: 20px; height: 20px; }
+dialog[data-extension-prompt] h2 > svg { color: var(--kx-acc); flex-shrink: 0; }
+.prompt-dialog__header .prompt-dialog__close {
+    flex: 0 0 var(--kx-hit);
+    width: var(--kx-hit);
+    height: var(--kx-hit);
+    border-radius: 50%;
 }
-.prompt-dialog__body {
+.prompt-dialog__close svg {
+    width: 30px;
+    height: 30px;
+    padding: 7px;
+    border-radius: 50%;
+    background: var(--kx-sub);
+}
+.prompt-dialog__close:hover svg { background: var(--kx-track); color: var(--kx-text); }
+.prompt-dialog__body,
+.entry-history__body,
+.entry-appearance__scroll {
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0 16px;
-    scroll-padding-block: 88px 68px;
+    padding-inline: var(--kx-gutter);
+}
+.prompt-dialog__body {
+    scroll-padding-block: calc(2 * var(--kx-hit)) calc(var(--kx-hit) + var(--kx-space-6));
+}
+@media (max-width: 760px) {
+    dialog[data-extension-prompt] .input,
+    .entry-history .input,
+    .entry-appearance .input { font-size: var(--kx-font-md); }
 }

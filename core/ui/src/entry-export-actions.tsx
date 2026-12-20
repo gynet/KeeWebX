@@ -35,7 +35,7 @@ export function EntryExportActions({ model, entry }: { model: AppModel; entry: E
         setMessage(''); setRequest({ share, check, epoch });
     };
     return <div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             <button type="button" class="pill pill--tinted" onClick={() => begin(false)}>{t('Copy formatted entry…')}</button>
             <button type="button" class="pill pill--tinted" disabled={!entry.password?.getText()} onClick={() => begin(true)}>{t(typeof navigator.share === 'function' ? 'Share password…' : 'Copy password…')}</button>
         </div>
@@ -101,15 +101,13 @@ function ExportDialog({ model, entry, request, onClose, onDone }: {
         onCancel={event => { event.preventDefault(); onClose(); }}
         onClick={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onKeyDown={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{ width: 'min(440px, calc(100vw - 32px))', boxSizing: 'border-box', maxHeight: 'calc(100dvh - 32px)',
-            margin: 'auto', padding: '20px', overflow: 'auto', overflowWrap: 'anywhere', border: '1px solid var(--kx-line)',
-            borderRadius: 'var(--kx-radius-card)', background: 'var(--kx-bg)', color: 'var(--kx-text)' }}>
+        class="kx-dialog">
         <h2>{t(title)}</h2>
         <p>{t(request.share ? fallback ? 'Copy the password to the clipboard?' : 'The password will be shared as plain text with the app you choose.'
             : 'Copy this entry as unencrypted content, including hidden secrets and attachment download links? Plain-text paste includes fields and attachment names. Only applied entry content is included.')}</p>
         {!request.check() && <p role="alert">{t('The entry or session changed. Cancel and reopen this action.')}</p>}
         {error && <p role="alert">{error}</p>}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             <button ref={cancel} type="button" class="pill" onClick={onClose}>{t('Cancel')}</button>
             <button type="button" class="pill pill--primary" disabled={busy || !request.check()} onClick={() => void apply()}>
                 {t(request.share ? fallback ? 'Copy password' : 'Share password' : 'Copy entry')}

@@ -8,7 +8,8 @@ const longTag = 'UnbrokenTag'.repeat(24);
 async function openFixture(page: Page) {
     // Seed a real encrypted file, then exercise only the public UI after upload.
     kdbxweb.CryptoEngine.setArgon2Impl(argon2);
-    const db = kdbxweb.Kdbx.create(new kdbxweb.Credentials(kdbxweb.ProtectedValue.fromString('navigation')), 'Navigation vault');
+    const vaultName = 'Mobile navigation vault with a long descriptive name';
+    const db = kdbxweb.Kdbx.create(new kdbxweb.Credentials(kdbxweb.ProtectedValue.fromString('navigation')), vaultName);
     const work = db.createGroup(db.groups[0], 'Work');
     const personal = db.createGroup(db.groups[0], 'Personal');
     const tagged = db.createEntry(work);
@@ -22,7 +23,7 @@ async function openFixture(page: Page) {
     db.remove(removed);
     await page.goto('/next.html');
     await page.setInputFiles('#open-file-input', {
-        name: 'navigation.kdbx', mimeType: 'application/octet-stream', buffer: Buffer.from(await db.save())
+        name: vaultName + '.kdbx', mimeType: 'application/octet-stream', buffer: Buffer.from(await db.save())
     });
     await page.locator('#password').fill('navigation');
     await page.locator('#unlock').click();
@@ -42,7 +43,7 @@ async function expectNoHorizontalOverflow(panel: Locator) {
     expect(dimensions.right).toBeLessThanOrEqual(dimensions.viewport + 1);
 }
 
-for (const width of [320, 390]) {
+for (const width of [320, 390, 430]) {
     test(`Browse vault filters groups, long tags and trash without internal overflow at ${width}px`, async ({ page, browserName }) => {
         await page.setViewportSize({ width, height: 740 });
         await openFixture(page);
@@ -82,6 +83,12 @@ for (const width of [320, 390]) {
         };
 
         await expect(navigation).toBeHidden();
+        await openNavigation();
+        const drawer = (await navigation.boundingBox())!;
+        expect(drawer.width).toBeCloseTo(Math.min(296, Math.max(232, width * 0.72)), 0);
+        expect(width - drawer.width).toBeGreaterThanOrEqual(80);
+        await page.mouse.click(width - 26, drawer.y + drawer.height / 2);
+        await expectClosed();
         await openNavigation();
         const close = browse;
         await expect(close).toBeFocused();

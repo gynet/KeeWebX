@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import { useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import { AppSettingsModel } from 'models/app-settings-model';
@@ -42,7 +43,7 @@ export function ProviderPreferences({ model, providerId }: { model: AppModel; pr
         <div class="cardlist">
             {!providerId && <>
             <label class="cardlist__row" for="setting-short-lived"><span>{t('Do not retain provider sessions')}</span>
-                <input id="setting-short-lived" type="checkbox" checked={AppSettingsModel.shortLivedStorageToken} disabled={busy}
+                <input id="setting-short-lived" class="kx-switch" type="checkbox" checked={AppSettingsModel.shortLivedStorageToken} disabled={busy}
                     onChange={event => {
                         const enabled = event.currentTarget.checked;
                         void run(async () => {
@@ -54,7 +55,7 @@ export function ProviderPreferences({ model, providerId }: { model: AppModel; pr
             </>}
             {providers.map(provider => <div key={provider.name!}>
                 <label class="cardlist__row" for={`provider-${provider.name}`}><span>{label(provider.name!)}</span>
-                    <input id={`provider-${provider.name}`} type="checkbox" checked={provider.enabled} disabled={busy || !AppSettingsModel.canOpenStorage}
+                    <input id={`provider-${provider.name}`} class="kx-switch" type="checkbox" checked={provider.enabled} disabled={busy || !AppSettingsModel.canOpenStorage}
                         onChange={event => {
                             const enabled = event.currentTarget.checked;
                             void run(() => {
@@ -89,11 +90,11 @@ function ProviderField({ provider, field, disabled, apply }: {
     if (!provider.applySetting || !['checkbox', 'select', 'text', 'password', 'url'].includes(field.type)) return null;
     return <div>
         <label class="cardlist__row" for={id}><span>{label(field.title)}</span>
-            {field.type === 'checkbox' ? <input id={id} type="checkbox" checked={!!field.value} disabled={disabled} onChange={e => apply(e.currentTarget.checked)} />
-                : field.type === 'select' ? <select id={id} class="plain-select" value={selected} disabled={disabled} onChange={e => apply(e.currentTarget.value)}>
+            {field.type === 'checkbox' ? <input id={id} class="kx-switch" type="checkbox" checked={!!field.value} disabled={disabled} onChange={e => apply(e.currentTarget.checked)} />
+                : field.type === 'select' ? <SelectControl id={id} value={selected} disabled={disabled} onChange={e => apply(e.currentTarget.value)}>
                     {!Object.prototype.hasOwnProperty.call(field.options ?? {}, selected) && <option value={selected}>{selected}</option>}
                     {Object.entries(field.options ?? {}).map(([value, text]) => <option key={value} value={value}>{label(text)}</option>)}
-                </select> : <input id={id} class="input" {...providerInputType(field.type)} value={draft} disabled={disabled}
+                </SelectControl> : <input id={id} class="input" {...providerInputType(field.type)} value={draft} disabled={disabled}
                     required={field.required} pattern={field.pattern} placeholder={field.placeholder && label(field.placeholder)}
                     onInput={e => {
                         const value = e.currentTarget.value;

@@ -37,6 +37,8 @@ export interface ChannelEvents {
     interactiveCatalog?: boolean;
     /** Advertise the protocol version only, never a name. */
     deviceNames?: boolean;
+    /** A capability flag only. The actual client version belongs to the paired session. */
+    deviceVersions?: boolean;
     negotiating?(): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     connected(localBinding: string, remoteBinding: string): Promise<void>;
@@ -50,6 +52,7 @@ export interface Channel {
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
+    readonly deviceVersions?: boolean;
     /** Transport round-trip time in milliseconds. Does not acknowledge application messages. */
     ping?(): Promise<number>;
     /** Sessions check after signing. A buffering transport must recheck after

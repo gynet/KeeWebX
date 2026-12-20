@@ -80,7 +80,7 @@ export function MeshNotice({ model }: { model: AppModel }) {
         });
         return () => { unsubscribe(); disconnect(); clearTimeout(timer); };
     }, [model]);
-    return notice ? <div class="device-sync-notice">
+    return notice ? <div class="device-sync-notice kx-overlay">
         <span role="status">{notice}</span>
         <button type="button" class="link" onClick={() => setNotice('')}>{t('Dismiss')}</button>
     </div> : null;

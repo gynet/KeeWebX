@@ -223,12 +223,9 @@ function MoveDialog({ model, selection, trigger, onCancel, onMoved }: {
         onCancel={(event) => { event.preventDefault(); onCancel(); }}
         onKeyDown={(event) => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onClick={(event) => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{ width: 'min(440px, calc(100vw - 32px))', maxHeight: 'calc(100dvh - 32px)',
-            padding: '24px', margin: 'auto', overflow: 'auto', overflowWrap: 'anywhere',
-            border: '1px solid var(--kx-line)', borderRadius: 'var(--kx-radius-card)',
-            background: 'var(--kx-bg)', color: 'var(--kx-text)' }}>
+        class="kx-dialog">
         <form onSubmit={(event) => { event.preventDefault(); move(); }}>
-            <h2 style={{ margin: '0 0 16px' }}>{t(selection.restore ? 'Restore entry to group' : 'Move entry to group')}</h2>
+            <h2>{t(selection.restore ? 'Restore entry to group' : 'Move entry to group')}</h2>
             <p>{t('Choose a destination in {}.', selection.file.name)}</p>
             {selection.restore && <p>{t(selection.originalAvailable
                 ? 'The original group is suggested. You can choose another group before restoring.'
@@ -237,7 +234,7 @@ function MoveDialog({ model, selection, trigger, onCancel, onMoved }: {
             {selection.destinations.some(({ chain }) => chain.some(group => group.sameNameCount > 1))
                 && <p>{t('Groups with the same name are numbered in their current order.')}</p>}
             <label class="vault-form__field">{t('Destination group')}
-                <select ref={select} class="input" style={{ width: '100%', minWidth: 0 }} value={destinationId}
+                <select ref={select} class="input" value={destinationId}
                     onChange={(event) => { setDestinationId(event.currentTarget.value); setError(''); }}>
                     <option value="">{t('Choose a group')}</option>
                     {selection.destinations.map(({ id, path }) => <option key={id} value={id} disabled={id === selection.source.id}>
@@ -247,7 +244,7 @@ function MoveDialog({ model, selection, trigger, onCancel, onMoved }: {
             </label>
             {destination && <p>{t('Destination: {}', destination.path)}</p>}
             {(reason || error) && <p class="error" role="alert">{reason || error}</p>}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '16px' }}>
+            <div class="kx-actions kx-actions--footer">
                 <button ref={cancel} type="button" class="pill" onClick={onCancel}>{t('Cancel')}</button>
                 <button type="submit" class="pill pill--primary"
                     disabled={!destination || destination.id === selection.source.id || !!reason || !!error}>{t(selection.restore ? 'Restore' : 'Move')}</button>

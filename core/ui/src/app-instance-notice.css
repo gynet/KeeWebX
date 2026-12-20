@@ -1,16 +1,17 @@
 .app-instance-notice.start__main {
     min-height: 100vh;
     min-height: 100dvh;
-    padding: 24px 20px;
+    padding: var(--kx-space-6) var(--kx-space-5);
     overflow: auto;
-    background: var(--kx-bg);
+    background: var(--kx-canvas, var(--kx-bg));
     color: var(--kx-text);
 }
 
 .app-instance-notice__card.card {
     width: 320px;
+    padding: var(--kx-gutter);
     margin: auto;
-    gap: 16px;
+    gap: var(--kx-space-4);
     text-align: center;
     overflow-wrap: anywhere;
 }
@@ -18,7 +19,7 @@
 .app-instance-notice__title {
     max-width: 100%;
     margin: 0;
-    font-size: 24px;
+    font-size: var(--kx-font-xl);
     line-height: 1.25;
     letter-spacing: -0.015em;
 }
@@ -32,7 +33,7 @@
 
 .app-instance-notice__action.pill {
     width: 100%;
-    min-height: 44px;
+    min-height: var(--kx-hit);
     margin-top: 0;
     white-space: normal;
 }

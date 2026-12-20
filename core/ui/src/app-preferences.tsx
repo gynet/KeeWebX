@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import { LicenseCredits } from './license-credits';
 import { useEffect, useState } from 'preact/hooks';
 import { AppSettingsModel as settings } from 'models/app-settings-model';
@@ -21,7 +22,7 @@ export function usePreferences() {
 export function PreferenceCheck({ name, label, disabled = false }: { name: string; label: string; disabled?: boolean }) {
     const values = usePreferences() as unknown as Record<string, unknown>;
     return <label class="cardlist__row" for={`setting-${name}`}>
-        <span>{t(label)}</span><input id={`setting-${name}`} type="checkbox" checked={values[name] === true} disabled={disabled}
+        <span>{t(label)}</span><input class="kx-switch" id={`setting-${name}`} type="checkbox" checked={values[name] === true} disabled={disabled}
             onChange={e => { values[name] = e.currentTarget.checked; Events.emit('refresh'); }} />
     </label>;
 }
@@ -32,13 +33,13 @@ export function PreferenceSelect({ name, label, options, disabled = false, id }:
     const values = usePreferences() as unknown as Record<string, unknown>;
     const value = values[name];
     return <label class="cardlist__row" for={id ?? `setting-${name}`}><span>{t(label)}</span>
-        <select id={id ?? `setting-${name}`} class="plain-select" value={String(value)} disabled={disabled} onChange={e => {
+        <SelectControl id={id ?? `setting-${name}`} value={String(value)} disabled={disabled} onChange={e => {
             values[name] = typeof options[0][0] === 'number' ? Number(e.currentTarget.value) : e.currentTarget.value;
             Events.emit('refresh');
         }}>
             {!options.some(([v]) => String(v) === String(value)) && <option value={String(value)}>{t('Current: {}', String(value))}</option>}
             {options.map(([v, text]) => <option key={v} value={v}>{t(text)}</option>)}
-        </select></label>;
+        </SelectControl></label>;
 }
 
 export function IdlePreference() {

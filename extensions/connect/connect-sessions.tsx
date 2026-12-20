@@ -48,7 +48,7 @@ export function ExtensionSessions({ model, api: providedApi, onBack }: {
                     const files = [...open, ...closed];
                     const effectiveFiles = () => [...new Set([...(session.permissions?.files ?? []),
                         ...(session.permissions?.allFiles ? model.files.map(file => file.id) : [])])];
-                    return <section key={session.clientId} class="cardlist" style={{ padding: '16px', marginBottom: '16px', overflowWrap: 'anywhere' }}>
+                    return <section key={session.clientId} class="cardlist" style={{ padding: 'var(--kx-space-4)', marginBottom: 'var(--kx-space-4)', overflowWrap: 'anywhere' }}>
                     <h3 style={{ marginTop: 0 }}>{session.extensionName}{session.appName ? ` (${session.appName})` : ''}</h3>
                     <p class="muted">{t('Connected: {}', session.connectedDate.toLocaleString())}</p>
                     <p>{t('Passwords read: {}', String(session.passwordsRead))}</p>
@@ -57,13 +57,13 @@ export function ExtensionSessions({ model, api: providedApi, onBack }: {
                     {session.permissions && <>
                         {!session.permissions.allFiles && !session.permissions.files?.length &&
                             <p role="status">{t('No databases are allowed for this session.')}</p>}
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+                        <label class="kx-choice">
                             <input type="checkbox" checked={!!session.permissions.allFiles} onChange={(event) => update(session, {
                                 allFiles: event.currentTarget.checked,
                                 files: [...new Set([...effectiveFiles(), ...model.files.map(file => file.id)])]
                             })} />{t('All databases, including ones opened later')}
                         </label>
-                        {files.map((file, index) => <label key={file.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+                        {files.map((file, index) => <label key={file.id} class="kx-choice">
                             <input type="checkbox" checked={!!session.permissions?.allFiles || !!session.permissions?.files?.includes(file.id)}
                                 onChange={(event) => {
                                     const current = file.closed ? !model.files.get(file.id) && model.fileInfos.get(file.id) === file.reference
@@ -86,7 +86,7 @@ export function ExtensionSessions({ model, api: providedApi, onBack }: {
                                 <option value="always">{t('Always')}</option><option value="auto">{t('Save automatically')}</option>
                             </select>
                         </label>}
-                        {session.permissions.canList !== undefined && <label style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+                        {session.permissions.canList !== undefined && <label class="kx-choice">
                             <input type="checkbox" checked={!!session.permissions.canList} onChange={(event) => update(session, { canList: event.currentTarget.checked })} />
                             <span>{t('Allow listing and searching entries')}</span>
                         </label>}
@@ -98,7 +98,7 @@ export function ExtensionSessions({ model, api: providedApi, onBack }: {
             </>}
         <h3>{t('Remembered approvals')}</h3>
         {!approvals.identities.length && !approvals.legacy && <p>{t('No remembered approvals')}</p>}
-        {approvals.identities.map((approval) => <div key={approval.identity} style={{ marginBottom: '16px', overflowWrap: 'anywhere' }}>
+        {approvals.identities.map((approval) => <div key={approval.identity} style={{ marginBottom: 'var(--kx-space-4)', overflowWrap: 'anywhere' }}>
             <p>{t('Extension identity: {}', approval.identity)}</p>
             {approval.pendingPersistence && <p role="alert">{t('Forgetting this approval has not been saved. Retry before reloading.')}</p>}
             <button type="button" class="pill pill--tinted pill--danger" onClick={() => { setError(''); setForgetting({ identity: approval.identity, epoch: access.epoch }); }}>

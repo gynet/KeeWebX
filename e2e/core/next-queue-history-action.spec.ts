@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { networkAdmission } from '../../extensions/keewebx-mesh/tests/revision-admission-fixture';
 import { checkSaved, editEntry, goOnline, offlineEditor, openSettings, openSyncPanel, reopen, simulateOffline } from './queue-editor';
 import { revisionFixture } from './revision-fixture';
+import { expandMembers } from './vault-utilities';
 
 declare global {
     interface Window { networkAdmission: typeof networkAdmission }
@@ -57,6 +58,7 @@ test('opening the catalog and rejecting a bad invitation leaves the device uncha
     await advanced.click();
     await expect(toggle).toBeVisible();
     await expect(join).toHaveCount(0);
+    await expect(page.locator('.device-sync__devices')).toHaveCount(0);
     await expect(page.locator('.device-sync__peer')).toHaveCount(0);
     expect(await savedKeys()).toEqual(before);
 });
@@ -201,6 +203,7 @@ test('offline history repair appears only for an editing member inside the advan
     await reopen(page, password, 'Travel');
     const enabled = await openSyncPanel(page);
     await enabled.check();
+    await expandMembers(page);
     const peer = (name: string) => page.locator('.device-sync__peer').filter({ hasText: name });
     const action = { name: 'Repair version history', exact: true, includeHidden: true };
     for (const name of ['Maple', 'Birch', 'Pine']) await expect(peer(name)).toBeVisible();

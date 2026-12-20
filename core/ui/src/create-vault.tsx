@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { createVault, saveVault } from 'comp/app/vault-files';
-import { Mark } from 'ui-kit/mark';
+import { IconTile } from 'ui-kit/components';
 import { t } from './i18n';
 import { defaultDatabaseSettings } from 'comp/app/database-settings';
 import { DatabaseSettingsFields } from './database-settings-fields';
@@ -44,17 +44,17 @@ export function CreateVault({ model, onCreated, onBusyChange }: { model: AppMode
             if (mounted.current) { setBusy(false); onBusyChange?.(false); }
         }
     };
-    return <form class="card" aria-label={t('Create a vault')} onSubmit={create}>
-        <Mark size={64} />
+    return <form class="card kx-card" aria-label={t('Create a vault')} onSubmit={create}>
+        <IconTile class="start__form-icon" name="plus" size={26} />
         <h1 class="card__title">{t('Create a vault')}</h1>
         <p class="card__sub">{t('Saved encrypted in this browser.')}</p>
         <div class="card__form">
-            <fieldset disabled={busy || !!created.current} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'grid', gap: '12px' }}>
-            <DatabaseSettingsFields value={settings} onChange={setSettings} />
-            <label class="vault-form__field">{t('Master password')}<input class="input" required type="password"
-                autoComplete="new-password" value={password} onInput={(event) => setPassword(event.currentTarget.value)} /></label>
-            <label class="vault-form__field">{t('Confirm password')}<input class="input" required type="password"
-                autoComplete="new-password" value={confirmation} onInput={(event) => setConfirmation(event.currentTarget.value)} /></label>
+            <fieldset disabled={busy || !!created.current}>
+                <DatabaseSettingsFields value={settings} onChange={setSettings} />
+                <label class="vault-form__field">{t('Master password')}<input class="input" required type="password"
+                    autoComplete="new-password" value={password} onInput={(event) => setPassword(event.currentTarget.value)} /></label>
+                <label class="vault-form__field">{t('Confirm password')}<input class="input" required type="password"
+                    autoComplete="new-password" value={confirmation} onInput={(event) => setConfirmation(event.currentTarget.value)} /></label>
             </fieldset>
             {created.current && error && <p role="status">{t('The vault is open but its initial save failed. Retry saving or return to your open vaults.')}</p>}
             {error && <p class="error" role="alert">{error}</p>}

@@ -1,4 +1,5 @@
 import { Icon } from 'ui-kit/mark';
+import { SelectControl } from 'ui-kit/components';
 import { useState } from 'preact/hooks';
 import { ProtectedValue } from 'kdbxweb';
 import { GeneratorPresetEditor } from './generator-preset-editor';
@@ -73,7 +74,7 @@ export function PasswordGeneratorPanel({ onUse, onClose, actionLabel, sourcePass
                     <button class="icon-btn password-generator__reveal" type="button" aria-controls="generated-password-result"
                         aria-label={t(reveal ? 'Hide generated password' : 'Show generated password')} aria-pressed={reveal}
                         title={t(reveal ? 'Hide generated password' : 'Show generated password')} onClick={() => setReveal(!reveal)}>
-                        <Icon name="eye" size={18} />
+                        <Icon name={reveal ? 'eye-slash' : 'eye'} size={20} />
                     </button>
                 </div>
             </div>
@@ -81,7 +82,7 @@ export function PasswordGeneratorPanel({ onUse, onClose, actionLabel, sourcePass
             <div class="password-generator__options">
                 <label class="field-label">
                     <span>{t('Preset')}</span>
-                    <select class="input" aria-label={t('Preset')} value={options.name} onChange={(event) => {
+                    <SelectControl aria-label={t('Preset')} value={options.name} onChange={(event) => {
                         const preset = presets.find((item) => item.name === event.currentTarget.value);
                         if (preset) {
                             const next = { ...preset };
@@ -94,7 +95,7 @@ export function PasswordGeneratorPanel({ onUse, onClose, actionLabel, sourcePass
                         ))}
                         <option value="Custom" disabled>{t('Custom')}</option>
                         {options.name === 'Derived' && <option value="Derived">{t('Derived')}</option>}
-                    </select>
+                    </SelectControl>
                 </label>
                 <label class="field-label">
                     <span>{t('Length')}</span>
@@ -106,7 +107,7 @@ export function PasswordGeneratorPanel({ onUse, onClose, actionLabel, sourcePass
                 <legend>{t('Character sets')}</legend>
                 {COMMON_CHARACTER_SETS.map(([key, label]) => (
                     <label key={key}>
-                        <input type="checkbox" checked={!!options[key]}
+                        <input class="kx-switch" type="checkbox" checked={!!options[key]}
                             onChange={(event) => change({ [key]: event.currentTarget.checked })} />
                         {t(label)}
                     </label>
@@ -119,7 +120,7 @@ export function PasswordGeneratorPanel({ onUse, onClose, actionLabel, sourcePass
                         <legend>{t('Character sets')}</legend>
                         {ADVANCED_CHARACTER_SETS.map(([key, label]) => (
                             <label key={key}>
-                                <input type="checkbox" checked={!!options[key]}
+                                <input class="kx-switch" type="checkbox" checked={!!options[key]}
                                     onChange={(event) => change({ [key]: event.currentTarget.checked })} />
                                 {t(label)}
                             </label>

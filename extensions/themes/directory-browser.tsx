@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Icon } from 'ui-kit/mark';
+import { ActionRow, Card, IconTile } from 'ui-kit/components';
 import { RuntimeInfo } from 'const/runtime-info';
 import type { ThemePack } from 'extension-contract/theme-pack';
 import { compareExtensionVersions } from 'extension-contract/versions';
@@ -64,8 +64,8 @@ export function DirectoryBrowser({ beginPreview, onPreview }: {
     const entries = directory?.entries.filter(entry => !state.directory.withdrawn.includes(entry.sha256) &&
         (entry.name + ' ' + entry.author).toLowerCase().includes(search)) ?? [];
 
-    return <section class="extensions__import" aria-labelledby="directory-themes-heading">
-        <div class="extensions__detail-icon"><Icon name="sun" size={21} /></div>
+    return <section class="kx-card extensions__import" aria-labelledby="directory-themes-heading">
+        <IconTile name="sun" size={21} />
         <h2 id="directory-themes-heading">{t('Community directory')}</h2>
         <button type="button" class="pill extensions__catalog-button" disabled={loading} onClick={fetchDirectory}>
             {t(directory ? 'Refresh directory' : 'Browse community themes')}
@@ -76,17 +76,15 @@ export function DirectoryBrowser({ beginPreview, onPreview }: {
             {directory.entries.length > 0 && <label class="vault-form__field">{t('Search themes')}
                 <input class="input" type="search" value={query} onInput={event => setQuery(event.currentTarget.value)} />
             </label>}
-            {entries.length ? <div class="extension-list">
+            {entries.length ? <Card class="extension-list">
                 {entries.map(entry => {
                     const incompatible = entry.minHostVersion && compareExtensionVersions(RuntimeInfo.version, entry.minHostVersion) < 0;
-                    return <button key={entry.id} type="button" disabled={loading || !!incompatible}
-                        onClick={event => preview(entry, event.currentTarget)}>
-                        <Icon name="sun" size={18} />
-                        <span><strong>{entry.name}</strong><small class="muted">{entry.author}</small></span>
+                    return <ActionRow key={entry.id} icon="sun" label={entry.name} detail={entry.author}
+                        disabled={loading || !!incompatible} onClick={event => preview(entry, event.currentTarget)}>
                         {incompatible && <small class="extension-label">{t('Requires an app update')}</small>}
-                    </button>;
+                    </ActionRow>;
                 })}
-            </div> : <p class="muted">{t('No matching community themes')}</p>}
+            </Card> : <p class="muted">{t('No matching community themes')}</p>}
         </>}
     </section>;
 }

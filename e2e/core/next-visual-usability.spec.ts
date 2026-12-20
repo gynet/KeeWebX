@@ -73,8 +73,20 @@ for (const colorScheme of ['light', 'dark'] as const) for (const width of [320, 
         expect(preset!.y).toBeGreaterThan(0);
         expect(preset!.y + preset!.height).toBeLessThan(width === 1440 ? 900 : 844);
         if (width < 760) {
-            for (const label of await generator.locator('.password-generator__sets label').all()) await touchTarget(label);
-            for (const summary of await generator.locator('summary').all()) if (await summary.isVisible()) await touchTarget(summary);
+            const advanced = generator.getByText('Advanced', { exact: true });
+            const sets = generator.locator('.password-generator__sets label');
+            const visibleSets = sets.filter({ visible: true });
+            // Closed <details> descendants may have zero-sized bounds in WebKit.
+            await expect(sets).toHaveCount(7);
+            await expect(visibleSets).toHaveCount(4);
+            for (const label of await visibleSets.all()) await touchTarget(label);
+            await touchTarget(advanced);
+            await advanced.click();
+            await expect(visibleSets).toHaveCount(7);
+            for (const label of await sets.all()) await touchTarget(label);
+            for (const summary of await generator.locator('summary').filter({ visible: true }).all()) await touchTarget(summary);
+            await advanced.click();
+            await expect(visibleSets).toHaveCount(4);
         }
         await generator.getByRole('button', { name: 'Close generator', exact: true }).click();
         await expect(generator).toHaveCount(0);

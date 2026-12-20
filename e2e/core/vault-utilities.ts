@@ -1,4 +1,20 @@
 import { expect, type Page } from '@playwright/test';
+import { isApplePlatform } from '../../core/ui/src/keyboard-shortcuts';
+
+/** Emulated phones and the test runner can have different command modifiers. */
+export async function pressCommand(page: Page, key: string) {
+    const platform = await page.evaluate(() => navigator.platform);
+    await page.keyboard.press((isApplePlatform(platform) ? 'Meta+' : 'Control+') + key);
+}
+
+/** The settings summary is collapsed until a device is paired or a user opens it. */
+export async function expandMembers(page: Page) {
+    const heading = page.getByRole('region', { name: 'Paired devices', exact: true })
+        .getByRole('button', { name: /^Paired devices/ });
+    await expect(heading).toBeVisible({ timeout: 15000 });
+    if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
+    await expect(heading).toHaveAttribute('aria-expanded', 'true');
+}
 
 /** Follow the visible application controls on desktop, phone and the locked start screen. */
 export async function activateVaultUtility(page: Page, name: string, options: { touch?: boolean; browseName?: string; start?: boolean } = {}) {
@@ -15,16 +31,19 @@ export async function activateVaultUtility(page: Page, name: string, options: { 
     const reveal = page.locator('.mobile-toolbar__reveal');
     const menu = page.locator('.mobile-toolbar > .entry-more > button');
     await expect.poll(async () => await action.isVisible() || await browse.isVisible() || await reveal.isVisible()).toBe(true);
+    // Revealing the mobile toolbar may already expose the requested action.
+    // Only open More or Browse if the control is still hidden afterwards.
+    if (!await action.isVisible() && await reveal.isVisible()) {
+        if (options.touch) await reveal.tap(); else await reveal.click();
+        await expect(menu).toBeVisible();
+    }
     if (!await action.isVisible()) {
         const closeActions = page.getByRole('group', { name: 'Entry actions', exact: true })
             .getByRole('button', { name: 'Close actions', exact: true });
         if (await closeActions.isVisible()) {
             if (options.touch) await closeActions.tap(); else await closeActions.click();
         }
-        if (await reveal.isVisible()) {
-            if (options.touch) await reveal.tap(); else await reveal.click();
-        }
-        const menuAction = page.locator('.mobile-toolbar > .entry-more').getByRole('button', { name, exact: true, includeHidden: true });
+        const menuAction = page.locator('.mobile-toolbar .entry-more__panel').getByRole('button', { name, exact: true, includeHidden: true });
         const launcher = await menu.isVisible() && await menuAction.count() ? menu : browse;
         if (options.touch) await launcher.tap(); else await launcher.click();
     }

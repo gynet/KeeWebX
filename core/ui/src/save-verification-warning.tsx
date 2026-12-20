@@ -42,7 +42,7 @@ export function SaveVerificationWarning({ model, version, suspended }: {
         } catch { /* The warning and invalid draft remain available for correction. */ }
         finally { finish(); setBusy(false); }
     };
-    return <section role="alert" aria-label={t('Save verification failed')} class="card"
+    return <section role="alert" aria-label={t('Save verification failed')} class="card kx-card"
         style={{ margin: '8px', padding: '12px', overflowWrap: 'anywhere' }}>
         <strong>{t('Save verification failed')}</strong>
         <p>{t('The latest changes could not be verified and have not been saved. Keep this tab open. Return to editing and retry saving.')}</p>

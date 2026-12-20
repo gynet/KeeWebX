@@ -1,85 +1,51 @@
+import { ActionRow, Card, IconTile } from 'ui-kit/components';
 import { Icon } from 'ui-kit/mark';
 import { RuntimeInfo } from 'const/runtime-info';
-import { canOpenProvider } from 'comp/app/vault-policy';
-import { coreStorageExtensions } from 'vault/extension-host/storage';
 import type { AppModel } from 'models/app-model';
-import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
 import { t } from '../i18n';
-import { coreConnectExtension, CoreConnectSettings, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
-import { canLinkLocalFile, LinkedLocalFileSettings } from '@keewebx/linked-local-file';
-import { coreThemeExtensions, CoreThemeSettings } from '@keewebx/themes';
-import { syncExtensionId, vaultSync } from './vault-sync';
-import { WebDavSettings } from '@keewebx/webdav';
+import { bundledPanels, type CoreExtensionId, type PanelContext } from './bundled-panels';
+import type { ShortcutSection } from './panel-contribution';
 
-declare const __KW_NEW_EXTENSION__: boolean;
-
-const storagePanels = {
-    webdav: { icon: 'cloud', settings: WebDavSettings },
-    [linkedFileStorage]: { icon: 'file-lock', settings: LinkedLocalFileSettings }
-} as const;
-
-const sync = vaultSync;
-const coreExtensions = [
-    ...coreStorageExtensions.map(({ id, name, providerId }) => ({ id, name, ...storagePanels[providerId] })),
-    ...(sync ? [{
-        ...sync.extension, icon: 'sync-alt' as const,
-        get settings() { return sync.getSettings(); }
-    }] : []),
-    { ...coreConnectExtension, icon: 'browser', settings: CoreConnectSettings },
-    { id: 'themes', name: 'Themes', icon: 'sun', settings: CoreThemeSettings }
-] as const;
-
-export type CoreExtensionId = typeof coreExtensions[number]['id'];
+export type { CoreExtensionId };
 export type ExtensionRoute = 'installed' | 'browse' | CoreExtensionId;
 export type OpenExtensions = (route: ExtensionRoute, trigger?: HTMLElement) => void;
+
+export function ExtensionShortcuts({ section, onOpen }: { section: ShortcutSection; onOpen: OpenExtensions }) {
+    return <>{bundledPanels.entries.map(({ id, shortcut, icon }) => shortcut?.section === section &&
+        <button key={id} type="button" class="cardlist__row settings__shortcut"
+            onClick={event => onOpen(id, event.currentTarget)}>
+            <span>{t(shortcut.label)}</span><Icon name={icon} size={18} />
+        </button>)}</>;
+}
 
 export function InstalledCoreExtensions({ model, selected, onSelect }: {
     model: AppModel;
     selected?: CoreExtensionId;
     onSelect(id: CoreExtensionId, trigger: HTMLButtonElement): void;
 }) {
-    const descriptions: Record<CoreExtensionId, string> = {
-        themes: coreThemeExtensions.map(extension => t(extension.name)).join(' · '),
-        'core.storage.webdav': t(canOpenProvider('webdav') ? 'Save to your WebDAV server' : 'Unavailable'),
-        'core.storage.local-file': t(canLinkLocalFile(model) ? 'Save back to a file you select' : 'Unavailable'),
-        [syncExtensionId]: t('Peer-to-peer sync for encrypted vaults'),
-        [coreConnectExtension.id]: t(__KW_NEW_EXTENSION__ ? 'Fill website logins from your vault' : 'Unavailable')
-    };
     return <section aria-labelledby="built-in-extensions-title">
         <h2 id="built-in-extensions-title" class="group-title">{t('Built-in extensions')}</h2>
-        <div class="extension-list">
-            {coreExtensions.map(({ id, name, icon }) => {
-                return <button key={id} type="button" class="extension-list__item"
-                    aria-label={t(name)} aria-describedby={id + '-description'} aria-pressed={selected === id}
-                    onClick={event => onSelect(id, event.currentTarget)}>
-                    <span class="extension-list__icon"><Icon name={icon} size={18} /></span>
-                    <span>
-                        <strong>{t(name)}</strong>
-                        <small class="muted" id={id + '-description'}>{descriptions[id]}</small>
-                    </span>
-                </button>;
-            })}
-        </div>
+        <Card class="extension-list">
+            {bundledPanels.entries.map(({ id, name, icon, packageVersion, describe }) =>
+                <ActionRow key={id} icon={icon} label={t(name)} meta={'v' + packageVersion}
+                    detail={describe(model)} descriptionId={id} aria-label={t(name)}
+                    aria-describedby={id + '-meta ' + id + '-description'}
+                    aria-pressed={selected === id} onClick={event => onSelect(id, event.currentTarget)} />)}
+        </Card>
     </section>;
 }
 
-export function CoreExtensionSettings({ id, ...props }: {
-    id: CoreExtensionId;
-    model: AppModel;
-    sessions?: ExtensionSessionsApi;
-    control: BrowserConnectionControl;
-    onBrowse(): void;
-    onManageLocalFile(): void;
-}) {
-    const { name, icon, settings: Panel } = coreExtensions.find(extension => extension.id === id)!;
+export function CoreExtensionSettings({ id, ...context }: PanelContext & { id: CoreExtensionId }) {
+    const panel = bundledPanels.get(id);
+    if (!panel) return <p role="alert">{t('Unavailable')}</p>;
     return <>
         <div class="extensions__detail-heading">
-            <div class="extensions__detail-icon"><Icon name={icon} size={23} /></div>
+            <IconTile name={panel.icon} size={23} />
             <div>
-                <h2 id="core-extension-heading">{t(name)}</h2>
-                <p class="muted">{t('Bundled with KeeWebX {}', RuntimeInfo.version)}</p>
+                <h2 id="core-extension-heading">{t(panel.name)}</h2>
+                <p class="muted">v{panel.packageVersion} · {t('Bundled with KeeWebX {}', RuntimeInfo.version)}</p>
             </div>
         </div>
-        <Panel {...props} />
+        {panel.render(context)}
     </>;
 }

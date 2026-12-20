@@ -56,7 +56,7 @@ function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
 export function NetworkDiagnostics({ turnAllowed }: { turnAllowed: boolean }) {
     const [open, setOpen] = useState(false);
     return <details class="device-sync__network-report" onToggle={e => setOpen(e.currentTarget.open)}>
-        <summary>{t('Network diagnostics')}<Icon name="chevron" /></summary>
+        <summary><Icon name="server" size={20} />{t('Network diagnostics')}<Icon name="chevron" /></summary>
         {open && <ConnectionDetails turnAllowed={turnAllowed} />}
     </details>;
 }

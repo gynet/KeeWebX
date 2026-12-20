@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
-import { XmlUtils } from 'kdbxweb';
 import type { AppModel } from 'models/app-model';
 import type { LeaveVault } from '../leave-vaults';
+import { container } from './mesh-dom';
 
 const model = { files: new Map() } as unknown as AppModel;
 let items: LeaveVault[];
@@ -12,32 +12,9 @@ const confirmRemoval = mock((_message: string) => false);
 const inspect = mock(async (_model: AppModel, ids: ReadonlySet<string>) => items.filter(item => ids.has(item.id)));
 mock.module('../leave-vaults', () => ({ inspectWithdrawnVaults: inspect, inspectLeaveVaults: async () => [] }));
 mock.module('app/i18n', () => ({ t: (text: string, value: string) => text.replace('{}', value) }));
+mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 const { WithdrawnVaults } = await import('../withdrawn-vaults');
 const { LeaveNetwork } = await import('../leave-network');
-
-// Use the local XML DOM for node insertion and text, adding just the click
-// events needed to exercise Preact's real rendering and effect lifecycle.
-function container() {
-    const doc = XmlUtils.parse('<root/>');
-    const create = doc.createElementNS.bind(doc);
-    const text = doc.createTextNode.bind(doc);
-    doc.createTextNode = value => {
-        const node = text(value);
-        node.remove = () => { node.parentNode?.removeChild(node); };
-        return node;
-    };
-    doc.createElementNS = (namespace, tag) => {
-        const node = create(namespace, tag);
-        const events = new Map<string, EventListener>();
-        return Object.assign(node, {
-            remove() { node.parentNode?.removeChild(node); },
-            addEventListener: (key: string, handler: EventListener) => events.set(key, handler),
-            removeEventListener: (key: string) => events.delete(key),
-            click() { events.get('click')?.call(node, new Event('click')); }
-        });
-    };
-    return doc.documentElement;
-}
 
 function vault(id: string): LeaveVault {
     return {

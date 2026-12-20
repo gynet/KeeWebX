@@ -1,20 +1,19 @@
 .remote-key-notices { position: fixed; z-index: 40; right: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); max-height: 35dvh; overflow: auto; }
 /* Reserve the notice's actual height instead of covering Settings controls. */
 :has(> .remote-key-notices):has(> .vault--settings) { display: flex; flex-direction: column; max-height: 100dvh; }
-.remote-key-notices:has(~ .vault--settings) { position: static; order: 1; flex: none; align-self: flex-end; margin: 0 max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)); }
+.remote-key-notices:has(~ .vault--settings) { position: static; order: 1; flex: none; align-self: flex-end; margin: 0 max(var(--kx-space-4), env(safe-area-inset-right)) max(var(--kx-space-4), env(safe-area-inset-bottom)); }
 .remote-key-notices ~ .vault--settings { flex: 1 1 0; min-height: 0; height: auto; }
 @media (max-height: 480px) {
-    .remote-key-notices ~ .vault--settings .settings__header { padding-top: max(4px, env(safe-area-inset-top)); }
+    .remote-key-notices ~ .vault--settings .settings__header { padding-top: max(var(--kx-space-1), env(safe-area-inset-top)); }
     .remote-key-notices ~ .vault--settings .settings__titlebar { margin-bottom: 0; }
-    .remote-key-notices ~ .vault--settings .settings__tabs { padding-block: 4px; }
+    .remote-key-notices ~ .vault--settings .settings__tabs { padding-block: var(--kx-space-1); }
     .remote-key-notices ~ .vault--settings .settings__tabs [role="tab"] { padding-block: 0; }
 }
-.remote-key-notice { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; margin-top: 8px; background: var(--kx-bg); color: var(--kx-text); border: 1px solid var(--kx-line); border-radius: var(--kx-radius-card); font-size: 13px; overflow-wrap: anywhere; }
-.remote-key-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; padding: 20px; border: 1px solid var(--kx-line); border-radius: var(--kx-radius-card); background: var(--kx-bg); color: var(--kx-text); }
-.remote-key-dialog::backdrop { background: #0008; }
-.remote-key-dialog h2 { font-size: 21px; margin-top: 0; }
-.remote-key-dialog p { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.remote-key-dialog__name { font-weight: 600; }
+.remote-key-notice { display: flex; flex-wrap: wrap; gap: 10px; padding: var(--kx-space-3); margin-top: var(--kx-space-2); color: var(--kx-text); border: 1px solid var(--kx-line); border-radius: var(--kx-radius-card); font-size: var(--kx-font-sm); overflow-wrap: anywhere; }
+.remote-key-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; padding: var(--kx-space-5); border: 1px solid var(--kx-line); border-radius: var(--kx-radius-card); color: var(--kx-text); }
+.remote-key-dialog h2 { font-size: var(--kx-font-lg); margin-top: 0; }
+.remote-key-dialog p { font-size: var(--kx-font-sm); line-height: var(--kx-leading); overflow-wrap: anywhere; }
+.remote-key-dialog__name { font-weight: var(--kx-weight-title); }
 .remote-key-dialog fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .remote-key-dialog input, .remote-key-dialog select { max-width: 100%; min-width: 0; box-sizing: border-box; }
-.remote-key-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.remote-key-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--kx-space-2); margin-top: var(--kx-space-4); }

@@ -1,6 +1,9 @@
 import { test, expect } from 'bun:test';
 import { fixturePack } from '../../../core/extension-contract/tests/fixture';
 import { communityPaletteTokens, palettes, palettePairs, paletteTokens, paletteChoice, palettePair } from '../palette-controller';
+import { coreThemeExtensions, createPaletteCatalog } from '../palettes';
+
+const defaultTheme = coreThemeExtensions.find(theme => theme.pairId === 'default')!;
 const luminance = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
     .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
@@ -19,6 +22,48 @@ test('pairs cover every palette and stored unknown values have a safe fallback',
     expect(new Set(Object.values(palettePairs).flatMap(p => [p.dark, p.light])).size).toBe(12);
     expect(paletteChoice('__proto__')).toBe('system'); expect(palettePair('constructor')).toBe('default');
     for (const id of Object.keys(palettes)) expect(paletteChoice(id)).toBe(id as keyof typeof palettes);
+});
+
+test('default surfaces use the declared colors and keep links and status text legible', () => {
+    expect(palettePairs.default).toEqual({ name: 'Default', light: 'light', dark: 'dark' });
+    for (const id of ['light', 'dark'] as const) {
+        const tokens = paletteTokens(id);
+        expect(tokens).toMatchObject(defaultTheme[id].tones);
+        expect(Object.isFrozen(palettes[id].tones)).toBe(true);
+        for (const bg of ['bg', 'side', 'sub', 'sel']) {
+            for (const fg of ['acc', 'ok', 'warn']) {
+                expect(contrast(tokens[fg], tokens[bg]), `${id} ${fg}/${bg}`).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+    }
+});
+
+test('default dark keeps neutral surfaces and a lighter workspace than the sidebar', () => {
+    const tokens = paletteTokens('dark');
+    const layers = ['side', 'bg', 'sub', 'sel', 'line'];
+    for (const key of [...layers, 'text', 'muted', 'acc-text']) {
+        const color = tokens[key];
+        expect(color, key).toBe('#' + color.slice(1, 3).repeat(3));
+    }
+    for (let i = 1; i < layers.length; i++) {
+        expect(luminance(tokens[layers[i]]), layers[i]).toBeGreaterThan(luminance(tokens[layers[i - 1]]));
+    }
+});
+
+test('bundled palettes reject invalid or unexpected surface tokens', () => {
+    const { light } = defaultTheme;
+    for (const tones of [{ ...light.tones, ok: '#abc' }, { ...light.tones, text: '#ffffff' }]) {
+        expect(() => createPaletteCatalog([{ ...defaultTheme, light: { ...light, tones } }])).toThrow('Invalid colors');
+    }
+});
+
+test('other built-in themes still derive tones from their own colors', () => {
+    for (const id of ['sd', 'fb', 'db', 'te', 'dc', 'sl', 'bl', 'lb', 'lt', 'hc'] as const) {
+        const tokens = paletteTokens(id);
+        expect(tokens.ok).toBe(tokens.acc);
+        expect(tokens.warn).toBe(tokens.text);
+    }
+    for (const id of ['dc', 'hc'] as const) expect(paletteTokens(id).line).toBe('#808080');
 });
 
 test('community themes retain the accent when it is readable as text', () => {

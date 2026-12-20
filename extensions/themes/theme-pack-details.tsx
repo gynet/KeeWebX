@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { Icon } from 'ui-kit/mark';
+import { IconTile, SelectControl } from 'ui-kit/components';
 import type { ThemePack } from 'extension-contract/theme-pack';
 import { t } from 'app/i18n';
 import { ThemePreview } from './theme-preview';
@@ -26,7 +26,7 @@ export function ThemePackDetails({
     const pair = pack.contributes.find(theme => theme.id === pairId) ?? pack.contributes[0];
     return <>
         <div class="extensions__detail-heading">
-            <div class="extensions__detail-icon"><Icon name="sun" size={23} /></div>
+            <IconTile name="sun" size={23} />
             <div>
                 <h2 id="theme-pack-heading">{pack.name}</h2>
                 <p class="muted">{pack.author} · {pack.version}</p>
@@ -34,9 +34,9 @@ export function ThemePackDetails({
             <span class="extension-label">{t(publisher ? 'Verified directory' : 'Local file')}</span>
         </div>
         {pack.contributes.length > 1 && <label class="theme-preview__picker">{t('Palette')}
-            <select class="plain-select" value={pair.id} onChange={event => setPairId(event.currentTarget.value)}>
+            <SelectControl value={pair.id} onChange={event => setPairId(event.currentTarget.value)}>
                 {pack.contributes.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
-            </select>
+            </SelectControl>
         </label>}
         <ThemePreview pair={pair} />
         <dl class="extensions__metadata">

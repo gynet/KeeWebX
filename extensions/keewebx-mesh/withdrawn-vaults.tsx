@@ -62,7 +62,7 @@ function Review({ model, ids }: Props) {
     }
 
     if (!items?.length && !error) return null;
-    return <section class="device-sync__leave" aria-label={t('Pending cleanup')}>
+    return <section class="kx-card device-sync__leave" aria-label={t('Pending cleanup')}>
         <h3>{t('Pending cleanup')}</h3>
         {items?.map(item => <article key={item.id}>
             <div class="device-sync__leave-vault">

@@ -6,7 +6,7 @@ import { AppSettingsModel } from 'models/app-settings-model';
 import { Events } from 'framework/events';
 import { getSessionAccess } from 'comp/app/session-access';
 import { ENTRY_ICONS } from 'const/icon-registry';
-import { EntryIcon } from 'ui-kit/icons';
+import { NavigationIcon } from 'ui-kit/icons';
 import { groupChain, inTrash, lifecycleSnapshot, writable } from './lifecycle-guard';
 import { confirmDiscardDrafts } from './pending-drafts';
 import { IconChoices } from './icon-choices';
@@ -16,10 +16,13 @@ import './entry-appearance.css';
 
 export function GroupIcon({ group }: { group: { iconId?: number | null; customIcon?: string | null } }) {
     const [failed, setFailed] = useState('');
-    return <span class="group-icon" aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0, width: '18px', height: '18px' }}>
-        {group.customIcon && failed !== group.customIcon
-            ? <img src={group.customIcon} alt="" width="18" height="18" style={{ objectFit: 'contain', filter: AppSettingsModel.colorfulIcons ? undefined : 'grayscale(1)' }} onError={() => setFailed(group.customIcon!)} />
-            : <EntryIcon name={ENTRY_ICONS[group.iconId ?? 48] ?? ENTRY_ICONS[48]} size={18} />}
+    const custom = group.customIcon;
+    const name = ENTRY_ICONS[group.iconId ?? 48] ?? ENTRY_ICONS[48];
+    return <span class="group-icon" aria-hidden="true">
+        {custom && failed !== custom
+            ? <span class="kx-nav-icon"><img src={custom} alt="" class={AppSettingsModel.colorfulIcons ? undefined : 'group-icon__muted'}
+                onError={() => setFailed(custom)} /></span>
+            : <NavigationIcon name={name} />}
     </span>;
 }
 function unavailable(model: AppModel, file: FileModel, group: GroupModel): string {

@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import type { ComponentChildren } from 'preact';
 import type { GroupModel } from 'models/group-model';
 import type { AppModel } from 'models/app-model';
@@ -46,9 +47,13 @@ export function SearchControls({ model, files = model.files.filter(file => file.
         </fieldset>
         <p class="muted">{t('Exact phrase finds a contiguous phrase, not whole-field equality. Regular expression takes precedence. Secrets are excluded unless their options are enabled.')}</p>
     </>;
+    const filtered = Object.entries(options).some(([key, value]) => value !== searchDefaults[key as keyof SearchOptions])
+        || Object.values(scope).some(Boolean);
     return <details class="search-options">
-        <summary>{t('Search options')}{Object.entries(options).some(([key, value]) => value !== searchDefaults[key as keyof SearchOptions])
-            || Object.values(scope).some(Boolean) ? ` — ${t('Filters active')}` : ''}{mobileFilters && <Icon name="chevron" />}</summary>
+        <summary data-active={filtered} aria-label={filtered ? `${t('Search options')} — ${t('Filters active')}` : undefined}>
+            <Icon name="filter" size={17} />
+            <span>{filtered ? t('Filters active') : t('Search options')}</span>
+        </summary>
         <div class="search-options__body">
             {mobileFilters}
             {mobileFilters ? <details class="search-options__fields">
@@ -56,25 +61,25 @@ export function SearchControls({ model, files = model.files.filter(file => file.
                 {matching}
             </details> : matching}
             <label class="vault-form__field">{t('Search vault')}
-                <select class="input" value={scope.file ?? ''} onChange={event => {
+                <SelectControl value={scope.file ?? ''} onChange={event => {
                     if (!change(options, { ...scope, file: event.currentTarget.value || undefined, group: undefined })) event.currentTarget.value = scope.file ?? '';
-                }}><option value="">{t('All vaults')}</option>{files.filter(file => file.active).map(file => <option value={file.id}>{file.name}</option>)}</select>
+                }}><option value="">{t('All vaults')}</option>{files.filter(file => file.active).map(file => <option value={file.id}>{file.name}</option>)}</SelectControl>
             </label>
             <label class="vault-form__field">{t('Search group')}
-                <select class="input" disabled={scope.trash} value={scope.group ?? ''} onChange={event => {
+                <SelectControl disabled={scope.trash} value={scope.group ?? ''} onChange={event => {
                     if (!change(options, { ...scope, group: event.currentTarget.value || undefined })) event.currentTarget.value = scope.group ?? '';
-                }}><option value="">{t('All groups')}</option>{groups.map(group => <option value={group.id}>{group.title}</option>)}</select>
+                }}><option value="">{t('All groups')}</option>{groups.map(group => <option value={group.id}>{group.title}</option>)}</SelectControl>
             </label>
             <label class="vault-form__field">{t('Search tag')}
-                <select class="input" value={scope.tag ?? ''} onChange={event => {
+                <SelectControl value={scope.tag ?? ''} onChange={event => {
                     if (!change(options, { ...scope, tag: event.currentTarget.value || undefined })) event.currentTarget.value = scope.tag ?? '';
-                }}><option value="">{t('All tags')}</option>{model.tags.map(tag => <option value={tag}>{tag}</option>)}</select>
+                }}><option value="">{t('All tags')}</option>{model.tags.map(tag => <option value={tag}>{tag}</option>)}</SelectControl>
             </label>
             {!mobileFilters && <label class="vault-form__field">{t('Search color')}
-                <select class="input" value={scope.color === true ? 'any' : scope.color || ''} onChange={event => {
+                <SelectControl value={scope.color === true ? 'any' : scope.color || ''} onChange={event => {
                     const value = event.currentTarget.value;
                     if (!change(options, { ...scope, color: value === 'any' ? true : value || undefined })) event.currentTarget.value = scope.color === true ? 'any' : scope.color || '';
-                }}><option value="">{t('All colors')}</option><option value="any">{t('Any color')}</option>{Colors.AllColors.map(color => <option value={color}>{t(color)}</option>)}</select>
+                }}><option value="">{t('All colors')}</option><option value="any">{t('Any color')}</option>{Colors.AllColors.map(color => <option value={color}>{t(color)}</option>)}</SelectControl>
             </label>}
             <label class="search-options__check"><input type="checkbox" checked={!!scope.trash} onChange={event => {
                 if (!change(options, { ...scope, trash: event.currentTarget.checked, group: undefined })) event.currentTarget.checked = !!scope.trash;

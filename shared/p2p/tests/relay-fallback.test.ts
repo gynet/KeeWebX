@@ -70,7 +70,7 @@ test('absent peers, discovery failures and successful direct sessions never requ
     } finally { await Promise.all(sessions.map(session => session.close())); }
 });
 
-test.each(['liveCatalog', 'interactiveCatalog'] as const)('relay fallback negotiates %s and keeps pings out of band', async feature => {
+test.each(['liveCatalog', 'interactiveCatalog', 'deviceVersions'] as const)('relay fallback negotiates %s and keeps pings out of band', async feature => {
     const grant = temporaryRelay();
     const wire = observedLink();
     const room = await route(nonce(), { ...network, requestRelay: async () => grant }, 'catalog');
@@ -84,10 +84,14 @@ test.each(['liveCatalog', 'interactiveCatalog'] as const)('relay fallback negoti
     };
     const keys = await Promise.all([me(), me()]);
     const received: string[][] = [];
+    const versions: string[] = [];
     const ready: boolean[] = [];
     const sessions = keys.map((key, i) =>
         connect(transport, room, key, 'catalog', keys[1 - i].publicKey, {
             [feature]: true, check() {}, closed() {},
+            ...(feature === 'deviceVersions' && {
+                deviceVersion: '0.5.0-beta.' + (i + 1), versioned(version: string) { versions[i] = version; }
+            }),
             async ready() { ready.push(sessions[i][feature] === true); },
             async message(fields) { received.push(fields); }
         }));
@@ -103,6 +107,7 @@ test.each(['liveCatalog', 'interactiveCatalog'] as const)('relay fallback negoti
         expect(ping).not.toHaveBeenCalled();
         await wire.handshake();
         expect(ready).toEqual([true, true]);
+        expect(versions).toEqual(feature === 'deviceVersions' ? ['0.5.0-beta.2', '0.5.0-beta.1'] : []);
         const pending = session.ping!();
         await session.send(['listing']);
         await wire.drain();

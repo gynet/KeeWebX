@@ -24,7 +24,7 @@ export function UpdateNotice({ canReload }: { canReload: boolean }) {
     }, []);
     // Even a passive notification interrupts an open vault or a recovery flow.
     if (!ready || !canReload) return null;
-    return <aside class="card" aria-label={t('App update')} style={{
+    return <aside class="card kx-overlay" aria-label={t('App update')} style={{
         position: 'fixed', bottom: '1rem', right: '1rem', zIndex: 20,
         maxWidth: 'min(28rem, calc(100vw - 2rem))', padding: '1rem'
     }}>

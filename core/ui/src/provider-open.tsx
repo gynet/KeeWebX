@@ -4,6 +4,7 @@ import { Storage } from 'storage';
 import { Locale } from 'util/locale';
 import { canOpenProvider } from 'comp/app/vault-policy';
 import { getSessionAccess } from 'comp/app/session-access';
+import { IconTile } from 'ui-kit/components';
 import { providerInputType } from './input-type';
 import { t } from './i18n';
 
@@ -69,10 +70,11 @@ export function ProviderOpen({ model, provider, title, canOpen, select, cancel }
         catch (failure) { done(failure); }
     };
     const close = () => { mounted.current = false; request.current?.abort(); cancel(); };
-    return <section class="card" aria-label={title} style={{ maxWidth: '100%', overflowWrap: 'anywhere' }}>
-        <h1>{title}</h1>
-        {configure ? <form onSubmit={apply}>
-            <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
+    return <section class="card kx-card start__provider" aria-label={title}>
+        <IconTile class="start__form-icon" name="cloud" size={26} />
+        <h1 class="card__title">{title}</h1>
+        {configure ? <form class="card__form" onSubmit={apply}>
+            <fieldset disabled={busy}>
                 {fields.map(field => <label class="vault-form__field" key={field.id}>{label(field.title)}
                     {field.type === 'file' ? <input class="input" type="file" required={field.required} accept={field.accept} onChange={event => setValues({ ...values, [field.id]: event.currentTarget.files?.[0] })} /> : field.type === 'select' ? <select class="input" value={String(values[field.id])} onChange={event => setValues({ ...values, [field.id]: event.currentTarget.value })}>
                         {Object.entries(field.options ?? {}).map(([value, text]) => <option value={value}>{label(text)}</option>)}
@@ -81,7 +83,7 @@ export function ProviderOpen({ model, provider, title, canOpen, select, cancel }
                             required={field.required} pattern={field.pattern} placeholder={field.placeholder && label(field.placeholder)} value={String(values[field.id])}
                             onInput={event => setValues({ ...values, [field.id]: event.currentTarget.value })} />}
                 </label>)}
-                <button class="btn" type="submit">{t('Connect')}</button>
+                <button class="pill pill--primary" type="submit">{t('Connect')}</button>
             </fieldset>
         </form> : <>
             <p>{directories[directories.length - 1] || t('Root folder')}</p>

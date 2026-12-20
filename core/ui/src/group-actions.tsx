@@ -125,7 +125,7 @@ export function GroupActions({ model, file, group, disabled = false, onComplete,
         onComplete?.(result);
     };
     return <div ref={toolbar} role="group" aria-label={t('Group actions: {}', group.title)} tabIndex={-1}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             <GroupIcon group={group} /><GroupAppearance model={model} file={file} group={group} disabled={disabled || !!selection} />
             {(['create', 'rename', 'delete'] as const).map((action) => {
                 const reason = unavailable(model, file, group, action);
@@ -240,14 +240,9 @@ function GroupActionDialog({ model, selection, disabled, onCancel, onComplete, g
         onCancel={(event) => { event.preventDefault(); onCancel(); }}
         onKeyDown={(event) => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onClick={(event) => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{
-            width: 'min(440px, calc(100vw - 32px))', maxHeight: 'calc(100dvh - 32px)',
-            padding: '24px', margin: 'auto', overflow: 'auto', overflowWrap: 'anywhere',
-            border: '1px solid var(--kx-line)', borderRadius: 'var(--kx-radius-card)',
-            background: 'var(--kx-bg)', color: 'var(--kx-text)'
-        }}>
+        class="kx-dialog">
         <form onSubmit={(event) => { event.preventDefault(); apply(); }}>
-            <h2 style={{ margin: '0 0 16px' }}>{title}</h2>
+            <h2>{title}</h2>
             <p class="muted">{t('Database: {}', file.name)}</p>
             {action === 'delete' ? <p>{selection.trashed
                 ? t('Move “{}” and all its subgroups and entries to trash?', selection.title)
@@ -260,7 +255,7 @@ function GroupActionDialog({ model, selection, disabled, onCancel, onComplete, g
                     </label>
                 </>}
             {error && <p class="error" role="alert">{error}</p>}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '8px', marginTop: '20px' }}>
+            <div class="kx-actions kx-actions--footer">
                 <button ref={cancel} type="button" class="pill" onClick={onCancel}>{t('Cancel')}</button>
                 <button type="submit" disabled={disabled || applied.current}
                     class={action === 'delete' ? 'pill pill--tinted pill--danger' : 'pill pill--primary'}>

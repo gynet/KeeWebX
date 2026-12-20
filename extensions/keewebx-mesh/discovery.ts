@@ -9,6 +9,7 @@ import { canPairDevice, clean, eligible, ownsVault, readSharedCopy } from './hos
 import { deviceIdentity, devices, state, update, type Device } from './store';
 import { rosterSync } from './roster-sync';
 import { selfName } from './device-name';
+import { RuntimeInfo } from 'const/runtime-info';
 
 // A device session can outlive any particular set of open vaults. Recompute
 // identities from the current roots whenever the picker or a transfer needs them.
@@ -49,6 +50,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     unreachable?(): void;
     heartbeat?(event: HeartbeatEvent): void;
     named?(name: string): Promise<void>;
+    versioned?(version: string): void;
     reading?(id: string, file: FileModel): void;
     stored?(file: FileModel, head: string): void;
     listing(): void;
@@ -70,6 +72,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
         deviceName: selfName(), named: hooks.named,
+        deviceVersion: RuntimeInfo.version, versioned: hooks.versioned,
         roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged),
         negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat,

@@ -11,7 +11,7 @@ for (const width of [320, 390, 1280]) test(`vault actions and direct utilities a
     await expect(actions.locator('.add-row__icon svg')).toHaveCount(6);
     await expect(side.locator('summary')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Theme', exact: true })).toHaveCount(0);
-    for (const name of ['Password generator', 'Extensions', 'Settings']) {
+    for (const name of ['Mesh', 'Password generator', 'Extensions', 'Settings']) {
         const action = page.getByRole('button', { name, exact: true });
         await expect(action).toHaveCount(1);
         await expect(action).toBeInViewport();
@@ -27,7 +27,9 @@ for (const width of [320, 390, 1280]) test(`vault actions and direct utilities a
     await expect(page.locator('.entry-row')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close generator', exact: true }).click();
     await expect(generator).toBeFocused();
-    await page.keyboard.press('Control+g');
+    // The emulated phone can use Command even when Playwright runs on Linux.
+    const apple = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    await page.keyboard.press(apple ? 'Meta+g' : 'Control+g');
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

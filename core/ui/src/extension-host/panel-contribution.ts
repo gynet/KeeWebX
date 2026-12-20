@@ -1,0 +1,79 @@
+import { h, type ComponentChildren, type ComponentType } from 'preact';
+import { versionString } from 'extension-contract/versions';
+import type { AppModel } from 'models/app-model';
+import { coreExtensionKinds, defineCoreExtensions, type PackagedExtension } from 'vault/extension-host/registry';
+
+const panelApiVersion = 1;
+const shortcutSections = ['saving', 'security'] as const;
+export type ShortcutSection = typeof shortcutSections[number];
+interface Shortcut {
+    readonly section: ShortcutSection;
+    readonly label: string;
+}
+
+/** Trusted bundled UI only. Data-only community packages never receive these callbacks. */
+export interface PanelContribution<Props extends object, Extension extends PackagedExtension = PackagedExtension> {
+    readonly apiVersion: typeof panelApiVersion;
+    readonly extension: Extension;
+    readonly icon: string;
+    readonly shortcut?: Shortcut;
+    describe(model: AppModel): string;
+    getSettings(): ComponentType<Props>;
+}
+
+function hasText(value: unknown): value is string {
+    return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** Project only the requested host props. Keep the component stable across panel updates. */
+export function bindPanel<Context>() {
+    return <Props extends object, const Extension extends PackagedExtension>(
+        contribution: PanelContribution<Props, Extension>, select: (context: Context) => NoInfer<Props>
+    ) => {
+        if (contribution.apiVersion !== panelApiVersion) throw Error('Unsupported extension panel API version');
+        const { extension, icon, describe, getSettings, shortcut } = contribution;
+        if (!extension || !hasText(extension.id) || !coreExtensionKinds.includes(extension.kind) ||
+            !hasText(extension.name) || !hasText(icon)) {
+            throw Error('Invalid extension panel metadata');
+        }
+        if (typeof describe !== 'function' || typeof getSettings !== 'function' || typeof select !== 'function') {
+            throw Error('Incomplete extension panel callbacks');
+        }
+        if (shortcut !== undefined && (!hasText(shortcut?.label) || !shortcutSections.includes(shortcut.section))) {
+            throw Error('Invalid extension settings shortcut');
+        }
+
+        let component: ComponentType<Props> | undefined;
+        return Object.freeze({
+            id: extension.id as Extension['id'],
+            kind: extension.kind,
+            name: extension.name,
+            packageVersion: versionString(extension.packageVersion),
+            icon, describe,
+            shortcut: shortcut && Object.freeze({ ...shortcut }),
+            render(context: Context) {
+                if (!component) {
+                    const resolved = getSettings();
+                    if (typeof resolved !== 'function') throw Error(`Invalid settings component for ${extension.id}`);
+                    component = resolved;
+                }
+                return h(component, select(context));
+            }
+        });
+    };
+}
+
+interface BoundPanel extends PackagedExtension {
+    readonly icon: string;
+    readonly shortcut?: Shortcut;
+    describe(model: AppModel): string;
+    render(context: unknown): ComponentChildren;
+}
+
+/** Preserve display order and literal route IDs. The lookup table stays private. */
+export function createPanelRegistry<const Panels extends readonly BoundPanel[]>(panels: Panels) {
+    const entries = defineCoreExtensions([...panels]);
+    const index = new Map<string, Panels[number]>();
+    for (const panel of entries) index.set(panel.id, panel);
+    return Object.freeze({ entries, get: (id: string) => index.get(id) });
+}

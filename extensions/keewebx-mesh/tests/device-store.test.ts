@@ -4,7 +4,7 @@ import { Logger } from 'util/logger';
 import { nonce } from '@keewebx/crypto';
 import { joinDeviceNetwork, readDeviceNetwork } from '@keewebx/mesh';
 import type { Device, Removal, VaultState } from '../store';
-import { deviceNames, memberAlias } from '../member-state';
+import { deviceNames, memberAlias, type MemberLabel } from '../member-state';
 import { watchReport } from '../revisions/report-changes';
 import { requestReader } from '../revisions/transaction';
 import { vaultStateKey } from '../records';
@@ -281,6 +281,27 @@ test('alias changes use the committed record and can pin the same text as the pe
     await saveDeviceLabel(paired, { kind: 'mobile' }, current);
     expect(await devices()).toEqual([{ ...peer, name: 'Tablet', proposedName: 'Tablet', kind: 'mobile' }]);
     expect(db.writes()).toBe(5);
+});
+
+test('the committed role is immutable for both legacy and network Headless pairings', async () => {
+    for (const networkId of [undefined, nonce()]) {
+        const node: Device = { ...peer, kind: 'headless', networkId };
+        const browser: Device = { ...tablet, kind: 'mobile', networkId };
+        const db = profile(node, browser);
+        const outdated: Device = { ...node, kind: 'desktop' };
+        await expect(saveDeviceLabel(outdated, { kind: 'mobile' }, current)).rejects.toThrow('fixed peer role');
+        await expect(saveDeviceLabel(node, { kind: undefined }, current)).rejects.toThrow('fixed peer role');
+        const forged = { kind: 'headless' } as unknown as MemberLabel;
+        await expect(saveDeviceLabel(browser, forged, current)).rejects.toThrow('fixed peer role');
+        expect(db.writes()).toBe(0);
+        expect(await devices()).toEqual([node, browser]);
+
+        await saveDeviceLabel(node, { name: 'Mini' }, current);
+        await saveDeviceLabel(browser, { kind: 'desktop' }, current);
+        expect(await devices()).toEqual([{ ...node, name: 'Mini', alias: 'Mini' }, { ...browser, kind: 'desktop' }]);
+        await saveDeviceLabel(browser, { kind: undefined }, current);
+        expect((await pairedDevice(browser.key))?.kind).toBeUndefined();
+    }
 });
 
 test('late proposals, stale callers and invalid names cannot change a pairing', async () => {

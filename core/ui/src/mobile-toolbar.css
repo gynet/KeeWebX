@@ -1,31 +1,136 @@
-/* Keep the original icon shortcuts in a single responsive menu. */
 .mobile-toolbar-region { display: none; }
 @media (max-width: 760px) {
-    .vault { --mobile-toolbar-height: calc(54px + env(safe-area-inset-bottom)); }
-    .vault[data-toolbar-dock="top"] { --mobile-toolbar-height: calc(54px + env(safe-area-inset-top)); }
+    .vault {
+        /* Match floatingFrame's 5px inset and 6px viewport margin. */
+        --toolbar-frame: calc(var(--kx-hit) + 2 * (var(--kx-space-1) + 1px));
+        --toolbar-margin: 6px;
+        --mobile-toolbar-height: calc(var(--toolbar-frame) + env(safe-area-inset-bottom));
+    }
+    .vault[data-toolbar-dock="top"] { --mobile-toolbar-height: calc(var(--toolbar-frame) + env(safe-area-inset-top)); }
     .vault[data-toolbar-hidden="true"], .vault[data-toolbar-dock="floating"] { --mobile-toolbar-height: 0px; }
-    .mobile-toolbar-region { position: relative; display: flex; flex: 0 0 var(--mobile-toolbar-height); min-height: var(--mobile-toolbar-height); order: 10; z-index: 31; }
+    .mobile-toolbar-region {
+        position: relative;
+        z-index: 31;
+        display: flex;
+        flex: 0 0 var(--mobile-toolbar-height);
+        min-height: var(--mobile-toolbar-height);
+        order: 10;
+    }
     .vault[data-toolbar-dock="top"] > .mobile-toolbar-region { order: -1; }
-    .mobile-toolbar { position: fixed; left: 0; right: 0; bottom: max(6px, env(safe-area-inset-bottom)); margin-inline: auto; display: flex; align-items: center; gap: 0; width: max-content; max-width: calc(100% - 12px); padding: 4px; border: 1px solid var(--kx-line); border-radius: 12px; background: var(--kx-side); box-shadow: 0 2px 8px #0002; }
-    .vault[data-toolbar-dock="top"] .mobile-toolbar { top: max(6px, env(safe-area-inset-top)); bottom: auto; }
-    .vault:not([data-toolbar-dock="floating"]):not([data-toolbar-dragging="true"]) .mobile-toolbar { width: 100%; max-width: none; bottom: 0; padding: 4px max(6px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); border-inline: 0; border-bottom: 0; border-radius: 0; box-shadow: none; }
-    .vault[data-toolbar-dock="top"]:not([data-toolbar-dragging="true"]) .mobile-toolbar { top: 0; bottom: auto; padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; border-top: 0; border-bottom: 1px solid var(--kx-line); }
-    .mobile-toolbar > .round, .mobile-toolbar > .entry-more > .round { flex: 0 0 36px; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border: 0; background: transparent; }
+    /* Both hosts are fixed stacking contexts. Blur the backing layer only:
+       their menus still need viewport-relative fixed coordinates. */
+    .mobile-toolbar::before, .vault--navigation > .side::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        border-radius: inherit;
+        -webkit-backdrop-filter: var(--kx-frost, none);
+        backdrop-filter: var(--kx-frost, none);
+    }
+    .mobile-toolbar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: max(var(--toolbar-margin), env(safe-area-inset-bottom));
+        margin-inline: auto;
+        display: flex;
+        align-items: center;
+        width: max-content;
+        max-width: calc(100% - 2 * var(--toolbar-margin));
+        padding: var(--kx-space-1);
+        border: 1px solid var(--kx-line);
+        border-radius: var(--kx-radius-card);
+        background: var(--kx-window, var(--kx-bg));
+        box-shadow: var(--kx-window-shadow, var(--kx-shadow-menu));
+    }
+    .vault[data-toolbar-dock="top"] .mobile-toolbar { top: max(var(--toolbar-margin), env(safe-area-inset-top)); bottom: auto; }
+    .vault:not([data-toolbar-dock="floating"], [data-toolbar-dragging="true"]) .mobile-toolbar {
+        width: 100%;
+        max-width: none;
+        bottom: 0;
+        padding: var(--kx-space-1) max(var(--toolbar-margin), env(safe-area-inset-right))
+            calc(var(--kx-space-1) + env(safe-area-inset-bottom)) max(var(--toolbar-margin), env(safe-area-inset-left));
+        border-inline: 0;
+        border-bottom: 0;
+        border-radius: 0;
+        background: var(--kx-window, var(--kx-side));
+        box-shadow: none;
+    }
+    .vault[data-toolbar-dock="top"]:not([data-toolbar-dragging="true"]) .mobile-toolbar {
+        top: 0;
+        bottom: auto;
+        padding-top: calc(var(--kx-space-1) + env(safe-area-inset-top));
+        padding-bottom: var(--kx-space-1);
+        border-top: 0;
+        border-bottom: 1px solid var(--kx-line);
+    }
+    .mobile-toolbar > .round, .mobile-toolbar > .entry-more > .round {
+        flex: 0 0 var(--kx-hit);
+        width: var(--kx-hit);
+        height: var(--kx-hit);
+        min-width: var(--kx-hit);
+        min-height: var(--kx-hit);
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
     .mobile-toolbar > .round > svg { width: 22px; height: 22px; }
-    .mobile-toolbar > .entry-more > .round > span { font-size: 26px; line-height: 1; }
-    .vault:not([data-toolbar-dock="floating"]):not([data-toolbar-dragging="true"]) .mobile-toolbar > :is(.round, .entry-more) { flex: 1 1 0; width: auto; }
-    .vault:not([data-toolbar-dock="floating"]):not([data-toolbar-dragging="true"]) .mobile-toolbar > .round,
-    .vault:not([data-toolbar-dock="floating"]):not([data-toolbar-dragging="true"]) .mobile-toolbar > .entry-more > .round { width: 100%; height: 44px; min-height: 44px; }
-    .mobile-toolbar > .round:hover, .mobile-toolbar > .entry-more > .round:hover { background: var(--kx-sub); }
-    .mobile-toolbar__handle, .mobile-toolbar__reveal { touch-action: none; cursor: grab; }
-    .mobile-toolbar__handle:active, .mobile-toolbar__reveal:active { cursor: grabbing; }
-    .mobile-toolbar__reveal { position: fixed; right: 8px; bottom: max(6px, env(safe-area-inset-bottom)); width: 44px; height: 44px; background: var(--kx-side); box-shadow: 0 1px 6px #0002; }
-    .vault[data-toolbar-dock="top"] .mobile-toolbar__reveal { top: max(6px, env(safe-area-inset-top)); bottom: auto; }
-    .vault[data-toolbar-hidden="true"] > .list > .list__results, .vault[data-toolbar-hidden="true"] > .detail { padding-bottom: max(56px, env(safe-area-inset-bottom)); scroll-padding-bottom: 56px; }
-    .vault[data-toolbar-hidden="true"][data-toolbar-dock="top"] > .list .entry-list-controls__primary { padding-right: 48px; }
-    .vault[data-toolbar-hidden="true"][data-toolbar-dock="top"] > .detail .detail__head { padding-right: 56px; }
-    .vault--navigation[data-toolbar-dock="bottom"] > .side { bottom: var(--mobile-toolbar-height); padding-bottom: 12px; }
-    .vault--navigation[data-toolbar-dock="top"] > .side { top: var(--mobile-toolbar-height); padding-top: 12px; }
+    .mobile-toolbar > .entry-more > .round > svg { width: var(--kx-space-6); height: var(--kx-space-6); }
+    .vault:not([data-toolbar-dock="floating"], [data-toolbar-dragging="true"]) .mobile-toolbar > :is(.round, .entry-more) {
+        flex: 1 1 0;
+        width: auto;
+    }
+    .vault:not([data-toolbar-dock="floating"], [data-toolbar-dragging="true"]) .mobile-toolbar > .entry-more > .round { width: 100%; }
+    .mobile-toolbar > .round[aria-expanded="true"],
+    .mobile-toolbar > .entry-more > .round[aria-expanded="true"],
+    .mobile-toolbar .round:active { background: var(--kx-soft); color: var(--kx-acc); }
+    @media (hover: hover) {
+        .mobile-toolbar .round:hover { background: var(--kx-soft); }
+    }
+    .mobile-toolbar__grip { display: grid; place-items: center; flex: 0 0 26px; min-width: 26px; height: var(--kx-hit); }
+    .mobile-toolbar__grip::before {
+        content: "";
+        width: var(--kx-space-1);
+        height: 22px;
+        border-radius: var(--kx-space-1);
+        background: var(--kx-muted);
+        opacity: .72;
+    }
+    .mobile-toolbar__grip, .mobile-toolbar > .entry-more > .round, .mobile-toolbar__reveal {
+        touch-action: none;
+        cursor: grab;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+    .mobile-toolbar__grip:active, .mobile-toolbar > .entry-more > .round:active, .mobile-toolbar__reveal:active { cursor: grabbing; }
+    .mobile-toolbar .entry-more__panel { width: min(16rem, calc(100vw - var(--kx-space-8))); }
+    .mobile-toolbar [data-dock="top"] > svg { transform: rotate(180deg); }
+    .mobile-toolbar__separator { margin: var(--kx-space-1) var(--kx-space-2); border: 0; border-top: 1px solid var(--kx-line); }
+    .mobile-toolbar__reveal {
+        position: fixed;
+        right: var(--kx-space-2);
+        bottom: max(var(--toolbar-margin), env(safe-area-inset-bottom));
+        width: var(--kx-hit);
+        height: var(--kx-hit);
+        background: var(--kx-window, var(--kx-bg));
+        -webkit-backdrop-filter: var(--kx-frost, none);
+        backdrop-filter: var(--kx-frost, none);
+        color: var(--kx-acc);
+        box-shadow: var(--kx-card-shadow, var(--kx-shadow-card));
+    }
+    .vault[data-toolbar-dock="top"] .mobile-toolbar__reveal { top: max(var(--toolbar-margin), env(safe-area-inset-top)); bottom: auto; }
+    .vault[data-toolbar-hidden="true"] > .list > .list__results, .vault[data-toolbar-hidden="true"] > .detail {
+        padding-bottom: max(var(--toolbar-frame), env(safe-area-inset-bottom));
+        scroll-padding-bottom: var(--toolbar-frame);
+    }
+    .vault[data-toolbar-hidden="true"][data-toolbar-dock="top"] > .list > .list__vault,
+    .vault[data-toolbar-hidden="true"][data-toolbar-dock="top"] > .list > .entry-list-controls:first-child .entry-list-controls__primary,
+    .vault[data-toolbar-hidden="true"][data-toolbar-dock="top"] > .detail .detail__head { padding-right: calc(var(--kx-gutter) + var(--kx-hit)); }
+    .vault--navigation[data-toolbar-dock="bottom"] > .side { bottom: var(--mobile-toolbar-height); padding-bottom: var(--kx-space-3); }
+    .vault--navigation[data-toolbar-dock="top"] > .side { top: var(--mobile-toolbar-height); padding-top: var(--kx-space-3); }
     .vault--navigation[data-toolbar-dock="bottom"] > .navigation-backdrop { bottom: var(--mobile-toolbar-height); }
     .vault--navigation[data-toolbar-dock="top"] > .navigation-backdrop { top: var(--mobile-toolbar-height); }
 }

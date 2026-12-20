@@ -32,7 +32,7 @@ export function GroupLifecycle({ model, file, group, onChanged }: {
             suggested: action === 'restore' ? (original ?? choices.find(item => !item.parentGroup))?.id ?? '' : group.parentGroup?.id ?? '' });
     };
     return <div role="group" aria-label={t('Organize group: {}', group.title)} style={{ marginTop: '8px' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             {(trash ? ['restore', 'purge'] as const : ['move', 'search'] as const).map(action => <button type="button"
                 class={`pill pill--tinted${action === 'purge' ? ' pill--danger' : ''}`}
                 disabled={!!request || !!reason || protectedGroup} title={reason || undefined}
@@ -84,14 +84,14 @@ function GroupDialog({ model, file, group, request, onClose, onChanged }: {
                 ? 'The original group is suggested. You can choose another group before restoring.'
                 : 'The original group is unavailable or was not recorded. The vault root is suggested; choose a destination before restoring.')}</p>}
             <label class="vault-form__field">{t('Destination group')}
-                <select class="input" style={{ width: '100%', minWidth: 0 }} value={destinationId}
+                <select class="input" value={destinationId}
                     onChange={event => { setDestinationId(event.currentTarget.value); setBeforeId(''); }}>
                     <option value="">{t('Choose a group')}</option>
                     {request.choices.map(item => <option value={item.id}>{request.labels.get(item.id)}</option>)}
                 </select>
             </label>
             <label class="vault-form__field">{t('Position')}
-                <select class="input" style={{ width: '100%', minWidth: 0 }} value={beforeId} onChange={event => setBeforeId(event.currentTarget.value)}>
+                <select class="input" value={beforeId} onChange={event => setBeforeId(event.currentTarget.value)}>
                     <option value="">{t('Last in group')}</option>
                     {peers.map(item => <option value={item.id}>{t('Before {}', request.labels.get(item.id)!)}</option>)}
                 </select>
@@ -130,7 +130,7 @@ export function TrashGroups({ model, onChanged }: { model: AppModel; onChanged: 
         <summary style={{ cursor: 'pointer', padding: '10px 0', fontWeight: 600 }}>{t('Manage trash')}</summary>
         <div style={{ maxHeight: '40dvh', overflow: 'auto', overflowWrap: 'anywhere' }}>
             <label class="vault-form__field">{t('Trashed group')}
-                <select class="input" style={{ width: '100%', minWidth: 0 }} value={target?.group.id ?? ''} onChange={event => setSelected(event.currentTarget.value)}>
+                <select class="input" value={target?.group.id ?? ''} onChange={event => setSelected(event.currentTarget.value)}>
                     <option value="">{t('Choose a trashed group')}</option>
                     {groups.map(({ file, group }) => <option value={group.id}>{t('Vault {}: {}', String(files.indexOf(file) + 1), groupLabel(file, group))}</option>)}
                 </select>

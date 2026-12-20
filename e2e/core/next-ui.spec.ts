@@ -24,7 +24,8 @@ test.describe('New interface', () => {
         await page.locator('#open-demo').click();
         const icons = page.locator('.entry-row .tile img[src^="data:image/png;base64,"]');
         await expect(icons).toHaveCount(21, { timeout: 15000 });
-        await expect(icons.first()).toHaveCSS('width', '36px');
+        await expect(page.locator('.entry-row .tile').first()).toHaveCSS('width', '40px');
+        await expect(icons.first()).toHaveCSS('width', '24px');
         await expect.poll(() => icons.evaluateAll(images => new Set((images as HTMLImageElement[])
             .filter(img => img.naturalWidth >= 128 && img.naturalHeight >= 128).map(img => img.src)).size)).toBe(21);
         expect(requests).toEqual([]);

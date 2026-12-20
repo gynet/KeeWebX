@@ -15,7 +15,7 @@ export function TagActions({ model, tag, onChanged }: { model: AppModel; tag: st
         setRequest({ remove, check: lifecycleSnapshot(model, files, true), names: files.map(file => file.name) });
     };
     return <div role="group" aria-label={t('Tag actions: {}', tag)} style={{ margin: '0 14px 6px', flex: '0 0 auto' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             <button type="button" class="pill pill--tinted" disabled={!!request || files.some(file => !!writable(model, file))} onClick={() => begin(false)}>{t('Rename tag')}</button>
             <button type="button" class="pill pill--danger" disabled={!!request || files.some(file => !!writable(model, file))} onClick={() => begin(true)}>{t('Remove tag')}</button>
         </div>

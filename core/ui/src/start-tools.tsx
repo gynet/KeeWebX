@@ -47,7 +47,7 @@ export function StartTools({ model, beforeOpen, disabled, onSettings, onExtensio
             access.assertOpen(epoch); setMessage(t('Copied'));
         } catch { setMessage(t('Could not copy. Reveal the password and copy it manually.')); }
     };
-    return <div ref={root} class="start__utilities">
+    return <div ref={root} class="start__utilities kx-card">
         {onMesh && <button type="button" id="open-mesh" disabled={disabled} onClick={event => onMesh(event.currentTarget)}
             aria-label={t('Mesh')} title={t('Mesh')}>
             <Icon name="sync-alt" size={20} /><span>{t('Mesh')}</span>

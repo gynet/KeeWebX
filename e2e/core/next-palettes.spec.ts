@@ -6,20 +6,26 @@ for (const width of [1280, 320]) test(`all named palettes persist and remain usa
     // Each palette needs its own screenshot, page reload and trip back through the demo vault.
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
-    await page.addInitScript(() => { if (!localStorage.getItem('app-settings')) localStorage.setItem('app-settings', JSON.stringify({ theme: 'db' })); });
-    await page.goto('/next.html'); await page.locator('#open-demo').click(); await expect(page.locator('.entry-row').first()).toBeVisible();
+    await page.addInitScript(() => {
+        if (!localStorage.getItem('appSettings')) localStorage.setItem('appSettings', JSON.stringify({ theme: 'db' }));
+    });
+    await page.goto('/next.html');
+    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'db');
+    await page.locator('#open-demo').click();
+    await expect(page.locator('.entry-row').first()).toBeVisible();
     const picker = await openThemeSettings(page);
     for (const value of choices) {
         await picker.selectOption(value);
         await expect(page.locator('html')).toHaveAttribute('data-kx-palette', value);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.screenshot({ path: test.info().outputPath(`${value}-${width}.png`) });
+        // Capture the selected colors once the theme transition has settled.
+        await page.screenshot({ path: test.info().outputPath(`${value}-${width}.png`), animations: 'disabled' });
         await page.reload();
         await expect(page.locator('html')).toHaveAttribute('data-kx-palette', value);
         await page.locator('#open-demo').click(); await expect(page.locator('.entry-row').first()).toBeVisible();
         await openThemeSettings(page);
         await expect(picker).toHaveValue(value);
-        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('app-settings')!).theme)).toBe('db');
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('appSettings')!).theme)).toBe('db');
     }
 });
 

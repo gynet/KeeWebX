@@ -73,7 +73,7 @@ export function StoragePreferences({ model }: { model: AppModel }) {
         <div class="cardlist">
             <label class="cardlist__row" for="setting-disable-offline-cache">
                 <span>{t('Disable offline cache for remote vaults')}</span>
-                <input id="setting-disable-offline-cache" type="checkbox" checked={model.settings.disableOfflineStorage}
+                <input id="setting-disable-offline-cache" class="kx-switch" type="checkbox" checked={model.settings.disableOfflineStorage}
                     disabled={busy || access.state !== 'open'} onChange={event => void change(event.currentTarget.checked)} />
             </label>
             <p class="general-preferences__help">{t('Local-only vaults still require browser storage as their primary saved copy. This preference only disables optional offline copies of remote vaults. Unsynchronized copies are kept to protect your changes.')}</p>

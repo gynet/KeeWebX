@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { ENTRY_ICONS } from '../../core/vault/src/const/icon-registry';
 import { open, download, find, png, back, browse, groupActions, password, timeout } from './presentation-lifecycle-fixture';
 for (const width of [1280, 320]) {
     test(`group icons display, cancel, upload, replace and retain shared assets at ${width}px`, async ({ page }) => {
@@ -6,6 +7,13 @@ for (const width of [1280, 320]) {
         await browse(page); await expect(page.getByRole('navigation', { name: 'Vault', exact: true }).getByRole('button', { name: 'Work', exact: true }).locator('img')).toBeVisible();
         let actions = await groupActions(page); await actions.getByRole('button', { name: 'Group icon…', exact: true }).click();
         let dialog = page.getByRole('dialog', { name: 'Group icon', exact: true });
+        const glyphs = dialog.locator('.entry-appearance__icons label svg');
+        await expect(glyphs).toHaveCount(ENTRY_ICONS.length);
+        const missing = await glyphs.evaluateAll(nodes => nodes.filter(node => {
+            const box = (node as SVGSVGElement).getBBox();
+            return box.width === 0 || box.height === 0;
+        }).map(node => node.closest('label')?.title));
+        expect(missing).toEqual([]);
         await dialog.getByRole('radio', { name: 'Icon: Star', exact: true }).check(); await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         let db = await download(page); expect(db.getGroup(source.work)?.customIcon?.id).toBe(source.icon);
         await back(page); actions = await groupActions(page); await actions.getByRole('button', { name: 'Group icon…', exact: true }).click();

@@ -179,6 +179,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const live = events.liveCatalog === true ? capability('kwxLive') : undefined;
         const picker = events.interactiveCatalog === true ? capability('kwxPicker') : undefined;
         const names = events.deviceNames === true ? capability('kwxName') : undefined;
+        const versions = events.deviceVersions === true ? capability('kwxVersion') : undefined;
         room.onPeerJoin(({ peerId }) => enqueue(async () => {
             check(!target, 'already connected');
             const peer = room.getPeers()[peerId];
@@ -201,10 +202,11 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             if (abort.signal.aborted) return;
             local = binding(connection.localDescription);
             remote = binding(connection.remoteDescription);
-            if (live || picker || names) {
+            if (live || picker || names || versions) {
                 if (live) await live.announce();
                 if (picker) await picker.announce();
                 if (names) await names.announce();
+                if (versions) await versions.announce();
                 check(currentPeer(), 'closed');
             }
             await events.connected(local, remote);
@@ -230,6 +232,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             get liveCatalog() { return live?.supported === true; },
             get interactiveCatalog() { return picker?.supported === true; },
             get deviceNames() { return names?.supported === true; },
+            get deviceVersions() { return versions?.supported === true; },
             // Keep the request off the ordered receive queue. A delayed pong
             // must not hold up catalog messages, acknowledgements or teardown.
             async ping() {

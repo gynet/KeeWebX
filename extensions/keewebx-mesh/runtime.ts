@@ -17,7 +17,7 @@ import { route } from '@keewebx/p2p/pairing';
 import { allowed, canPairDevice, clean, eligible, ownsVault, recoveryGuard, vaultHost, reviewPlan } from './host';
 import { browserMembership } from './membership/registry';
 import type { StorageTarget } from './revisions/destinations';
-import { normalizeMemberName, type MemberLabel } from './member-state';
+import { browserLabel, normalizeMemberName, type MemberLabel } from './member-state';
 import { devicePairing, type DevicePairingEvents } from './device-pairing';
 import { selfName, saveSelfName } from './device-name';
 import { PeerCatalogs } from './peer-catalogs';
@@ -72,7 +72,7 @@ class Runtime {
         (device, name, current) => this.proposed(device, name, current),
         (revoked, removed) => {
             if (removed) {
-                this.peerSessions.forgetLastSeen();
+                this.peerSessions.forgetActivity();
                 this.informOtherTabs();
                 this.reset(false);
                 this.tick();
@@ -411,7 +411,7 @@ class Runtime {
         const current = () => canPairDevice(this.model) && generation === this.generation;
         try {
             const pending = await beginLeave(directory, current);
-            this.peerSessions.forgetLastSeen();
+            this.peerSessions.forgetActivity();
             this.informOtherTabs();
             check(current(), 'exit interrupted');
             await cleanup();
@@ -448,29 +448,12 @@ class Runtime {
         const generation = this.generation;
         const current = () => generation === this.generation && !this.stopped && canPairDevice(this.model);
         check(current(), 'locked');
-        const change = 'name' in label ? { name: normalizeMemberName(label.name) } : label;
+        const change = 'name' in label ? { name: normalizeMemberName(label.name) } :
+            { kind: browserLabel(device.kind, label.kind) };
         await saveDeviceLabel(device, change, current);
         if (!current()) return;
-        if ('name' in change || device.kind === 'headless' || change.kind === 'headless') this.nameRevision++;
-        if ('kind' in change) {
-            this.pairingRevision++;
-            if ((change.kind === 'headless') !== (device.kind === 'headless')) {
-                this.peerSessions.relabel(device.key);
-                this.tick();
-                for (const file of this.loaded) {
-                    const record = await state(file.id);
-                    if (!current()) return;
-                    const peer = record.peers.find(p => p.key === device.key);
-                    if (!peer || peer.pending || !record.copyGrants?.some(g => g.sync && g.key === device.key)) continue;
-                    const id = await offerId(device, vaultRoot(file));
-                    if (!record.copyGrants.some(g => g.sync && g.key === device.key && g.id === id) ||
-                        !current() || !this.loaded.has(file) || !this.active(file)) continue;
-                    const link = this.links.get(this.index(file, peer.key));
-                    if (change.kind !== 'headless') this.connectPeer(file, peer);
-                    else if (link && !link.savingReview && link.status !== 'review') this.stopLink(link);
-                }
-            }
-        }
+        if ('name' in change) this.nameRevision++;
+        else this.pairingRevision++;
         this.notify();
     }
     async revoke(device: Device) {
@@ -693,7 +676,7 @@ class Runtime {
         });
     }
     private replacedPairing(key: string, resetNotices = true) {
-        this.peerSessions.forgetLastSeen(key);
+        this.peerSessions.forgetActivity(key);
         // Invalidate reads of the old grants without restarting live channels
         // for other devices or cancelling this pairing's final receipt.
         this.catalogEpoch++;
@@ -931,7 +914,7 @@ class Runtime {
                 // notification channel until the final receipt is delivered.
                 this.memberLeft(device.key, false);
             } else {
-                this.peerSessions.forgetLastSeen(device.ownerKey ? undefined : device.key);
+                this.peerSessions.forgetActivity(device.ownerKey ? undefined : device.key);
                 this.informOtherTabs();
                 this.reset(false);
             }

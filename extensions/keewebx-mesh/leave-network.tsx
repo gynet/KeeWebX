@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useId, useState } from 'preact/hooks';
 import { t } from 'app/i18n';
+import { Icon } from 'ui-kit/mark';
 import type { AppModel } from 'models/app-model';
 import { inspectLeaveVaults, type LeaveVault } from './leave-vaults';
 
@@ -22,11 +23,21 @@ function risks(item: LeaveVault) {
     ].filter(Boolean).join(' · ');
 }
 
+function leaveDescription(owner?: boolean) {
+    return owner
+        ? t('All devices will leave this network when they reconnect. Your own vaults and Headless backups will stay in place.')
+        : t('This browser will forget all paired devices. Your own vaults and Headless backups will stay in place.');
+}
+
 export function LeaveNetwork(props: Props) {
     const [review, setReview] = useState(false);
-    if (!review && !props.leaving) return <button type="button" class="link" onClick={() => setReview(true)}>
-        {props.owner ? t('Dissolve network') : t('Leave network')}
-    </button>;
+    const hint = useId();
+    if (!review && !props.leaving) return <div class="device-sync__leave-preview">
+        <button type="button" class="kx-card device-sync__leave-action" aria-describedby={hint} onClick={() => setReview(true)}>
+            <Icon name="exclamation-triangle" size={20} />{props.owner ? t('Dissolve network') : t('Leave network')}
+        </button>
+        <small id={hint} class="muted">{leaveDescription(props.owner)}</small>
+    </div>;
     return <LeaveReview {...props} close={() => setReview(false)} />;
 }
 
@@ -89,11 +100,9 @@ function LeaveReview({ model, owner, leaving, onLeave, onDone, close }: Props & 
 
     const action = owner ? t('Dissolve network') : t('Leave network');
     const finish = owner ? t('Finish dissolving network') : t('Finish leaving');
-    return <section class="device-sync__leave" aria-label={action}>
+    return <section class="kx-card device-sync__leave" aria-label={action}>
         <h3>{leaving ? finish : action}</h3>
-        <p>{owner
-            ? t('All devices will leave this network when they reconnect. Your own vaults and Headless backups will stay in place.')
-            : t('This browser will forget all paired devices. Your own vaults and Headless backups will stay in place.')}</p>
+        <p>{leaveDescription(owner)}</p>
         {!items && !error && <small role="status">{t('Loading…')}</small>}
         {!!items?.length && <>
             <small>{t('Received vaults will be removed from this browser. Download the last saved copies you want to keep.')}</small>

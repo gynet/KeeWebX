@@ -1,4 +1,18 @@
 :root {
+    /* Entry tiles in the standalone popup have their own palette. */
+    --kx-tile-blue-base: #dce8f5;
+    --kx-tile-blue-ink: #4776a6;
+    --kx-tile-amber-base: #f1e5cf;
+    --kx-tile-amber-ink: #a77d35;
+    --kx-tile-green-base: #dfebe2;
+    --kx-tile-green-ink: #4b8564;
+    --kx-tile-violet-base: #e8e1f1;
+    --kx-tile-violet-ink: #876aa8;
+    --kx-tile-slate-base: #deebed;
+    --kx-tile-slate-ink: #518794;
+    --kx-tile-coral-base: #f1e0e3;
+    --kx-tile-coral-ink: #af7180;
+
     --bg: #ffffff;
     --sub: #f4f6f9;
     --page: #f4f6f9;

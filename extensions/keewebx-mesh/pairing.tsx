@@ -47,19 +47,19 @@ interface Props {
     onCreate(): Promise<void>;
     onPaired(device: Device): void;
     onStart(): void;
+    onBusy?(busy: boolean): void;
 }
 
-export function Pairing({ additional, model, owner, onCreate, onPaired, onStart }: Props & { additional: boolean }) {
+export function Pairing({ additional, model, owner, onCreate, onPaired, onStart, onBusy }: Props & { additional: boolean }) {
     const [adding, setAdding] = useState(false);
     // A refreshed list can gain its first row between the local commit
     // and the peer's final receipt. Keep the handshake mounted until then.
     return <>
-        {additional && <div class="device-sync__more">
-            <button type="button" class="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-                <Icon name={adding ? 'chevron' : 'plus'} />{t('Pair another device')}
-            </button>
-        </div>}
-        {(!additional || adding) && <PairingSession model={model} owner={owner} onCreate={onCreate}
+        {additional && <button type="button" class="pill pill--primary device-sync__add" aria-expanded={adding}
+            onClick={() => setAdding(!adding)}>
+            <Icon name={adding ? 'times' : 'plus'} size={17} />{t('Add device')}
+        </button>}
+        {(!additional || adding) && <PairingSession model={model} owner={owner} onCreate={onCreate} onBusy={onBusy}
             onStart={() => { setAdding(true); onStart(); }}
             onPaired={device => {
                 setAdding(false);
@@ -69,11 +69,16 @@ export function Pairing({ additional, model, owner, onCreate, onPaired, onStart 
 }
 
 // Closing the panel unmounts this session and stops its camera and handshake.
-function PairingSession({ model, owner, onCreate, onPaired, onStart }: Props) {
+function PairingSession({ model, owner, onCreate, onPaired, onStart, onBusy }: Props) {
     const sync = runtime(model);
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
+    useLayoutEffect(() => {
+        if (!busy || !onBusy) return;
+        onBusy(true);
+        return () => onBusy(false);
+    }, [busy, onBusy]);
     const [creating, setCreating] = useState(false);
     const [phase, setPhase] = useState<'discovery' | 'retry' | 'direct'>('discovery');
     const progress = phase === 'direct' ? t(sync.turn ? 'Device found. Connecting…' : 'Device found. Connecting directly…') :
@@ -263,15 +268,18 @@ function PairingSession({ model, owner, onCreate, onPaired, onStart }: Props) {
                     <small>{t(liveCamera ? 'Scan QR code' : touch ? 'Take a QR photo' : 'Open invitation')}</small>
                 </button>
             </div>
-            <small class="muted">{owner
-                ? t('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.')
-                : t('Create a network to become its owner, or join one using an invitation from another browser.')}</small>
-            <small class="muted">{t('Pairing alone shares no vaults. Only pair devices you trust.')}</small>
             <div class="device-sync__options">
-                <button type="button" class="link" disabled={creating} onClick={() => picker.current?.click()}>{t('Choose QR photo or file')}</button>
+                <button type="button" class="link" disabled={creating} onClick={() => picker.current?.click()}>
+                    <Icon name="folder" size={18} />{t('Choose QR photo or file')}
+                </button>
                 <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={e => selected(e.currentTarget)} />
                 <input ref={picker} type="file" hidden accept={invitationFileAccept(navigator)} onChange={e => selected(e.currentTarget)} />
             </div>
+            <small class="muted device-sync__pair-hint">
+                {owner ? t('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.')
+                    : t('Create a network to become its owner, or join one using an invitation from another browser.')}
+                {' '}{t('Pairing alone shares no vaults. Only pair devices you trust.')}
+            </small>
         </>}
         <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />
         {busy && <>

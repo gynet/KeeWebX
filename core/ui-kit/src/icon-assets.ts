@@ -1,324 +1,254 @@
 /// <reference path="./svg.d.ts" />
-// Static package imports keep runtime icon names separate from SVG markup.
-import entryAppleLogo from '@phosphor-icons/core/assets/duotone/apple-logo-duotone.svg';
-import entryArchive from '@phosphor-icons/core/assets/duotone/archive-duotone.svg';
-import entryArrowCircleLeft from '@phosphor-icons/core/assets/duotone/arrow-circle-left-duotone.svg';
-import entryArrowElbowDownRight from '@phosphor-icons/core/assets/duotone/arrow-elbow-down-right-duotone.svg';
-import entryArrowLeft from '@phosphor-icons/core/assets/duotone/arrow-left-duotone.svg';
-import entryArrowRight from '@phosphor-icons/core/assets/duotone/arrow-right-duotone.svg';
-import entryArrowsClockwise from '@phosphor-icons/core/assets/duotone/arrows-clockwise-duotone.svg';
-import entryArrowsLeftRight from '@phosphor-icons/core/assets/duotone/arrows-left-right-duotone.svg';
-import entryArticle from '@phosphor-icons/core/assets/duotone/article-duotone.svg';
-import entryAt from '@phosphor-icons/core/assets/duotone/at-duotone.svg';
-import entryBarcode from '@phosphor-icons/core/assets/duotone/barcode-duotone.svg';
-import entryBatteryHigh from '@phosphor-icons/core/assets/duotone/battery-high-duotone.svg';
-import entryBell from '@phosphor-icons/core/assets/duotone/bell-duotone.svg';
-import entryBook from '@phosphor-icons/core/assets/duotone/book-duotone.svg';
-import entryBookmarkSimple from '@phosphor-icons/core/assets/duotone/bookmark-simple-duotone.svg';
-import entryBrowser from '@phosphor-icons/core/assets/duotone/browser-duotone.svg';
-import entryCamera from '@phosphor-icons/core/assets/duotone/camera-duotone.svg';
-import entryCaretDown from '@phosphor-icons/core/assets/duotone/caret-down-duotone.svg';
-import entryCaretLeft from '@phosphor-icons/core/assets/duotone/caret-left-duotone.svg';
-import entryChatCircleText from '@phosphor-icons/core/assets/duotone/chat-circle-text-duotone.svg';
-import entryCheck from '@phosphor-icons/core/assets/duotone/check-duotone.svg';
-import entryCheckSquare from '@phosphor-icons/core/assets/duotone/check-square-duotone.svg';
-import entryCircle from '@phosphor-icons/core/assets/duotone/circle-duotone.svg';
-import entryClipboard from '@phosphor-icons/core/assets/duotone/clipboard-duotone.svg';
-import entryClock from '@phosphor-icons/core/assets/duotone/clock-duotone.svg';
-import entryCloud from '@phosphor-icons/core/assets/duotone/cloud-duotone.svg';
-import entryCloudArrowDown from '@phosphor-icons/core/assets/duotone/cloud-arrow-down-duotone.svg';
-import entryCode from '@phosphor-icons/core/assets/duotone/code-duotone.svg';
-import entryCompass from '@phosphor-icons/core/assets/duotone/compass-duotone.svg';
-import entryCopy from '@phosphor-icons/core/assets/duotone/copy-duotone.svg';
-import entryCreditCard from '@phosphor-icons/core/assets/duotone/credit-card-duotone.svg';
-import entryCube from '@phosphor-icons/core/assets/duotone/cube-duotone.svg';
-import entryCurrencyDollar from '@phosphor-icons/core/assets/duotone/currency-dollar-duotone.svg';
-import entryDatabase from '@phosphor-icons/core/assets/duotone/database-duotone.svg';
-import entryDesktop from '@phosphor-icons/core/assets/duotone/desktop-duotone.svg';
-import entryDetective from '@phosphor-icons/core/assets/duotone/detective-duotone.svg';
-import entryDeviceMobile from '@phosphor-icons/core/assets/duotone/device-mobile-duotone.svg';
-import entryDotsThree from '@phosphor-icons/core/assets/duotone/dots-three-duotone.svg';
-import entryDotsThreeVertical from '@phosphor-icons/core/assets/duotone/dots-three-vertical-duotone.svg';
-import entryDownloadSimple from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg';
-import entryDropboxLogo from '@phosphor-icons/core/assets/duotone/dropbox-logo-duotone.svg';
-import entryEnvelopeSimple from '@phosphor-icons/core/assets/duotone/envelope-simple-duotone.svg';
-import entryEye from '@phosphor-icons/core/assets/duotone/eye-duotone.svg';
-import entryEyeSlash from '@phosphor-icons/core/assets/duotone/eye-slash-duotone.svg';
-import entryFileArchive from '@phosphor-icons/core/assets/duotone/file-archive-duotone.svg';
-import entryFileAudio from '@phosphor-icons/core/assets/duotone/file-audio-duotone.svg';
-import entryFileCode from '@phosphor-icons/core/assets/duotone/file-code-duotone.svg';
-import entryFileDoc from '@phosphor-icons/core/assets/duotone/file-doc-duotone.svg';
-import entryFileHtml from '@phosphor-icons/core/assets/duotone/file-html-duotone.svg';
-import entryFileImage from '@phosphor-icons/core/assets/duotone/file-image-duotone.svg';
-import entryFilePdf from '@phosphor-icons/core/assets/duotone/file-pdf-duotone.svg';
-import entryFilePpt from '@phosphor-icons/core/assets/duotone/file-ppt-duotone.svg';
-import entryFileText from '@phosphor-icons/core/assets/duotone/file-text-duotone.svg';
-import entryFileVideo from '@phosphor-icons/core/assets/duotone/file-video-duotone.svg';
-import entryFileXls from '@phosphor-icons/core/assets/duotone/file-xls-duotone.svg';
-import entryFingerprint from '@phosphor-icons/core/assets/duotone/fingerprint-duotone.svg';
-import entryFlagCheckered from '@phosphor-icons/core/assets/duotone/flag-checkered-duotone.svg';
-import entryFlask from '@phosphor-icons/core/assets/duotone/flask-duotone.svg';
-import entryFloppyDisk from '@phosphor-icons/core/assets/duotone/floppy-disk-duotone.svg';
-import entryFolder from '@phosphor-icons/core/assets/duotone/folder-duotone.svg';
-import entryFolderOpen from '@phosphor-icons/core/assets/duotone/folder-open-duotone.svg';
-import entryFolderPlus from '@phosphor-icons/core/assets/duotone/folder-plus-duotone.svg';
-import entryForkKnife from '@phosphor-icons/core/assets/duotone/fork-knife-duotone.svg';
-import entryFunnel from '@phosphor-icons/core/assets/duotone/funnel-duotone.svg';
-import entryGameController from '@phosphor-icons/core/assets/duotone/game-controller-duotone.svg';
-import entryGearSix from '@phosphor-icons/core/assets/duotone/gear-six-duotone.svg';
-import entryGithubLogo from '@phosphor-icons/core/assets/duotone/github-logo-duotone.svg';
-import entryGlobe from '@phosphor-icons/core/assets/duotone/globe-duotone.svg';
-import entryGoogleChromeLogo from '@phosphor-icons/core/assets/duotone/google-chrome-logo-duotone.svg';
-import entryGoogleDriveLogo from '@phosphor-icons/core/assets/duotone/google-drive-logo-duotone.svg';
-import entryHardDrive from '@phosphor-icons/core/assets/duotone/hard-drive-duotone.svg';
-import entryHardDrives from '@phosphor-icons/core/assets/duotone/hard-drives-duotone.svg';
-import entryHouse from '@phosphor-icons/core/assets/duotone/house-duotone.svg';
-import entryIdentificationCard from '@phosphor-icons/core/assets/duotone/identification-card-duotone.svg';
-import entryImage from '@phosphor-icons/core/assets/duotone/image-duotone.svg';
-import entryInfo from '@phosphor-icons/core/assets/duotone/info-duotone.svg';
-import entryKey from '@phosphor-icons/core/assets/duotone/key-duotone.svg';
-import entryKeyboard from '@phosphor-icons/core/assets/duotone/keyboard-duotone.svg';
-import entryLaptop from '@phosphor-icons/core/assets/duotone/laptop-duotone.svg';
-import entryLightning from '@phosphor-icons/core/assets/duotone/lightning-duotone.svg';
-import entryLink from '@phosphor-icons/core/assets/duotone/link-duotone.svg';
-import entryLinuxLogo from '@phosphor-icons/core/assets/duotone/linux-logo-duotone.svg';
-import entryList from '@phosphor-icons/core/assets/duotone/list-duotone.svg';
-import entryListBullets from '@phosphor-icons/core/assets/duotone/list-bullets-duotone.svg';
-import entryLockSimple from '@phosphor-icons/core/assets/duotone/lock-simple-duotone.svg';
-import entryLockSimpleOpen from '@phosphor-icons/core/assets/duotone/lock-simple-open-duotone.svg';
-import entryMagicWand from '@phosphor-icons/core/assets/duotone/magic-wand-duotone.svg';
-import entryMagnifyingGlass from '@phosphor-icons/core/assets/duotone/magnifying-glass-duotone.svg';
-import entryMapPin from '@phosphor-icons/core/assets/duotone/map-pin-duotone.svg';
-import entryMinus from '@phosphor-icons/core/assets/duotone/minus-duotone.svg';
-import entryMinusCircle from '@phosphor-icons/core/assets/duotone/minus-circle-duotone.svg';
-import entryNewspaper from '@phosphor-icons/core/assets/duotone/newspaper-duotone.svg';
-import entryNotePencil from '@phosphor-icons/core/assets/duotone/note-pencil-duotone.svg';
-import entryPaintBrush from '@phosphor-icons/core/assets/duotone/paint-brush-duotone.svg';
-import entryPaperPlaneTilt from '@phosphor-icons/core/assets/duotone/paper-plane-tilt-duotone.svg';
-import entryPaperclip from '@phosphor-icons/core/assets/duotone/paperclip-duotone.svg';
-import entryPencilSimple from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg';
-import entryPlug from '@phosphor-icons/core/assets/duotone/plug-duotone.svg';
-import entryPlus from '@phosphor-icons/core/assets/duotone/plus-duotone.svg';
-import entryPrinter from '@phosphor-icons/core/assets/duotone/printer-duotone.svg';
-import entryProhibit from '@phosphor-icons/core/assets/duotone/prohibit-duotone.svg';
-import entryPushPin from '@phosphor-icons/core/assets/duotone/push-pin-duotone.svg';
-import entryPuzzlePiece from '@phosphor-icons/core/assets/duotone/puzzle-piece-duotone.svg';
-import entryQrCode from '@phosphor-icons/core/assets/duotone/qr-code-duotone.svg';
-import entryQuestion from '@phosphor-icons/core/assets/duotone/question-duotone.svg';
-import entryRecord from '@phosphor-icons/core/assets/duotone/record-duotone.svg';
-import entrySealCheck from '@phosphor-icons/core/assets/duotone/seal-check-duotone.svg';
-import entryShieldCheck from '@phosphor-icons/core/assets/duotone/shield-check-duotone.svg';
-import entrySignOut from '@phosphor-icons/core/assets/duotone/sign-out-duotone.svg';
-import entrySignature from '@phosphor-icons/core/assets/duotone/signature-duotone.svg';
-import entrySortAscending from '@phosphor-icons/core/assets/duotone/sort-ascending-duotone.svg';
-import entrySortDescending from '@phosphor-icons/core/assets/duotone/sort-descending-duotone.svg';
-import entrySpinner from '@phosphor-icons/core/assets/duotone/spinner-duotone.svg';
-import entrySquare from '@phosphor-icons/core/assets/duotone/square-duotone.svg';
-import entrySquaresFour from '@phosphor-icons/core/assets/duotone/squares-four-duotone.svg';
-import entryStar from '@phosphor-icons/core/assets/duotone/star-duotone.svg';
-import entryTag from '@phosphor-icons/core/assets/duotone/tag-duotone.svg';
-import entryTarget from '@phosphor-icons/core/assets/duotone/target-duotone.svg';
-import entryTerminalWindow from '@phosphor-icons/core/assets/duotone/terminal-window-duotone.svg';
-import entryTranslate from '@phosphor-icons/core/assets/duotone/translate-duotone.svg';
-import entryTrash from '@phosphor-icons/core/assets/duotone/trash-duotone.svg';
-import entryTray from '@phosphor-icons/core/assets/duotone/tray-duotone.svg';
-import entryTreeStructure from '@phosphor-icons/core/assets/duotone/tree-structure-duotone.svg';
-import entryTwitterLogo from '@phosphor-icons/core/assets/duotone/twitter-logo-duotone.svg';
-import entryUsb from '@phosphor-icons/core/assets/duotone/usb-duotone.svg';
-import entryUser from '@phosphor-icons/core/assets/duotone/user-duotone.svg';
-import entryUsers from '@phosphor-icons/core/assets/duotone/users-duotone.svg';
-import entryWarning from '@phosphor-icons/core/assets/duotone/warning-duotone.svg';
-import entryWarningCircle from '@phosphor-icons/core/assets/duotone/warning-circle-duotone.svg';
-import entryWifiHigh from '@phosphor-icons/core/assets/duotone/wifi-high-duotone.svg';
-import entryWindowsLogo from '@phosphor-icons/core/assets/duotone/windows-logo-duotone.svg';
-import entryWrench from '@phosphor-icons/core/assets/duotone/wrench-duotone.svg';
-import entryX from '@phosphor-icons/core/assets/duotone/x-duotone.svg';
-import entryXCircle from '@phosphor-icons/core/assets/duotone/x-circle-duotone.svg';
-import uiArrowSquareOut from '@phosphor-icons/core/assets/regular/arrow-square-out.svg';
-import uiArrowsDownUp from '@phosphor-icons/core/assets/regular/arrows-down-up.svg';
-import uiArrowsOutSimple from '@phosphor-icons/core/assets/regular/arrows-out-simple.svg';
-import uiBrowser from '@phosphor-icons/core/assets/regular/browser.svg';
-import uiCaretDown from '@phosphor-icons/core/assets/regular/caret-down.svg';
-import uiCaretLeft from '@phosphor-icons/core/assets/regular/caret-left.svg';
-import uiCloud from '@phosphor-icons/core/assets/regular/cloud.svg';
-import uiCopy from '@phosphor-icons/core/assets/regular/copy.svg';
-import uiEye from '@phosphor-icons/core/assets/regular/eye.svg';
-import uiFileLock from '@phosphor-icons/core/assets/regular/file-lock.svg';
-import uiPuzzlePiece from '@phosphor-icons/core/assets/regular/puzzle-piece.svg';
-import uiFileText from '@phosphor-icons/core/assets/regular/file-text.svg';
-import uiFolder from '@phosphor-icons/core/assets/regular/folder.svg';
-import uiGearSix from '@phosphor-icons/core/assets/regular/gear-six.svg';
-import uiLockSimple from '@phosphor-icons/core/assets/regular/lock-simple.svg';
-import uiMagnifyingGlass from '@phosphor-icons/core/assets/regular/magnifying-glass.svg';
-import uiPaperclip from '@phosphor-icons/core/assets/regular/paperclip.svg';
-import uiPlay from '@phosphor-icons/core/assets/regular/play.svg';
-import uiPlus from '@phosphor-icons/core/assets/regular/plus.svg';
-import uiSidebarSimple from '@phosphor-icons/core/assets/regular/sidebar-simple.svg';
-import uiSquaresFour from '@phosphor-icons/core/assets/regular/squares-four.svg';
-import uiTrash from '@phosphor-icons/core/assets/regular/trash.svg';
-import uiSun from '@phosphor-icons/core/assets/regular/sun.svg';
-import uiMoon from '@phosphor-icons/core/assets/regular/moon.svg';
+import type { entryIconName, uiIconName } from './icon-map';
+import glyphAppleLogo from '@phosphor-icons/core/assets/regular/apple-logo.svg';
+import glyphArchive from '@phosphor-icons/core/assets/regular/archive.svg';
+import glyphArrowCircleLeft from '@phosphor-icons/core/assets/regular/arrow-circle-left.svg';
+import glyphArrowElbowDownRight from '@phosphor-icons/core/assets/regular/arrow-elbow-down-right.svg';
+import glyphArrowLeft from '@phosphor-icons/core/assets/regular/arrow-left.svg';
+import glyphArrowRight from '@phosphor-icons/core/assets/regular/arrow-right.svg';
+import glyphArrowSquareOut from '@phosphor-icons/core/assets/regular/arrow-square-out.svg';
+import glyphArrowsOutSimple from '@phosphor-icons/core/assets/regular/arrows-out-simple.svg';
+import glyphArticle from '@phosphor-icons/core/assets/regular/article.svg';
+import glyphAt from '@phosphor-icons/core/assets/regular/at.svg';
+import glyphBatteryHigh from '@phosphor-icons/core/assets/regular/battery-high.svg';
+import glyphBell from '@phosphor-icons/core/assets/regular/bell.svg';
+import glyphBookmarkSimple from '@phosphor-icons/core/assets/regular/bookmark-simple.svg';
+import glyphBrowser from '@phosphor-icons/core/assets/regular/browser.svg';
+import glyphCamera from '@phosphor-icons/core/assets/regular/camera.svg';
+import glyphChatCircleText from '@phosphor-icons/core/assets/regular/chat-circle-text.svg';
+import glyphCheckSquare from '@phosphor-icons/core/assets/regular/check-square.svg';
+import glyphCircle from '@phosphor-icons/core/assets/regular/circle.svg';
+import glyphClipboard from '@phosphor-icons/core/assets/regular/clipboard.svg';
+import glyphCloudArrowDown from '@phosphor-icons/core/assets/regular/cloud-arrow-down.svg';
+import glyphCompass from '@phosphor-icons/core/assets/regular/compass.svg';
+import glyphCube from '@phosphor-icons/core/assets/regular/cube.svg';
+import glyphCurrencyDollar from '@phosphor-icons/core/assets/regular/currency-dollar.svg';
+import glyphDesktop from '@phosphor-icons/core/assets/regular/desktop.svg';
+import glyphDetective from '@phosphor-icons/core/assets/regular/detective.svg';
+import glyphDotsThreeVertical from '@phosphor-icons/core/assets/regular/dots-three-vertical.svg';
+import glyphDownloadSimple from '@phosphor-icons/core/assets/regular/download-simple.svg';
+import glyphDropboxLogo from '@phosphor-icons/core/assets/regular/dropbox-logo.svg';
+import glyphFileArchive from '@phosphor-icons/core/assets/regular/file-archive.svg';
+import glyphFileAudio from '@phosphor-icons/core/assets/regular/file-audio.svg';
+import glyphFileCode from '@phosphor-icons/core/assets/regular/file-code.svg';
+import glyphFileDoc from '@phosphor-icons/core/assets/regular/file-doc.svg';
+import glyphFileHtml from '@phosphor-icons/core/assets/regular/file-html.svg';
+import glyphFileImage from '@phosphor-icons/core/assets/regular/file-image.svg';
+import glyphFileLock from '@phosphor-icons/core/assets/regular/file-lock.svg';
+import glyphFilePdf from '@phosphor-icons/core/assets/regular/file-pdf.svg';
+import glyphFilePpt from '@phosphor-icons/core/assets/regular/file-ppt.svg';
+import glyphFileText from '@phosphor-icons/core/assets/regular/file-text.svg';
+import glyphFileVideo from '@phosphor-icons/core/assets/regular/file-video.svg';
+import glyphFileXls from '@phosphor-icons/core/assets/regular/file-xls.svg';
+import glyphFingerprint from '@phosphor-icons/core/assets/regular/fingerprint.svg';
+import glyphFlagCheckered from '@phosphor-icons/core/assets/regular/flag-checkered.svg';
+import glyphFlask from '@phosphor-icons/core/assets/regular/flask.svg';
+import glyphForkKnife from '@phosphor-icons/core/assets/regular/fork-knife.svg';
+import glyphFunnel from '@phosphor-icons/core/assets/regular/funnel.svg';
+import glyphGameController from '@phosphor-icons/core/assets/regular/game-controller.svg';
+import glyphGithubLogo from '@phosphor-icons/core/assets/regular/github-logo.svg';
+import glyphGoogleChromeLogo from '@phosphor-icons/core/assets/regular/google-chrome-logo.svg';
+import glyphGoogleDriveLogo from '@phosphor-icons/core/assets/regular/google-drive-logo.svg';
+import glyphImage from '@phosphor-icons/core/assets/regular/image.svg';
+import glyphInfo from '@phosphor-icons/core/assets/regular/info.svg';
+import glyphKeyboard from '@phosphor-icons/core/assets/regular/keyboard.svg';
+import glyphLightning from '@phosphor-icons/core/assets/regular/lightning.svg';
+import glyphLink from '@phosphor-icons/core/assets/regular/link.svg';
+import glyphLinuxLogo from '@phosphor-icons/core/assets/regular/linux-logo.svg';
+import glyphList from '@phosphor-icons/core/assets/regular/list.svg';
+import glyphLockSimpleOpen from '@phosphor-icons/core/assets/regular/lock-simple-open.svg';
+import glyphMagicWand from '@phosphor-icons/core/assets/regular/magic-wand.svg';
+import glyphMapPin from '@phosphor-icons/core/assets/regular/map-pin.svg';
+import glyphMinus from '@phosphor-icons/core/assets/regular/minus.svg';
+import glyphMinusCircle from '@phosphor-icons/core/assets/regular/minus-circle.svg';
+import glyphMoon from '@phosphor-icons/core/assets/regular/moon.svg';
+import glyphNewspaper from '@phosphor-icons/core/assets/regular/newspaper.svg';
+import glyphPaintBrush from '@phosphor-icons/core/assets/regular/paint-brush.svg';
+import glyphPaperPlaneTilt from '@phosphor-icons/core/assets/regular/paper-plane-tilt.svg';
+import glyphPaperclip from '@phosphor-icons/core/assets/regular/paperclip.svg';
+import glyphPencilSimple from '@phosphor-icons/core/assets/regular/pencil-simple.svg';
+import glyphPlay from '@phosphor-icons/core/assets/regular/play.svg';
+import glyphPlug from '@phosphor-icons/core/assets/regular/plug.svg';
+import glyphPrinter from '@phosphor-icons/core/assets/regular/printer.svg';
+import glyphProhibit from '@phosphor-icons/core/assets/regular/prohibit.svg';
+import glyphPushPin from '@phosphor-icons/core/assets/regular/push-pin.svg';
+import glyphQrCode from '@phosphor-icons/core/assets/regular/qr-code.svg';
+import glyphQuestion from '@phosphor-icons/core/assets/regular/question.svg';
+import glyphRecord from '@phosphor-icons/core/assets/regular/record.svg';
+import glyphSealCheck from '@phosphor-icons/core/assets/regular/seal-check.svg';
+import glyphSignature from '@phosphor-icons/core/assets/regular/signature.svg';
+import glyphSortAscending from '@phosphor-icons/core/assets/regular/sort-ascending.svg';
+import glyphSortDescending from '@phosphor-icons/core/assets/regular/sort-descending.svg';
+import glyphSpinner from '@phosphor-icons/core/assets/regular/spinner.svg';
+import glyphSquare from '@phosphor-icons/core/assets/regular/square.svg';
+import glyphSun from '@phosphor-icons/core/assets/regular/sun.svg';
+import glyphTag from '@phosphor-icons/core/assets/regular/tag.svg';
+import glyphTarget from '@phosphor-icons/core/assets/regular/target.svg';
+import glyphTranslate from '@phosphor-icons/core/assets/regular/translate.svg';
+import glyphTray from '@phosphor-icons/core/assets/regular/tray.svg';
+import glyphTreeStructure from '@phosphor-icons/core/assets/regular/tree-structure.svg';
+import glyphTwitterLogo from '@phosphor-icons/core/assets/regular/twitter-logo.svg';
+import glyphUsb from '@phosphor-icons/core/assets/regular/usb.svg';
+import glyphUsers from '@phosphor-icons/core/assets/regular/users.svg';
+import glyphWarningCircle from '@phosphor-icons/core/assets/regular/warning-circle.svg';
+import glyphWindowsLogo from '@phosphor-icons/core/assets/regular/windows-logo.svg';
+import glyphWrench from '@phosphor-icons/core/assets/regular/wrench.svg';
+import glyphXCircle from '@phosphor-icons/core/assets/regular/x-circle.svg';
 
-export const ENTRY_ICON_ASSETS = {
-    'apple-logo': entryAppleLogo,
-    archive: entryArchive,
-    'arrow-circle-left': entryArrowCircleLeft,
-    'arrow-elbow-down-right': entryArrowElbowDownRight,
-    'arrow-left': entryArrowLeft,
-    'arrow-right': entryArrowRight,
-    'arrows-clockwise': entryArrowsClockwise,
-    'arrows-left-right': entryArrowsLeftRight,
-    article: entryArticle,
-    at: entryAt,
-    barcode: entryBarcode,
-    'battery-high': entryBatteryHigh,
-    bell: entryBell,
-    book: entryBook,
-    'bookmark-simple': entryBookmarkSimple,
-    browser: entryBrowser,
-    camera: entryCamera,
-    'caret-down': entryCaretDown,
-    'caret-left': entryCaretLeft,
-    'chat-circle-text': entryChatCircleText,
-    check: entryCheck,
-    'check-square': entryCheckSquare,
-    circle: entryCircle,
-    clipboard: entryClipboard,
-    clock: entryClock,
-    cloud: entryCloud,
-    'cloud-arrow-down': entryCloudArrowDown,
-    code: entryCode,
-    compass: entryCompass,
-    copy: entryCopy,
-    'credit-card': entryCreditCard,
-    cube: entryCube,
-    'currency-dollar': entryCurrencyDollar,
-    database: entryDatabase,
-    desktop: entryDesktop,
-    detective: entryDetective,
-    'device-mobile': entryDeviceMobile,
-    'dots-three': entryDotsThree,
-    'dots-three-vertical': entryDotsThreeVertical,
-    'download-simple': entryDownloadSimple,
-    'dropbox-logo': entryDropboxLogo,
-    'envelope-simple': entryEnvelopeSimple,
-    eye: entryEye,
-    'eye-slash': entryEyeSlash,
-    'file-archive': entryFileArchive,
-    'file-audio': entryFileAudio,
-    'file-code': entryFileCode,
-    'file-doc': entryFileDoc,
-    'file-html': entryFileHtml,
-    'file-image': entryFileImage,
-    'file-pdf': entryFilePdf,
-    'file-ppt': entryFilePpt,
-    'file-text': entryFileText,
-    'file-video': entryFileVideo,
-    'file-xls': entryFileXls,
-    fingerprint: entryFingerprint,
-    'flag-checkered': entryFlagCheckered,
-    flask: entryFlask,
-    'floppy-disk': entryFloppyDisk,
-    folder: entryFolder,
-    'folder-open': entryFolderOpen,
-    'folder-plus': entryFolderPlus,
-    'fork-knife': entryForkKnife,
-    funnel: entryFunnel,
-    'game-controller': entryGameController,
-    'gear-six': entryGearSix,
-    'github-logo': entryGithubLogo,
-    globe: entryGlobe,
-    'google-chrome-logo': entryGoogleChromeLogo,
-    'google-drive-logo': entryGoogleDriveLogo,
-    'hard-drive': entryHardDrive,
-    'hard-drives': entryHardDrives,
-    house: entryHouse,
-    'identification-card': entryIdentificationCard,
-    image: entryImage,
-    info: entryInfo,
-    key: entryKey,
-    keyboard: entryKeyboard,
-    laptop: entryLaptop,
-    lightning: entryLightning,
-    link: entryLink,
-    'linux-logo': entryLinuxLogo,
-    list: entryList,
-    'list-bullets': entryListBullets,
-    'lock-simple': entryLockSimple,
-    'lock-simple-open': entryLockSimpleOpen,
-    'magic-wand': entryMagicWand,
-    'magnifying-glass': entryMagnifyingGlass,
-    'map-pin': entryMapPin,
-    minus: entryMinus,
-    'minus-circle': entryMinusCircle,
-    newspaper: entryNewspaper,
-    'note-pencil': entryNotePencil,
-    'paint-brush': entryPaintBrush,
-    'paper-plane-tilt': entryPaperPlaneTilt,
-    paperclip: entryPaperclip,
-    'pencil-simple': entryPencilSimple,
-    plug: entryPlug,
-    plus: entryPlus,
-    printer: entryPrinter,
-    prohibit: entryProhibit,
-    'push-pin': entryPushPin,
-    'puzzle-piece': entryPuzzlePiece,
-    'qr-code': entryQrCode,
-    question: entryQuestion,
-    record: entryRecord,
-    'seal-check': entrySealCheck,
-    'shield-check': entryShieldCheck,
-    'sign-out': entrySignOut,
-    signature: entrySignature,
-    'sort-ascending': entrySortAscending,
-    'sort-descending': entrySortDescending,
-    spinner: entrySpinner,
-    square: entrySquare,
-    'squares-four': entrySquaresFour,
-    star: entryStar,
-    tag: entryTag,
-    target: entryTarget,
-    'terminal-window': entryTerminalWindow,
-    translate: entryTranslate,
-    trash: entryTrash,
-    tray: entryTray,
-    'tree-structure': entryTreeStructure,
-    'twitter-logo': entryTwitterLogo,
-    usb: entryUsb,
-    user: entryUser,
-    users: entryUsers,
-    warning: entryWarning,
-    'warning-circle': entryWarningCircle,
-    'wifi-high': entryWifiHigh,
-    'windows-logo': entryWindowsLogo,
-    wrench: entryWrench,
-    x: entryX,
-    'x-circle': entryXCircle
-} as const;
+type GlyphName = ReturnType<typeof entryIconName> | NonNullable<ReturnType<typeof uiIconName>>;
 
-export const UI_ICON_ASSETS = {
-    'arrow-square-out': uiArrowSquareOut,
-    'arrows-down-up': uiArrowsDownUp,
-    'arrows-out-simple': uiArrowsOutSimple,
-    browser: uiBrowser,
-    'caret-down': uiCaretDown,
-    'caret-left': uiCaretLeft,
-    cloud: uiCloud,
-    copy: uiCopy,
-    eye: uiEye,
-    'file-lock': uiFileLock,
-    'puzzle-piece': uiPuzzlePiece,
-    'file-text': uiFileText,
-    folder: uiFolder,
-    'gear-six': uiGearSix,
-    'lock-simple': uiLockSimple,
-    'magnifying-glass': uiMagnifyingGlass,
-    paperclip: uiPaperclip,
-    play: uiPlay,
-    plus: uiPlus,
-    'sidebar-simple': uiSidebarSimple,
-    'squares-four': uiSquaresFour,
-    trash: uiTrash,
-    sun: uiSun,
-    moon: uiMoon
-} as const;
+function outline(path: string, stroke = 1.75) {
+    return { path, stroke } as const;
+}
+
+// Only statically imported Phosphor assets are passed to the inline SVG renderer.
+function phosphor(svg: string) {
+    return { markup: svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>')) } as const;
+}
+
+// Both navigation and vault entries resolve to the same artwork after alias lookup.
+export const iconAssets = {
+    'apple-logo': phosphor(glyphAppleLogo),
+    archive: phosphor(glyphArchive),
+    'arrow-circle-left': phosphor(glyphArrowCircleLeft),
+    'arrow-elbow-down-right': phosphor(glyphArrowElbowDownRight),
+    'arrow-left': phosphor(glyphArrowLeft),
+    'arrow-right': phosphor(glyphArrowRight),
+    'arrow-square-out': phosphor(glyphArrowSquareOut),
+    'arrows-clockwise': outline('M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 14-1l1 4M4 13l1 4a8 8 0 0 0 14-1'),
+    'arrows-down-up': outline('M9 5h12M9 10h9M9 15h6M4 4v16M1 17l3 3 3-3'),
+    'arrows-left-right': outline('M3 6h15M15 3l3 3-3 3M21 18H6M9 15l-3 3 3 3'),
+    'arrows-out-simple': phosphor(glyphArrowsOutSimple),
+    article: phosphor(glyphArticle),
+    at: phosphor(glyphAt),
+    barcode: outline('M3 5v14M7 5v14M12 5v14M15 5v14M21 5v14'),
+    'battery-high': phosphor(glyphBatteryHigh),
+    bell: phosphor(glyphBell),
+    book: outline('M4 5q5-2 8 1 3-3 8-1v14q-5-2-8 1-3-3-8-1ZM12 6v14'),
+    'bookmark-simple': phosphor(glyphBookmarkSimple),
+    browser: phosphor(glyphBrowser),
+    camera: phosphor(glyphCamera),
+    'caret-down': outline('M5 9l7 7 7-7'),
+    'caret-left': outline('M15 5l-7 7 7 7'),
+    'caret-right': outline('M9 5l7 7-7 7'),
+    'chat-circle-text': phosphor(glyphChatCircleText),
+    check: outline('m4 12 5 5L20 6'),
+    'check-square': phosphor(glyphCheckSquare),
+    circle: phosphor(glyphCircle),
+    clipboard: phosphor(glyphClipboard),
+    clock: outline('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2'),
+    cloud: outline('M8 19H6a4 4 0 0 1-.5-8A6.7 6.7 0 0 1 18.7 9 5 5 0 0 1 18 19Z'),
+    'cloud-arrow-down': phosphor(glyphCloudArrowDown),
+    code: outline('M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16'),
+    compass: phosphor(glyphCompass),
+    copy: outline('M10 9h9q2 0 2 2v8q0 2-2 2h-9q-2 0-2-2v-8q0-2 2-2ZM4 15H3V4q0-1 1-1h11v2'),
+    'credit-card': outline('M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM2 10h20M6 15h3'),
+    cube: phosphor(glyphCube),
+    'currency-dollar': phosphor(glyphCurrencyDollar),
+    database: outline('M4 6a8 3.4 0 1 0 16 0 8 3.4 0 1 0-16 0v12a8 3.4 0 1 0 16 0V6M4 12a8 3.4 0 1 0 16 0'),
+    desktop: phosphor(glyphDesktop),
+    detective: phosphor(glyphDetective),
+    'device-mobile': outline('M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1ZM11 18h2'),
+    'dots-three': outline('M5 12h.01M12 12h.01M19 12h.01', 3.2),
+    'dots-three-vertical': phosphor(glyphDotsThreeVertical),
+    'download-simple': phosphor(glyphDownloadSimple),
+    'dropbox-logo': phosphor(glyphDropboxLogo),
+    'envelope-simple': outline('M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM3 7l9 6 9-6'),
+    eye: outline('M2 12q4-7 10-7t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'),
+    'eye-slash': outline('M3 3l18 18M10 5a12 12 0 0 1 12 7q-1 2-4 5M6 6q-3 2-4 6a13 13 0 0 0 15 6M9 9a4 4 0 0 0 6 6'),
+    'file-archive': phosphor(glyphFileArchive),
+    'file-audio': phosphor(glyphFileAudio),
+    'file-code': phosphor(glyphFileCode),
+    'file-doc': phosphor(glyphFileDoc),
+    'file-html': phosphor(glyphFileHtml),
+    'file-image': phosphor(glyphFileImage),
+    'file-lock': phosphor(glyphFileLock),
+    'file-pdf': phosphor(glyphFilePdf),
+    'file-ppt': phosphor(glyphFilePpt),
+    'file-text': phosphor(glyphFileText),
+    'file-video': phosphor(glyphFileVideo),
+    'file-xls': phosphor(glyphFileXls),
+    fingerprint: phosphor(glyphFingerprint),
+    'flag-checkered': phosphor(glyphFlagCheckered),
+    flask: phosphor(glyphFlask),
+    'floppy-disk': outline('M4 3h12l5 5v12q0 1-1 1H4q-1 0-1-1V4q0-1 1-1ZM7 3v6h9V3M7 21v-7h10v7'),
+    folder: outline('M2 7V5q0-2 2-2h5l3 4h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20'),
+    'folder-open': outline('M3 18V6q0-2 2-2h4l3 3h6q2 0 2 2v1M3 19l3-9h16l-3 10H3Z'),
+    'folder-plus': outline('M3 8V5q0-2 2-2h4l3 4h7q2 0 2 2v2M3 20V8M3 20l3-9h16l-3 9ZM14 13v5M11.5 15.5h5'),
+    'fork-knife': phosphor(glyphForkKnife),
+    funnel: phosphor(glyphFunnel),
+    'game-controller': phosphor(glyphGameController),
+    'gear-six': outline('M10 3h4l.8 2.6 2 .9 2.6-.8 2 3.5-2 2v2l2 2-2 3.5-2.6-.8-2 .9L14 21h-4l-.8-2.3-2-.9-2.6.8-2-3.5 2-2v-2l-2-2 2-3.5 2.6.8 2-.9ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'),
+    'github-logo': phosphor(glyphGithubLogo),
+    globe: outline('M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3q8 9 0 18-8-9 0-18Z'),
+    'google-chrome-logo': phosphor(glyphGoogleChromeLogo),
+    'google-drive-logo': phosphor(glyphGoogleDriveLogo),
+    'hard-drive': outline('M3 13l2-8h14l2 8v6H3ZM3 13h18M7 16h.1M11 16h.1'),
+    'hard-drives': outline('M4 3h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1ZM4 14h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1ZM6 6.5h1M6 17.5h1'),
+    house: outline('M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10'),
+    'identification-card': outline('M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM10 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM5 16q3-5 6 0M14 10h5M14 14h4'),
+    image: phosphor(glyphImage),
+    info: phosphor(glyphInfo),
+    key: outline('M10 14a5.8 5.8 0 1 1 3.2 3.2L9.5 21H5v-4h2v-2h2l1-1ZM16 8h.01'),
+    keyboard: phosphor(glyphKeyboard),
+    laptop: outline('M4 16V6q0-2 2-2h12q2 0 2 2v10M2 17h20l-2 3H4z'),
+    lightning: phosphor(glyphLightning),
+    link: phosphor(glyphLink),
+    'linux-logo': phosphor(glyphLinuxLogo),
+    list: phosphor(glyphList),
+    'list-bullets': outline('M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1'),
+    'lock-simple': outline('M5 10h14q1 0 1 2v7q0 2-1 2H5q-1 0-1-2v-7q0-2 1-2ZM7 10V7a5 5 0 0 1 10 0v3M12 14v3'),
+    'lock-simple-open': phosphor(glyphLockSimpleOpen),
+    'magic-wand': phosphor(glyphMagicWand),
+    'magnifying-glass': outline('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6'),
+    'map-pin': phosphor(glyphMapPin),
+    minus: phosphor(glyphMinus),
+    'minus-circle': phosphor(glyphMinusCircle),
+    moon: phosphor(glyphMoon),
+    newspaper: phosphor(glyphNewspaper),
+    'note-pencil': outline('M14 6l4 4M4 20l1-5L17 3q1-1 2 0l2 2q1 1 0 2L9 19ZM14 20h7'),
+    'paint-brush': phosphor(glyphPaintBrush),
+    'paper-plane-tilt': phosphor(glyphPaperPlaneTilt),
+    paperclip: phosphor(glyphPaperclip),
+    'pencil-simple': phosphor(glyphPencilSimple),
+    play: phosphor(glyphPlay),
+    plug: phosphor(glyphPlug),
+    plus: outline('M12 5v14M5 12h14'),
+    printer: phosphor(glyphPrinter),
+    prohibit: phosphor(glyphProhibit),
+    'push-pin': phosphor(glyphPushPin),
+    'puzzle-piece': outline('M6 6h3V4a2.5 2.5 0 0 1 5 0v2h5q2 0 2 2v3h-2a2.5 2.5 0 0 0 0 5h2v3q0 2-2 2H6q-2 0-2-2v-3H3a2.5 2.5 0 0 1 0-5h1V8q0-2 2-2Z'),
+    'qr-code': phosphor(glyphQrCode),
+    question: phosphor(glyphQuestion),
+    record: phosphor(glyphRecord),
+    'seal-check': phosphor(glyphSealCheck),
+    'shield-check': outline('M12 3l8 3v5q0 6-8 10-8-4-8-10V6ZM8.5 12l2.5 2.5 4.5-5'),
+    'sidebar-simple': outline('M4 4h16q1 0 1 2v12q0 2-1 2H4q-1 0-1-2V6q0-2 1-2ZM9 4v16'),
+    'sign-out': outline('M10 4H5q-2 0-2 2v12q0 2 2 2h5M9 12h12M16 7l5 5-5 5'),
+    signature: phosphor(glyphSignature),
+    'sort-ascending': phosphor(glyphSortAscending),
+    'sort-descending': phosphor(glyphSortDescending),
+    spinner: phosphor(glyphSpinner),
+    square: phosphor(glyphSquare),
+    'squares-four': outline('M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z'),
+    star: outline('M12 3l3 6 6.5 1-4.7 4.6 1.1 6.4L12 18l-5.9 3 1.1-6.4L2.5 10 9 9Z'),
+    sun: phosphor(glyphSun),
+    tag: phosphor(glyphTag),
+    target: phosphor(glyphTarget),
+    'terminal-window': outline('M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM6 9l3 3-3 3m6 0h5'),
+    translate: phosphor(glyphTranslate),
+    trash: outline('M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7'),
+    tray: phosphor(glyphTray),
+    'tree-structure': phosphor(glyphTreeStructure),
+    'twitter-logo': phosphor(glyphTwitterLogo),
+    usb: phosphor(glyphUsb),
+    user: outline('M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-2q0-5 8-5t8 5v2'),
+    users: phosphor(glyphUsers),
+    warning: outline('M11 4q1-2 2 0l9 15q1 2-2 2H4q-3 0-2-2ZM12 9v5M12 17v.1'),
+    'warning-circle': phosphor(glyphWarningCircle),
+    'wifi-high': outline('M2 8a16 16 0 0 1 20 0M5.5 12a10.5 10.5 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 20v-.1'),
+    'windows-logo': phosphor(glyphWindowsLogo),
+    wrench: phosphor(glyphWrench),
+    x: outline('M6 6l12 12M18 6 6 18'),
+    'x-circle': phosphor(glyphXCircle)
+} satisfies Record<GlyphName, ReturnType<typeof outline> | ReturnType<typeof phosphor>>;

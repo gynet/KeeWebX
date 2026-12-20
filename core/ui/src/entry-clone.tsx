@@ -115,17 +115,14 @@ function CloneDialog({ model, selection, trigger, onCancel, onCloned }: {
         onCancel={event => { event.preventDefault(); onCancel(); }}
         onKeyDown={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onClick={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{ width: 'min(440px, calc(100vw - 32px))', maxHeight: 'calc(100dvh - 32px)',
-            padding: '24px', margin: 'auto', overflow: 'auto', overflowWrap: 'anywhere',
-            border: '1px solid var(--kx-line)', borderRadius: 'var(--kx-radius-card)',
-            background: 'var(--kx-bg)', color: 'var(--kx-text)' }}>
+        class="kx-dialog">
         <h2>{t('Clone')}</h2>
         {reason ? <p role="alert" class="error">{reason}</p> : <>
             <p>{t('Create “{}” in the same group?', selection.entry.title + selection.suffix)}</p>
             <p>{t('Copies the current entry’s fields and attachments. Earlier history versions are not copied.')}</p>
             <p>{t('Unsaved drafts are not included. You will be asked before discarding them.')}</p>
         </>}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             <button ref={cancel} type="button" class="pill" onClick={onCancel}>{t('Cancel')}</button>
             <button type="button" class="pill pill--primary" disabled={!!reason || applied.current} onClick={clone}>{t('Clone')}</button>
         </div>

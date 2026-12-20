@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { Icon } from 'ui-kit/mark';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { EntryModel } from 'models/entry-model';
@@ -46,8 +47,11 @@ export function EntryTemplates({ model, groupId, fileId, onCreated, onCloseVault
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     return <>
-        <button ref={trigger} type="button" class="pill entry-list__create" disabled={!model.canCreateEntries()}
-            onClick={() => { if (getSessionAccess(model).state === 'open' && confirmDiscardDrafts()) setOpen(true); }}>{t('Entry templates…')}</button>
+        <button ref={trigger} type="button" class="round entry-list-controls__templates" disabled={!model.canCreateEntries()}
+            aria-label={t('Entry templates…')} title={t('Entry templates…')} aria-haspopup="dialog"
+            onClick={() => { if (getSessionAccess(model).state === 'open' && confirmDiscardDrafts()) setOpen(true); }}>
+            <Icon name="file" size={18} />
+        </button>
         {open && <TemplatesDialog model={model} groupId={groupId} scopeId={fileId} onCloseVault={onCloseVault} close={() => setOpen(false)} onCreated={onCreated} trigger={trigger} />}
     </>;
 }

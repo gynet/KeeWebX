@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { pressCommand } from './vault-utilities';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 test.use({ serviceWorkers: 'block' });
@@ -86,7 +87,7 @@ for (const width of [1280, 320]) test.describe(`${width}px startup`, () => {
         for (const name of ['First.kdbx', 'Second.kdbx']) {
             await drop(page, [{ name, bytes: plain }]); await unlock(page);
             await expect(page.locator('#sync-state')).toHaveText('Up to date', { timeout });
-            await page.keyboard.press('Control+l'); await expect(page.locator('#password')).toBeVisible();
+            await pressCommand(page, 'l'); await expect(page.locator('#password')).toBeVisible();
         }
         const rows = page.locator('.vault-row[data-vault]');
         await expect(rows).toHaveCount(2);
@@ -119,7 +120,7 @@ for (const width of [1280, 320]) test.describe(`${width}px startup`, () => {
         await expect(page.locator('#open-file-error')).toContainText('without embedded credentials');
         expect(page.url()).not.toContain('secret'); expect(remoteReads).toBe(0);
         await page.goto('/next.html?demo=1'); await expect(page.locator('.entry-row')).toHaveCount(21, { timeout });
-        await page.keyboard.press('Control+l'); await expect(page.locator('#open-demo')).toBeVisible({ timeout });
+        await pressCommand(page, 'l'); await expect(page.locator('#open-demo')).toBeVisible({ timeout });
         await expect(page.locator('.entry-row')).toHaveCount(0); expect(page.url()).not.toContain('demo=');
         await config(page, { canOpenDemo: false });
         await page.goto('/next.html?config=/startup-config.json#demo');
@@ -131,7 +132,7 @@ for (const width of [1280, 320]) test.describe(`${width}px startup`, () => {
 test('configured restrictions load before controls and preserve permitted local cached unlock', async ({ page }) => {
     await page.goto('/next.html'); await drop(page, [{ name: 'Cached.kdbx', bytes: plain }]); await unlock(page);
     await expect(page.locator('#sync-state')).toHaveText('Up to date', { timeout });
-    await page.keyboard.press('Control+l'); await expect(page.locator('.entry-row')).toHaveCount(0, { timeout });
+    await pressCommand(page, 'l'); await expect(page.locator('.entry-row')).toHaveCount(0, { timeout });
     await config(page, { canOpen: false, canOpenStorage: false, canOpenDemo: false, canCreate: false, canImportCsv: false, canImportXml: false, canOpenGenerator: false, canOpenSettings: false });
     await page.goto('/next.html?config=%2Fstartup-config.json');
     for (const id of ['open-file', 'open-webdav', 'open-demo', 'create-vault']) await expect(page.locator('#' + id)).toBeHidden();

@@ -1,5 +1,5 @@
 /** No vault open: recent vaults on the left, an unlock card or a way to add one on the right. */
-import { Fragment } from 'preact';
+import { Fragment, type MouseEventHandler } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ByteUtils, Consts } from 'kdbxweb';
 import type { AppModel } from 'models/app-model';
@@ -10,6 +10,7 @@ import { WebDavTransportError } from '@keewebx/webdav/errors';
 import { linkedFileIdentity, linkedFileMissing, linkedFilePermission, linkedFileStorage } from '@keewebx/linked-local-file/contract';
 import type { LocalFileDestination } from '@keewebx/linked-local-file/storage';
 import { Locale } from 'util/locale';
+import { Card, IconTile } from 'ui-kit/components';
 import { Icon, Mark } from 'ui-kit/mark';
 import { inputTypes } from './input-type';
 import { t } from './i18n';
@@ -68,6 +69,16 @@ function confirmRemoval(file: RecentFile): boolean {
             : t('Remove {} from this browser? This deletes the local copy and stops sync for this vault. Paired devices keep their copies. Back up your vault first if this is your only copy.', name);
     const details = t('This also deletes the local version history, recovery copies and queued uploads for this vault.');
     return window.confirm(`${message}\n\n${details}`);
+}
+
+function StartAction({ id, icon, label, disabled, onClick }: {
+    id?: string; icon: string; label: string; disabled: boolean; onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
+    return <button type="button" class="add-row" id={id} disabled={disabled} onClick={onClick}>
+        <IconTile class="add-row__icon" name={icon} size={20} />
+        <span>{label}</span>
+        <Icon name="chevron" size={16} />
+    </button>;
 }
 
 function RemovalNotice({ file, remaining, busy, retry }: {
@@ -379,100 +390,90 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                         }}><Icon name="folder-open" size={18} /></button>}
                 </div>
                 <div id="start-sidebar-content" class="start-sidebar-content">
-                {withdrawn.error && <small role="alert">{t('Could not check received vaults. Check browser storage and try again.')}</small>}
-                {withdrawn.ids.size > 0 && !additional && !extensionRequest && onMesh &&
-                    <button type="button" class="link" disabled={busy} onClick={e => launch(onMesh)?.(e.currentTarget)}>
-                        {t('Mesh')} · {t('Pending cleanup')} ({withdrawn.ids.size})
-                    </button>}
-                {recent.length > 0 && <div class="start__vaults-heading">
-                    <h2 class="start__heading">{t('Your vaults')}</h2>
-                    {canDeselect && <button type="button" class="link" disabled={busy}
-                        aria-keyshortcuts="Escape" onClick={deselect}>{t('Deselect')}</button>}
-                </div>}
-                {recent.map((file) => {
-                    const on = pane.kind === 'recent' && pane.file.id === file.id;
-                    const pending = cleanups?.get(file.id);
-                    const retryable = pending && pending.isCurrent();
-                    return <Fragment key={file.id}>
-                        <SwipeVaultRow>
-                            <button
-                                class={on ? 'vault-row vault-row--on' : 'vault-row'}
-                                disabled={busy}
-                                data-vault={file.name}
-                                aria-current={on ? 'true' : undefined}
-                                onClick={() => selectPane({ kind: 'recent', file })}
-                                onKeyDown={event => {
-                                    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-                                        || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-                                    const rows = [...event.currentTarget.closest('.start')!.querySelectorAll<HTMLButtonElement>('.vault-row[data-vault]:not(:disabled)')]
-                                        .filter(row => row.getClientRects().length);
-                                    const index = rows.indexOf(event.currentTarget);
-                                    if (index < 0) return;
-                                    event.preventDefault();
-                                    const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
-                                        : Math.max(0, Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
-                                    rows[next]?.focus();
-                                }}
-                            >
-                                <span class="vault-row__icon">
-                                    <Icon name={vaultLocationIcon(file.storage)} size={18} />
-                                </span>
-                                <span class="vault-row__text">
-                                    <span class="vault-row__name">{kdbxName(file.name)}</span>
-                                    <span class="vault-row__where">{where(file)}</span>
-                                </span>
-                            </button>
-                            {!additional && model.settings.canRemoveLatest && <button class="round vault-row__remove"
-                                aria-label={t('Remove {} from this browser', kdbxName(file.name))}
-                                title={t(file.storage ? 'Forget this vault' : 'Remove local copy')}
-                                disabled={busy || !cleanups || retryable}
-                                onClick={() => void removeVault(file)}><Icon name="trash" size={16} /></button>}
-                        </SwipeVaultRow>
-                        {retryable && <RemovalNotice file={file} remaining={pending.remaining} busy={busy}
-                            retry={() => void removeVault(file, pending)} />}
-                    </Fragment>;
-                })}
-                <h2 class={recent.length ? 'start__heading start__gap' : 'start__heading'}>{t('Add a vault')}</h2>
-                {model.settings.canOpen && <><input ref={fileInput} type="file" accept={databaseFileAccept(navigator)} disabled={busy} hidden onChange={chooseFile} id="open-file-input" />
-                <button type="button" class="add-row" id="open-file" disabled={busy}
-                    onClick={() => { if (localAllowed()) fileInput.current?.click(); }}>
-                    <span class="add-row__icon"><Icon name="folder-open" /></span>{localFileAction}
-                </button></>}
-                {readingFile && <p role="status">{t('Reading file…')}</p>}
-                {fileError && <div role="alert" id="open-file-error">
-                    <p class="error">{fileError.message}</p>
-                    <button type="button" class="link" onClick={() => {
-                        if (fileError.retry) void readFile(fileError.retry.file, fileError.retry.key);
-                        else fileInput.current?.click();
-                    }}>{fileError.retry ? t('Retry reading file') : t('Choose another file')}</button>
-                </div>}
-                {model.settings.canCreate && <button class="add-row" id="create-vault" disabled={busy} onClick={() => selectPane({ kind: 'create' })}>
-                    <span class="add-row__icon"><Icon name="plus" /></span>{t('Create a vault')}
-                </button>}
-                {canOpenProvider('webdav') && <button class="add-row" id="open-webdav" disabled={busy} onClick={() => selectPane({ kind: 'webdav' })}>
-                    <span class="add-row__icon">
-                        <Icon name="cloud" />
-                    </span>
-                    {t('Connect to WebDAV')}
-                </button>}
-                {providers.map(provider => <button key={provider.name} class="add-row" disabled={busy} onClick={() => selectPane({ kind: 'provider', provider: provider.name })}>
-                    <span class="add-row__icon"><Icon name="cloud" /></span>{providerTitle(provider.name)}
-                </button>)}
-                {!additional && onPairDevice && !extensionRequest && vaultSync?.canPair(model) &&
-                    <button type="button" class="add-row" disabled={busy}
-                        onClick={event => { if (admitted() && !busy) { leaveForExtensions(); onPairDevice(event.currentTarget); } }}>
-                        <span class="add-row__icon"><Icon name="mobile" /></span>{t('Pair a device')}
-                    </button>}
-                {(model.settings.canImportXml || model.settings.canImportCsv) &&
-                    <button type="button" class="add-row" id="import-vault" disabled={busy} onClick={() => selectPane({ kind: 'import' })}>
-                        <span class="add-row__icon"><Icon name="file" /></span>{t('Import XML or CSV')}
-                    </button>}
-                {!additional && model.settings.canOpenDemo && <button class="add-row" id="open-demo" disabled={busy} onClick={openDemo}>
-                    <span class="add-row__icon">
-                        <Icon name="play" />
-                    </span>
-                    {t('Try the demo')}
-                </button>}
+                    {withdrawn.error && <small role="alert">{t('Could not check received vaults. Check browser storage and try again.')}</small>}
+                    {withdrawn.ids.size > 0 && !additional && !extensionRequest && onMesh &&
+                        <button type="button" class="link" disabled={busy} onClick={e => launch(onMesh)?.(e.currentTarget)}>
+                            {t('Mesh')} · {t('Pending cleanup')} ({withdrawn.ids.size})
+                        </button>}
+                    {recent.length > 0 && <div class="start__vaults-heading">
+                        <h2 class="start__heading">{t('Your vaults')}</h2>
+                        {canDeselect && <button type="button" class="link" disabled={busy}
+                            aria-keyshortcuts="Escape" onClick={deselect}>{t('Deselect')}</button>}
+                    </div>}
+                    {recent.length > 0 && <Card class="start__recent">
+                        {recent.map((file) => {
+                            const on = pane.kind === 'recent' && pane.file.id === file.id;
+                            const pending = cleanups?.get(file.id);
+                            const retryable = pending && pending.isCurrent();
+                            return <Fragment key={file.id}>
+                                <SwipeVaultRow>
+                                    <button
+                                        class={on ? 'vault-row vault-row--on' : 'vault-row'}
+                                        disabled={busy}
+                                        data-vault={file.name}
+                                        aria-current={on ? 'true' : undefined}
+                                        onClick={() => selectPane({ kind: 'recent', file })}
+                                        onKeyDown={event => {
+                                            if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+                                                || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+                                            const rows = [...event.currentTarget.closest('.start')!.querySelectorAll<HTMLButtonElement>('.vault-row[data-vault]:not(:disabled)')]
+                                                .filter(row => row.getClientRects().length);
+                                            const index = rows.indexOf(event.currentTarget);
+                                            if (index < 0) return;
+                                            event.preventDefault();
+                                            const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+                                                : Math.max(0, Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+                                            rows[next]?.focus();
+                                        }}
+                                    >
+                                        <IconTile class="vault-row__icon" name={vaultLocationIcon(file.storage)} size={20} />
+                                        <span class="vault-row__text">
+                                            <span class="vault-row__name">{kdbxName(file.name)}</span>
+                                            <span class="vault-row__where">{where(file)}</span>
+                                        </span>
+                                    </button>
+                                    {!additional && model.settings.canRemoveLatest && <button class="round vault-row__remove"
+                                        aria-label={t('Remove {} from this browser', kdbxName(file.name))}
+                                        title={t(file.storage ? 'Forget this vault' : 'Remove local copy')}
+                                        disabled={busy || !cleanups || retryable}
+                                        onClick={() => void removeVault(file)}><Icon name="trash" size={16} /></button>}
+                                </SwipeVaultRow>
+                                {retryable && <RemovalNotice file={file} remaining={pending.remaining} busy={busy}
+                                    retry={() => void removeVault(file, pending)} />}
+                            </Fragment>;
+                        })}
+                    </Card>}
+                    <h2 class={recent.length ? 'start__heading start__gap' : 'start__heading'}>{t('Add a vault')}</h2>
+                    <Card class="start__actions">
+                        {model.settings.canOpen && <>
+                            <input ref={fileInput} type="file" accept={databaseFileAccept(navigator)} disabled={busy}
+                                hidden onChange={chooseFile} id="open-file-input" />
+                            <StartAction id="open-file" icon="folder-open" label={localFileAction} disabled={busy}
+                                onClick={() => { if (localAllowed()) fileInput.current?.click(); }} />
+                        </>}
+                        {readingFile && <p role="status">{t('Reading file…')}</p>}
+                        {fileError && <div role="alert" id="open-file-error">
+                            <p class="error">{fileError.message}</p>
+                            <button type="button" class="link" onClick={() => {
+                                if (fileError.retry) void readFile(fileError.retry.file, fileError.retry.key);
+                                else fileInput.current?.click();
+                            }}>{fileError.retry ? t('Retry reading file') : t('Choose another file')}</button>
+                        </div>}
+                        {model.settings.canCreate && <StartAction id="create-vault" icon="plus" label={t('Create a vault')}
+                            disabled={busy} onClick={() => selectPane({ kind: 'create' })} />}
+                        {canOpenProvider('webdav') && <StartAction id="open-webdav" icon="cloud" label={t('Connect to WebDAV')}
+                            disabled={busy} onClick={() => selectPane({ kind: 'webdav' })} />}
+                        {providers.map(provider => <StartAction key={provider.name} icon="cloud" label={providerTitle(provider.name)}
+                            disabled={busy} onClick={() => selectPane({ kind: 'provider', provider: provider.name })} />)}
+                        {!additional && onPairDevice && !extensionRequest && vaultSync?.canPair(model) &&
+                            <StartAction icon="mobile" label={t('Pair a device')} disabled={busy}
+                                onClick={event => { if (admitted() && !busy) { leaveForExtensions(); onPairDevice(event.currentTarget); } }} />}
+                        {(model.settings.canImportXml || model.settings.canImportCsv) &&
+                            <StartAction id="import-vault" icon="file" label={t('Import XML or CSV')}
+                                disabled={busy} onClick={() => selectPane({ kind: 'import' })} />}
+                        {!additional && model.settings.canOpenDemo &&
+                            <StartAction id="open-demo" icon="play" label={t('Try the demo')} disabled={busy} onClick={openDemo} />}
+                    </Card>
                 </div>
                 {!additional && <StartTools model={model} disabled={busy} beforeOpen={cancelFileRead} onSettings={onSettings}
                     onMesh={extensionRequest ? undefined : launch(onMesh)} onExtensions={launch(onExtensions)} />}
@@ -480,7 +481,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
             <PanelResizer label={t('Resize Your vaults panel')} value={sidebar.width} min={240} max={sidebar.max}
                 onChange={sidebar.setWidth} onReset={() => sidebar.setWidth(360)} />
             {showForm && <main ref={main} class="start__main" style={extensionRequest ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start' } : undefined}>
-                {extensionRequest && <div class="card" role="status" style={{ marginBottom: '16px' }}>
+                {extensionRequest && <div class="card kx-card start__request" role="status">
                     <p>{t('Unlock to connect a browser extension')}</p>
                     <button class="pill" type="button" onClick={onCancelExtensionRequest}>{t('Cancel extension request')}</button>
                 </div>}
@@ -499,7 +500,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                         <h1 class="card__title">{t('Open a vault')}</h1>
                         {model.settings.canOpen && <button type="button" class="start-flow-drop" disabled={busy}
                             onClick={() => { if (localAllowed()) fileInput.current?.click(); }}>
-                            <Icon name="file-lock" size={26} />
+                            <IconTile name="file-lock" size={24} />
                             <strong>{t('Drop a KeePass file or click to browse')}</strong>
                             <span>{t('You can include its key file.')}</span>
                         </button>}
@@ -735,8 +736,8 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
     );
 
     return (<>
-        <form class="card unlock-card" onSubmit={event => passwordVisible ? unlock(event) : event.preventDefault()}>
-            <Mark size={76} />
+        <form class="card kx-card unlock-card" onSubmit={event => passwordVisible ? unlock(event) : event.preventDefault()}>
+            <IconTile class="start__form-icon" name="file-lock" size={26} />
             <h1 class="card__title">{kdbxName(name)}</h1>
             <p class="card__sub">{sub}</p>
             {pane.kind === 'file' && !pane.received && !pane.match &&
@@ -776,7 +777,7 @@ function UnlockCard({ model, pane, onUnlock, onCancel, capturePasskeySetup, canO
             {keyRequired && <p class="unlock-card__help">{t('This vault uses a key file.')}</p>}
             {keyVisible && keyControl}
             {error && (
-                <p class="error" role="alert" id="unlock-error" style={{ alignSelf: 'flex-start' }}>
+                <p class="error" role="alert" id="unlock-error">
                     {error}
                 </p>
             )}
@@ -859,11 +860,12 @@ function WebDavForm({ onNext, initialUrl, initialAuth, canCheck }: {
             if (!request.signal.aborted) setChecking(false);
         }
     };
-    return <><form class="card" onSubmit={event => { event.preventDefault(); void next(); }}
+    return <><form class="card kx-card" onSubmit={event => { event.preventDefault(); void next(); }}
         onInput={() => setError('')}>
+        <IconTile class="start__form-icon" name="cloud" size={26} />
         <h1 class="card__title">{t('Connect to WebDAV')}</h1>
         <p class="card__sub">{t('The address of a .kdbx file on your server')}</p>
-        <fieldset class="card__form" disabled={checking} style={{ border: 0, padding: 0, margin: 0 }}>
+        <fieldset class="card__form" disabled={checking}>
             {fields}
         </fieldset>
         {error && <p role="alert" class="error">{error}</p>}

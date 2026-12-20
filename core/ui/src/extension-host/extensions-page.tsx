@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { Icon } from 'ui-kit/mark';
+import { PageHeader } from 'ui-kit/components';
 import type { AppModel } from 'models/app-model';
 import { t } from '../i18n';
 import type { BrowserConnectionControl, ExtensionSessionsApi } from '@keewebx/connect';
@@ -29,14 +29,8 @@ export function ExtensionsPage({ model, route, fromSettings, sessions, control, 
     return <div class={mesh ? 'vault vault--settings mesh-page' : 'vault vault--settings extensions-page'}>
         <main class="settings" aria-labelledby={heading}>
             <div class={mesh ? 'settings__inner' : 'settings__inner extensions-page__inner'}>
-                <header class="settings__header">
-                    <div class="settings__titlebar">
-                        <button type="button" class="round" aria-label={back} title={back} onClick={onBack}>
-                            <Icon name="back" />
-                        </button>
-                        <h1 ref={title} id={heading} class="settings__title" tabIndex={-1}>{t(mesh ? 'Mesh' : 'Extensions')}</h1>
-                    </div>
-                </header>
+                <PageHeader title={t(mesh ? 'Mesh' : 'Extensions')} titleRef={title} titleId={heading}
+                    backLabel={back} onBack={onBack} />
                 {mesh ? Panel && <div class="mesh-page__panel">
                     <Panel model={model} onManageLocalFile={onManageLocalFile} overview />
                 </div> : <ExtensionManager key={route} model={model} initialRoute={route} sessions={sessions} control={control} pageTitle={title} />}

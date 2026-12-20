@@ -1,0 +1,30 @@
+import { XmlUtils } from 'kdbxweb';
+
+// Use the local XML DOM for node insertion and text, adding just the click
+// events needed to exercise Preact's real rendering and effect lifecycle.
+export function container() {
+    const doc = XmlUtils.parse('<root/>');
+    const create = doc.createElementNS.bind(doc);
+    const text = doc.createTextNode.bind(doc);
+    doc.createTextNode = value => {
+        const node = text(value);
+        // Preact patches Text.data. The XML DOM stores nodeValue separately.
+        Object.defineProperty(node, 'data', {
+            get: () => node.nodeValue,
+            set: (next: string) => { node.nodeValue = next; }
+        });
+        node.remove = () => { node.parentNode?.removeChild(node); };
+        return node;
+    };
+    doc.createElementNS = (namespace, tag) => {
+        const node = create(namespace, tag);
+        const events = new Map<string, EventListener>();
+        return Object.assign(node, {
+            remove() { node.parentNode?.removeChild(node); },
+            addEventListener: (key: string, handler: EventListener) => events.set(key, handler),
+            removeEventListener: (key: string) => events.delete(key),
+            click() { events.get('click')?.call(node, new Event('click')); }
+        });
+    };
+    return doc.documentElement;
+}

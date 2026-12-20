@@ -134,10 +134,7 @@ function DeleteDialog({ model, selection, trigger, error, applied, onCancel, onD
         onCancel={event => { event.preventDefault(); onCancel(); }}
         onKeyDown={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onClick={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{ width: 'min(440px, calc(100vw - 32px))', maxHeight: 'calc(100dvh - 32px)',
-            padding: '24px', margin: 'auto', overflow: 'auto', overflowWrap: 'anywhere',
-            border: '1px solid var(--kx-line)', borderRadius: 'var(--kx-radius-card)',
-            background: 'var(--kx-bg)', color: 'var(--kx-text)' }}>
+        class="kx-dialog">
         <h2>{t(permanent ? 'Permanently delete entry' : 'Move entry to Trash')}</h2>
         <p>{t(permanent ? 'Permanently delete “{}”?' : 'Move “{}” to Trash?', selection.entry.title || t('(no title)'))}</p>
         <p>{t(permanent ? 'This cannot be undone. This entry, its history and its attachments will be removed from this database.'
@@ -145,7 +142,7 @@ function DeleteDialog({ model, selection, trigger, error, applied, onCancel, onD
         {!selection.trash && !selection.binEnabled && <p>{t('The recycle bin is disabled. This entry will not be moved to Trash.')}</p>}
         <p>{t('Unsaved drafts will require a separate discard confirmation.')}</p>
         {reason && <p role="alert" class="error">{reason}</p>}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div class="kx-actions">
             <button ref={cancel} type="button" class="pill" onClick={onCancel}>{t('Cancel')}</button>
             <button type="button" class="pill pill--danger" disabled={!!reason || applied} onClick={() => {
                 const canApply = () => {

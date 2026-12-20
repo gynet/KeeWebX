@@ -43,9 +43,13 @@ import { EntryEditor, applyEntryDraft } from './entry-editor';
 import { EntryTemplates } from './entry-templates';
 import type { EntryDraft } from './entry-editor';
 import { PhoneGroups } from './phone-groups';
+import { NavigationIcon } from 'ui-kit/icons';
 import { GroupIcon } from './group-appearance';
 import { TrashGroups } from './group-lifecycle';
 import { TagActions } from './tag-actions';
+import { TagCloud } from './tag-cloud';
+import { indexTags } from './tag-index';
+import { TagPinStore, tagPinScope } from 'comp/settings/tag-pins';
 import type { GroupActionResult } from './group-actions';
 import { EntryMove } from './entry-move';
 import { EntryTransfer, type EntryTransferRequest } from './entry-transfer';
@@ -58,7 +62,7 @@ import { SearchControls, searchDefaults, type SearchOptions, type SearchScope } 
 import { commandKey, editingText, keyboardAvailable } from './keyboard';
 import { AttachmentPreview, attachmentBytes } from './attachment-preview';
 import './vault-switcher.css';
-import './mobile-toolbar.css';
+import { useMobileToolbar } from './mobile-toolbar';
 import { writableCreationGroup } from './creation-target';
 import { localVaultLocation, vaultLocationIcon } from './vault-location';
 import { LocalFileLink } from '@keewebx/linked-local-file';
@@ -106,33 +110,8 @@ function isWithinGroup(group: GroupModel | null | undefined, id: string): boolea
     return false;
 }
 
-function toolbarPreference(key: string): unknown {
-    try { return JSON.parse(localStorage.getItem(storageKey(key)) || 'null'); }
-    catch { return null; }
-}
-
-function saveToolbarPreference(key: string, value: unknown) {
-    try { localStorage.setItem(storageKey(key), JSON.stringify(value)); }
-    catch { /* Layout preferences are optional. */ }
-}
-
-type ToolbarPoint = { x: number; y: number };
-function savedToolbarPoint(): ToolbarPoint | null {
-    const point = toolbarPreference('mobileToolbarPosition') as ToolbarPoint | null;
-    return point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
-}
-function toolbarBounds() {
-    const view = window.visualViewport;
-    return { x: view?.offsetLeft ?? 0, y: view?.offsetTop ?? 0, width: view?.width ?? innerWidth, height: view?.height ?? innerHeight };
-}
-function clampToolbar(point: ToolbarPoint, width: number, height: number): ToolbarPoint {
-    const view = toolbarBounds();
-    return { x: Math.max(view.x + 6, Math.min(point.x, view.x + view.width - width - 6)),
-        y: Math.max(view.y + 6, Math.min(point.y, view.y + view.height - height - 6)) };
-}
-
 export function Vault(props: {
-    model: AppModel; version: number; onSettings(): void; onExtensions(trigger: HTMLButtonElement): void;
+    model: AppModel; version: number; onSettings(trigger?: HTMLButtonElement): void; onExtensions(trigger: HTMLButtonElement): void;
     onMesh?(trigger: HTMLButtonElement): void;
     onLock(): void; onOpenAnother?(): void; onSave(): void; onGenerator(): void; onCloseVault?(file: FileModel): void;
 }) {
@@ -140,104 +119,26 @@ export function Vault(props: {
     const layout = usePanelLayout();
     const sidebar = useSidebarCollapse('vault');
     const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
-    const [toolbarDock, setToolbarDock] = useState<'top' | 'bottom' | 'floating'>(() => {
-        const dock = toolbarPreference('mobileToolbarDock');
-        return dock === 'top' ? 'top' : dock === 'floating' && savedToolbarPoint() ? 'floating' : 'bottom';
-    });
-    const [toolbarPosition, setToolbarPosition] = useState<ToolbarPoint | null>(savedToolbarPoint);
-    const [toolbarHidden, setToolbarHidden] = useState(() => toolbarPreference('mobileToolbarHidden') === true);
-    const toolbar = useRef<HTMLDivElement>(null), revealToolbar = useRef<HTMLButtonElement>(null);
-    const toolbarDrag = useRef<{ x: number; y: number; left: number; top: number; width: number; height: number; moved: boolean } | null>(null);
-    const suppressToolbarClick = useRef(false);
-    const [toolbarPreview, setToolbarPreview] = useState<ToolbarPoint | null>(null);
-    const moveToolbar = (dock: 'top' | 'bottom' | 'floating', point?: ToolbarPoint) => {
-        setToolbarDock(dock); saveToolbarPreference('mobileToolbarDock', dock);
-        if (point) { setToolbarPosition(point); saveToolbarPreference('mobileToolbarPosition', point); }
-    };
-    const endToolbarDrag = () => { toolbarDrag.current = null; setToolbarPreview(null); };
-    const dragHandlers = {
-        onPointerDown: (event: PointerEvent) => {
-            if (!event.isPrimary || event.button !== 0) return;
-            const button = event.currentTarget as HTMLButtonElement;
-            const element = button.closest<HTMLElement>('.mobile-toolbar') ?? button;
-            const rect = element.getBoundingClientRect();
-            const controls = [...element.querySelectorAll<HTMLButtonElement>(':scope > button, :scope > .entry-more > button')];
-            const index = controls.indexOf(button), hit = button.getBoundingClientRect();
-            const width = index >= 0 ? controls.length * 36 + 10 : rect.width;
-            const height = index >= 0 ? 46 : rect.height;
-            const left = index >= 0 ? event.clientX - (5 + index * 36 + (event.clientX - hit.left) * 36 / hit.width) : rect.left;
-            const top = index >= 0 ? event.clientY - (5 + (event.clientY - hit.top) * 36 / hit.height) : rect.top;
-            toolbarDrag.current = { x: event.clientX, y: event.clientY, left, top, width, height, moved: false };
-            suppressToolbarClick.current = false; button.setPointerCapture(event.pointerId);
-        },
-        onPointerMove: (event: PointerEvent) => {
-            const drag = toolbarDrag.current; if (!drag) return;
-            const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-            if (Math.hypot(dx, dy) > 8) drag.moved = true;
-            if (drag.moved) setToolbarPreview(clampToolbar({ x: drag.left + dx, y: drag.top + dy }, drag.width, drag.height));
-        },
-        onPointerUp: (event: PointerEvent) => {
-            const drag = toolbarDrag.current;
-            if (drag?.moved) {
-                const point = clampToolbar({ x: drag.left + event.clientX - drag.x, y: drag.top + event.clientY - drag.y }, drag.width, drag.height);
-                const view = toolbarBounds();
-                moveToolbar(point.y <= view.y + 24 ? 'top' : point.y + drag.height >= view.y + view.height - 24 ? 'bottom' : 'floating', point);
-            }
-            suppressToolbarClick.current = !!drag?.moved; endToolbarDrag();
-        },
-        onPointerCancel: endToolbarDrag,
-        onLostPointerCapture: endToolbarDrag
-    };
-    const toolbarPoint = toolbarPreview ?? (toolbarDock === 'floating' ? toolbarPosition : null);
-    const toolbarStyle = toolbarPoint ? { left: `${toolbarPoint.x}px`, right: 'auto', top: `${toolbarPoint.y}px`, bottom: 'auto', margin: '0' } : undefined;
-    const hideToolbar = () => {
-        setToolbarHidden(true); saveToolbarPreference('mobileToolbarHidden', true); setNavigationOpen(false);
-        requestAnimationFrame(() => revealToolbar.current?.focus());
-    };
-    const showToolbar = () => {
-        setToolbarHidden(false); saveToolbarPreference('mobileToolbarHidden', false);
-        requestAnimationFrame(() => browse.current?.focus());
-    };
+    const toolbar = useMobileToolbar(mobile);
     const [navigationOpen, setNavigationOpen] = useState(false);
     const [phoneGroups, setPhoneGroups] = useState<{ initial?: string; actions: boolean; fromNavigation: boolean; trigger: HTMLElement | null } | null>(null);
     const navigation = useRef<HTMLElement>(null);
     const groupReturnFocus = useRef<HTMLElement | null>(null);
-    const browse = useRef<HTMLButtonElement>(null);
     const wasNavigationOpen = useRef(false);
     const closeNavigation = () => { setNavigationOpen(false); };
-    useLayoutEffect(() => {
-        if (!mobile || toolbarDock !== 'floating') return;
-        const constrain = () => {
-            const element = toolbar.current?.querySelector<HTMLElement>('.mobile-toolbar, .mobile-toolbar__reveal');
-            if (!element) return;
-            const rect = element.getBoundingClientRect();
-            setToolbarPosition(point => {
-                if (!point) return point;
-                const next = clampToolbar(point, rect.width, rect.height);
-                if (next.x === point.x && next.y === point.y) return point;
-                saveToolbarPreference('mobileToolbarPosition', next); return next;
-            });
-        };
-        constrain(); window.addEventListener('resize', constrain);
-        window.visualViewport?.addEventListener('resize', constrain);
-        window.visualViewport?.addEventListener('scroll', constrain);
-        return () => {
-            window.removeEventListener('resize', constrain);
-            window.visualViewport?.removeEventListener('resize', constrain);
-            window.visualViewport?.removeEventListener('scroll', constrain);
-        };
-    }, [mobile, toolbarDock, toolbarHidden]);
+    const settingsInMenu = !!props.onMesh && model.settings.canOpenSettings;
+    const toolbarMenu = settingsInMenu ? t('More') : t('Database actions');
     useLayoutEffect(() => {
         if (!navigationOpen) {
-            if (wasNavigationOpen.current) browse.current?.focus();
+            if (wasNavigationOpen.current) toolbar.browse.current?.focus();
             wasNavigationOpen.current = false;
             return;
         }
         wasNavigationOpen.current = true;
         const background = [...(navigation.current?.parentElement?.children ?? [])]
-            .filter((element) => element !== navigation.current && element !== toolbar.current && !element.classList.contains('navigation-backdrop') && !element.hasAttribute('inert'));
+            .filter((element) => element !== navigation.current && element !== toolbar.region.current && !element.classList.contains('navigation-backdrop') && !element.hasAttribute('inert'));
         background.forEach((element) => element.setAttribute('inert', ''));
-        (groupReturnFocus.current ?? browse.current)?.focus();
+        (groupReturnFocus.current ?? toolbar.browse.current)?.focus();
         groupReturnFocus.current = null;
         return () => background.forEach((element) => element.removeAttribute('inert'));
     }, [navigationOpen]);
@@ -342,6 +243,8 @@ export function Vault(props: {
     const browserCopy = (file: FileModel) => syncEnabled && !file.storage && !file.demo;
     const browserSaved = sync === 'saved' && files.every(browserCopy);
     const unsavedDraft = sync === 'saved' && files.some(file => hasPendingDrafts(file.id));
+    const syncClass = `sync sync--${unsavedDraft ? 'pending' : sync}`;
+    const syncLabel = unsavedDraft ? t('Unsaved draft') : browserSaved ? t('Saved in browser') : t(SYNC_LABELS[sync] ?? sync);
     const grouped = files.map(file => ({ file, groups: Array.from(file.groups).flatMap(root =>
         ((root as unknown as GroupLike).items ?? []).filter(group => group.visible !== false))
     })).filter(({ groups }) => groups.length);
@@ -351,11 +254,9 @@ export function Vault(props: {
         .map((file) => ({ file, group: file.getGroup(filter.group!) }))
         .find((target): target is { file: FileModel; group: GroupModel } => !!target.group) : undefined;
     const groupTarget = filter.group ? selectedGroup : roots.find(({ group }) => group.id === rootChoice);
-    const tags = [...new Set(files.flatMap(file => {
-        const values: string[] = [];
-        file.forEachEntry({}, entry => values.push(...entry.tags));
-        return values;
-    }))].sort();
+    const tags = indexTags(files);
+    const pinScope = tagPinScope(files);
+    const tagPins = useMemo(() => new TagPinStore(pinScope), [pinScope]);
     const switchVault = (id: string) => {
         if (getSessionAccess(model).state !== 'open' || (id && !model.files.get(id)?.active)) return false;
         try { savePendingDrafts(); }
@@ -535,6 +436,17 @@ export function Vault(props: {
         setSort(next); return true;
     }} />;
     const colorControl = <EntryColorFilter value={filter.color === true ? 'any' : filter.color || undefined} onChange={color => changeFilter({ ...filter, color: color === 'any' ? true : color || undefined })} />;
+    const showVaultTitle = mobile && allFiles.length === 1;
+    const createEntry = <button type="button" class="pill entry-list__create" title={t('New entry')}
+        aria-label={t('New entry')} disabled={!!editing || !canCreate} onClick={newEntry}>
+        <Icon name="plus" size={20} />
+    </button>;
+    const databaseActions = allFiles.length === 1 ? <>
+        <button type="button" aria-disabled={saving.includes(allFiles[0].id)} aria-label={t('Save {}', vaultLabel(allFiles[0]))}
+            onClick={() => void saveFile(allFiles[0])}><Icon name="save" size={18} />{t('Save database')}</button>
+        <button type="button" aria-label={t('Close {}', vaultLabel(allFiles[0]))}
+            onClick={() => { closeNavigation(); props.onCloseVault?.(allFiles[0]); }}><Icon name="sign-out-alt" size={18} />{t('Close database')}</button>
+    </> : <button type="button" onClick={props.onSave}><Icon name="save" size={18} />{t('Save vaults')}</button>;
 
     return (
         <div ref={vaultSurface}
@@ -542,16 +454,16 @@ export function Vault(props: {
                 if ((event.isComposing || event.keyCode === 229) && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); }
             }}
             class={`${entry || editing ? 'vault vault--detail' : 'vault'}${navigationOpen ? ' vault--navigation' : ''}${sidebar.collapsed ? ' sidebar-folded' : ''}`}
-            data-toolbar-dock={toolbarDock}
-            data-toolbar-hidden={toolbarHidden}
-            data-toolbar-dragging={!!toolbarPreview}
+            data-toolbar-dock={toolbar.dock}
+            data-toolbar-hidden={toolbar.hidden}
+            data-toolbar-dragging={toolbar.dragging}
             style={{ '--sidebar-width': `${layout.sidebar}px`, '--list-width': `${layout.list}px` }}
             onKeyDown={(event) => {
                 IdleTracker.regUserAction();
                 if (!navigationOpen) return;
                 if (event.key === 'Escape') { event.preventDefault(); closeNavigation(); }
                 if (event.key === 'Tab') {
-                    const controls = [navigation.current, toolbar.current].flatMap(root => [...(root?.querySelectorAll<HTMLInputElement>('button, summary, select, input, a[href], [tabindex="0"]') ?? [])])
+                    const controls = [navigation.current, toolbar.region.current].flatMap(root => [...(root?.querySelectorAll<HTMLInputElement>('button, summary, select, input, a[href], [tabindex="0"]') ?? [])])
                         .filter((button) => !button.disabled && button.getClientRects().length);
                     const first = controls[0]; const last = controls[controls.length - 1];
                     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -569,16 +481,18 @@ export function Vault(props: {
                             {t('Open vaults')} <span class="open-vaults__count">{allFiles.length}</span>
                         </> : files.map(f => kdbxName(f.name)).join(', ')}</span>
                         {location && !browserSaved && <span class="side__vault-location">{location}</span>}
-                        <span class={allFiles.length > 1 && sync === 'saved' && !unsavedDraft ? 'sr-only' : `sync sync--${unsavedDraft ? 'pending' : sync}`} id="sync-state">
+                        <span class={allFiles.length > 1 && sync === 'saved' && !unsavedDraft ? 'sr-only' : syncClass} id="sync-state">
                             <span class="sync__dot" />
-                            {unsavedDraft ? t('Unsaved draft') : browserSaved ? t('Saved in browser') : t(SYNC_LABELS[sync] ?? sync)}
+                            {syncLabel}
                         </span>
-                        {allFiles.length === 1 && <LocalFileLink key={files[0].id} model={model} file={files[0]} showDeviceStatus={syncEnabled} />}
                     </span>
                     {!mobile && <SidebarToggle collapsed={sidebar.collapsed} toggle={sidebar.toggle} controls="vault-sidebar-content" label={t('folders panel')} />}
                 </div>
                 <div id="vault-sidebar-content" class="side__content">
-                {allFiles.length === 1 && deviceStatus(allFiles[0])}
+                {allFiles.length === 1 && <>
+                    <LocalFileLink key={allFiles[0].id} model={model} file={allFiles[0]} showDeviceStatus={syncEnabled} />
+                    {deviceStatus(allFiles[0])}
+                </>}
                 {allFiles.length > 1 && <section class="open-vaults" aria-label={t('Open vaults')}>
                     {allFiles.map(file => {
                         const state = fileSyncState(file);
@@ -605,7 +519,7 @@ export function Vault(props: {
                 <NavRow icon="grid" label={t('All items')} on={!Object.values(filter).some(Boolean)} onClick={() => changeFilter({})} />
                 <NavRow icon="trash" label={t('Trash')} on={!!filter.trash} onClick={() => changeFilter({ trash: true })} />
                 <button type="button" class="nav-row" onClick={() => openGroupManager()}>
-                    <Icon name="folder" size={17} />
+                    <NavigationIcon name="folder" />
                     <span class="nav-row__label">{t('Manage groups')}</span>
                 </button>
                 {grouped.length > 0 && <h2 class="side__heading">{t('Groups')}</h2>}
@@ -614,31 +528,20 @@ export function Vault(props: {
                     {groups.map(g => <GroupBranch key={g.id} group={g} selected={filter.group} onSelect={id => changeFilter({ group: id })}
                             expandedGroups={expandedGroups} onToggle={toggleGroup} onManage={openGroupManager} />)}
                 </section>)}
-                {tags.length > 0 && <h2 class="side__heading">{t('Tags')}</h2>}
-                <div class={AppSettingsModel.tagStyle === 'dot' ? 'tags tags--dots' : 'tags'}>
-                    {tags.map((tag) => (
-                        <button
-                            class={filter.tag === tag ? 'tag tag--on' : 'tag'}
-                            style={tagColor(tag)}
-                            aria-pressed={filter.tag === tag}
-                            onClick={() => changeFilter(filter.tag === tag ? {} : { tag })}
-                        >
-                            <span class="tag__text">{tag}</span>
-                        </button>
-                    ))}
-                </div>
+                {tags.length > 0 && <TagCloud key={pinScope} tags={tags} active={filter.tag} pinStore={tagPins}
+                    dots={AppSettingsModel.tagStyle === 'dot'} onSelect={tag => changeFilter(tag ? { tag } : {})} />}
                 </div>
                 {!mobile && <div class="sidebar-rail">
-                    <button type="button" class="round" aria-label={t('All items')} title={t('All items')} onClick={() => changeFilter({})}><Icon name="grid" size={18} /></button>
-                    <button type="button" class="round" aria-label={t('Browse groups')} title={t('Browse groups')} onClick={sidebar.toggle}><Icon name="folder" size={18} /></button>
-                    <button type="button" class="round" aria-label={t('Trash')} title={t('Trash')} onClick={() => changeFilter({ trash: true })}><Icon name="trash" size={18} /></button>
+                    <button type="button" class="round" aria-label={t('All items')} title={t('All items')} onClick={() => changeFilter({})}><NavigationIcon name="grid" /></button>
+                    <button type="button" class="round" aria-label={t('Browse groups')} title={t('Browse groups')} onClick={sidebar.toggle}><NavigationIcon name="folder" /></button>
+                    <button type="button" class="round" aria-label={t('Trash')} title={t('Trash')} onClick={() => changeFilter({ trash: true })}><NavigationIcon name="trash" /></button>
                 </div>}
-                {props.onMesh && <button type="button" id="open-mesh" class="nav-row side__extensions"
+                {!mobile && props.onMesh && <button type="button" id="open-mesh" class="nav-row side__extensions"
                     aria-label={t('Mesh')} title={t('Mesh')} onClick={event => {
                         closeNavigation();
                         props.onMesh?.(event.currentTarget);
                     }}>
-                    <Icon name="sync-alt" size={18} />
+                    <NavigationIcon name="sync-alt" />
                     <span class="nav-row__label">{t('Mesh')}</span>
                 </button>}
                 {model.settings.canOpenSettings && <button type="button" id="open-extensions" class="nav-row side__extensions"
@@ -646,21 +549,15 @@ export function Vault(props: {
                         closeNavigation();
                         props.onExtensions(event.currentTarget);
                     }}>
-                    <Icon name="puzzle-piece" size={18} />
+                    <NavigationIcon name="puzzle-piece" />
                     <span class="nav-row__label">{t('Extensions')}</span>
                 </button>}
                 {!mobile && <div class="side__foot">
                     <EntryActions compact label={t('Database actions')} title={t('Database actions')}>
-                        {allFiles.length === 1 ? <>
-                            <button type="button" aria-disabled={saving.includes(allFiles[0].id)}
-                                onClick={() => void saveFile(allFiles[0])} aria-label={t('Save {}', vaultLabel(allFiles[0]))}>{t('Save database')}</button>
-                            <button type="button" onClick={() => { closeNavigation(); props.onCloseVault?.(allFiles[0]); }}
-                                aria-label={t('Close {}', vaultLabel(allFiles[0]))}>{t('Close database')}</button>
-                        </> : <button type="button" onClick={props.onSave}>{t('Save vaults')}</button>}
+                        {databaseActions}
                     </EntryActions>
-                    <span style={{ flexGrow: 1 }} />
                     {props.onOpenAnother && <button class="round" aria-label={t('Open another vault')} title={t('Open another vault')}
-                        onClick={() => { setNavigationOpen(false); props.onOpenAnother?.(); }}><Icon name="plus" size={17} /></button>}
+                        onClick={() => { setNavigationOpen(false); props.onOpenAnother?.(); }}><Icon name="folder-plus" size={18} /></button>}
                     {model.settings.canOpenGenerator && <button type="button" class="round sidebar-generator"
                         aria-label={t('Password generator')} title={t('Password generator')}
                         onClick={() => { closeNavigation(); props.onGenerator(); }}><Icon name="key" size={17} /></button>}
@@ -677,6 +574,14 @@ export function Vault(props: {
                 onChange={(width) => layout.set('sidebar', width)} onReset={() => layout.reset('sidebar')} />
 
             <section class="list" aria-label={t('Entries')}>
+                {showVaultTitle && <div class="list__vault">
+                    <Mark size={36} />
+                    <div class="list__vault-text">
+                        <strong>{kdbxName(allFiles[0].name)}</strong>
+                        <span class={syncClass}><span class="sync__dot" />{syncLabel}</span>
+                    </div>
+                    {createEntry}
+                </div>}
                 <EntryListControls
                     scope={<>
                         {allFiles.length > 1 && <label class="vault-filter">{t('Vault filter')}
@@ -694,7 +599,7 @@ export function Vault(props: {
                         </label>}
                     </>}
                     search={<label class="search">
-                        <Icon name="search" size={15} />
+                        <Icon name="search" size={18} />
                         <input
                             ref={search}
                             id="search"
@@ -710,10 +615,9 @@ export function Vault(props: {
                             }}
                         />
                     </label>}
-                    create={<button class="pill entry-list__create" disabled={!!editing || !canCreate} onClick={newEntry}>
-                        {t('New entry')}
-                    </button>}
-                    error={searchError && <p id="search-error" class="error" role="alert" style={{ margin: '0 14px 6px' }}>{searchError}</p>}
+                    create={!showVaultTitle && createEntry}
+                    error={searchError && <p id="search-error" class="error" role="alert">{searchError}</p>}
+                    count={t('{} items', String(entries.length))}
                     sort={!mobile && sortControl}
                     color={!mobile && colorControl}
                     options={<SearchControls mobileFilters={mobile && <div class="search-options__filters">{sortControl}{colorControl}</div>}
@@ -729,9 +633,9 @@ export function Vault(props: {
                         busy={saving.includes(file.id)} save={() => void saveFile(file)} />)}
                     {filter.trash && <TrashGroups model={model} onChanged={lifecycleChanged} />}
                     {filter.tag && <TagActions key={filter.tag} model={model} tag={filter.tag} onChanged={tag => {
+                        if (filter.tag) tagPins.rename(filter.tag, tag);
                         setEditing(null); setSelected(undefined); setFilter(tag ? { tag } : {}); setQuery('');
                     }} />}
-                    <p class="list__meta">{t('{} items', String(entries.length))}</p>
                     <EntryListing entries={entries} selected={selected} choose={chooseEntry} historyMatch={entry => !!historyFilter && !entry.matches(historyFilter)}>
                         {entries.map((e) => {
                             const s = summarizeEntry(e);
@@ -747,11 +651,12 @@ export function Vault(props: {
                                 >
                                     <EntryFlag color={e.color} />
                                     <PreferenceTile title={s.title} icon={s.icon} customIcon={e.customIcon} url={s.url}
-                                        list large={(e.file as FileModel).demo} />
+                                        list />
                                     <span class="entry-row__text">
                                         <span class="entry-row__title" title={s.title || t('(no title)')}>{s.title || t('(no title)')}</span>
                                         <span class="entry-row__sub">{files.length > 1 ? [vaultLabel(e.file as FileModel), subtitle].filter(Boolean).join(' · ') : subtitle}</span>
                                     </span>
+                                    {mobile && <span class="entry-row__next"><Icon name="forward" /></span>}
                                 </button>
                             );
                         })}
@@ -795,51 +700,52 @@ export function Vault(props: {
                     {transferMessage && <p role="status" style={{ overflowWrap: 'anywhere' }}>{t(transferMessage)}</p>}
                 </main>
             )}
-            {mobile && <div ref={toolbar} class="mobile-toolbar-region">
-                {toolbarHidden ? <button ref={revealToolbar} type="button" class="round mobile-toolbar__reveal"
-                    style={toolbarStyle} {...dragHandlers} aria-label={t('Show toolbar')} title={t('Show toolbar')}
-                    onClick={() => { if (suppressToolbarClick.current) { suppressToolbarClick.current = false; return; } showToolbar(); }}><Icon name="grid" size={17} /></button>
-                    : <div class="mobile-toolbar" role="group" aria-label={t('Vault tools')} style={toolbarStyle}>
-                        <button ref={browse} type="button" class="round mobile-toolbar__browse mobile-vault-header__toggle"
+            {/* WebKit can start a native drag on the menu glyph and swallow the final pointerup. */}
+            {mobile && <div ref={toolbar.region} class="mobile-toolbar-region" onDragStart={event => event.preventDefault()}>
+                {toolbar.hidden ? <button ref={toolbar.reveal} type="button" class="round mobile-toolbar__reveal"
+                    style={toolbar.style} {...toolbar.pointers} aria-label={t('Show toolbar')} title={t('Show toolbar')}
+                    onTouchEnd={toolbar.onRevealTouchEnd}
+                    onClick={event => { if (!toolbar.consumeClick(event)) toolbar.setVisibility(true); }}><Icon name="grid" size={17} /></button>
+                    : <div class="mobile-toolbar" role="group" aria-label={t('Vault tools')} style={toolbar.style}>
+                        <button ref={toolbar.browse} type="button" class="round mobile-toolbar__browse mobile-vault-header__toggle"
                             aria-label={t('Browse vault')} title={navigationOpen ? t('Close navigation') : t('Browse vault')}
                             aria-expanded={navigationOpen} aria-controls="vault-navigation" onClick={() => setNavigationOpen(open => !open)}>
                             <SidebarPanelIcon open={navigationOpen} />
                         </button>
                         {props.onOpenAnother && <button type="button" class="round" aria-label={t('Open another vault')} title={t('Open another vault')}
-                            onClick={() => { closeNavigation(); props.onOpenAnother?.(); }}><Icon name="plus" size={17} /></button>}
+                            onClick={() => { closeNavigation(); props.onOpenAnother?.(); }}><Icon name="folder-plus" size={18} /></button>}
                         {model.settings.canOpenGenerator && <button type="button" class="round sidebar-generator" aria-label={t('Password generator')} title={t('Password generator')}
                             onClick={() => { closeNavigation(); props.onGenerator(); }}><Icon name="key" size={17} /></button>}
-                        {model.settings.canOpenSettings && <button type="button" class="round" id="open-settings" aria-label={t('Settings')} title={t('Settings')}
-                            onClick={() => { closeNavigation(); props.onSettings(); }}><Icon name="gear" size={17} /></button>}
+                        {props.onMesh ? <button type="button" class="round" id="open-mesh" aria-label={t('Mesh')} title={t('Mesh')}
+                            onClick={event => { closeNavigation(); props.onMesh?.(event.currentTarget); }}><Icon name="sync-alt" size={17} /></button>
+                            : model.settings.canOpenSettings && <button type="button" class="round" id="open-settings" aria-label={t('Settings')} title={t('Settings')}
+                                onClick={event => { closeNavigation(); props.onSettings(event.currentTarget); }}><Icon name="gear" size={17} /></button>}
                         <button type="button" class="round" id="lock" aria-label={t('Lock')} title={t(model.settings.autoSave ? 'Save all vaults and lock' : 'Lock vaults')}
                             onClick={() => { closeNavigation(); props.onLock(); }}><Icon name="lock" size={17} /></button>
-                        <button type="button" class="round mobile-toolbar__handle" aria-label={t('Move toolbar')}
-                            title={t('Drag or click to move the toolbar. Arrow keys also work.')} {...dragHandlers}
-                            onClick={() => {
-                                if (suppressToolbarClick.current) { suppressToolbarClick.current = false; return; }
-                                moveToolbar(toolbarDock === 'top' ? 'bottom' : 'top');
-                            }}
-                            onKeyDown={event => {
-                                if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-                                event.preventDefault();
-                                const rect = event.currentTarget.parentElement!.getBoundingClientRect();
-                                const point = clampToolbar({ x: rect.left + (event.key === 'ArrowLeft' ? -24 : event.key === 'ArrowRight' ? 24 : 0),
-                                    y: rect.top + (event.key === 'ArrowUp' ? -24 : event.key === 'ArrowDown' ? 24 : 0) }, rect.width, rect.height);
-                                moveToolbar('floating', point);
-                            }}>
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M7 21V3m-4 4 4-4 4 4M17 3v18m-4-4 4 4 4-4" />
-                            </svg>
-                        </button>
-                        <EntryActions compact label={t('Database actions')} title={t('Database actions')}>
-                            {allFiles.length === 1 ? <>
-                                <button type="button" aria-disabled={saving.includes(allFiles[0].id)} aria-label={t('Save {}', vaultLabel(allFiles[0]))}
-                                    onClick={() => void saveFile(allFiles[0])}>{t('Save database')}</button>
-                                <button type="button" aria-label={t('Close {}', vaultLabel(allFiles[0]))}
-                                    onClick={() => { closeNavigation(); props.onCloseVault?.(allFiles[0]); }}>{t('Close database')}</button>
-                            </> : <button type="button" onClick={props.onSave}>{t('Save vaults')}</button>}
-                            <button type="button" onClick={hideToolbar}>{t('Hide toolbar')}</button>
+                        <EntryActions compact label={toolbarMenu} title={toolbarMenu}
+                            drag={{ ...toolbar.pointers, hint: t('Drag to move the toolbar.'), consumeClick: toolbar.consumeClick }}>
+                            {dismiss => <>
+                                {databaseActions}
+                                <hr class="mobile-toolbar__separator" />
+                                {settingsInMenu && <button type="button" id="open-settings"
+                                    onClick={() => { closeNavigation(); props.onSettings(dismiss()); }}><Icon name="gear" size={18} />{t('Settings')}</button>}
+                                {(['top', 'bottom'] as const).map(dock => dock !== toolbar.dock &&
+                                    <button key={dock} type="button" onClick={() => {
+                                        toolbar.move(dock);
+                                        dismiss()?.focus({ preventScroll: true });
+                                    }} data-dock={dock} onKeyDown={event => toolbar.nudge(event, dismiss)}>
+                                        <Icon name="download" size={18} />
+                                        {dock === 'top' ? t('Move toolbar to top') : t('Move toolbar to bottom')}
+                                    </button>)}
+                                <button type="button" onClick={() => { closeNavigation(); toolbar.setVisibility(false); }}>
+                                    <Icon name="eye-slash" size={18} />{t('Hide toolbar')}
+                                </button>
+                            </>}
                         </EntryActions>
+                        {/* WebKit starts a text selection behind the non-button grip despite pointer capture. */}
+                        <span ref={toolbar.grip} class="mobile-toolbar__grip" aria-hidden="true"
+                            onMouseDown={event => event.preventDefault()}
+                            title={t('Drag to move the toolbar.')} {...toolbar.pointers} />
                     </div>}
             </div>}
             {phoneGroups && <PhoneGroups model={model} files={files} onChanged={groupChanged} onLifecycleChanged={lifecycleChanged} initial={phoneGroups.initial} initialActions={phoneGroups.actions}
@@ -857,7 +763,7 @@ export function Vault(props: {
                     });
                 }} onSelect={group => {
                     setPhoneGroups(null); changeFilter({ group: group.id }); setQuery(''); setSelected(undefined);
-                    requestAnimationFrame(() => (window.innerWidth <= 760 ? browse.current : search.current)?.focus());
+                    requestAnimationFrame(() => (window.innerWidth <= 760 ? toolbar.browse.current : search.current)?.focus());
                 }} />}
             {transfer && <EntryTransfer model={model} request={transfer} onClose={() => setTransfer(null)} onResult={result => {
                 setTransferMessage(result.message);
@@ -900,7 +806,7 @@ function GroupBranch({ group, selected, onSelect, expandedGroups, onToggle, onMa
                 </svg>
             </button> : <span class="group-branch__spacer" />}
             <button class={selected === group.id ? 'nav-row nav-row--on' : 'nav-row'} onClick={() => onSelect(group.id)}><GroupIcon group={group} /><span class="nav-row__label">{group.title}</span></button>
-            <button type="button" class="group-branch__manage" aria-label={t('Manage {}', group.title)} aria-haspopup="dialog" onClick={() => onManage(group.id)}>⋯</button>
+            <button type="button" class="group-branch__manage" aria-label={t('Manage {}', group.title)} aria-haspopup="dialog" onClick={() => onManage(group.id)}><Icon name="ellipsis-h" size={21} /></button>
         </div>
         {expanded && children.length > 0 && <div class="group-branch__children">
             {children.map((child) => <GroupBranch key={child.id} group={child} selected={selected} onSelect={onSelect}
@@ -912,7 +818,7 @@ function GroupBranch({ group, selected, onSelect, expandedGroups, onToggle, onMa
 function NavRow(props: { icon: string; label: string; on: boolean; onClick: () => void }) {
     return (
         <button class={props.on ? 'nav-row nav-row--on' : 'nav-row'} onClick={props.onClick}>
-            <Icon name={props.icon} size={17} />
+            <NavigationIcon name={props.icon} />
             <span class="nav-row__label">{props.label}</span>
         </button>
     );
@@ -1097,7 +1003,7 @@ function EntryDetail({ model, entry, onBack, onEdit, onMoved, onCloned, onDelete
                                     onDragStart={event => dragField(model, entry, r.raw, event)}>{r.label}</span>
                                 <span class={r.mono ? 'field__value field__value--mono' : 'field__value'}>{r.value}</span>
                             </span>
-                            {r.key === 'otp' && otp && <span class="muted" style={{ fontSize: '12px' }}>{otp.counterBased
+                            {r.key === 'otp' && otp && <span class="muted" style={{ fontSize: 'var(--kx-font-xs)' }}>{otp.counterBased
                                 ? t('Counter-based OTP; this app does not advance its counter.') : t('{} s', String(otp.left))}</span>}
                             {r.secret && (
                                 <button class="icon-btn" aria-label={r.key === 'password' ? (reveal ? t('Hide password') : t('Show password'))
@@ -1143,7 +1049,7 @@ function EntryDetail({ model, entry, onBack, onEdit, onMoved, onCloned, onDelete
                     <h2 class="section-title">{t('Tags')}</h2>
                     <div class="tags" style={{ padding: 0 }}>
                         {entry.tags.map((tag) => (
-                            <span class="tag" style={tagColor(tag)}><span class="tag__text">{tag}</span></span>
+                            <span class="tag" key={tag} style={tagColor(tag)}><span class="tag__text kx-glass">{tag}</span></span>
                         ))}
                     </div>
                 </div>

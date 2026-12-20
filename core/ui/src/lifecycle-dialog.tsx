@@ -48,17 +48,14 @@ export function LifecycleDialog({ title, confirm, check, apply, onClose, childre
         onCancel={event => { event.preventDefault(); onClose(); }}
         onKeyDown={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onClick={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{ width: 'min(440px, calc(100vw - 32px))', maxHeight: 'calc(100dvh - 32px)',
-            padding: '24px', margin: 'auto', overflow: 'auto', overflowWrap: 'anywhere',
-            border: '1px solid var(--kx-line)', borderRadius: 'var(--kx-radius-card)',
-            background: 'var(--kx-bg)', color: 'var(--kx-text)' }}>
+        class="kx-dialog">
         <form onSubmit={event => { event.preventDefault(); submit(); }}>
             <h2>{title}</h2>
             {children}
             {destructive && <p>{t('This cannot be undone.')}</p>}
             <p class="muted">{t('Unsaved drafts will require a separate discard confirmation.')}</p>
             {error && <p role="alert" class="error">{error}</p>}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '16px' }}>
+            <div class="kx-actions kx-actions--footer">
                 <button ref={cancel} type="button" class="pill" onClick={onClose}>{t('Cancel')}</button>
                 <button type="submit" disabled={applied.current} class={destructive ? 'pill pill--danger' : 'pill pill--primary'}>{confirm}</button>
             </div>

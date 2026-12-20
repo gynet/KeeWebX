@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import { historyCaptureEnabled } from 'comp/app/vault-history';
 import { hasBackupVersions } from './storage';
-import { Icon } from 'ui-kit/mark';
+import { ActionRow, Card } from 'ui-kit/components';
 import { t } from 'app/i18n';
 
 export function BackupHistoryEntry({ model, selected, onOpen }: {
@@ -27,11 +27,9 @@ export function BackupHistoryEntry({ model, selected, onOpen }: {
     if (!canRead || (!preview && !hasHistory && !selected)) return null;
     return <section aria-labelledby="backup-extension-heading">
         <h2 class="group-title" id="backup-extension-heading">{t(preview ? 'Pro preview' : 'Backups')}</h2>
-        <div class="extension-list">
-            <button type="button" aria-pressed={selected} onClick={event => onOpen(event.currentTarget)}>
-                <Icon name="file-lock" size={18} />
-                <span>{t('Backup history')}</span>
-            </button>
-        </div>
+        <Card class="extension-list">
+            <ActionRow icon="file-lock" label={t('Backup history')} aria-pressed={selected}
+                onClick={event => onOpen(event.currentTarget)} />
+        </Card>
     </section>;
 }

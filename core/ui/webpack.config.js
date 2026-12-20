@@ -149,6 +149,7 @@ module.exports = (env, argv) => {
                 template: path.join(rootDir, 'src/next.html'),
                 templateParameters: {
                     offlineEnabled, browserConnections,
+                    themeColor: require('./assets/manifest/manifest.json').theme_color,
                     localHtmlPolicy: fs.readFileSync(path.join(vaultDir, 'resources/local-html-policy.js'), 'utf8'),
                     manifest: filename === 'next.html' ? 'manifest-new.json' : 'manifest.json',
                     nested: filename === 'classic/index.html'

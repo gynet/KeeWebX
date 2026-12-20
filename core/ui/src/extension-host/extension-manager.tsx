@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from 'ui-kit/mark';
+import { ActionRow, Card, IconTile } from 'ui-kit/components';
 import { RuntimeInfo } from 'const/runtime-info';
 import type { AppModel } from 'models/app-model';
 import { isThemePackCompatible, type ThemePack } from 'extension-contract/theme-pack';
 import type { BrowserConnectionControl, ExtensionSessionsApi } from '@keewebx/connect';
+import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { CoreExtensionSettings, InstalledCoreExtensions, type CoreExtensionId, type ExtensionRoute } from './installed-core';
 import { PromptDialog } from '../prompt-dialog';
 import { t } from '../i18n';
@@ -106,7 +108,7 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
 
     return <div class="extensions" data-view={view} data-detail-open={headingId ? 'true' : undefined}>
         <div class="extensions__top">
-            <nav class="extension-segments" aria-label={t('Extension views')}>
+            <nav class="extension-segments kx-segments" aria-label={t('Extension views')}>
                 <button ref={installedButton} type="button" aria-pressed={view === 'installed'}
                     onClick={() => selectView('installed')}>{t('Installed')}</button>
                 <button ref={browseButton} type="button" aria-pressed={view === 'browse'}
@@ -126,17 +128,16 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
                         onSelect={(id, trigger) => showDetail({ kind: 'core', id }, trigger)} />
                     {installed.length > 0 && <section aria-labelledby="community-themes-heading">
                         <h2 id="community-themes-heading" class="group-title">{t('Community themes')}</h2>
-                        <div class="extension-list">
-                            {installed.map(item => <button key={item.key} type="button" class="extension-list__item"
+                        <Card class="extension-list">
+                            {installed.map(item => <ActionRow key={item.key} icon="sun"
+                                label={item.pack.name} meta={'v' + item.pack.version} detail={item.pack.author}
                                 aria-pressed={selected?.key === item.key}
                                 onClick={event => showDetail({ kind: 'theme', key: item.key }, event.currentTarget)}>
-                                <span class="extension-list__icon"><Icon name="sun" size={18} /></span>
-                                <span><strong>{item.pack.name}</strong><small class="muted">{item.pack.author}</small></span>
                                 {item.withdrawn ? <small class="extension-label">{t('Withdrawn')}</small>
                                     : state.selection?.packId === item.key && !state.paused &&
                                         isThemePackCompatible(item.pack, RuntimeInfo.version) && <small class="extension-label">{t('Applied')}</small>}
-                            </button>)}
-                        </div>
+                            </ActionRow>)}
+                        </Card>
                     </section>}
                 </> : <>
                     <DirectoryBrowser beginPreview={trigger => {
@@ -147,8 +148,8 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
                     }} onPreview={(preview, generation) => {
                         if (generation === importGeneration.current) showDetail({ kind: 'preview', item: preview });
                     }} />
-                    {themePackImportEnabled && <section class="extensions__import" aria-labelledby="local-theme-heading">
-                        <div class="extensions__detail-icon"><Icon name="file-lock" size={21} /></div>
+                    {themePackImportEnabled && <section class="kx-card extensions__import" aria-labelledby="local-theme-heading">
+                        <IconTile name="file-lock" size={21} />
                         <h2 id="local-theme-heading">{t('Install from a file')}</h2>
                         <p class="muted">{t('Preview a KeeWebX theme pack before installing it.')}</p>
                         <input ref={upload} type="file" hidden accept=".json,application/json"
@@ -169,12 +170,12 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
                     <p class="extensions__empty muted">{t('No additional extensions available.')}</p>
                 </>}
             </div>
-            {headingId && <section class="extensions__detail" ref={detail} aria-labelledby={headingId} tabIndex={-1}>
+            {headingId && <section class="kx-card extensions__detail" ref={detail} aria-labelledby={headingId} tabIndex={-1}>
                 <button type="button" class="extensions__back link" onClick={back}>
                     <Icon name="back" size={16} /> {t('Back to extensions')}
                 </button>
                 {coreId && <CoreExtensionSettings key={coreId} id={coreId} model={model} sessions={sessions} control={control}
-                    onManageLocalFile={() => showDetail({ kind: 'core', id: 'core.storage.local-file' })}
+                    onManageLocalFile={() => showDetail({ kind: 'core', id: linkedFilePanel.extension.id })}
                     onBrowse={() => {
                         selectView('browse');
                         requestAnimationFrame(() => browseButton.current?.focus());

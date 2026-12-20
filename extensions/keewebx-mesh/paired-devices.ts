@@ -17,7 +17,7 @@ export function usePairedDevices(model: AppModel) {
     const epoch = access.epoch;
     const canPair = canPairDevice(model);
     const [paired, setPaired] = useState<Device>();
-    const [known, setKnown] = useState<{ version: string; devices: Device[]; network?: DeviceDirectory['network'] }>();
+    const [known, setKnown] = useState<{ version: string; devices: Device[]; network?: DeviceDirectory['network']; rosterVersion?: number }>();
     const [failed, setFailed] = useState(false);
     const [request, refresh] = useState(0);
     const retry = useCallback(() => refresh(n => n + 1), []);
@@ -66,11 +66,11 @@ export function usePairedDevices(model: AppModel) {
             // An earlier read may never settle after the browser suspends
             // IndexedDB. A late completion cannot replace a newer result.
             timer = window.setTimeout(fail, readTimeout);
-            void deviceDirectory().then(({ network, devices: value }) => {
+            void deviceDirectory({ includeRosterVersion: true }).then(({ network, devices: value, rosterVersion }) => {
                 if (!current()) return;
                 clearTimeout(timer);
                 setFailed(false);
-                setKnown({ version, network, devices: value });
+                setKnown({ version, network, devices: value, rosterVersion });
                 setPaired(previous => previous && value.some(d => samePair(d, previous)) ? previous : undefined);
             }, fail);
         }
@@ -94,7 +94,7 @@ export function usePairedDevices(model: AppModel) {
     function removed(device: Device) {
         setPaired(previous => previous && samePair(previous, device) ? undefined : previous);
         setKnown(previous => previous && {
-            ...previous, devices: previous.devices.filter(d => !samePair(d, device))
+            ...previous, rosterVersion: undefined, devices: previous.devices.filter(d => !samePair(d, device))
         });
     }
     const list = canPair ? known?.devices ?? [] : [];
@@ -105,5 +105,6 @@ export function usePairedDevices(model: AppModel) {
     }
     return { list, paired, added, removed, canPair, retry: checkAgain,
         network: canPair && !failed ? known?.network : undefined,
+        rosterVersion: canPair && !failed ? known?.rosterVersion : undefined,
         failed: canPair && failed, loading: canPair && !list.length && known?.version !== version };
 }

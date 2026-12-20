@@ -4,6 +4,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { backupHistoryPreviewUntil, captureBackupVersion, historyCaptureEnabled, historyPreviewActive, verifyBackupVersion } from 'comp/app/vault-history';
 import { BackupHistoryError, listBackupVersions, removeBackupVersion, type BackupVersion } from './storage';
 import { Icon } from 'ui-kit/mark';
+import { IconTile } from 'ui-kit/components';
 import { hasPendingDrafts } from 'app/pending-drafts';
 import { waitForPendingOperations } from 'app/pending-operations';
 import { PromptDialog } from 'app/prompt-dialog';
@@ -114,7 +115,7 @@ export function BackupHistory({ model, heading }: {
 
     return <>
         <div class="extensions__detail-heading">
-            <div class="extensions__detail-icon"><Icon name="file-lock" size={23} /></div>
+            <IconTile name="file-lock" size={23} />
             <div>
                 <h2 id="backup-history-heading" ref={heading} tabIndex={-1}>{t('Backup history')}</h2>
                 <p class="muted">{t('Encrypted KDBX snapshots')}</p>

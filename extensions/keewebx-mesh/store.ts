@@ -9,7 +9,7 @@ import { notifyFileCommit } from 'storage/file-changes';
 import { conflictCopies } from './revisions/conflict-copies';
 import { Storage } from 'storage';
 import { check, generateIdentity, identity, Identity, isDigest, nonce, hash, encode } from '@keewebx/crypto';
-import { deviceNames, memberAlias, type DeviceNames, type MemberKind, type MemberLabel } from './member-state';
+import { browserLabel, deviceNames, memberAlias, type DeviceNames, type MemberKind, type MemberLabel } from './member-state';
 import { normalizeDeviceName } from '@keewebx/p2p/session';
 import { noticeInbox as inbox, type Pair } from '@keewebx/p2p/pairing';
 import { watchFileTransaction } from 'storage/file-records';
@@ -145,8 +145,9 @@ export async function update(id: string, edit: VaultEdit, expected?: ArrayBuffer
 
 export interface Device extends Pair, DeviceNames {
     lastSeen?: number;
+    reportedVersion?: string;
     admission?: string;
-    /** Local display label. Never interpreted as a capability of a peer. */
+    /** A paired Headless node or a browser with an optional local display label. */
     kind?: MemberKind;
 }
 const devicesKey = ['device-sync-devices', 1];
@@ -171,6 +172,7 @@ const membershipKey = ['device-sync-membership', 1];
 export interface DeviceDirectory {
     network: DeviceNetwork;
     devices: Device[];
+    rosterVersion?: number;
 }
 
 function sameDirectory(list: readonly Device[], expected: readonly Device[]) {
@@ -195,7 +197,7 @@ function directoryNetwork(value: unknown, list: Device[]) {
 
 // Read the profile and the roster on one IndexedDB snapshot. Older clients
 // stored only the roster. Adopt that set once without modifying its grants.
-export async function deviceDirectory(): Promise<DeviceDirectory> {
+export async function deviceDirectory({ includeRosterVersion = false } = {}): Promise<DeviceDirectory> {
     let directory!: DeviceDirectory;
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
         validateDeviceList(list);
@@ -207,6 +209,16 @@ export async function deviceDirectory(): Promise<DeviceDirectory> {
                 store.put(network, membershipKey);
             }
             directory = { network, devices: list };
+            if (includeRosterVersion && network.phase === 'joined' && network.ownerKey) {
+                read(store.get(publishedKey), (snapshot?: PublishedRoster) => {
+                    const roster = snapshot?.roster;
+                    if (roster && roster.networkId === network.networkId && roster.ownerKey === network.ownerKey &&
+                        Number.isSafeInteger(roster.version) && roster.version > 0 &&
+                        (network.role !== 'owner' || roster.version === network.revision)) {
+                        directory.rosterVersion = roster.version;
+                    }
+                });
+            }
         });
     });
     return directory;
@@ -365,7 +377,7 @@ export async function devices(): Promise<Device[]> {
     return list;
 }
 
-export async function recordLastSeen(edit: (devices: Device[]) => boolean) {
+export async function recordDeviceActivity(edit: (devices: Device[]) => boolean) {
     await transaction<Device[]>(devicesKey, (list = [], store) => {
         validateDeviceList(list);
         if (edit(list)) store.put(list, devicesKey);
@@ -386,11 +398,10 @@ export async function saveDeviceLabel(device: Device, label: MemberLabel, curren
             delete paired.alias;
             Object.assign(paired, names);
         } else {
-            if (label.kind === paired.kind) return;
-            // A display preference cannot change the protocol negotiated
-            // when this device joined the network.
-            check(!paired.networkId || (paired.kind !== 'headless' && label.kind !== 'headless'), 'fixed peer role');
-            if (label.kind) paired.kind = label.kind;
+            // Only the committed pairing is authoritative, even across tabs.
+            const kind = browserLabel(paired.kind, label.kind);
+            if (kind === paired.kind) return;
+            if (kind) paired.kind = kind;
             else delete paired.kind;
         }
         store.put(list, devicesKey);

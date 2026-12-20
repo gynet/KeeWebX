@@ -1,19 +1,149 @@
-.unlock-card { padding-block: 12px; }
+.start__main > .card {
+    width: min(100%, 432px);
+    overflow-wrap: anywhere;
+}
+.start__main > .kx-card { padding: var(--kx-space-6); }
+.start__main .start__form-icon {
+    width: var(--kx-tile-lg);
+    height: var(--kx-tile-lg);
+    border-radius: var(--kx-radius-card);
+}
+.card__title, .card__sub {
+    max-width: 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.card__title {
+    margin: var(--kx-space-4) 0 var(--kx-space-1);
+    font-size: var(--kx-font-xl);
+    font-weight: var(--kx-weight-title);
+    line-height: var(--kx-leading-tight);
+    letter-spacing: -.025em;
+}
+.card__sub {
+    margin: 0 0 var(--kx-space-5);
+    color: var(--kx-muted);
+    font-size: var(--kx-font-sm);
+}
+.card__form, .card__form > fieldset {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--kx-space-3);
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+}
+.card__form .vault-form__field {
+    gap: var(--kx-space-1);
+    font-size: var(--kx-font-sm);
+    font-weight: var(--kx-weight-label);
+}
+.card__form > fieldset > .vault-form__field { margin: 0; }
+.start__main .input {
+    min-height: var(--kx-hit);
+    border-color: var(--kx-line);
+    padding: var(--kx-space-3);
+    background: var(--kx-soft);
+    font-size: var(--kx-font-base);
+    font-weight: 400;
+}
+.start__main .input:focus { border-color: var(--kx-acc); background: var(--kx-bg); }
+.start__main .input--error { border-color: var(--kx-error); }
+/* WebKit can include the widest native option in a narrow form's scroll width. */
+.start__main select.input { contain: layout; text-overflow: ellipsis; }
+.start__main .error { max-width: 100%; align-self: flex-start; overflow-wrap: anywhere; }
+.start__provider .card__title { margin-bottom: var(--kx-space-4); }
+.start__provider > [role="list"] { width: 100%; }
+.start__provider > label { display: flex; align-items: center; gap: var(--kx-space-2); min-height: var(--kx-hit); }
+.start__main .card > .database-settings { margin: 0; padding: var(--kx-space-4); }
+.start__main .database-settings > h3 { margin-block-start: 0; font-size: var(--kx-font-lg); }
+.start__main .database-advanced { min-width: 0; margin: 0; }
+.start__main .card summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kx-space-2);
+    list-style: none;
+    min-height: var(--kx-hit);
+    padding-block: var(--kx-space-3);
+    cursor: pointer;
+    color: var(--kx-text);
+    font-size: var(--kx-font-sm);
+    font-weight: var(--kx-weight-label);
+}
+.start__main .card summary::-webkit-details-marker { display: none; }
+.start__main .card summary::after {
+    content: '';
+    flex: none;
+    width: .5em;
+    height: .5em;
+    margin-inline: var(--kx-space-1);
+    border: solid var(--kx-muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-25%) rotate(45deg);
+}
+.start__main .card details[open] > summary::after { transform: translateY(25%) rotate(225deg); }
+.start__main .card__form > .pill { margin-top: var(--kx-space-1); }
 .unlock-card__password { position: relative; width: 100%; }
-.unlock-card__password > .input { width: 100%; padding-right: 52px; }
-.unlock-card__password > .icon-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; }
-.unlock-card .unlock-card__action { min-height: 46px; margin-top: 12px; }
-.unlock-card__help { width: 100%; margin: 12px 0 0; color: var(--kx-muted); font-size: 13px; line-height: 1.5; }
-.unlock-card .vault-file-link { align-self: stretch; margin-block-start: 10px; font-size: 13px; }
-.unlock-card__options { width: 100%; min-width: 0; margin-top: 12px; border-block: 1px solid var(--kx-line); }
-.unlock-card__options > summary { min-height: 44px; padding: 12px 0; cursor: pointer; font-size: 13px; }
-.unlock-card__extras { display: flex; flex-direction: column; align-items: flex-start; padding-bottom: 8px; }
-.unlock-card .unlock-key-file { margin: 4px 0; gap: 0 12px; }
-.unlock-card .unlock-key-file > .link { display: inline-flex; align-items: center; min-height: 44px; }
-.unlock-card .unlock-card__forget { min-height: 44px; color: var(--kx-error); text-align: left; }
-.unlock-card__cancel { min-height: 44px; margin-top: 4px; }
-.unlock-card__mode { min-height: 44px; margin-top: 4px; }
+.unlock-card__password > .input { width: 100%; padding-inline-end: calc(var(--kx-hit) + var(--kx-space-2)); }
+.unlock-card__password > .icon-btn {
+    position: absolute;
+    inset-inline-end: var(--kx-space-1);
+    top: 50%;
+    transform: translateY(-50%);
+    width: var(--kx-hit);
+    height: var(--kx-hit);
+}
+.unlock-card .unlock-card__action {
+    min-height: var(--kx-hit);
+    margin-top: var(--kx-space-4);
+}
+.unlock-card__help, .unlock-card .vault-file-link {
+    width: 100%;
+    margin: var(--kx-space-3) 0 0;
+    color: var(--kx-muted);
+    font-size: var(--kx-font-sm);
+    line-height: var(--kx-leading);
+}
+.unlock-card__help:has(+ .unlock-card__password) { margin-block: 0 var(--kx-space-3); }
+.unlock-card__options {
+    width: 100%;
+    min-width: 0;
+    margin-top: var(--kx-space-4);
+    border-block: 1px solid var(--kx-divider);
+}
+.unlock-card__extras {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding-bottom: var(--kx-space-2);
+}
+.unlock-key-file {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--kx-space-3);
+    width: 100%;
+    margin-block: var(--kx-space-1);
+}
+.unlock-key-file > .link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    min-height: var(--kx-hit);
+    text-align: start;
+}
+.unlock-card .unlock-card__forget { min-height: var(--kx-hit); color: var(--kx-error); text-align: start; }
+.unlock-card__cancel, .unlock-card__mode { min-height: var(--kx-hit); margin-top: var(--kx-space-1); }
 .unlock-card :is(summary, label, button, p) { max-width: 100%; overflow-wrap: anywhere; }
-@media (pointer: coarse), (max-width: 600px) {
-    .unlock-card__password > .input { font-size: 16px; }
+@media (pointer: coarse), (max-width: 760px) {
+    .start__main .input { font-size: max(16px, var(--kx-font-md)); }
+}
+@media (max-width: 760px) {
+    .start__main > .card { margin: 0 auto; }
+    .start__main > .kx-card { padding: var(--kx-space-4); }
+    .start__main .start__form-icon { width: var(--kx-hit); height: var(--kx-hit); }
+    .start__main .kx-card .card__title { margin-top: var(--kx-space-3); }
+    .unlock-card .card__title { font-size: var(--kx-font-lg); }
 }

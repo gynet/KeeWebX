@@ -129,7 +129,7 @@ const saveProposedName = mock(async (_device: Device, _name: string, _current: (
 const scan = mock(async () => [...pending]);
 mock.module('../store', () => ({
     storeRoster: mock(), storedRoster: mock(),
-    createDeviceNetwork: mock(), beginLeave: mock(), finishLeave: mock(), recordLastSeen: mock(async () => {}),
+    createDeviceNetwork: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'joined', revision: 1, networkId: nonce(), ownerKey: identity.publicKey, role: 'owner' }, devices: [] }),
     cacheDb: async () => ({}),
     state: async (id: string) => structuredClone(records.get(id)),
@@ -363,7 +363,7 @@ test('last seen follows the live device session even without an open vault', asy
         expect(sync.peerSessions.lastSeen(device)).toBe(lastReply);
         expect(sync.peerSessions.lastSeen({ ...device, secret: nonce() })).toBeUndefined();
         expect(changes).toHaveBeenCalled();
-        sync.peerSessions.forgetLastSeen();
+        sync.peerSessions.forgetActivity();
         expect(sync.peerSessions.lastSeen(device)).toBeUndefined();
     } finally { unsubscribe(); detach(); }
 });
@@ -983,7 +983,7 @@ test('a new share and each saved version refresh only the authorized node withou
     }
 });
 
-test('reclassifying a Headless node as mobile replaces just its backup session', async () => {
+test('Headless roles are fixed and renames preserve both backup and browser sessions', async () => {
     unshareAll();
     installed = [{ ...device, kind: 'headless' }, additional];
     const sync = profile();
@@ -991,20 +991,25 @@ test('reclassifying a Headless node as mobile replaces just its backup session',
     const detach = sync.attach();
     try {
         await waitForCatalog(2);
-        const [old, other] = catalogs;
-        const previous = installed[0];
-        installed = [{ ...device, kind: 'mobile' }, additional];
-        await sync.labelDevice(previous, { kind: 'mobile' });
-        clock.advance(2000);
-        await waitForCatalog(3);
-        expect(old.stop).toHaveBeenCalledTimes(1);
-        expect(other.stop).not.toHaveBeenCalled();
-        expect(catalogs[2].key).toBe(device.key);
-        expect(catalogs[2].hooks.stored).toBeUndefined();
-        ready(catalogs[2].hooks);
-        old.hooks.closed();
+        const [node, other] = catalogs;
+        ready(node.hooks);
+        ready(other.hooks);
+        const before = sync.deviceListVersion;
+        saveDeviceLabel.mockClear();
+        await expect(sync.labelDevice(installed[0], { kind: 'mobile' })).rejects.toThrow('fixed peer role');
+        await expect(sync.labelDevice(installed[0], { kind: undefined })).rejects.toThrow('fixed peer role');
+        const forged = { kind: 'headless' } as unknown as MemberLabel;
+        await expect(sync.labelDevice(additional, forged)).rejects.toThrow('fixed peer role');
+        expect(saveDeviceLabel).not.toHaveBeenCalled();
+        expect(sync.deviceListVersion).toBe(before);
+        await sync.labelDevice(installed[0], { name: '  Mini  ' });
+        expect(saveDeviceLabel).toHaveBeenCalledWith(installed[0], { name: 'Mini' }, expect.any(Function));
         clock.advance(10_000);
-        expect(catalogs).toHaveLength(3);
+        expect(catalogs).toHaveLength(2);
+        expect(node.stop).not.toHaveBeenCalled();
+        expect(other.stop).not.toHaveBeenCalled();
+        expect(node.hooks.stored).toBeDefined();
+        expect(other.hooks.stored).toBeUndefined();
         expect(sync.peerSessions.status(device.key)).toBe('online');
     } finally { detach(); }
 });

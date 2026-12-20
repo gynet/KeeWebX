@@ -1,6 +1,32 @@
 import { test, expect } from '@playwright/test';
 import { activateVaultUtility, expectNoThemeShortcut, openThemeSettings } from './vault-utilities';
 
+test('the first paint and the default runtime palette agree in both system modes', async ({ page }) => {
+    const root = page.locator('html');
+    const tokens = () => root.evaluate(element => {
+        const style = getComputedStyle(element);
+        const keys = ['bg', 'side', 'sub', 'text', 'muted', 'line', 'acc', 'acc-text', 'sel', 'error', 'ok', 'warn'];
+        return Object.fromEntries(keys.map(key => [key, style.getPropertyValue('--kx-' + key).trim()]));
+    });
+    // Observe the real app stylesheet before the palette controller applies inline overrides.
+    await page.route('**/js/next.js', route => route.fulfill({ contentType: 'application/javascript', body: '' }), { times: 1 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto('/next.html');
+    await expect(root).not.toHaveAttribute('data-kx-theme');
+    const light = await tokens();
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(root).toHaveCSS('color-scheme', 'dark');
+    const dark = await tokens();
+    expect(dark.bg).not.toBe(light.bg);
+
+    await page.reload();
+    await expect(root).toHaveAttribute('data-kx-palette', 'dark');
+    expect(await tokens()).toEqual(dark);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(root).toHaveAttribute('data-kx-palette', 'light');
+    expect(await tokens()).toEqual(light);
+});
+
 for (const width of [1280, 320]) test(`start Settings exposes every theme and supports keyboard navigation at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     await page.emulateMedia({ colorScheme: 'light' });
@@ -36,7 +62,7 @@ for (const width of [1280, 320]) test(`start Settings exposes every theme and su
     await expect(picker).toBeInViewport({ ratio: 1 });
     expect(await page.locator('main.settings').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: test.info().outputPath(`theme-settings-${width}-solarized.png`), fullPage: true });
+    await page.screenshot({ path: test.info().outputPath(`theme-settings-${width}-solarized.png`), fullPage: true, animations: 'disabled' });
 
     await picker.press('Shift+Tab');
     await expect(appearance).toBeFocused();
@@ -62,7 +88,7 @@ test('Settings applies named themes and system pairs across the vault and Extens
     const back = page.getByRole('button', { name: 'Back to vault', exact: true });
     const picker = await openThemeSettings(page);
     await picker.selectOption('dark');
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 25, 31)');
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(25, 25, 25)');
     await back.click();
 
     await activateVaultUtility(page, 'Extensions');
@@ -70,7 +96,7 @@ test('Settings applies named themes and system pairs across the vault and Extens
     const themes = page.getByRole('region', { name: 'Themes', exact: true });
     await expect(themes).toBeFocused();
     await expectNoThemeShortcut(page);
-    await expect(themes).toHaveCSS('--kx-bg', '#17191f');
+    await expect(themes).toHaveCSS('--kx-bg', '#191919');
     await back.click();
 
     await openThemeSettings(page);
@@ -84,7 +110,7 @@ test('Settings applies named themes and system pairs across the vault and Extens
     const pair = page.getByRole('combobox', { name: 'System palette', exact: true });
     await pair.selectOption('terminal');
     await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'lt');
-    await page.screenshot({ path: test.info().outputPath('theme-settings-system-pair-desktop.png'), fullPage: true });
+    await page.screenshot({ path: test.info().outputPath('theme-settings-system-pair-desktop.png'), fullPage: true, animations: 'disabled' });
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'te');
     await expect(picker).toHaveValue('system');
@@ -116,7 +142,7 @@ test('phone Settings applies high contrast and returns to the selected entry', a
     await expect(page.locator('#entry-title')).toHaveText('GitHub');
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(page.locator('#entry-title')).toHaveCSS('color', 'rgb(0, 0, 0)');
-    await page.screenshot({ path: test.info().outputPath('theme-mobile-vault-high-contrast.png'), fullPage: true });
+    await page.screenshot({ path: test.info().outputPath('theme-mobile-vault-high-contrast.png'), fullPage: true, animations: 'disabled' });
     await settings.press('Enter');
     await expect(picker).toHaveValue('hc');
     await back.click();

@@ -1,0 +1,78 @@
+/*
+ * Only the Default palette opts into translucent surfaces. A material is a
+ * background, never opacity on the content. Custom palettes, print and older
+ * engines keep the original solid colors supplied at each point of use.
+ */
+@supports (color: color-mix(in srgb, white, transparent)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    @media screen {
+        :root:where([data-kx-palette="light"], [data-kx-palette="dark"]) {
+            --kx-surface-opacity: 90%;
+            --kx-canvas: radial-gradient(ellipse at 0% 0%, #cfdef6, transparent 52%),
+                radial-gradient(ellipse at 100% 92%, #e4dff2, transparent 55%), #e6edf4;
+            --kx-sheen: linear-gradient(148deg, rgb(255 255 255 / 34%), transparent 48%, rgb(255 255 255 / 9%));
+            --kx-rim: inset 0 1px 0 rgb(255 255 255 / 78%);
+            --kx-elevated: var(--kx-bg);
+            --kx-frost: blur(24px) saturate(145%);
+            --kx-bar-frost: blur(20px) saturate(130%);
+            --kx-scrim: rgb(28 38 52 / 24%);
+
+            /* Stationary panes share a canvas. Filtering every pane
+               or card would allocate extra layers and re-anchor fixed menus. */
+            --kx-pane: var(--kx-sheen), color-mix(in srgb, var(--kx-side) var(--kx-surface-opacity), transparent);
+            --kx-content: var(--kx-sheen), color-mix(in srgb, var(--kx-bg) var(--kx-surface-opacity), transparent);
+            --kx-card: color-mix(in srgb, var(--kx-elevated) var(--kx-surface-opacity), transparent);
+            --kx-window: var(--kx-sheen), var(--kx-card);
+            --kx-bar: color-mix(in srgb, var(--kx-side) var(--kx-surface-opacity), transparent);
+            --kx-window-shadow: var(--kx-rim), var(--kx-shadow-menu);
+            --kx-card-shadow: var(--kx-rim), var(--kx-shadow-card);
+        }
+        :root:where([data-kx-palette="dark"]) {
+            /* Keep large dark surfaces even. Elevation comes from the rim and shadow. */
+            --kx-canvas: var(--kx-side);
+            --kx-sheen: none;
+            --kx-rim: inset 0 1px 0 rgb(255 255 255 / 8%);
+            --kx-elevated: color-mix(in srgb, var(--kx-sub) 72%, var(--kx-bg));
+            --kx-scrim: rgb(0 0 0 / 42%);
+        }
+    }
+}
+
+/* Some engines report an unknown result even for a negated transparency
+   query. Listen for an explicit request for opaque surfaces instead. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    :root {
+        --kx-canvas: initial;
+        --kx-pane: initial;
+        --kx-content: initial;
+        --kx-card: initial;
+        --kx-window: initial;
+        --kx-bar: initial;
+        --kx-window-shadow: initial;
+        --kx-card-shadow: initial;
+        --kx-frost: initial;
+        --kx-bar-frost: initial;
+    }
+}
+
+/* Do not bleed the app's material into a separately themed workspace. */
+.community-workspace-theme, .theme-preview__sample {
+    --kx-canvas: initial;
+    --kx-pane: initial;
+    --kx-content: initial;
+    --kx-card: initial;
+    --kx-window: initial;
+    --kx-bar: initial;
+    --kx-window-shadow: initial;
+    --kx-card-shadow: initial;
+    --kx-frost: initial;
+    --kx-bar-frost: initial;
+}
+
+/* Native dialogs, floating menus and notifications share one elevation. */
+dialog, .kx-overlay {
+    background: var(--kx-window, var(--kx-bg));
+    box-shadow: var(--kx-window-shadow, var(--kx-shadow-menu));
+    -webkit-backdrop-filter: var(--kx-frost, none);
+    backdrop-filter: var(--kx-frost, none);
+}
+dialog::backdrop { background: var(--kx-scrim); }

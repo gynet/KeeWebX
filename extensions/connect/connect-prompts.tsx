@@ -10,7 +10,6 @@ import { t } from 'app/i18n';
 import { PromptDialog } from 'app/prompt-dialog';
 
 type PromptOf<K extends ExtensionPrompt['kind']> = Extract<ExtensionPrompt, { kind: K }>;
-const rowStyle = { display: 'flex', alignItems: 'center', gap: '10px', minHeight: '44px' };
 
 export function NewProtocolUiHost({ controller }: { controller: NewProtocolUi }) {
     const [prompt, setPrompt] = useState(controller.prompt);
@@ -66,13 +65,13 @@ function ConnectDialog({ prompt, cancel }: { prompt: PromptOf<'connect'>; cancel
         {!input.identityVerified && <p class="muted">{t('The extension identity has not been verified.')}</p>}
         <fieldset style={{ border: 0, padding: 0, minWidth: 0 }}>
             <legend>{t('Databases')}</legend>
-            {input.files.map((file, index) => <label key={file.id} style={rowStyle}>
+            {input.files.map((file, index) => <label key={file.id} class="kx-choice">
                 <input type="checkbox" checked={files.includes(file.id)} onChange={(event) => {
                     if (event.currentTarget.checked) setFiles([...new Set([...files, file.id])]);
                     else { setFiles(files.filter((id) => id !== file.id)); setAllFiles(false); }
                 }} /><span>{t('{} ({})', file.name, String(index + 1))}</span>
             </label>)}
-            <label style={rowStyle}><input type="checkbox" checked={allFiles} onChange={(event) => {
+            <label class="kx-choice"><input type="checkbox" checked={allFiles} onChange={(event) => {
                 setAllFiles(event.currentTarget.checked); setFiles(input.files.map((file) => file.id));
             }} /><span>{t('All databases, including ones opened later')}</span></label>
         </fieldset>
@@ -82,7 +81,7 @@ function ConnectDialog({ prompt, cancel }: { prompt: PromptOf<'connect'>; cancel
                 <option value="always">{t('Always')}</option>
             </select>
         </label>
-        {input.offerList && <label style={rowStyle}><input type="checkbox" checked={canList}
+        {input.offerList && <label class="kx-choice"><input type="checkbox" checked={canList}
             onChange={(event) => setCanList(event.currentTarget.checked)} /><span>{t('Allow listing and searching entries')}</span></label>}
         <p class="muted">{input.offerList ? t('This approval is remembered for this paired extension.')
             : t('This approval can be reused when the extension reconnects.')}</p>
@@ -102,12 +101,12 @@ function EntryDialog({ prompt, cancel }: { prompt: PromptOf<'entry'>; cancel(): 
         <p>{prompt.input.topMessage}</p>
         <label class="vault-form__field">{t('Search entries')}<input class="input" type="search" autoComplete="off"
             value={filter.text} onInput={(event) => { filter.text = event.currentTarget.value; update(); }} /></label>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-            <label style={rowStyle}><input type="checkbox" checked={filter.useUrl} disabled={!filter.url}
+        <div class="kx-actions">
+            <label class="kx-choice"><input type="checkbox" checked={filter.useUrl} disabled={!filter.url}
                 onChange={(event) => { filter.useUrl = event.currentTarget.checked; update(); }} />{t('Match URL')}</label>
-            <label style={rowStyle}><input type="checkbox" checked={filter.subdomains} disabled={!filter.url}
+            <label class="kx-choice"><input type="checkbox" checked={filter.subdomains} disabled={!filter.url}
                 onChange={(event) => { filter.subdomains = event.currentTarget.checked; if (filter.subdomains) filter.useUrl = true; update(); }} />{t('Include subdomains')}</label>
-            <label style={rowStyle}><input type="checkbox" checked={filter.useTitle} disabled={!filter.title}
+            <label class="kx-choice"><input type="checkbox" checked={filter.useTitle} disabled={!filter.title}
                 onChange={(event) => { filter.useTitle = event.currentTarget.checked; update(); }} />{t('Match page title')}</label>
         </div>
         <div ref={results} role="listbox" aria-label={t('Matching entries')} style={{ maxHeight: 'min(320px, 40dvh)', overflow: 'auto' }}
@@ -119,8 +118,7 @@ function EntryDialog({ prompt, cancel }: { prompt: PromptOf<'entry'>; cancel(): 
             }}>
             {entries.map((entry, index) => <button key={entry.id} type="button" role="option" aria-selected={current === entry}
                 tabIndex={current === entry ? 0 : -1} onFocus={() => setSelected(index)} onClick={() => prompt.complete(entry)}
-                style={{ ...rowStyle, textAlign: 'left', width: '100%', padding: '10px', border: 0,
-                    borderRadius: 'var(--kx-radius-control)', background: current === entry ? 'var(--kx-sel)' : 'var(--kx-bg)' }}>
+                class="kx-choice kx-choice--option">
                 <Tile title={entry.title} icon={entry.icon} customIcon={entry.customIcon} />
                 <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><strong>{entry.title || t('Untitled entry')}</strong>
                     <br /><span class="muted">{entry.user}<br />{(entry.file as FileModel).name} / {entry.groupName}</span></span>
@@ -139,7 +137,7 @@ function FieldDialog({ prompt, cancel }: { prompt: PromptOf<'field'>; cancel(): 
         <p>{prompt.input.entry.title}</p>
         <fieldset style={{ border: 0, padding: 0, minWidth: 0 }}>
             <legend class="sr-only">{t('Fields')}</legend>
-            {fields.map(([name, value]) => <label key={name} style={rowStyle}>
+            {fields.map(([name, value]) => <label key={name} class="kx-choice">
                 <input type="radio" name="extension-field" value={name} checked={selected === name} onChange={() => setField(name)} />
                 <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><strong>{name}</strong><br />
                     <span class="muted">{value instanceof ProtectedValue || (typeof value === 'object' && value && 'isProtected' in value && value.isProtected)
@@ -170,7 +168,7 @@ function SaveDialog({ prompt, cancel }: { prompt: PromptOf<'save'>; cancel(): vo
                 </option>)}
             </select>
         </label>
-        <label style={rowStyle}><input type="checkbox" checked={askSave === 'auto'} onChange={(event) => setAskSave(event.currentTarget.checked ? 'auto' : 'always')} />
+        <label class="kx-choice"><input type="checkbox" checked={askSave === 'auto'} onChange={(event) => setAskSave(event.currentTarget.checked ? 'auto' : 'always')} />
             <span>{t('Save future logins automatically')}</span></label>
     </PromptDialog>;
 }

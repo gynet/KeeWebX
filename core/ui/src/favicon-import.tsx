@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { EntryModel } from 'models/entry-model';
@@ -11,10 +12,10 @@ import { t } from './i18n';
 export function FaviconQuality() {
     const settings = usePreferences();
     return <div class="cardlist app-preferences"><label class="cardlist__row" for="setting-faviconSize">
-        <span>{t('Downloaded website icon size')}</span><select id="setting-faviconSize" class="plain-select" value={faviconCap(settings.faviconSize)}
+        <span>{t('Downloaded website icon size')}</span><SelectControl id="setting-faviconSize" value={faviconCap(settings.faviconSize)}
             onChange={event => { settings.faviconSize = faviconCap(Number(event.currentTarget.value)); }}>
             {[32, 64, 128].map(value => <option key={value} value={value}>{t('{} pixels', String(value))}</option>)}
-        </select></label><p class="general-preferences__help">{t('Applies to website icons downloaded into a vault. Existing icons and remote icon display are unchanged.')}</p></div>;
+        </SelectControl></label><p class="general-preferences__help">{t('Applies to website icons downloaded into a vault. Existing icons and remote icon display are unchanged.')}</p></div>;
 }
 interface Selection { file: FileModel; db: FileModel['db']; raw: EntryModel['entry']; epoch: number; editSeq: number; url: string; cap: number; service: boolean }
 export function canImportFavicon(model: AppModel, entry: EntryModel, selection?: Selection): boolean {

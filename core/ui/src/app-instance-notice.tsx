@@ -16,7 +16,7 @@ export function AppInstanceNotice({ state, returning = false, message, onClose, 
 
     return <main class="start__main app-instance-notice"
         aria-labelledby={checking ? undefined : 'app-instance-notice-title'}>
-        <section class="card app-instance-notice__card">
+        <section class="card kx-card app-instance-notice__card">
             {checking ? <p class="app-instance-notice__status" role="status">{message || t('Opening KeeWebX…')}</p> : <>
                 <h1 id="app-instance-notice-title" class="app-instance-notice__title">
                     {t(secondary ? 'KeeWebX is already open' : 'Unable to check open tabs')}

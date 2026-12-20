@@ -1,14 +1,28 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openSavedEditor, openSettings, openSyncPanel, reopen, simulateOffline } from './queue-editor';
 import { configuredDevices } from './queue-target';
+import { expandMembers } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
-async function expectOfflineDevices(page: Page) {
+async function expectCollapsedDevices(page: Page) {
     const members = page.getByRole('region', { name: 'Paired devices' });
+    const toggle = members.getByRole('button', { name: /^Paired devices/ });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(members.getByText('0 of 2 online', { exact: true })).toBeVisible();
+    await expect(members.locator('.device-sync__peer').filter({ visible: true })).toHaveCount(0);
+    return members;
+}
+
+async function expectOfflineDevices(page: Page) {
+    const members = await expectCollapsedDevices(page);
+    await expandMembers(page);
     await expect(members.getByText('Studio', { exact: true })).toBeVisible();
     await expect(members.getByText('Tablet', { exact: true })).toBeVisible();
+    await expect(members.locator('.device-sync__member-kind')).toHaveText(['Headless node', 'Headless node']);
+    await expect(members.getByRole('combobox', { includeHidden: true })).toHaveCount(0);
     await expect(members).toContainText('0 of 2 online');
+    return members;
 }
 
 test('returning to a suspended Mesh panel discovers pairings saved in another tab even when offline', async ({ page }) => {
@@ -17,14 +31,17 @@ test('returning to a suspended Mesh panel discovers pairings saved in another ta
     await enabled.check();
     const empty = page.getByText('No paired devices in this browser profile.');
     await expect(empty).toBeVisible();
+    await expect(page.locator('.device-sync__devices')).toHaveCount(0);
     await page.getByText('Missing a device?', { exact: true }).click();
     await expect(page.getByText('Browser tab on ' + new URL(page.url()).host)).toBeVisible();
     const { other } = await configuredDevices(page, db.getDefaultGroup().uuid.id);
     await other.close();
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
-    await expectOfflineDevices(page);
+    const members = await expectOfflineDevices(page);
     await expect(empty).toHaveCount(0);
     await expect(page.getByText('Missing a device?')).toHaveCount(0);
+    await members.getByRole('button', { name: /^Paired devices/ }).click();
+    await expectCollapsedDevices(page);
 });
 
 test('a Home Screen app can recheck local devices without enabling sync or pairing again', async ({ page }) => {

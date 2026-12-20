@@ -1,6 +1,6 @@
 import { vaultDisplayName } from 'app/vault-location';
 import { download } from './download';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useState } from 'preact/hooks';
 import { Pairing } from './pairing';
 import { NetworkDiagnostics } from './network-diagnostics';
 import { ConflictHistory } from './conflict-history';
@@ -25,7 +25,9 @@ import { runtime } from './runtime';
 import { defaultNetwork, parseServices, serviceFields } from './services';
 import { type Device, state } from './store';
 import { Icon } from 'ui-kit/mark';
+import { Card, IconTile } from 'ui-kit/components';
 import { Members, ThisDevice } from './members';
+import { MeshTabs } from './mesh-tabs';
 import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
 import { selfName } from './device-name';
 import { deviceName, DeviceReceipt, NodeBackups, useStorageTargets, useVaultReport } from './vault-status';
@@ -61,19 +63,8 @@ type VaultProps = Props & {
     list: Device[]; offline: boolean; register: ReturnType<typeof useStorageTargets>['register'];
 };
 
-function VaultSummary({ model, file, list, offline, register, listings }: VaultProps) {
-    const { received, sharing, error } = useVaultReport(model, file, register);
-    const owner = received && list.find(device => device.key === sharing?.source);
-    return <div class="mesh-overview__vault">
-        <strong>{vaultDisplayName(model, file)}</strong>
-        {error ? <small role="alert">{error}</small> : !sharing ? <small>{t('Loading…')}</small> :
-            received ? <small>{t('Original owner · {}', owner ? deviceName(owner) : t('Unknown owner'))}</small> :
-                <VaultSharing compact model={model} file={file} listings={listings} list={list}
-                    sharing={sharing} offline={offline} />}
-    </div>;
-}
-
-function SyncVault({ model, file, list, offline, register, listings }: VaultProps) {
+function SyncVault({ model, file, list, offline, register, listings, compact }: VaultProps & { compact?: boolean }) {
+    const [expanded, setExpanded] = useState(false);
     const sync = runtime(model);
     const [error, setError] = useState(false);
     const [updating, setUpdating] = useState(false);
@@ -135,52 +126,70 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
     // still identify this copy without opening another catalog.
     const here = selected.some(peer => peer.key === source?.key) ||
         listings.some(({ view }) => view?.available.some(offer => view.matches.get(offer.id) === file));
-    return <section class="device-sync__vault" aria-label={label}
+    const backupConfirmed = !report.received && report.nodes.length > 0 && report.nodes.every(node => node.backup === 'confirmed');
+    const subtitle = report.received ? t('Original owner · {}', owner) :
+        backupConfirmed ? t('Backup confirmed for this version') :
+            report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');
+    return <section class="kx-card device-sync__vault" aria-label={label}
         data-share={report.direction ? report.received ? 'in' : 'out' : undefined}>
-        <h3><Icon name={report.direction ? 'exchange-alt' : 'browser'} size={18} />{label}</h3>
-        <small class="vault-owner">{t('Original owner · {}', owner)}</small>
-        {sync.config.enabled && sharing && <VaultSharing model={model} file={file} listings={listings}
+        {compact ? <div class="mesh-overview__vault">
+            <IconTile name="database" size={20} />
+            <div>
+                <h3>{label}</h3>
+                {subtitle && <small class={report.received ? 'vault-owner' : 'mesh-vault-state'}
+                    data-confirmed={backupConfirmed || undefined}>{subtitle}</small>}
+            </div>
+            <button class="link mesh-vault-toggle" type="button" aria-label={t('Vault details')} aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}><Icon name="chevron" /></button>
+        </div> : <>
+            <h3><IconTile name="database" size={20} />{label}</h3>
+            <small class="vault-owner">{t('Original owner · {}', owner)}</small>
+        </>}
+        {sync.config.enabled && sharing && <VaultSharing compact={compact} model={model} file={file} listings={listings}
             list={list} sharing={sharing} offline={offline} />}
-        {here && <small class="muted">{t('Already here. Manage sync below.')}</small>}
-        {report.description && !report.received && <small class="muted">{report.description}</small>}
-        {report.current && sharing && !selected.length && !report.nodes.length && report.queued === undefined &&
-            <small class="muted">{t('Browser storage · Mesh off')}</small>}
-        {sharing && selected.length > 0 &&
-            <small role="status">{t('{} selected · {} synced before · {} confirmed this version', String(selected.length), String(synced), String(confirmed.length))}</small>}
-        <StorageStatus model={model} file={file} report={report} />
-        <NodeBackups nodes={report.nodes} />
-        {report.current && selected.length > 0 && <small class="muted">
-            {t('Saved locally · Awaiting confirmation on {} · Review needed on {}',
-                String(report.awaiting), String(report.reviewCount))}
-        </small>}
-        {report.current && report.review && <small class="muted">
-            {report.branchCount === undefined ? t('Unmerged version count unavailable') :
-                t('Distinct unmerged versions · {}', String(report.branchCount))}
-        </small>}
-        {!ready && !report.missing && <p>{t('Save changes in browser storage before syncing.')}</p>}
-        {links && links.length > 0 && <details class="vault-links">
-            <summary>{t('Link existing copies')}</summary>
-            <small class="muted">{t('For copies added separately, turn on sync on both devices.')}</small>
-            {links}
-        </details>}
-        {targets.length > 0 && <div class="device-sync__destinations" role="group" aria-label={t('Storage destinations')}>
-            <strong>{t('Storage destinations')}</strong>
-            <small class="muted">{t('Send new versions when you save. These devices do not send edits back.')}</small>
-            {targets.map(({ device, target }) => <label class="cardlist__row" key={device.key}>
-                <span>{deviceName(device)}</span>
-                <input type="checkbox" aria-label={t('Send new versions of {} to {}', label, deviceName(device))}
-                    disabled={updating || (!target.selected && (!report.current || !sync.config.enabled || !clean(model, file)))}
-                    checked={!!target.selected} onChange={event => {
-                        event.currentTarget.checked = !!target.selected;
-                        void changeTarget(device, target);
-                    }} />
-            </label>)}
-        </div>}
-        {report.previous && <button type="button" class="link" onClick={() => void downloadPrevious()}>
-            {t('Download previous encrypted copy')}
-        </button>}
-        {!report.missing && !file.created && <LocalVersionHistory model={model} file={file} />}
-        {!report.missing && <ConflictHistory model={model} file={file} revision={sync.receiptVersion(file)} />}
+        {(!compact || expanded) && <>
+            {here && <small class="muted">{t('Already here. Manage sync below.')}</small>}
+            {compact && !report.received && <small class="vault-owner">{t('Original owner · {}', owner)}</small>}
+            {report.description && !report.received && (!compact || backupConfirmed) && <small class="muted">{report.description}</small>}
+            {report.current && sharing && !selected.length && !report.nodes.length && report.queued === undefined &&
+                <small class="muted">{compact ? t('Browser storage') : t('Browser storage · Mesh off')}</small>}
+            {sharing && selected.length > 0 &&
+                <small role="status">{t('{} selected · {} synced before · {} confirmed this version', String(selected.length), String(synced), String(confirmed.length))}</small>}
+            <StorageStatus model={model} file={file} report={report} />
+            <NodeBackups nodes={report.nodes} />
+            {report.current && selected.length > 0 && <small class="muted">
+                {t('Saved locally · Awaiting confirmation on {} · Review needed on {}',
+                    String(report.awaiting), String(report.reviewCount))}
+            </small>}
+            {report.current && report.review && <small class="muted">
+                {report.branchCount === undefined ? t('Unmerged version count unavailable') :
+                    t('Distinct unmerged versions · {}', String(report.branchCount))}
+            </small>}
+            {!ready && !report.missing && <p>{t('Save changes in browser storage before syncing.')}</p>}
+            {links && links.length > 0 && <details class="vault-links">
+                <summary>{t('Link existing copies')}</summary>
+                <small class="muted">{t('For copies added separately, turn on sync on both devices.')}</small>
+                {links}
+            </details>}
+            {targets.length > 0 && <div class="device-sync__destinations" role="group" aria-label={t('Storage destinations')}>
+                <strong>{t('Storage destinations')}</strong>
+                <small class="muted">{t('Send new versions when you save. These devices do not send edits back.')}</small>
+                {targets.map(({ device, target }) => <label class="cardlist__row" key={device.key}>
+                    <span>{deviceName(device)}</span>
+                    <input type="checkbox" aria-label={t('Send new versions of {} to {}', label, deviceName(device))}
+                        disabled={updating || (!target.selected && (!report.current || !sync.config.enabled || !clean(model, file)))}
+                        checked={!!target.selected} onChange={event => {
+                            event.currentTarget.checked = !!target.selected;
+                            void changeTarget(device, target);
+                        }} />
+                </label>)}
+            </div>}
+            {report.previous && <button type="button" class="link" onClick={() => void downloadPrevious()}>
+                {t('Download previous encrypted copy')}
+            </button>}
+            {!report.missing && !file.created && <LocalVersionHistory model={model} file={file} />}
+            {!report.missing && <ConflictHistory model={model} file={file} revision={sync.receiptVersion(file)} />}
+        </>}
         {(report.error || error) && <p role="alert">{report.error || t('Could not update sync data. Check browser storage and try again.')}</p>}
     </section>;
 }
@@ -188,8 +197,8 @@ function SyncVault({ model, file, list, offline, register, listings }: VaultProp
 function ExistingStorage({ model, file, onManageLocalFile }: Props & { onManageLocalFile(): void }) {
     const name = useLinkedFileName(file);
     const label = vaultDisplayName(model, file);
-    return <section class="device-sync__vault">
-        <h3><Icon name={file.storage === 'webdav' ? 'cloud' : file.storage ? 'file-lock' : 'browser'} size={18} />{label}</h3>
+    return <section class="kx-card device-sync__vault">
+        <h3><IconTile name={file.storage === 'webdav' ? 'cloud' : 'file-lock'} size={20} />{label}</h3>
         {file.storage === 'webdav' ? <p>{t('Sync method · WebDAV')}</p> : <>
             <p>{t('Linked local file')} · {name || t('Selected local KDBX file')}</p>
             {file.syncError === linkedFilePermission && <p role="status">{t('Allow file access')}</p>}
@@ -201,21 +210,24 @@ function ExistingStorage({ model, file, onManageLocalFile }: Props & { onManageL
 }
 
 function PairingHelp({ retry }: { retry(): void }) {
-    return <details>
-        <summary>{t('Missing a device?')}</summary>
-        {location.host && <p>{isStandalone() ? t('Installed app on {}', location.host) : t('Browser tab on {}', location.host)}</p>}
-        <p>{t('Use the same site and browser profile you used to pair. A Home Screen app can keep a separate device list.')}</p>
-        <button class="pill" type="button" onClick={retry}>{t('Check saved devices again')}</button>
-    </details>;
+    return <Card class="device-sync__empty">
+        <small class="muted" role="status">{t('No paired devices in this browser profile.')}</small>
+        <details class="device-sync__help">
+            <summary>{t('Missing a device?')}<Icon name="chevron" /></summary>
+            {location.host && <p>{isStandalone() ? t('Installed app on {}', location.host) : t('Browser tab on {}', location.host)}</p>}
+            <p>{t('Use the same site and browser profile you used to pair. A Home Screen app can keep a separate device list.')}</p>
+            <button class="pill" type="button" onClick={retry}>{t('Check saved devices again')}</button>
+        </details>
+    </Card>;
 }
 
 export function MeshSettings({ model, onManageLocalFile, overview }: {
     model: AppModel; onManageLocalFile(): void; overview?: boolean;
 }) {
-    const [detailed, setDetailed] = useState(false);
+    const [pairing, setPairing] = useState(false);
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
-    const { canPair, paired, added, removed, list, failed, loading, retry, network: membership } = usePairedDevices(model);
+    const { canPair, paired, added, removed, list, failed, loading, retry, network: membership, rosterVersion } = usePairedDevices(model);
     const [, repaint] = useState(0);
     const { register, selectedVaults } = useStorageTargets();
     const [offline, setOffline] = useState(navigator.onLine === false);
@@ -254,120 +266,119 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
         withdrawn.ids.size > 0 && <WithdrawnVaults model={model} ids={withdrawn.ids} />;
     const owner = membership?.role === 'owner';
     const legacy = membership?.role === 'legacy';
-    const manage = owner || legacy;
     const networkOwner = list.find(device => device.key === membership?.ownerKey);
-    const role = legacy ? <small class="muted">{t('These existing pairings still work. Leave this network before creating or joining another one.')}</small> :
-        membership?.phase === 'joined' && <small class="muted">{t('Network owner · {}',
-            owner ? t('This device') : networkOwner ? deviceName(networkOwner) : t('Unknown owner'))}</small>;
-    const addingFromOverview = useRef(false);
-    const compact = !!(overview && !detailed && enabled && list.length);
     const leaving = membership?.phase === 'leaving';
     const leave = membership && membership.phase !== 'detached' && <LeaveNetwork model={model} owner={owner}
         leaving={leaving} onDone={retry}
         onLeave={cleanup => sync.leaveNetwork({ network: membership, devices: list }, cleanup,
             () => assertNoReceivedVaults(model))} />;
-    const pairing = canPair && enabled && !draft && (sync.pairingActive || owner || membership?.phase === 'detached') &&
-        <Pairing additional={list.length > 0} model={model} owner={owner} onCreate={() => sync.createNetwork()}
-            onStart={() => { addingFromOverview.current = compact; setShowSuccess(false); }}
-            onPaired={device => { added(device); setShowSuccess(true); }} />;
+    // Keep a single pairing session mounted as the first member appears.
+    // Expanding the list, opening a vault or receiving a heartbeat must not restart it.
+    const devices = canPair && <>
+        <Card class="device-sync__summary">
+            {failed ? <p role="alert">{t('Could not read paired devices from browser storage.')}
+                {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
+            </p> : !membership && (loading || list.length > 0) ? <small role="status">{t('Loading…')}</small> :
+                legacy ? <div class="device-sync__role">
+                    <strong>{t('Paired without a network owner')}</strong>
+                    <small class="muted">{t('These devices can still sync. Adding another device requires a new network.')}</small>
+                </div> : membership?.phase === 'joined' && <div class="device-sync__role">
+                    <small class="muted">{t('Network owner')}</small>
+                    <strong>{owner ? t('This device') : networkOwner ? deviceName(networkOwner) : t('Unknown owner')}</strong>
+                    {!owner && <small class="muted">{t('Only the network owner can add devices.')}</small>}
+                </div>}
+            {enabled && !draft && (sync.pairingActive || owner || membership?.phase === 'detached') &&
+                <Pairing additional={list.length > 0} model={model} owner={owner} onCreate={() => sync.createNetwork()}
+                    onBusy={setPairing} onStart={() => setShowSuccess(false)}
+                    onPaired={device => { added(device); setShowSuccess(true); }} />}
+        </Card>
+        {showSuccess && latestPair && enabled &&
+            <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
+        {list.length > 0 && <Members model={model} list={list}
+            owner={owner || legacy} compact={overview} justPaired={!!(latestPair && showSuccess)}
+            version={device => sync.peerSessions.version(device)} rosterVersion={rosterVersion}
+            selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed} />}
+    </>;
     const files = model.files.filter(file => file.active && !file.demo && !withdrawn.ids.has(file.id) &&
         !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource) &&
         (eligible(model, file) || file.storage === 'webdav' || file.storage === linkedFileStorage));
     if (leaving) return <div class="device-sync">{recovery}{leave}</div>;
     const catalogs = enabled && canPair && openVault && list.map(device =>
         <DeviceCatalog key={device.key} model={model} device={device} receive={openVault} publish={publish} />);
-    if (compact && (!sync.pairingActive || addingFromOverview.current)) {
-        const local = files.filter(file => !file.storage);
-        return <div class="device-sync mesh-overview">
-            {role}
-            <Members model={model} list={list} owner={manage} compact selectedVaults={selectedVaults}
-                failed={() => setError(true)} removed={removed} />
-            {failed && <p role="alert">{t('Could not read paired devices from browser storage.')}
-                {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
-            </p>}
-            {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
-            {catalogs}
-            {recovery}
-            {local.length > 0 && <section class="mesh-overview__vaults" aria-label={t('Vaults')}>
-                <h3>{t('Vaults')}</h3>
-                {local.map(file => <VaultSummary key={file.id} model={model} file={file} list={list}
-                    listings={listings} offline={offline} register={register} />)}
-            </section>}
-            {openVault && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings} browse={browse} toggle={expand} compact />}
-            {pairing}
-            {showSuccess && latestPair && <p role="status">{t('Paired with {}', deviceName(latestPair))}</p>}
-            <button class="link" type="button" onClick={() => setDetailed(true)}>{t('Mesh settings')}</button>
-        </div>;
-    }
-    return <div class="device-sync">
-        {overview && detailed && enabled && list.length > 0 &&
-            <button type="button" class="link" onClick={() => setDetailed(false)}>{t('Back to Mesh')}</button>}
-        {role}
-        {canPair && list.length > 0 && <Members model={model} list={list} owner={manage}
-            selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed} />}
-        <div class="device-sync__network-header">
-            <label class="device-sync__toggle">
-                <span><Icon name="user-lock" size={20} />{t('Enable device sync')}</span>
-                <span class="muted" aria-hidden="true">{t(enabled ? 'On' : 'Off')}</span>
-                <input type="checkbox" checked={enabled} disabled={!enabled && !allowed(model)}
-                    onChange={e => {
-                        configure(e.currentTarget.checked);
-                        e.currentTarget.checked = sync.config.enabled;
-                    }} />
-            </label>
-            {!enabled && canPair && !list.length && !failed && !loading && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
-        </div>
-        {failed ? <p role="alert">
-            {t('Could not read paired devices from browser storage.')}
-            {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
-        </p> : loading ? <small role="status">{t('Loading…')}</small> :
-            canPair && !list.length && <>
-                <small role="status">{t('No paired devices in this browser profile.')}</small>
-                <PairingHelp retry={retry} />
-            </>}
-        {enabled && canPair && <ThisDevice model={model} />}
-        {sync.temporaryPause && <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p>}
-        {!enabled && list.length > 0 && <small class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
-        {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
-        {pairing}
-        {showSuccess && latestPair && enabled &&
-            <p class="device-sync__paired" role="status"><Icon name="check" size={18} />{t('Paired with {}', deviceName(latestPair))}</p>}
+    const toggle = <div class="device-sync__network-header">
+        <label class="device-sync__toggle">
+            <span>{t('Enable device sync')}</span>
+            {!overview && <span class="muted" aria-hidden="true">{t(enabled ? 'On' : 'Off')}</span>}
+            <input class="kx-switch" type="checkbox" checked={enabled} disabled={!enabled && !allowed(model)}
+                onChange={e => {
+                    configure(e.currentTarget.checked);
+                    e.currentTarget.checked = sync.config.enabled;
+                }} />
+        </label>
+        {sync.temporaryPause ? <p role="alert">{t('Sync is paused only in this tab. Browser storage is blocked, so sync may resume on reload.')}</p> :
+            !enabled && list.length > 0 && <small role="status" class="muted">{t('Sync is paused. Your pairings are saved.')}</small>}
         {draft && enabled && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
-        {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
-        {catalogs}
-        {recovery}
-        {list.length > 0 && files.some(file => !file.storage) &&
-            <div class="device-sync__heading">
-                <h3>{t('Vaults')}</h3>
-            </div>}
-        {!files.length && !canPair && <p>{t('Pairing is unavailable in this session.')}</p>}
-        {enabled && openVault && canPair && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings} browse={browse} toggle={expand} />}
-        {files.map(file => file.storage ? <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
-            <SyncVault key={file.id} model={model} file={file} list={list} offline={offline} register={register}
-                listings={listings} />)}
+    </div>;
+    const directory = <>
+        {!enabled && canPair && !list.length && !failed && !loading && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
+        {devices}
+        {canPair && !failed && !loading && !list.length && <PairingHelp retry={retry} />}
+        {!canPair && <p>{t('Pairing is unavailable in this session.')}</p>}
+    </>;
+    const settings = <>
+        {enabled && canPair && <ThisDevice model={model} />}
+        <h3 class="mesh-section-title">{t('Connection settings')}</h3>
+        <Card class="device-sync__connections">
+            {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
+            <details key="network" class="device-sync__network" onToggle={e => setNetworkOpen(e.currentTarget.open)}>
+                <summary><Icon name="wifi" size={20} />{t('Advanced settings')}<Icon name="chevron" /></summary>
+                {networkOpen && enabled && canPair && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}
+                <p><strong>{t('Discovery relays and STUN servers never receive your vault or master password.')}</strong></p>
+                <small class="muted">{t('Nostr relays exchange encrypted connection details. STUN helps devices connect directly. Both can see your IP address and connection times. A directly connected device may also see your IP address.')}</small>
+                {networkOpen && enabled && canPair && !draft && <TurnSettings grant={grant} session={getSessionAccess(model)}
+                    allow={input => sync.allowTurn(input)} stop={stopTurn} />}
+                <p>{t('Devices need at least one Nostr relay in common. Leave STUN blank for local networks. A direct connection may not work on every network.')}</p>
+                <label>{t('Device discovery relays (wss://)')}<textarea rows={3} value={fields.relays}
+                    onInput={e => setDraft({ ...fields, relays: e.currentTarget.value })} /></label>
+                <label>{t('STUN servers (stun:)')}<textarea rows={2} value={fields.stun}
+                    onInput={e => setDraft({ ...fields, stun: e.currentTarget.value })} /></label>
+                <div class="device-sync__actions">
+                    <button type="button" class="pill" disabled={!draft} onClick={() => configure(enabled, true)}>
+                        {t('Save connection settings')}
+                    </button>
+                    <button type="button" class="link" onClick={() => {
+                        setDraft(serviceFields(defaultNetwork()));
+                        setError(false);
+                    }}>{t('Restore defaults')}</button>
+                </div>
+            </details>
+            <NetworkDiagnostics turnAllowed={!!grant} />
+        </Card>
         {leave}
-        <details key="network" class="device-sync__network" onToggle={e => setNetworkOpen(e.currentTarget.open)}>
-            <summary>{t('Advanced settings')}<Icon name="chevron" /></summary>
-            {networkOpen && enabled && canPair && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}
-            <p><strong>{t('Discovery relays and STUN servers never receive your vault or master password.')}</strong></p>
-            <small class="muted">{t('Nostr relays exchange encrypted connection details. STUN helps devices connect directly. Both can see your IP address and connection times. A directly connected device may also see your IP address.')}</small>
-            {networkOpen && enabled && canPair && !draft && <TurnSettings grant={grant} session={getSessionAccess(model)}
-                allow={input => sync.allowTurn(input)} stop={stopTurn} />}
-            <p>{t('Devices need at least one Nostr relay in common. Leave STUN blank for local networks. A direct connection may not work on every network.')}</p>
-            <label>{t('Device discovery relays (wss://)')}<textarea rows={3} value={fields.relays}
-                onInput={e => setDraft({ ...fields, relays: e.currentTarget.value })} /></label>
-            <label>{t('STUN servers (stun:)')}<textarea rows={2} value={fields.stun}
-                onInput={e => setDraft({ ...fields, stun: e.currentTarget.value })} /></label>
-            <div class="device-sync__actions">
-                <button type="button" class="pill" disabled={!draft} onClick={() => configure(enabled, true)}>
-                    {t('Save connection settings')}
-                </button>
-                <button type="button" class="link" onClick={() => {
-                    setDraft(serviceFields(defaultNetwork()));
-                    setError(false);
-                }}>{t('Restore defaults')}</button>
-            </div>
-        </details>
-        <NetworkDiagnostics turnAllowed={!!grant} />
+    </>;
+    const vaults = <>
+        {recovery}
+        {enabled && openVault && canPair && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings}
+            browse={browse} toggle={expand} compact={overview} />}
+        {overview && !files.length && <p class="muted">{t('Open a vault to manage sharing.')}</p>}
+        {files.length > 0 && <div role="region" aria-label={t('Vaults')} class="mesh-vaults">
+            {overview ? <h3 class="mesh-section-title">{t('Open vaults')}</h3> :
+                list.length > 0 && files.some(file => !file.storage) && <h3>{t('Vaults')}</h3>}
+            {files.map(file => file.storage ?
+                <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
+                <SyncVault key={file.id} model={model} file={file} list={list} offline={offline}
+                    register={register} listings={listings} compact={overview} />)}
+        </div>}
+    </>;
+    return <div class="device-sync">
+        {catalogs}
+        {toggle}
+        {error && <p role="alert">{t('Check the server addresses and browser storage.')}</p>}
+        {overview ? <MeshTabs pairing={pairing} devices={<div class="mesh-overview">{directory}</div>}
+            vaults={vaults} settings={settings} /> : <>
+            {directory}
+            {settings}
+            {vaults}
+        </>}
     </div>;
 }

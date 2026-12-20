@@ -1,5 +1,6 @@
 import * as kdbxweb from 'kdbxweb';
 import { StorageBase } from 'storage/storage-base';
+import { webDavExtension } from './metadata';
 import { WebDavTransportError, webDavMoveRejected, webDavWriteNeedsEtag, webDavWriteUnverified } from './errors';
 import { IdGenerator } from 'util/generators/id-generator';
 import { Locale } from 'util/locale';
@@ -9,6 +10,8 @@ import {
     encryptWebDavPassword,
     decryptWebDavPassword
 } from 'comp/crypto/webdav-cred-crypto';
+
+export { webDavExtension };
 
 interface WebDavStat {
     rev: string;
@@ -103,7 +106,7 @@ async function probeVault(response: Response): Promise<void> {
 type WebDavFile = { uuid: string; db?: { credentials?: { keyFileHash?: kdbxweb.ProtectedValue } } };
 
 class StorageWebDav extends StorageBase {
-    name = 'webdav';
+    name = webDavExtension.providerId;
     icon = 'server';
     enabled = true;
     uipos = 10;

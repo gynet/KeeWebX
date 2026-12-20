@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import { interruptRecentWrites } from './recent-fixture';
 import { revisionFixture } from './revision-fixture';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, expandMembers } from './vault-utilities';
 import {
     addInvalidQueueRow, checkSaved, editEntry, historyRows, offlineEditor, openSettings, openSyncPanel,
     reopen, simulateOffline, stopControls
@@ -180,6 +180,7 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
     }
     async function rename(from: string, value: string, expected: string) {
         await openSyncPanel(page);
+        await expandMembers(page);
         const edit = member.getByRole('button', { name: 'Rename ' + from, exact: true });
         await expect(edit).toBeVisible();
         await edit.click();
@@ -187,7 +188,9 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
         await expect(field).toHaveValue(from);
         await field.fill(value);
         await member.getByRole('button', { name: 'Save name', exact: true }).click();
-        await expect(member.getByLabel('Device type for ' + expected, { exact: true })).toHaveValue('mobile');
+        const type = member.getByLabel('Device type for ' + expected, { exact: true });
+        await expect(type).toHaveValue('mobile');
+        await expect(type.locator('option[value="headless"]')).toHaveCount(0);
         const links = vault.locator('details.vault-links');
         await expect(links).toHaveJSProperty('open', false);
         await links.locator('summary').click();

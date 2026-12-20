@@ -239,6 +239,8 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         check: guard,
         deviceName: events.deviceName,
         named: events.named,
+        deviceVersion: events.deviceVersion,
+        versioned: events.versioned,
         liveCatalog: !!(backup?.offered || backup?.stored),
         interactiveCatalog: interactive,
         negotiating: lifecycle.negotiating,

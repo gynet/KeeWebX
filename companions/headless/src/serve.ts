@@ -9,6 +9,7 @@ import { storageError } from './errors';
 import { pairingNetwork } from './pair-device';
 import { retrySession } from './retry-session';
 import type { HeadlessStore } from './store';
+import { version } from '../package.json';
 
 export interface PeerOptions {
     transport: PairTransport;
@@ -83,7 +84,7 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
     try {
         try {
             channel = await catalog(transport, local, network, peer, {
-                role: 'headless', current: available, deviceName, roster,
+                role: 'headless', current: available, deviceName, deviceVersion: version, roster,
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
                 },

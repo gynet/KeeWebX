@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, pressCommand } from './vault-utilities';
 
 const password = 'Disposable toolbar fixture';
 let source: Buffer;
@@ -165,9 +165,15 @@ test('multiple vaults expose scope and retain visible rows on the shortest phone
 test('sidebar generator respects configured restrictions', async ({ page }) => {
     await page.route(url => url.pathname === '/toolbar-policy.json', route => route.fulfill({ json: { settings: { canOpenGenerator: false } } }));
     await page.goto('/next.html?config=/toolbar-policy.json'); await unlock(page);
-    await expect(page.getByRole('navigation', { name: 'Vault', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Password generator', exact: true, includeHidden: true })).toHaveCount(0);
-    await page.locator('body').click({ position: { x: 1, y: 1 } });
-    await page.keyboard.press('Control+g');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 800 });
+        const tools = width === 390
+            ? page.getByRole('group', { name: 'Vault tools', exact: true })
+            : page.getByRole('navigation', { name: 'Vault', exact: true });
+        await expect(tools).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Password generator', exact: true, includeHidden: true })).toHaveCount(0);
+        await page.locator('body').click({ position: { x: 1, y: 1 } });
+        await pressCommand(page, 'g');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
 });

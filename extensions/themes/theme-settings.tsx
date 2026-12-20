@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import { useState } from 'preact/hooks';
 import { RuntimeInfo } from 'const/runtime-info';
 import { ExtensionDataError } from 'extension-contract/strict-json';
@@ -69,7 +70,7 @@ export function AppearanceExtensionThemes({ onBrowse }: { onBrowse(trigger: HTML
     return <>
         {choices.length > 0 && <label class="cardlist__row">
             <span>{t('Vault workspace theme')}</span>
-            <select class="plain-select" value={state.paused ? '' : selected?.key ?? ''} disabled={state.paused}
+            <SelectControl value={state.paused ? '' : selected?.key ?? ''} disabled={state.paused}
                 onChange={event => {
                     try {
                         communityThemes.select(choices.find(choice => choice.key === event.currentTarget.value)?.selection ?? null);
@@ -78,7 +79,7 @@ export function AppearanceExtensionThemes({ onBrowse }: { onBrowse(trigger: HTML
                 }}>
                 <option value="">{t('Built-in theme')}</option>
                 {choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
-            </select>
+            </SelectControl>
         </label>}
         {canBrowseThemes() && <button type="button" class="cardlist__row settings__shortcut"
             onClick={event => onBrowse(event.currentTarget)}>{t('Browse themes')}</button>}

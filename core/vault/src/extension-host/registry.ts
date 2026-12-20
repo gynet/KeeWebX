@@ -1,9 +1,15 @@
-export type CoreExtensionKind = 'theme' | 'connect' | 'storage' | 'authentication' | 'sync';
+export const coreExtensionKinds = ['theme', 'connect', 'storage', 'authentication', 'sync'] as const;
+export type CoreExtensionKind = typeof coreExtensionKinds[number];
 
 export interface CoreExtension<Kind extends CoreExtensionKind = CoreExtensionKind> {
     readonly id: `core.${string}`;
     readonly kind: Kind;
     readonly name: string;
+}
+
+/** Displayed releases are independent of protocol and host versions. */
+export interface PackagedExtension<Kind extends CoreExtensionKind = CoreExtensionKind> extends CoreExtension<Kind> {
+    readonly packageVersion: string;
 }
 
 /** Core extensions are declared by the build. Validate the complete list before using it. */

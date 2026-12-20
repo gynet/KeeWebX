@@ -1,7 +1,8 @@
 import { createContext, type ComponentType } from 'preact';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { defineCoreExtensions, type CoreExtension } from 'vault/extension-host/registry';
+import { defineCoreExtensions, type CoreExtension, type PackagedExtension } from 'vault/extension-host/registry';
+import type { PanelContribution } from './panel-contribution';
 
 export interface ReceivedVault {
     source: { id: string; owner: string };
@@ -17,10 +18,9 @@ type Workspace = { model: AppModel };
 type Vault = Workspace & { file: FileModel };
 
 // Internal contract for trusted, bundled UI. The public SDK never receives app models.
-export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> {
-    readonly apiVersion: 1;
-    readonly extension: CoreExtension<'sync'> & { readonly id: Id };
-    getSettings(): ComponentType<Workspace & { onManageLocalFile(): void; overview?: boolean }>;
+export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> extends PanelContribution<
+    Workspace & { onManageLocalFile(): void; overview?: boolean }, PackagedExtension<'sync'> & { readonly id: Id }
+> {
     Notice: ComponentType<Workspace>;
     Conflicts: ComponentType<Workspace>;
     Status: ComponentType<Vault>;
@@ -40,7 +40,7 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
 }
 
 const slots = [
-    'getSettings', 'Notice', 'Conflicts', 'Status', 'Pause',
+    'describe', 'getSettings', 'Notice', 'Conflicts', 'Status', 'Pause',
     'useLifecycle', 'useEnabled', 'canPair', 'refresh', 'acceptCopy',
     'useWithdrawnCopies', 'useSelection', 'beforeLink', 'beforeRemoval'
 ] as const satisfies readonly (keyof SyncContribution)[];

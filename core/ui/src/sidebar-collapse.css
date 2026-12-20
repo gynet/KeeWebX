@@ -1,13 +1,21 @@
 .sidebar-toggle, .sidebar-rail { display: none; }
 .start-sidebar-content { display: contents; }
 @media (min-width: 761px) {
-    .sidebar-toggle { display: flex; flex: 0 0 36px; margin-left: auto; }
+    .sidebar-toggle { display: flex; flex: none; margin-left: auto; }
+    .side .round { border-color: transparent; background: transparent; }
+    .side .round[hidden] { display: none; }
+    .side .round:hover, .side .round[aria-expanded="true"]:not(.sidebar-toggle) {
+        background: var(--kx-hover);
+        color: var(--kx-acc);
+    }
+    .side__foot .entry-more > .round { font-size: var(--kx-font-xl); }
+    .side__foot .entry-more > .round > span { line-height: 1; }
     .side__vault-text { flex: 1; }
     .start--foldable > .start__side { width: var(--start-sidebar-width, 360px); }
     .sidebar-folded > .side, .sidebar-folded > .start__side {
-        width: 64px; padding: 14px 8px; overflow-x: hidden;
+        width: 64px; padding: var(--kx-space-4) var(--kx-space-2); overflow-x: hidden;
     }
-    .sidebar-folded > .side > .side__vault { padding: 8px 0; justify-content: center; }
+    .sidebar-folded > .side > .side__vault { padding-inline: 0; justify-content: center; }
     .sidebar-folded > .side > .side__vault > svg,
     .sidebar-folded > .side > .side__vault > .side__vault-text,
     .sidebar-folded > .side > .side__content,
@@ -15,9 +23,10 @@
     .sidebar-folded > .side + .panel-resizer,
     .sidebar-folded > .start__side + .panel-resizer { display: none; }
     .sidebar-folded .sidebar-toggle { margin: 0 auto; }
-    .sidebar-folded .sidebar-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-    .sidebar-folded > .side > .side__foot { flex-direction: column; padding: 10px 0 0; }
-    .sidebar-folded > .side > .side__foot > span { display: none; }
+    .sidebar-folded .sidebar-rail { display: flex; flex-direction: column; align-items: center; gap: var(--kx-space-2); }
+    .sidebar-folded > .side > .side__foot { flex-direction: column; padding: var(--kx-space-2) 0 0; }
+    .sidebar-folded .side__foot > .entry-more { width: var(--kx-hit); }
     .sidebar-folded > .side > .side__extensions { justify-content: center; padding-inline: 0; }
     .sidebar-folded .side__extensions > .nav-row__label { display: none; }
+    .sidebar-folded > .side { overflow-y: auto; }
 }

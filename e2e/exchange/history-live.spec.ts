@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { networkAdmission } from '../../extensions/keewebx-mesh/tests/revision-admission-fixture';
 import { openSettings, openSyncPanel, reopen } from '../core/queue-editor';
 import { revisionFixture } from '../core/revision-fixture';
+import { expandMembers } from '../core/vault-utilities';
 
 declare global {
     interface Window { networkAdmission: typeof networkAdmission }
@@ -43,10 +44,12 @@ async function pairEditors(owner: Page, guest: Page) {
     await compareCodes([owner, guest].map(page => page.locator('.device-sync__pair')));
     await owner.getByRole('button', { name: 'Codes match. Pair devices' }).click();
     const remove = (page: Page) => page.getByRole('button', { name: 'Remove device', exact: true });
-    await expect(remove(owner)).toBeVisible({ timeout: 30_000 });
     await expect(guest.getByRole('button', { name: 'Leave network', exact: true })).toBeVisible({ timeout: 30_000 });
+    await Promise.all([owner, guest].map(expandMembers));
+    await expect(remove(owner)).toBeVisible({ timeout: 30_000 });
     await expect(guest.locator('.device-sync__peer')).toHaveCount(1);
     await expect(remove(guest)).toHaveCount(0);
+    await expect(guest.getByRole('button', { name: 'Add device', exact: true, includeHidden: true })).toHaveCount(0);
 }
 
 function repairButton(page: Page) {

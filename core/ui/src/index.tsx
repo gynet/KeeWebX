@@ -1,6 +1,8 @@
 import { PreferenceEffects } from './app-preferences';
 import 'ui-kit/tokens.css';
+import 'ui-kit/components.css';
 import './styles.css';
+import './settings.css';
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { Events } from 'framework/events';
@@ -20,7 +22,7 @@ import { getSessionAccess, type RecoveryVault } from 'comp/app/session-access';
 import { IdleTracker } from 'comp/browser/idle-tracker';
 import { SessionRecovery } from './session-recovery';
 import { WebDavSyncAlert, webDavSyncNotices, type WebDavSyncNotice } from '@keewebx/webdav';
-import { LinkedFileSync, LocalFileLinkNotice } from '@keewebx/linked-local-file';
+import { linkedFilePanel, LinkedFileSync, LocalFileLinkNotice } from '@keewebx/linked-local-file';
 import { LockDecision } from './lock-decision';
 import { SaveVerificationWarning } from './save-verification-warning';
 import { VaultSyncNotice, VaultSyncConflicts, useVaultSync, vaultSync } from './extension-host/vault-sync';
@@ -65,9 +67,11 @@ function App({ model }: { model: AppModel }) {
     const surface = useRef<HTMLDivElement>(null);
     const previousFocus = useRef<HTMLElement | null>(null);
     const extensionTrigger = useRef<HTMLElement>(undefined);
+    const settingsTrigger = useRef<HTMLButtonElement>(undefined);
     const dialogs = useRef<HTMLDialogElement[]>([]);
     const preparation = useRef(0);
     const showUnlockView = useCallback(() => {
+        settingsTrigger.current = undefined;
         setExtensionsRoute(undefined);
         setSettingsOpen(false);
     }, []);
@@ -76,17 +80,28 @@ function App({ model }: { model: AppModel }) {
         extensionTrigger.current = trigger;
         setExtensionsRoute(route);
     };
-    const closeExtensions = () => {
-        setExtensionsRoute(undefined);
-        const trigger = extensionTrigger.current;
-        extensionTrigger.current = undefined;
+    const restoreLauncher = (trigger: HTMLElement | undefined, fallback: string) => {
         requestAnimationFrame(() => {
             if (access.state !== 'open') return;
             const visible = (element?: HTMLElement) => !!element?.isConnected && element.getClientRects().length > 0;
-            const launcher = [...document.querySelectorAll<HTMLElement>('#open-extensions, .mobile-toolbar__browse, .mobile-toolbar__reveal')]
-                .find(visible);
-            (visible(trigger) ? trigger : launcher)?.focus();
+            const launcher = visible(trigger) ? trigger : [...document.querySelectorAll<HTMLElement>(fallback)].find(visible);
+            launcher?.focus();
         });
+    };
+    const closeExtensions = () => {
+        setExtensionsRoute(undefined);
+        restoreLauncher(extensionTrigger.current, extensionsRoute === 'mesh'
+            ? '#open-mesh, .mobile-toolbar__reveal'
+            : '#open-extensions, .mobile-toolbar__browse, .mobile-toolbar__reveal');
+        extensionTrigger.current = undefined;
+    };
+    const closeSettings = () => {
+        if (model.files.hasOpenFiles() && !confirmDiscardDrafts('database')) return;
+        setSettingsOpen(false);
+        if (settingsTrigger.current) {
+            restoreLauncher(settingsTrigger.current, '#open-settings, .mobile-toolbar > .entry-more > button, .mobile-toolbar__reveal');
+            settingsTrigger.current = undefined;
+        }
     };
     const prepareRecovery = async (epoch: number, action?: 'discard', notices?: readonly WebDavSyncNotice[], reason?: string) => {
         const attempt = ++preparation.current;
@@ -235,20 +250,18 @@ function App({ model }: { model: AppModel }) {
     const syncNotices = webDavSyncNotices(model);
     const showExtensions = extensionsRoute !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
-    const openMesh = syncEnabled && vaultSync?.canPair(model)
+    const openMesh = vaultSync?.canPair(model)
         ? (trigger: HTMLButtonElement) => openExtensions('mesh', trigger) : undefined;
     const settingsPage = showSettings && <Settings model={model} onCloseVault={closeFile}
         hidden={showExtensions} passkeyVaultId={passkeySettingsId} credentialVaultId={credentialSettingsId}
-        onExtensions={openExtensions} onBack={() => {
-            if (!model.files.hasOpenFiles() || confirmDiscardDrafts('database')) setSettingsOpen(false);
-        }} />;
+        onExtensions={openExtensions} onBack={closeSettings} />;
     const extensionPage = showExtensions && <OpenVault.Provider value={copy => {
         if (gate || access.state !== 'open' || openingAnother || closingFile) return;
         setReceived(copy);
         showUnlockView();
         if (model.files.hasOpenFiles()) setOpeningAnother(true);
     }}><ExtensionsPage model={model} route={extensionsRoute}
-        onManageLocalFile={() => openExtensions('core.storage.local-file', extensionTrigger.current)}
+        onManageLocalFile={() => openExtensions(linkedFilePanel.extension.id, extensionTrigger.current)}
         fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></OpenVault.Provider>;
     return (
         <>
@@ -320,8 +333,14 @@ function App({ model }: { model: AppModel }) {
             version={version}
             onSave={commands.save}
             onGenerator={commands.generator}
-            onMesh={openMesh}
-            onSettings={() => { if (model.settings.canOpenSettings) { setCredentialSettingsId(undefined); setPasskeySettingsId(undefined); setSettingsOpen(true); } }}
+            onMesh={syncEnabled ? openMesh : undefined}
+            onSettings={trigger => {
+                if (!model.settings.canOpenSettings) return;
+                settingsTrigger.current = trigger;
+                setCredentialSettingsId(undefined);
+                setPasskeySettingsId(undefined);
+                setSettingsOpen(true);
+            }}
             onExtensions={trigger => openExtensions('installed', trigger)}
             onLock={() => void lock()}
             onCloseVault={closeFile}

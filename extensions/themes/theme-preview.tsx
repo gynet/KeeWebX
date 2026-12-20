@@ -9,7 +9,7 @@ export function ThemePreview({ pair }: { pair: ThemePair }) {
     return <div class="theme-preview">
         <div class="theme-preview__header">
             <span>{t('Preview')}</span>
-            <div class="extension-segments" aria-label={t('Preview appearance')} role="group">
+            <div class="extension-segments kx-segments" aria-label={t('Preview appearance')} role="group">
                 <button type="button" aria-pressed={mode === 'light'} onClick={() => setMode('light')}>{t('Light')}</button>
                 <button type="button" aria-pressed={mode === 'dark'} onClick={() => setMode('dark')}>{t('Dark')}</button>
             </div>

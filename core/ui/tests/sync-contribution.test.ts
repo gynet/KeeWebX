@@ -25,7 +25,7 @@ test('registration neither starts a runtime nor loads the settings panel', () =>
     const getSettings = mock(() => () => null);
     const useLifecycle = mock(() => false);
     const registered = registerSyncContribution('core.example', {
-        ...provider, extension: { id: 'core.example', kind: 'sync', name: 'Example' },
+        ...provider, extension: { ...provider.extension, id: 'core.example', name: 'Example' },
         getSettings, useLifecycle
     });
     expect(getSettings).not.toHaveBeenCalled();

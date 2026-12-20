@@ -83,7 +83,7 @@ async function runDemo() {
     assert.equal(await driver.executeScript(`
         const panel = document.querySelector('.device-sync');
         return panel.scrollWidth <= panel.clientWidth &&
-            !panel.querySelector('details[open], .device-sync__peer, img, video:not([hidden])');
+            !panel.querySelector('details[open], .device-sync__devices, .device-sync__peer, img, video:not([hidden])');
     `), true);
     capture('05-private-network');
     await activate(toggle);

@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
@@ -15,17 +16,16 @@ import { t } from './i18n';
 import './entry-appearance.css';
 
 const names = (name: string) => name.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase());
-const flagColors: Record<string, string> = { yellow: '#a27c00', green: '#288456', red: '#c64a4a', orange: '#c47724', blue: '#357bc2', violet: '#9462b4' };
 export function EntryFlag({ color }: { color: string | null }) {
-    return color && flagColors[color] ? <span class="entry-flag" style={{ backgroundColor: flagColors[color] }}
+    return color && Colors.AllColors.some(name => name === color) ? <span class="entry-flag" style={{ backgroundColor: `var(--kx-flag-${color})` }}
         role="img" aria-label={t('{} flag', names(color))} title={t('{} flag', names(color))} /> : null;
 }
 export function EntryColorFilter({ value, onChange }: { value?: string; onChange(value: string): void }) {
-    return <label class="entry-color-filter"><span>{t('Color')}</span><select class="plain-select" aria-label={t('Filter by color')}
+    return <label class="entry-color-filter"><span>{t('Color')}</span><SelectControl aria-label={t('Filter by color')}
         value={value ?? ''} onChange={event => onChange(event.currentTarget.value)}>
         <option value="">{t('All colors')}</option><option value="any">{t('Any flag')}</option>
         {Colors.AllColors.map(color => <option key={color} value={color}>{t(names(color))}</option>)}
-    </select></label>;
+    </SelectControl></label>;
 }
 
 interface Selection { file: FileModel; db: FileModel['db']; raw: EntryModel['entry']; epoch: number; editSeq: number; }

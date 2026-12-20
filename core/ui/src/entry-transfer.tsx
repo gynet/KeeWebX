@@ -61,15 +61,13 @@ export function EntryTransfer({ model, request, onClose, onResult }: {
         onCancel={event => { event.preventDefault(); close(); }}
         onKeyDown={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
         onClick={event => { IdleTracker.regUserAction(); event.stopPropagation(); }}
-        style={{ width: 'min(460px, calc(100vw - 32px))', boxSizing: 'border-box', maxHeight: 'calc(100dvh - 32px)',
-            margin: 'auto', padding: '20px', overflow: 'auto', overflowWrap: 'anywhere',
-            border: '1px solid var(--kx-line)', borderRadius: 'var(--kx-radius-card)', background: 'var(--kx-bg)', color: 'var(--kx-text)' }}>
+        class="kx-dialog">
         <form onSubmit={event => { event.preventDefault(); void move(); }}>
             <h2>{t('Move entry to another vault')}</h2>
             <p>{t('The destination will be saved first. Then the entry will be removed from the source and the source saved. This does not use the trash.')}</p>
             <p>{t('Existing or deleted entry UUIDs are rejected, even if their content matches. Matching titles are allowed. Unsaved drafts are not included; you will be asked before discarding them.')}</p>
             <label class="vault-form__field">{t('Destination vault and group')}
-                <select class="input" style={{ width: '100%', minWidth: 0 }} disabled={busy || submitted.current}
+                <select class="input" disabled={busy || submitted.current}
                     value={destinationId} onChange={event => { setDestinationId(event.currentTarget.value); setError(''); }}>
                     <option value="">{t('Choose a destination')}</option>
                     {request.destinations.map(item => <option key={item.group.id} value={item.group.id}>{item.label}</option>)}
@@ -79,7 +77,7 @@ export function EntryTransfer({ model, request, onClose, onResult }: {
             {destination && <p>{t('Destination: {}', destination.label)}</p>}
             {busy && <p role="status">{t('Saving the move… Stopping may leave a destination copy; the result will say whether the source was removed.')}</p>}
             {(reason || error) && <p role="alert">{reason || error}</p>}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '16px' }}>
+            <div class="kx-actions kx-actions--footer">
                 <button ref={cancel} type="button" class="pill" onClick={close}>{t(busy ? 'Stop move' : 'Cancel')}</button>
                 <button type="submit" class="pill pill--primary" disabled={busy || submitted.current || !destination || !!reason}>
                     {t('Move and save both vaults')}

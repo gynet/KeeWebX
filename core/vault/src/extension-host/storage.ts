@@ -1,23 +1,17 @@
-import { defineCoreExtensions, type CoreExtension } from './registry';
-import { StorageWebDav } from '@keewebx/webdav/storage';
+import { defineCoreExtensions, type PackagedExtension } from './registry';
+import { StorageWebDav, webDavExtension } from '@keewebx/webdav/storage';
 import { StorageLocalFile } from '@keewebx/linked-local-file/storage';
-import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
+import { linkedFileExtension } from '@keewebx/linked-local-file/contract';
 import type { StorageFactory } from 'storage/registry';
 
-interface StorageExtension extends CoreExtension<'storage'> {
+interface StorageExtension extends PackagedExtension<'storage'> {
     readonly providerId: string;
     readonly createAdapter: StorageFactory;
 }
 
 export const coreStorageExtensions = defineCoreExtensions([
-    {
-        id: 'core.storage.webdav', kind: 'storage', name: 'WebDAV', providerId: 'webdav',
-        createAdapter: () => new StorageWebDav()
-    },
-    {
-        id: 'core.storage.local-file', kind: 'storage', name: 'Linked local file', providerId: linkedFileStorage,
-        createAdapter: () => new StorageLocalFile()
-    }
+    { ...webDavExtension, createAdapter: () => new StorageWebDav() },
+    { ...linkedFileExtension, createAdapter: () => new StorageLocalFile() }
 ] as const satisfies readonly StorageExtension[]);
 
 export function createCoreStorageAdapters() {

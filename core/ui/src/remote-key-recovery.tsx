@@ -44,11 +44,11 @@ export function RemoteKeyRecovery({ model }: { model: AppModel }) {
     const files = pending.filter(available);
     return <>
         {access.state === 'open' && !selected && (files.length > 0 || message) && <aside class="remote-key-notices" aria-label={t('Remote synchronization')}>
-            {files.map(file => <div class="remote-key-notice" key={file.id}>
+            {files.map(file => <div class="remote-key-notice kx-overlay" key={file.id}>
                 <span>{t('{} needs its remote credentials. Local changes remain open.', file.name)}</span>
                 <button type="button" class="pill" onClick={() => choose(file)}>{t('Resolve remote key')}</button>
             </div>)}
-            {message && <div class="remote-key-notice"><span role="status">{message}</span><button class="pill" type="button" onClick={() => setMessage('')}>{t('Dismiss')}</button></div>}
+            {message && <div class="remote-key-notice kx-overlay"><span role="status">{message}</span><button class="pill" type="button" onClick={() => setMessage('')}>{t('Dismiss')}</button></div>}
         </aside>}
         {selected && <RemoteKeyForm key={selected.id} model={model} file={selected} close={close}
             resolved={() => {

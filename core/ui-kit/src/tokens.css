@@ -1,84 +1,100 @@
-/* KeeWebX colors and flat surfaces for the shared interface. */
+@import './default-colors.css';
+
+/* Foundation scale. The runtime changes the palette without changing layout. */
 :root {
-    --kx-bg: #ffffff;
-    --kx-side: #f7f8fa;
-    --kx-sub: #f4f6f9;
-    --kx-text: #111a2b;
-    --kx-muted: #5d6a7e;
-    --kx-line: #e8ecf1;
-    --kx-acc: #3373cb;
-    --kx-acc-text: #ffffff;
-    --kx-sel: #eaf2fd;
-    --kx-error: #c0392b;
-    --kx-ok: #2fb872;
-    --kx-warn: #e8a10a;
-    --kx-shadow: none;
-    --kx-radius-control: 8px;
-    --kx-radius-card: 10px;
-    --kx-tile-blue-base: #dce8f5;
-    --kx-tile-blue-ink: #4776a6;
-    --kx-tile-amber-base: #f1e5cf;
-    --kx-tile-amber-ink: #a77d35;
-    --kx-tile-green-base: #dfebe2;
-    --kx-tile-green-ink: #4b8564;
-    --kx-tile-violet-base: #e8e1f1;
-    --kx-tile-violet-ink: #876aa8;
-    --kx-tile-slate-base: #deebed;
-    --kx-tile-slate-ink: #518794;
-    --kx-tile-coral-base: #f1e0e3;
-    --kx-tile-coral-ink: #af7180;
-    color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-    :root:not([data-kx-theme="light"]) {
-        --kx-bg: #17191f;
-        --kx-side: #1b1e24;
-        --kx-sub: #23262e;
-        --kx-text: #f1f3f7;
-        --kx-muted: #a0a8b6;
-        --kx-line: #2c3039;
-        --kx-acc: #85b3f1;
-        --kx-acc-text: #0b1220;
-        --kx-sel: #23304a;
-        --kx-error: #ff7b72;
-        --kx-tile-blue-base: #23384c;
-        --kx-tile-blue-ink: #83aedb;
-        --kx-tile-amber-base: #443823;
-        --kx-tile-amber-ink: #d0a86a;
-        --kx-tile-green-base: #273f33;
-        --kx-tile-green-ink: #7db796;
-        --kx-tile-violet-base: #383045;
-        --kx-tile-violet-ink: #b39acb;
-        --kx-tile-slate-base: #273b40;
-        --kx-tile-slate-ink: #83b6bf;
-        --kx-tile-coral-base: #443038;
-        --kx-tile-coral-ink: #d299a6;
-        color-scheme: dark;
-    }
+    --kx-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, Arial, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    --kx-font-xs: calc(0.75rem * var(--preference-font-scale, 1));
+    --kx-font-sm: calc(0.8125rem * var(--preference-font-scale, 1));
+    --kx-font-ui: calc(0.875rem * var(--preference-font-scale, 1));
+    --kx-font-base: calc(0.9375rem * var(--preference-font-scale, 1));
+    --kx-font-md: calc(1rem * var(--preference-font-scale, 1));
+    --kx-font-lg: calc(1.1875rem * var(--preference-font-scale, 1));
+    --kx-font-xl: calc(1.5rem * var(--preference-font-scale, 1));
+    --kx-weight-label: 500;
+    --kx-weight-title: 600;
+    --kx-leading: 1.5;
+    --kx-leading-tight: 1.3;
+    --kx-space-1: 4px;
+    --kx-space-2: 8px;
+    --kx-space-3: 12px;
+    --kx-space-4: 16px;
+    --kx-space-5: 20px;
+    --kx-space-6: 24px;
+    --kx-space-8: 32px;
+    --kx-gutter: clamp(var(--kx-space-4), 3vw, var(--kx-space-6));
+    --kx-hit: 44px;
+    --kx-list-row: 66px;
+    --kx-icon-nav: 16px;
+    --kx-tile: 40px;
+    --kx-tile-lg: 54px;
+    --kx-radius-sm: 8px;
+    --kx-radius-control: 11px;
+    --kx-radius-card: 16px;
+    --kx-radius-pill: 1.25em;
+    --kx-glass-base: rgb(255 255 255 / 32%);
+    --kx-glass-glint: rgb(255 255 255 / 70%);
+    --kx-glass-reflection: rgb(255 255 255 / 38%);
+    --kx-glass-tint-strength: 16%;
+    --kx-glass-rim: rgb(255 255 255 / 75%);
+    --kx-glass-shadow: 0 1px 4px rgb(32 44 58 / 7%), 0 0 0 1px rgb(32 44 58 / 6%);
+    --kx-shadow-card: 0 1px 2px rgb(25 49 84 / 4%);
+    --kx-shadow-tab: 0 1px 4px rgb(32 61 99 / 10%);
+    --kx-shadow-menu: 0 8px 36px rgb(24 45 78 / 14%), 0 2px 6px rgb(24 45 78 / 6%);
+    --kx-shadow: var(--kx-shadow-card);
+    --kx-scrim: rgb(18 35 58 / 32%);
+    --kx-duration: 150ms;
+    --kx-flag-yellow: #a27c00;
+    --kx-flag-green: #288456;
+    --kx-flag-red: #c64a4a;
+    --kx-flag-orange: #c47724;
+    --kx-flag-blue: #357bc2;
+    --kx-flag-violet: #9462b4;
 }
 
 :root[data-kx-theme="dark"] {
-    --kx-bg: #17191f;
-    --kx-side: #1b1e24;
-    --kx-sub: #23262e;
-    --kx-text: #f1f3f7;
-    --kx-muted: #a0a8b6;
-    --kx-line: #2c3039;
-    --kx-acc: #85b3f1;
-    --kx-acc-text: #0b1220;
-    --kx-sel: #23304a;
-    --kx-error: #ff7b72;
-    --kx-tile-blue-base: #23384c;
-    --kx-tile-blue-ink: #83aedb;
-    --kx-tile-amber-base: #443823;
-    --kx-tile-amber-ink: #d0a86a;
-    --kx-tile-green-base: #273f33;
-    --kx-tile-green-ink: #7db796;
-    --kx-tile-violet-base: #383045;
-    --kx-tile-violet-ink: #b39acb;
-    --kx-tile-slate-base: #273b40;
-    --kx-tile-slate-ink: #83b6bf;
-    --kx-tile-coral-base: #443038;
-    --kx-tile-coral-ink: #d299a6;
-    color-scheme: dark;
+    --kx-glass-base: rgb(255 255 255 / 5%);
+    --kx-glass-glint: rgb(255 255 255 / 5%);
+    --kx-glass-reflection: rgb(255 255 255 / 4%);
+    --kx-glass-rim: rgb(255 255 255 / 7%);
+    --kx-glass-shadow: 0 2px 5px rgb(0 0 0 / 14%), inset 0 .5px .5px rgb(255 255 255 / 22%), inset 0 -.5px .5px rgb(255 255 255 / 8%);
+    --kx-shadow-card: 0 1px 3px rgb(0 0 0 / 12%);
+    --kx-shadow-tab: 0 1px 5px rgb(0 0 0 / 24%);
+    --kx-shadow-menu: 0 8px 36px rgb(0 0 0 / 40%);
+    --kx-scrim: rgb(0 5 14 / 55%);
+}
+
+/* Resolve aliases again at palette boundaries. A workspace and its dialogs
+   can use different themes within one document. */
+:root, .community-workspace-theme, .theme-preview__sample,
+.community-workspace-theme :is(dialog, [role=dialog], [role=alertdialog], [popover]) {
+    --kx-soft: color-mix(in srgb, var(--kx-acc) 5%, var(--kx-bg));
+    --kx-divider: color-mix(in srgb, var(--kx-line) 60%, var(--kx-bg));
+    --kx-track: color-mix(in srgb, var(--kx-text) 6%, var(--kx-side));
+    --kx-hover: color-mix(in srgb, var(--kx-sel) 72%, var(--kx-bg));
+    --kx-focus: var(--kx-link, var(--kx-acc));
+    --kx-outline: 2px solid var(--kx-focus);
+}
+
+:root[data-kx-palette="hc"], :root[data-kx-palette="dc"] {
+    --kx-divider: var(--kx-line);
+    --kx-track: var(--kx-sub);
+}
+@media (prefers-reduced-motion: reduce) {
+    :root { --kx-duration: 0s; }
+}
+
+/* Stable entry categories on the active surface, including custom palettes. */
+:root, .community-workspace-theme {
+    --kx-tile-blue-base: var(--kx-sel);
+    --kx-tile-blue-ink: var(--kx-acc);
+    --kx-tile-amber-base: color-mix(in srgb, #e69319 13%, var(--kx-bg));
+    --kx-tile-amber-ink: color-mix(in srgb, #dc8210 70%, var(--kx-text));
+    --kx-tile-violet-base: color-mix(in srgb, #9061d7 12%, var(--kx-bg));
+    --kx-tile-violet-ink: color-mix(in srgb, #9061d7 78%, var(--kx-text));
+    --kx-tile-green-base: color-mix(in srgb, #12a37f 11%, var(--kx-bg));
+    --kx-tile-green-ink: color-mix(in srgb, #139479 80%, var(--kx-text));
+    --kx-tile-coral-base: color-mix(in srgb, #e96158 12%, var(--kx-bg));
+    --kx-tile-coral-ink: color-mix(in srgb, #dc645f 77%, var(--kx-text));
+    --kx-tile-slate-base: var(--kx-sub);
+    --kx-tile-slate-ink: var(--kx-muted);
 }

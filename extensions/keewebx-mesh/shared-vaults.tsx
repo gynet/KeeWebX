@@ -9,6 +9,7 @@ import { prepareImport } from './enrollment';
 import type { CatalogSession } from './peer-catalogs';
 import { getSessionAccess } from 'comp/app/session-access';
 import { t } from 'app/i18n';
+import { IconTile } from 'ui-kit/components';
 import { vaultDisplayName } from 'app/vault-location';
 import { clean, eligible, ownsVault } from './host';
 import { runtime } from './runtime';
@@ -161,8 +162,10 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
     }
     return <div class="vault-sharing">
         <label class="cardlist__row">
-            {compact ? <span>{partial ? t('Partially shared') : all ? t('Shared') : t('Not shared')}</span> :
-                <span>{t('Share with all members')}<small class="muted">{modes}</small></span>}
+            <span>{t('Share with all members')}
+                {compact ? partial && <small class="muted">{t('Partially shared')}</small> :
+                    <small class="muted">{modes}</small>}
+            </span>
             <input type="checkbox" aria-label={t('Share {} with all members', vaultDisplayName(model, file))}
                 checked={all} ref={input => { if (input) input.indeterminate = partial; }}
                 disabled={busy || (!all && blocked)}
@@ -196,7 +199,7 @@ export function VaultOffers({ model, listings, browse, toggle, compact, withdraw
         {listings.some(item => item.error) &&
             <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
         {(offers.length > 0 || (!compact && listings.some(item => item.device.kind !== 'headless'))) &&
-            <details class="vault-offers" open={browse} onToggle={event => {
+            <details class="kx-card vault-offers" open={browse} onToggle={event => {
                 if (event.currentTarget.open !== browse) toggle(event.currentTarget.open);
             }}>
                 <summary>{t('Available vaults')} {offers.length > 0 && <span>({offers.length})</span>}</summary>
@@ -205,6 +208,7 @@ export function VaultOffers({ model, listings, browse, toggle, compact, withdraw
                 {offers.map(({ listing, view, offer }) => {
                     const stored = model.fileInfos.find(info => info.shareSource?.id === offer.id);
                     return <article key={offer.id} class="vault-offer">
+                        <IconTile name="database" size={20} />
                         <span><strong>{offer.name}</strong>
                             <small class="muted">{t('Original owner · {}', deviceName(listing.device))}</small>
                         </span>

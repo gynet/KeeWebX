@@ -85,6 +85,9 @@ for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 }); await open(page);
         await browse(page); await page.getByRole('button', { name: 'Parent', exact: true }).click();
         await expect(page.locator('.entry-row')).toHaveCount(3);
+        const titleSize = () => page.locator('.entry-row__title').first()
+            .evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+        const defaultTitleSize = await titleSize();
         await settings(page);
         await page.getByLabel('Include entries from subgroups', { exact: true }).uncheck();
         await page.getByRole('combobox', { name: 'Text size', exact: true }).selectOption('2');
@@ -97,9 +100,7 @@ for (const width of [1280, 390]) {
         await back(page); await expect(page.locator('.entry-row')).toHaveCount(2);
         await expect(page.locator('.entry-row .tile').first()).toHaveCSS('width', '54px');
         await expect(page.locator('[data-entry="Strong record"] .tile img')).toHaveCSS('filter', 'grayscale(1)');
-        // WebKit may serialize the computed size as 17.360001px.
-        const titleSize = await page.locator('.entry-row__title').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
-        expect(titleSize).toBeCloseTo(17.36, 2);
+        expect(await titleSize()).toBeCloseTo(defaultTitleSize * 1.24, 2);
         await browse(page); await expect(page.locator('.tags')).toHaveClass(/tags--dots/);
         await settings(page); await reload(page); await settings(page);
         await expect(page.getByLabel('Include entries from subgroups', { exact: true })).not.toBeChecked();

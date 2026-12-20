@@ -1,3 +1,4 @@
+import { SelectControl } from 'ui-kit/components';
 import type { AppModel } from 'models/app-model';
 import type { SearchResultCollection } from 'collections/search-result-collection';
 import { Comparators } from 'util/data/comparators';
@@ -24,12 +25,12 @@ export function sortEntries(result: SearchResultCollection, sort: string, filter
 export function EntrySort({ value, onChange }: { value: string; onChange: (sort: string) => boolean }) {
     return <label class="entry-sort">
         <span>{t('Sort')}</span>
-        <select aria-label={t('Sort entries')} class="input" value={value} style={{ flex: 1, minWidth: 0 }}
+        <SelectControl aria-label={t('Sort entries')} value={value}
             onChange={event => {
                 const next = event.currentTarget.value;
                 if (!options.some(([key]) => key === next) || !onChange(next)) event.currentTarget.value = value;
             }}>
             {options.map(([key, label]) => <option value={key} key={key}>{t(label)}</option>)}
-        </select>
+        </SelectControl>
     </label>;
 }

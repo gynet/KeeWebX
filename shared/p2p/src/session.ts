@@ -5,6 +5,8 @@ import { openChannel } from './relay-fallback';
 export interface DeviceNameEvents {
     deviceName?: string;
     named?(name: string): void | Promise<void>;
+    deviceVersion?: string;
+    versioned?(version: string): void | Promise<void>;
 }
 
 export function normalizeDeviceName(value: string): string {
@@ -14,10 +16,25 @@ export function normalizeDeviceName(value: string): string {
     return name;
 }
 
+// Client releases are short SemVer labels. Missing or malformed metadata
+// should never prevent an otherwise healthy catalog from going online.
+export function normalizeDeviceVersion(value: unknown): string | undefined {
+    if (typeof value !== 'string' || value.length > 48) return;
+    const [release, build, extra] = value.split('+');
+    const [core, ...suffix] = release.split('-');
+    const numbers = core.split('.');
+    if (numbers.length !== 3 || numbers.some(part => !/^(0|[1-9][0-9]*)$/.test(part))) return;
+    const valid = (part: string) => /^[0-9A-Za-z-]+$/.test(part);
+    if (extra !== undefined || (build !== undefined && !build.split('.').every(valid))) return;
+    if (suffix.length && suffix.join('-').split('.').some(part => !valid(part) || /^0[0-9]+$/.test(part))) return;
+    return value;
+}
+
 export interface Session {
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
     readonly deviceNames?: boolean;
+    readonly deviceVersions?: boolean;
     rename?(name: string): Promise<void>;
     /** Round-trip time in milliseconds, independent of application acknowledgements. */
     ping?(): Promise<number>;
@@ -65,11 +82,15 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     const interactiveCatalog = events.interactiveCatalog === true;
     let deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     const deviceNames = deviceName !== undefined || events.named !== undefined;
+    const deviceVersion = normalizeDeviceVersion(events.deviceVersion);
+    const deviceVersions = !!peer && (deviceVersion !== undefined || events.versioned !== undefined);
+    let versionsAgreed = false, versionReceived = false;
     let namesAgreed = false;
     channel = openChannel(transport, route, {
         liveCatalog,
         interactiveCatalog,
         deviceNames,
+        deviceVersions,
         negotiating: events.negotiating && (() => {
             if (!closed && !local) events.negotiating?.();
         }),
@@ -108,8 +129,13 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 // Freeze the negotiation at proof time. A pairing has no
                 // pinned peer yet and must wait for both approvals instead.
                 namesAgreed = deviceNames && channel.deviceNames === true;
+                versionsAgreed = deviceVersions && channel.deviceVersions === true;
                 if (peer && namesAgreed && deviceName) {
                     await session.send(['device-name', deviceName]);
+                    guard();
+                }
+                if (versionsAgreed && deviceVersion) {
+                    await session.send(['device-version', deviceVersion]);
                     guard();
                 }
                 return events.ready(other, transcript.slice(0, 10).toUpperCase());
@@ -125,6 +151,15 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 check(namesAgreed && !payload && fields.length === 2, 'unexpected device name');
                 const proposal = normalizeDeviceName(fields[1]);
                 await events.named?.(proposal);
+                return;
+            }
+            if (peer && fields[0] === 'device-version') {
+                if (!versionsAgreed || versionReceived || payload || fields.length !== 2) return;
+                const version = normalizeDeviceVersion(fields[1]);
+                if (version) {
+                    versionReceived = true;
+                    await events.versioned?.(version);
+                }
                 return;
             }
             await events.message(fields, bytes);
@@ -154,6 +189,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
             return interactiveCatalog && established && !closed && channel.interactiveCatalog === true;
         },
         get deviceNames() { return namesAgreed && !closed; },
+        get deviceVersions() { return versionsAgreed && !closed; },
         async rename(name) {
             guard();
             if (!peer || !deviceNames) return;

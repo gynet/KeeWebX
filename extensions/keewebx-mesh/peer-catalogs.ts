@@ -5,8 +5,9 @@ import { catalogTransferTimeoutMs, type CatalogState, type Offer } from '@keeweb
 import { PeerRoster, type PeerAttempt, type PeerLink } from '@keewebx/sync/peer-roster';
 import { openCatalog } from './discovery';
 import { LastSeen } from './last-seen';
+import { DeviceVersions } from './device-versions';
 import type { SessionPresence } from './member-state';
-import { devices, recordLastSeen, type Device, type VaultState } from './store';
+import { devices, recordDeviceActivity, type Device, type VaultState } from './store';
 
 type Channel = Awaited<ReturnType<typeof openCatalog>>;
 export type CatalogSession = Readonly<CatalogState & {
@@ -38,7 +39,8 @@ interface Confirmation {
 // connection to its offers, file receipts and optional UI observers.
 export class PeerCatalogs {
     private readonly roster: PeerRoster<Device, CatalogLink>;
-    private readonly sightings = new LastSeen(recordLastSeen);
+    private readonly sightings = new LastSeen(recordDeviceActivity);
+    private readonly versions = new DeviceVersions(recordDeviceActivity, () => this.notify());
     private observers = new Map<string, Observer>();
     private saved = new WeakMap<FileModel, { stamp: number; keys: Map<string, string> }>();
     private receipts = new WeakMap<FileModel, Map<string, Confirmation>>();
@@ -74,7 +76,11 @@ export class PeerCatalogs {
     status(key: string): SessionPresence { return this.roster.status(key); }
     lastSeen(device: Device) { return this.sightings.get(device); }
     onLastSeen(listener: () => void) { return this.sightings.subscribe(listener); }
-    forgetLastSeen(key?: string) { this.sightings.forget(key); }
+    version(device: Device) { return this.versions.get(device); }
+    forgetActivity(key?: string) {
+        this.sightings.forget(key);
+        this.versions.forget(key);
+    }
     wake(networkChanged = false) { this.roster.wake(networkChanged); }
     rescan() { this.roster.rescan(); }
     reset() { this.roster.reset(); }
@@ -181,7 +187,7 @@ export class PeerCatalogs {
     tick(model: AppModel, transport: PairTransport, network: Network, allowed: () => boolean) {
         this.roster.tick(allowed, (device, attempt) => this.open(model, transport, network, device, attempt),
             key => {
-                this.forgetLastSeen(key);
+                this.forgetActivity(key);
                 for (const file of model.files) this.receipts.get(file)?.delete(key);
             });
     }
@@ -205,6 +211,7 @@ export class PeerCatalogs {
         const channel = await openCatalog(model, transport, network, device, {
             current, rosterChanged: this.rosterChanged, negotiating: attempt.negotiating, unreachable: failed, heartbeat: attempt.heartbeat,
             named: name => this.named(device, name, current),
+            versioned: version => this.versions.reported(device, version, current),
             listing() { if (current()) listed = true; },
             deferred(ids) { if (current() && link) link.deferred = ids; },
             reading: device.kind === 'headless' ? (id, file) => {

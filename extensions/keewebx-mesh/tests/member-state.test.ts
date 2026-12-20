@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deviceNames, memberAlias, memberKind, memberName, normalizeMemberName, presence } from '../member-state';
+import { browserLabel, deviceNames, memberAlias, memberKind, memberName, normalizeMemberName, presence } from '../member-state';
 
 test('local device labels are trimmed, bounded and may be cleared', () => {
     expect(normalizeMemberName('  Office phone  ')).toBe('Office phone');
@@ -29,6 +29,18 @@ test('current aliases override historical names even when cleared, without chang
 test('member labels are explicit and unknown types stay unclassified', () => {
     for (const kind of ['desktop', 'mobile', 'headless'] as const) expect(memberKind(kind)).toBe(kind);
     for (const value of [true, undefined, 'phone', {}, '']) expect(memberKind(value)).toBeUndefined();
+});
+
+test('only browser labels can be changed or cleared and malformed labels never act as a clear', () => {
+    for (const current of [undefined, 'mobile', 'desktop'] as const) {
+        for (const next of [undefined, 'mobile', 'desktop']) expect(browserLabel(current, next)).toBe(next);
+        for (const next of ['headless', 'tablet', null, '', true, {}]) {
+            expect(() => browserLabel(current, next)).toThrow('fixed peer role');
+        }
+    }
+    for (const next of [undefined, 'mobile', 'desktop', 'headless']) {
+        expect(() => browserLabel('headless', next)).toThrow('fixed peer role');
+    }
 });
 
 test('only the current device session determines presence while the browser is online', () => {

@@ -6,8 +6,11 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { openSyncPanel } from '../core/queue-editor';
+import { expandMembers } from '../core/vault-utilities';
+import { version as headlessVersion } from '../../companions/headless/package.json';
 
 const password = 'disposable fixture';
+const vaultName = 'Empty fixture';
 const deviceName = 'Headless';
 const localAlias = 'Personal backup node';
 const browserName = 'Test browser';
@@ -209,7 +212,7 @@ const test = base.extend<{ cli: ReturnType<typeof nodeFixture> }>({
 test.beforeEach(async ({ page }) => {
     await page.goto('/next.html');
     await page.locator('#create-vault').click();
-    await page.getByLabel('Vault name', { exact: true }).fill('Empty fixture');
+    await page.getByLabel('Vault name', { exact: true }).fill(vaultName);
     await page.getByLabel('Master password', { exact: true }).fill(password);
     await page.getByLabel('Confirm password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Create vault', exact: true }).click();
@@ -231,7 +234,7 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     const status = devices.locator('.device-sync__member [data-presence]');
     const meshBackup = page.locator('.device-sync__vault .vault-headless');
     const homeBackup = page.locator(':is(.side__content, .open-vaults__item) > .vault-headless');
-    const share = page.getByRole('checkbox', { name: 'Share Empty fixture with all members', exact: true });
+    const share = page.getByRole('checkbox', { name: `Share ${vaultName} with all members`, exact: true });
     async function confirmed(backup: Locator, name = deviceName) {
         await expect(backup).toBeVisible({ timeout: 30_000 });
         await expect(backup).toContainText(name);
@@ -241,13 +244,14 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await expect(page.getByText('Waiting for the other device')).toHaveCount(0);
     }
     async function online(node: ReturnType<typeof startNode>) {
+        await expandMembers(page);
         await Promise.all([node.online(), expect(status).toHaveText('Online', { timeout: 90_000 })]);
         await expect(devices.getByText('1 of 1 online', { exact: true })).toBeVisible();
     }
     async function expectLockedProfile() {
         const mesh = page.locator('.device-sync');
         await expect(member).toHaveText([localAlias]);
-        await expect(mesh).not.toContainText('Empty fixture');
+        await expect(mesh).not.toContainText(vaultName);
         await expect(mesh.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
     }
     async function approveReplacement() {
@@ -312,8 +316,10 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     // The same start process must pair, stay alive and accept the browser's first catalog.
     const first = await pair('new');
     cli.checkEmpty();
-    const kind = page.getByLabel('Device type for ' + deviceName, { exact: true });
-    await expect(kind).toHaveValue('headless');
+    const kind = devices.getByText('Headless node', { exact: true });
+    await expect(kind).toBeVisible();
+    await expect(devices.getByRole('combobox')).toHaveCount(0);
+    await expect(devices.getByText('v' + headlessVersion, { exact: true })).toBeVisible();
     await expect(devices.locator('.vault-sharing, .vault-offers')).toHaveCount(0);
 
     const beforeReload = await cli.directSession('empty');
@@ -328,10 +334,12 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(homeBackup).toHaveCount(0);
     cli.checkEmpty();
     await openSyncPanel(page);
+    await expandMembers(page);
     await member.waitFor({ timeout: 15_000 });
     await expect(member).toHaveText(deviceName);
     await expect(page.locator('.device-sync__self strong')).toHaveText(browserName);
-    await expect(kind).toHaveValue('headless');
+    await expect(kind).toBeVisible();
+    await expect(devices.getByText('v' + headlessVersion, { exact: true })).toBeVisible();
     await expect(page.getByRole('group', { name: 'Storage destinations' })).toHaveCount(0);
     await online(first);
     await expect(share).toBeVisible();
@@ -389,10 +397,11 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const beforeEdit = await cli.directSession('restored');
     await page.getByRole('button', { name: 'New entry', exact: true }).click();
     const editor = page.locator('.entry-editor');
-    await editor.getByLabel('Title', { exact: true }).fill('Saved with Mesh closed');
+    const title = 'Saved with Mesh closed';
+    await editor.getByLabel('Title', { exact: true }).fill(title);
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
     if (mobile) await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await expect(page.locator('.entry-row').filter({ hasText: 'Saved with Mesh closed' })).toBeVisible();
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible();
     await expect(localSave).toHaveText('Saved in browser', { timeout: 30_000 });
     await second.snapshot('saved');
     await expect(devices).toHaveCount(0);
@@ -405,7 +414,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await openSyncPanel(page);
     await online(second);
     await confirmed(meshBackup);
-    await expect(kind).toHaveValue('headless');
+    await expect(kind).toBeVisible();
     await expect(member).toHaveText(deviceName);
     await expect(share).toBeVisible();
     await expect(share).toBeChecked();
@@ -444,8 +453,9 @@ test('a one-sided unpair can be repaired from the locked start screen without re
     await page.reload();
     await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
+    await expandMembers(page);
     await expectLockedProfile();
-    await page.getByRole('button', { name: 'Pair another device' }).click();
+    await page.getByRole('button', { name: 'Add device', exact: true }).click();
     const second = await pair('replace');
     await expectLockedProfile();
     await expect(devices.getByRole('button', { name: 'Remove device' })).toHaveCount(1);

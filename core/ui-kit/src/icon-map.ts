@@ -167,6 +167,7 @@ export const UI_ICON_MAP = {
     search: 'magnifying-glass',
     lock: 'lock-simple',
     back: 'caret-left',
+    forward: 'caret-right',
     file: 'file-text',
     browser: 'browser',
     'puzzle-piece': 'puzzle-piece',

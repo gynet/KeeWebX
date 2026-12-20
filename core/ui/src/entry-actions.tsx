@@ -1,11 +1,26 @@
+import { Icon } from 'ui-kit/icons';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from './i18n';
 import './entry-actions.css';
 
+/** Navigation items close their panel and return focus to the visible trigger on the way back. */
+type ActionItems = (dismiss: () => HTMLButtonElement | undefined) => ComponentChildren;
+
+/** A drag can reposition the launcher. A tap or keyboard activation still opens the actions. */
+interface TriggerDrag {
+    hint: string;
+    onPointerDown(event: PointerEvent): void;
+    onPointerMove(event: PointerEvent): boolean;
+    onPointerUp(event: PointerEvent): void;
+    onPointerCancel(event: PointerEvent): void;
+    onLostPointerCapture(event: PointerEvent): void;
+    consumeClick(event: MouseEvent): boolean;
+}
+
 /** Keep action components mounted so their dialogs and operation guards retain state. */
-export function EntryActions({ children, label = t('More actions'), title = t('Entry actions'), compact = false }: {
-    children: ComponentChildren; label?: string; title?: string; compact?: boolean;
+export function EntryActions({ children, label = t('More actions'), title = t('Entry actions'), compact = false, drag }: {
+    children: ComponentChildren | ActionItems; label?: string; title?: string; compact?: boolean; drag?: TriggerDrag;
 }) {
     const panelId = useId();
     const [open, setOpen] = useState(false);
@@ -15,13 +30,19 @@ export function EntryActions({ children, label = t('More actions'), title = t('E
     const close = (restoreFocus = false) => {
         setOpen(false);
         if (restoreFocus) trigger.current?.focus();
+        return trigger.current ?? undefined;
     };
     useLayoutEffect(() => {
         if (!open) return;
         const viewport = window.visualViewport;
         const place = () => {
-            const rect = trigger.current?.getBoundingClientRect();
-            if (!rect) return;
+            const button = trigger.current, menu = panel.current;
+            if (!button || !menu) return;
+            const rect = button.getBoundingClientRect();
+            const edgeLeft = (viewport?.offsetLeft ?? 0) + 8;
+            const availableWidth = Math.max(44, (viewport?.width ?? innerWidth) - 16);
+            // Pinch zoom can leave less space than the CSS layout viewport.
+            menu.style.maxWidth = `${availableWidth}px`;
             let edgeTop = (viewport?.offsetTop ?? 0) + 8;
             let edgeBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight) - 8;
             const toolbar = document.querySelector<HTMLElement>('.mobile-toolbar');
@@ -33,13 +54,15 @@ export function EntryActions({ children, label = t('More actions'), title = t('E
             }
             const below = edgeBottom - rect.bottom - 6;
             const above = rect.top - edgeTop - 6;
-            const height = Math.min(520, panel.current?.scrollHeight ?? 320);
+            const height = Math.min(520, menu.scrollHeight + menu.offsetHeight - menu.clientHeight);
             const upwards = below < height && above > below;
-            const maxHeight = Math.max(44, Math.min(520, upwards ? above : below));
+            const maxHeight = Math.max(44, Math.min(520, edgeBottom - edgeTop, upwards ? above : below));
             const visibleHeight = Math.min(height, maxHeight);
             const desiredTop = upwards ? rect.top - 6 - visibleHeight : rect.bottom + 6;
             const top = Math.max(edgeTop, Math.min(desiredTop, edgeBottom - visibleHeight));
-            const left = Math.max(8, Math.min(rect.left, innerWidth - Math.min(300, innerWidth - 32) - 8));
+            const width = menu.getBoundingClientRect().width;
+            const anchor = toolbar?.contains(button) ? rect.right - width : rect.left;
+            const left = Math.max(edgeLeft, Math.min(anchor, edgeLeft + availableWidth - width));
             setPosition({ left: `${left}px`, top: `${top}px`, maxHeight: `${maxHeight}px` });
         };
         place();
@@ -79,20 +102,27 @@ export function EntryActions({ children, label = t('More actions'), title = t('E
             document.removeEventListener('focusin', focus);
         };
     }, [open]);
+    const { hint, consumeClick, onPointerMove, ...pointers } = drag ?? {};
     return <div class="entry-more" ref={root}>
-        <button type="button" class={compact ? 'round' : 'pill pill--tinted'} ref={trigger} aria-label={label} title={label}
-            aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}
+        <button type="button" class={compact ? 'round' : 'pill pill--tinted'} ref={trigger} aria-label={label}
+            title={hint ? `${label} · ${hint}` : label} aria-description={hint}
+            {...pointers} onPointerMove={onPointerMove && (event => {
+                if (onPointerMove(event) && open) close();
+            })}
+            aria-expanded={open} aria-controls={panelId} onClick={event => {
+                if (!consumeClick?.(event)) setOpen(!open);
+            }}
             onKeyDown={event => {
                 if (event.key === 'ArrowDown') {
                     event.preventDefault(); setOpen(true);
                     requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.entry-more__panel button:not(:disabled)')?.focus());
                 }
-            }}><span aria-hidden="true">⋯</span>{!compact && <> {t('More')}</>}</button>
-        <div ref={panel} id={panelId} class="entry-more__panel" style={position} role="group" aria-label={title} hidden={!open}>
+            }}><Icon name="ellipsis-h" size={22} />{!compact && <> {t('More')}</>}</button>
+        <div ref={panel} id={panelId} class="entry-more__panel kx-overlay" style={position} role="group" aria-label={title} hidden={!open}>
             <div class="entry-more__heading"><span>{title}</span>
-                <button type="button" class="icon-btn" aria-label={t('Close actions')} onClick={() => close(true)}>×</button>
+                <button type="button" class="icon-btn" aria-label={t('Close actions')} onClick={() => close(true)}><Icon name="times" size={20} /></button>
             </div>
-            {children}
+            {typeof children === 'function' ? children(close) : children}
         </div>
     </div>;
 }
