@@ -368,7 +368,7 @@ export function MeshSettings({ model, onManageLocalFile, overview }: {
                         const button = e.currentTarget;
                         configure(enabled, draft);
                         // Restoring the controls above the draft can push the confirmation off screen.
-                        requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
+                        requestAnimationFrame(() => button.scrollIntoView({ block: 'center' }));
                     }}>
                         {t('Save connection settings')}
                     </button>
