@@ -2,15 +2,15 @@
 
 ## Install or upgrade
 
-Download the [Beta 6 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.6)
+Download the [Beta 7 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.7)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.0-beta.6-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.0-beta.6-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.0-beta.6-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.0-beta.6-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.0-beta.7-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.0-beta.7-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.0-beta.7-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.0-beta.7-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -20,7 +20,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.0-beta.6-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.0-beta.7-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 
@@ -39,8 +39,10 @@ Open a terminal in the extracted package and run
 ./keewebx-headless start
 ```
 
-1. On first use, scan the QR code in **Mesh** within ten minutes. Compare
-   the two codes. Type `yes` on the node only if they match.
+1. On first use, open **Mesh** on the network owner's browser. If this
+   is a new network, select **Create network**. Choose **Add Headless**
+   and scan the QR code within ten minutes. Compare the two codes.
+   Type `yes` on the node only if they match.
 2. Keep the command running. Mesh recognizes new Headless pairings
    automatically. For existing pairings, check that the type in **Mesh**
    is **Headless**. The browser reconnects even if all vaults are locked.
