@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os';
 
 // The isolated browsers cannot reliably resolve each other's mDNS host names.
 // Answer only IPv4 STUN Binding requests from this machine (RFC 8489 §14.2).
-// This socket never relays data and is only used by the mixed-engine test.
+// This socket never relays data.
 export async function startLoopbackStun() {
     const local = new Set(Object.values(networkInterfaces()).flat().map(ip => ip?.address));
     const socket = createSocket('udp4');

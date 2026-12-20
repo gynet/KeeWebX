@@ -1585,12 +1585,23 @@ test('first sync includes owner changes made while the shared copy waits for unl
     }
 });
 
-test('empty device can open a shared vault and sync with its owner but cannot forward it', async ({ browser, baseURL }) => {
+// Isolated WebKit profiles cannot always resolve each other's mDNS candidates.
+// Keep the local responder alive through reloads and third-device invitations.
+const cleanupTest = test.extend<{ localStun: string }>({
+    localStun: async ({ browserName }, use) => {
+        if (browserName !== 'webkit') return use('');
+        const stun = await startLoopbackStun();
+        try { await use(stun.url); }
+        finally { stun.close(); }
+    }
+});
+
+cleanupTest('empty device can open a shared vault and sync with its owner but cannot forward it', { tag: '@mesh-cleanup' }, async ({ browser, baseURL, localStun }) => {
     test.setTimeout(210000);
     const server = relay();
     const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
     try {
-        const { a, b, share, openShared, confirmed } = await shareWithEmptyDevice(contexts, server);
+        const { a, b, share, openShared, confirmed } = await shareWithEmptyDevice(contexts, server, localStun);
         const syncWithLaptop = b.getByRole('checkbox', { name: 'Sync Travel with Laptop', exact: true });
         const reverse = shareAll(b);
         const alreadyHere = async () => {
@@ -1743,7 +1754,7 @@ test('empty device can open a shared vault and sync with its owner but cannot fo
         await server.install(third);
         const tablet = await third.newPage();
         await tablet.goto('/next.html');
-        await configure(tablet, 'Tablet', true);
+        await configure(tablet, 'Tablet', true, localStun);
         await settings(a);
         await button(a, 'Pair another device').click();
         await inviteMember(a, tablet);
@@ -1770,12 +1781,12 @@ test('empty device can open a shared vault and sync with its owner but cannot fo
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
-test('only the owner can dissolve a network and the original vault survives', async ({ browser, baseURL }) => {
+cleanupTest('only the owner can dissolve a network and the original vault survives', { tag: '@mesh-cleanup' }, async ({ browser, baseURL, localStun }) => {
     test.setTimeout(105000);
     const server = relay();
     const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
     try {
-        const { a: owner, b: phone, share, openShared } = await shareWithEmptyDevice(contexts, server);
+        const { a: owner, b: phone, share, openShared } = await shareWithEmptyDevice(contexts, server, localStun);
         const dissolve = button(owner, 'Dissolve network');
         const review = owner.getByRole('region', { name: 'Dissolve network', exact: true });
         const confirm = review.getByRole('button', { name: 'Confirm and dissolve', exact: true });

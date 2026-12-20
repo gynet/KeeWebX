@@ -18,6 +18,11 @@ export default defineConfig({
             }
         }
     }, {
+        name: 'webkit-mesh-cleanup',
+        testMatch: '**/next-keewebx-mesh.spec.ts',
+        grep: /@mesh-cleanup/,
+        use: { ...devices['Desktop Safari'] }
+    }, {
         name: 'mobile-webkit-presence',
         testMatch: '**/next-mesh-presence.spec.ts',
         use: { ...devices['iPhone 13'] }

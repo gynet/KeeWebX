@@ -41,3 +41,8 @@ Mobile WebKit emulation does not cover physical iPhone behavior.
 Use `--project=mobile-webkit-presence` with the same config to check saved
 Headless rows after a page resumes, a vault unlocks or IndexedDB closes.
 These tests use synthetic pairings and the browser's own storage.
+
+Use `--project=webkit-mesh-cleanup` to pair isolated WebKit profiles with the
+local STUN responder. The tests download and reopen a withdrawn copy, verify
+that sharing again requires a fresh import, and check that dissolving the
+network preserves the owner's original vault.
