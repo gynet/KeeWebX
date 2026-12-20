@@ -271,6 +271,15 @@ test('paired browsers keep exchanging heartbeats outside Mesh without sharing a 
     test.setTimeout(120000);
     const server = relay();
     const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    const members = (page: Page) => page.getByRole('region', { name: 'Paired devices' });
+    const lastSeen = (page: Page) => members(page).locator('time');
+    const contactTime = (page: Page) => lastSeen(page).evaluate((time: HTMLTimeElement) => time.dateTime);
+    async function openOverview(page: Page) {
+        await button(page, 'Back to vault').click();
+        await activateVaultUtility(page, 'Mesh');
+        await expect(lastSeen(page)).toBeVisible();
+        return Date.parse(await contactTime(page));
+    }
     try {
         const clients = await Promise.all(contexts.map(async (context, i) => {
             await server.install(context);
@@ -289,11 +298,13 @@ test('paired browsers keep exchanging heartbeats outside Mesh without sharing a 
             // The short-lived pairing channel must have finished leaving.
             await expect.poll(() => channels.evaluate(view => view.count())).toBe(1);
         }));
-        const probes = await Promise.all(clients.map(({ channels }) => channels.evaluateHandle(view => view.watch())));
-        await Promise.all(clients.map(async ({ page }) => {
+        const readyAt = await Promise.all(clients.map(async ({ page }) => {
+            const at = await openOverview(page);
             await button(page, 'Back to vault').click();
             await expect(page.locator('.device-sync, .vault-share, .vault-p2p')).toHaveCount(0);
+            return at;
         }));
+        const probes = await Promise.all(clients.map(({ channels }) => channels.evaluateHandle(view => view.watch())));
         // Wait for two real 25-second browser cycles, with scheduling slack.
         await Promise.all(probes.map(async probe => {
             expect(await probe.evaluate(read => read().original)).toBe(true);
@@ -312,7 +323,22 @@ test('paired browsers keep exchanging heartbeats outside Mesh without sharing a 
             await expect(page.locator('.vault-offer')).toHaveCount(0);
             await expect(shareAll(page, local)).not.toBeChecked();
             expect(await probes[i].evaluate(read => read().original)).toBe(true);
+            const acknowledged = await openOverview(page);
+            expect(acknowledged - readyAt[i]).toBeGreaterThanOrEqual(20000);
         }));
+        // A cached contact must survive a reload without an unlocked vault,
+        // but it can never be evidence that the absent peer is online.
+        const [laptop, phone] = clients;
+        await phone.page.close();
+        const page = laptop.page;
+        await expect(members(page)).toContainText('0 of 1 online', { timeout: 40000 });
+        const finalContact = await contactTime(page);
+        await page.reload();
+        await button(page, 'Mesh').click();
+        await expect(members(page)).toContainText('Phone');
+        await expect(members(page)).toContainText('0 of 1 online');
+        await expect(lastSeen(page)).toHaveAttribute('datetime', finalContact);
+        await expect(members(page).locator('[data-presence="online"]')).toHaveCount(0);
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
@@ -2300,3 +2326,76 @@ for (const mode of ['live camera', 'iOS Files']) {
         } finally { await Promise.all([desktop.close(), mobile.close()]); }
     });
 }
+
+test('four browsers keep an offline member removed when a stale peer returns without the owner', async ({ browser, baseURL }) => {
+    test.setTimeout(210000);
+    const server = relay();
+    const names = ['Laptop', 'Phone', 'Tablet', 'Office'];
+    const contexts = await Promise.all(names.map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    const [laptop, phone, tablet, office] = contexts;
+    async function reopen(context: BrowserContext) {
+        const page = await context.newPage();
+        await visitApp(page);
+        await button(page, 'Pair a device').click();
+        return page;
+    }
+    async function expectRoster(page: Page, peers: string[], online: number) {
+        await expectMembers(page, peers);
+        await expect(page.getByText(`${online} of ${peers.length} online`, { exact: true })).toBeVisible({ timeout: 35000 });
+    }
+    try {
+        const pages = await Promise.all(contexts.map(async (context, index) => {
+            await server.install(context);
+            const page = await context.newPage();
+            await visitApp(page);
+            await configure(page, names[index], true);
+            return page;
+        }));
+        const [owner, witness, removed, stale] = pages;
+        await pair(owner, witness);
+        for (const member of [removed, stale]) {
+            await button(owner, 'Pair another device').click();
+            await inviteMember(owner, member, { viaFile: true });
+        }
+        await Promise.all(pages.map((page, i) => expectRoster(page, names.filter((_, j) => i !== j), 3)));
+
+        // Both Tablet and Office miss the removal. Only Phone can relay it after Laptop closes.
+        await Promise.all([removed.close(), stale.close()]);
+        await expectRoster(owner, ['Phone', 'Tablet', 'Office'], 1);
+        const target = owner.locator('.device-sync__peer').filter({ has: owner.getByText('Tablet', { exact: true }) });
+        owner.once('dialog', dialog => dialog.accept());
+        await target.getByRole('button', { name: 'Remove device', exact: true }).click();
+        await Promise.all([
+            expectRoster(owner, ['Phone', 'Office'], 1),
+            expectRoster(witness, ['Laptop', 'Office'], 1)
+        ]);
+        await owner.close();
+        await witness.reload();
+        await button(witness, 'Pair a device').click();
+        await expectRoster(witness, ['Laptop', 'Office'], 0);
+
+        const returning = await reopen(office);
+        await expectRoster(returning, ['Laptop', 'Phone'], 1);
+        // Recheck Phone after the exchange so its original list cannot satisfy the assertion early.
+        await expectRoster(witness, ['Laptop', 'Office'], 1);
+        await expectMemberControls(returning);
+
+        // A lone reload proves Office persisted the update instead of fetching it again.
+        await witness.close();
+        await returning.reload();
+        await button(returning, 'Pair a device').click();
+        await expectRoster(returning, ['Laptop', 'Phone'], 0);
+        const restored = await reopen(phone);
+        await expectRoster(restored, ['Laptop', 'Office'], 1);
+
+        const [original, evicted] = await Promise.all([reopen(laptop), reopen(tablet)]);
+        await expect(button(evicted, 'Finish leaving')).toBeVisible({ timeout: 35000 });
+        await expect(evicted.locator('.device-sync__peer')).toHaveCount(0);
+        await Promise.all([
+            expectRoster(original, ['Phone', 'Office'], 2),
+            expectRoster(restored, ['Laptop', 'Office'], 2),
+            expectRoster(returning, ['Laptop', 'Phone'], 2)
+        ]);
+        expect([...server.addresses]).toEqual(['wss://relay.example.test/']);
+    } finally { await Promise.all(contexts.map(context => context.close())); }
+});
