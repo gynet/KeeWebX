@@ -41,7 +41,7 @@ If the button says **history incomplete**, the file is available but some earlie
 
 Both editors need to join the same shared catalog. Device pairing leaves catalog membership unchanged.
 
-On each device, open **Extensions → KeeWebX Mesh → Shared history catalog**. If both devices already appear as editors, skip setup. Each browser can belong to one catalog.
+On each device, open **Extensions → KeeWebX Mesh → Advanced settings → Shared history catalog**. If both devices already appear as editors, skip setup. Each browser can belong to one catalog.
 
 1. On the first device, choose **Create catalog and invite** or **Invite editor**. Download the invitation or show the code to the other editor.
 2. On the second device, choose **Join with catalog invitation** and select the file or a photo of the code. Keep both pages visible. The invitation expires after ten minutes.

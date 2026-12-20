@@ -2,15 +2,18 @@ import type { Pair, PairFailure } from '@keewebx/p2p/pairing';
 import { deviceNames } from './member-state';
 import type { Device } from './store';
 
-export type PairingFailure = PairFailure | 'locked' | 'duplicate' | 'changed' | 'read-failed' | 'save-failed' | 'unconfirmed';
-export type ConfirmReplacement = (label: Pick<Device, 'name' | 'key'>) => Promise<boolean>;
+export type PairingFailure = PairFailure | 'duplicate' | 'changed' | 'read-failed' | 'save-failed' | 'unconfirmed';
+export type ConfirmReplacement = () => Promise<boolean>;
 
-interface PairingAccess {
-    current(): boolean;
-    canManage(): boolean;
-    confirm?: ConfirmReplacement;
+export interface PairingStore {
     find(key: string): Promise<Device | undefined>;
     commit(device: Device, current: () => boolean, previous?: Device): Promise<Device>;
+}
+
+interface PairingAccess extends PairingStore {
+    current(): boolean;
+    foreground?(): Promise<boolean>;
+    confirm?: ConfirmReplacement;
 }
 
 // A suspended browser can leave an IndexedDB request pending indefinitely.
@@ -29,11 +32,13 @@ async function lookup(read: Promise<Device | undefined>) {
 
 // One record per attempt. The issuer can save as soon as we send join,
 // so resolve any conflict on this device before releasing that message.
-export function pairingRecord(alias: string, access: PairingAccess) {
-    let previous: Device | undefined;
+export function pairingRecord(access: PairingAccess) {
+    // Pause between steps, never inside the bounded device read or a write.
+    const ready = async () => (!access.foreground || await access.foreground()) && access.current();
+    let scanning = false;
+    let approved: { key: string; kind?: 'headless'; previous?: Device } | undefined;
     let installed: Device | undefined;
     let failure: PairingFailure | undefined;
-    const valid = () => access.current() && (!previous || access.canManage());
     function reject(reason: PairingFailure) {
         failure = reason;
         return false;
@@ -41,35 +46,49 @@ export function pairingRecord(alias: string, access: PairingAccess) {
 
     return {
         async beforeJoin(key: string, kind?: 'headless') {
+            if (scanning || !access.current()) return false;
+            scanning = true;
             let existing: Device | undefined;
             try { existing = await lookup(access.find(key)); }
             catch { return reject('read-failed'); }
-            if (!access.current()) return false;
-            if (!existing) return true;
-            if (!access.canManage()) return reject('locked');
+            if (!await ready()) return false;
+            if (!existing) {
+                approved = { key, kind };
+                return true;
+            }
+            if (existing.key !== key) return reject('changed');
             // A fresh Headless invitation follows a one-sided removal.
             // Two browsers may still have both halves of their pairing.
             if (kind !== 'headless' || !access.confirm) return reject('duplicate');
-            if (!await access.confirm({ name: existing.name, key })) return false;
-            if (!access.current() || !access.canManage()) return false;
+            if (!await access.confirm() || !await ready()) return false;
             // Another tab could have changed the pairing while the prompt
             // was open. The write transaction checks the same pair again.
             let latest: Device | undefined;
             try { latest = await lookup(access.find(key)); }
             catch { return reject('read-failed'); }
-            if (latest?.secret !== existing.secret) return reject('changed');
-            previous = existing;
-            return valid();
+            if (!await ready()) return false;
+            if (latest?.key !== key || latest.secret !== existing.secret) return reject('changed');
+            approved = { key, kind, previous: existing };
+            return true;
         },
-        async save(peer: Pair, kind?: 'headless', proposed?: string) {
-            const device = { ...peer, ...deviceNames(alias, proposed), ...(kind ? { kind } : {}) };
+        async save({ key, secret }: Pair, kind?: 'headless', proposed?: string) {
+            // An issuing browser never runs beforeJoin. A scanner must finish
+            // checking exactly the peer and role that reached this step.
+            const requiresApproval = scanning || kind === 'headless';
+            const matches = approved?.key === key && approved.kind === kind;
+            if (!access.current() || (requiresApproval && !matches)) throw Error('inactive pairing');
+            const previous = approved?.previous;
+            const device = { key, secret, ...deviceNames('', proposed), ...(kind ? { kind } : {}) };
             try {
-                installed = await access.commit(device, valid, previous);
+                await access.commit(device, () => access.current(), previous);
             } catch (error) {
                 failure = 'save-failed';
                 throw error;
             }
-            return { device: installed, replaced: !!previous };
+            // Storage preserves private aliases. Pairing can run without an
+            // unlocked vault and may display only labels from this attempt.
+            installed = device;
+            return { device, replaced: !!previous };
         },
         get installed() { return installed; },
         reason(reason?: PairFailure) {

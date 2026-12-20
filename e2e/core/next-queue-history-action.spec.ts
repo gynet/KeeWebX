@@ -21,7 +21,10 @@ test('opening the catalog and rejecting a bad invitation leaves the device uncha
     });
     const before = await savedKeys();
     await page.bringToFront();
+    const advanced = page.getByText('Advanced settings', { exact: true });
     const catalog = page.locator('.device-sync__catalog');
+    await expect(catalog).toHaveCount(0);
+    await advanced.click();
     const toggle = catalog.getByText('Shared history catalog', { exact: true });
     const create = catalog.getByRole('button', { name: 'Create catalog and invite' });
     const join = catalog.getByRole('button', { name: 'Join with catalog invitation' });
@@ -49,6 +52,11 @@ test('opening the catalog and rejecting a bad invitation leaves the device uncha
     await toggle.click();
     await expect(join).toBeEnabled();
     await expect(catalog.getByRole('alert')).toHaveCount(0);
+    await advanced.click();
+    await expect(catalog).toHaveCount(0);
+    await advanced.click();
+    await expect(toggle).toBeVisible();
+    await expect(join).toHaveCount(0);
     await expect(page.locator('.device-sync__peer')).toHaveCount(0);
     expect(await savedKeys()).toEqual(before);
 });
@@ -167,7 +175,7 @@ test('an incomplete publication and a different copy of the same vault have no s
     }
 });
 
-test('offline history repair is visible only for a paired editing member', async ({ page, context }) => {
+test('offline history repair appears only for an editing member inside the advanced catalog', async ({ page, context }) => {
     await simulateOffline(page);
     const { password } = await openSettings(page);
     const other = await context.newPage();
@@ -196,8 +204,15 @@ test('offline history repair is visible only for a paired editing member', async
     const peer = (name: string) => page.locator('.device-sync__peer').filter({ hasText: name });
     const action = { name: 'Repair version history', exact: true, includeHidden: true };
     for (const name of ['Maple', 'Birch', 'Pine']) await expect(peer(name)).toBeVisible();
-    await expect(peer('Pine').getByRole('button', action)).toBeVisible();
-    await expect(peer('Pine').getByRole('button', action)).toBeDisabled();
+    await expect(page.getByRole('button', action)).toHaveCount(0);
+    await page.getByText('Advanced settings', { exact: true }).click();
+    const catalog = page.locator('.device-sync__catalog');
+    await catalog.getByText('Shared history catalog', { exact: true }).click();
+    await expect(catalog.getByText('Pine', { exact: true })).toBeVisible();
+    await expect(catalog.getByText('Maple', { exact: true })).toHaveCount(0);
+    await expect(catalog.getByText('Birch', { exact: true })).toHaveCount(0);
+    await expect(catalog.getByRole('button', action)).toBeVisible();
+    await expect(catalog.getByRole('button', action)).toBeDisabled();
     await expect(page.getByRole('button', action)).toHaveCount(1);
     await enabled.uncheck();
     await expect(page.getByRole('button', action)).toHaveCount(0);

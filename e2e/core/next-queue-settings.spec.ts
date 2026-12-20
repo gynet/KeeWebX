@@ -189,7 +189,8 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
         await member.getByRole('button', { name: 'Save name', exact: true }).click();
         await expect(member.getByLabel('Device type for ' + expected, { exact: true })).toHaveValue('mobile');
         const links = vault.locator('details.vault-links');
-        await expect(links).toHaveJSProperty('open', true);
+        await expect(links).toHaveJSProperty('open', false);
+        await links.locator('summary').click();
         await expect(links.getByRole('checkbox', { name: 'Sync Tasks with ' + expected, exact: true })).toBeChecked();
         await expect(vault.locator('.vault-owner')).toHaveText(['Original owner · Desktop browser (This device)']);
         expect(await member.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

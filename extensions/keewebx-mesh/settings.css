@@ -59,20 +59,19 @@
 
 .device-sync small, .device-sync time { font-size: 13px; line-height: 1.5; }
 .device-sync time { font-variant-numeric: tabular-nums; }
-.device-sync h3, :is(.vault-sharing, .vault-links, .vault-offers) > summary {
+.device-sync h3, :is(.vault-links, .vault-offers) > summary {
     display: flex;
     align-items: center;
     gap: 8px;
 }
 .device-sync h3 { font-size: 15px; }
-.device-sync h3 svg, :is(.vault-sharing, .vault-offers) > summary svg { color: var(--kx-acc); flex: none; }
+.device-sync h3 svg, .vault-offers > summary svg { color: var(--kx-acc); flex: none; }
 .device-sync .device-sync__devices { gap: 8px; }
 .device-sync__peer {
     min-width: 0;
     padding-block: 4px;
 }
 .device-sync__peer + .device-sync__peer { border-top: 1px solid var(--kx-line); }
-.device-sync__peer > div:has(> .device-sync__actions) { display: grid; gap: 6px; padding-block: 4px; }
 .settings .device-sync .device-sync__vault .cardlist__row {
     padding: 6px 0;
     min-height: 44px;
@@ -142,7 +141,7 @@
 .device-sync__vault .cardlist__row time { grid-area: 1 / 2; }
 .device-sync__vault > .vault-owner, .vault-offer > span > small { display: block; color: var(--kx-muted); }
 .vault-offers { border-top: 1px solid var(--kx-line); }
-:is(.vault-sharing, .vault-links, .vault-offers) > summary {
+:is(.vault-links, .vault-offers) > summary {
     font-size: 14px;
     font-weight: 500;
     color: var(--kx-link, var(--kx-acc));
@@ -214,10 +213,10 @@
     color: var(--kx-link, var(--kx-acc));
     border-radius: var(--kx-radius-control);
 }
-:is(.vault-p2p, .vault-sharing, .vault-links, .vault-offers) > summary { list-style: none; }
-:is(.vault-p2p, .vault-sharing, .vault-links, .vault-offers) > summary::-webkit-details-marker { display: none; }
+:is(.vault-p2p, .vault-links, .vault-offers) > summary { list-style: none; }
+:is(.vault-p2p, .vault-links, .vault-offers) > summary::-webkit-details-marker { display: none; }
 .vault-p2p summary:hover { background: var(--kx-bg); }
-:is(.vault-p2p, .vault-sharing, .vault-links, .vault-offers) > summary::after {
+:is(.vault-p2p, .vault-links, .vault-offers) > summary::after {
     content: "";
     flex: none;
     width: 6px;
@@ -227,7 +226,7 @@
     border-bottom: 1.5px solid;
     transform: rotate(45deg);
 }
-:is(.vault-p2p, .vault-sharing, .vault-links, .vault-offers)[open] > summary::after { transform: rotate(225deg); }
+:is(.vault-p2p, .vault-links, .vault-offers)[open] > summary::after { transform: rotate(225deg); }
 .vault-p2p[data-status="confirmed"] summary { color: var(--kx-muted); }
 .vault-p2p[data-status="review"] summary { color: var(--kx-error); }
 .vault-p2p > div {
@@ -248,7 +247,7 @@
 .vault-p2p time { grid-area: 1 / 3; font-variant-numeric: tabular-nums; }
 .vault-p2p small { font-size: inherit; grid-column: 2 / -1; }
 @media (pointer: coarse), (max-width: 760px) {
-    :is(.vault-p2p, .vault-sharing, .vault-links, .vault-offers) > summary, .device-sync .vault-offer > button { min-height: 44px; }
+    :is(.vault-p2p, .vault-links, .vault-offers) > summary, .device-sync .vault-offer > button { min-height: 44px; }
 }
 .vault-p2p button.link, .vault-file-link button.link {
     display: block;

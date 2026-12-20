@@ -17,7 +17,6 @@ function pairingError(reason?: PairingFailure, turnAllowed = false) {
     if (reason === 'expired') return t('This invitation is outside its 10-minute window. Check both device clocks and create a new code.');
     if (reason === 'relay') return t('Could not reach any discovery relay. Check your connection and the relay addresses on both devices, then create a new invitation.');
     if (reason === 'handshake') return t('The secure handshake failed. Create a new invitation and compare the codes again.');
-    if (reason === 'locked') return t('Unlock a saved vault in this browser before pairing this device again.');
     if (reason === 'duplicate') return t('This device is already paired. Check Paired devices on both devices.');
     if (reason === 'changed') return t('The pairing changed while you were confirming. Check Paired devices before trying again.');
     if (reason === 'read-failed') return t('Could not read paired devices in this browser. Check browser storage and try again.');
@@ -71,7 +70,8 @@ function PairingSession({ model, onPaired, onStart }: Props) {
     const progress = phase === 'direct' ? t(sync.turn ? 'Device found. Connecting…' : 'Device found. Connecting directly…') :
         phase === 'retry' ? t('Retrying the connection… Keep both pages visible.') : '';
     const [accepted, setAccepted] = useState(false);
-    const [replacement, setReplacement] = useState('');
+    const [replacement, setReplacement] = useState(false);
+    const [awaitingForeground, setAwaitingForeground] = useState(false);
     const decision = useRef<(replace: boolean) => void>(undefined);
     const [error, setError] = useState('');
     const [reading, setReading] = useState(false);
@@ -85,16 +85,17 @@ function PairingSession({ model, onPaired, onStart }: Props) {
     const camera = useRef<HTMLInputElement>(null);
     const picker = useRef<HTMLInputElement>(null);
     const generation = useRef(0);
-    const job = useRef<Awaited<ReturnType<typeof sync.request>>>(undefined);
+    const job = useRef<Awaited<ReturnType<typeof sync.startPairing>>>(undefined);
     const image = useMemo(() => invitationImage(invite), [invite]);
     function decide(replace: boolean) {
         decision.current?.(replace);
         decision.current = undefined;
-        setReplacement('');
+        setReplacement(false);
     }
     function cancel() {
         generation.current++;
         decide(false);
+        setAwaitingForeground(false);
         pending.current = undefined;
         scan.current?.abort();
         scan.current = undefined;
@@ -106,8 +107,14 @@ function PairingSession({ model, onPaired, onStart }: Props) {
     }
     useLayoutEffect(() => {
         const visibility = () => {
-            if (document.hidden) cancel();
-            else pending.current?.();
+            // The camera and picker belong to this view. Once started, the
+            // device session independently handles the comparison window.
+            if (document.hidden) {
+                if (!job.current) cancel();
+                return;
+            }
+            setAwaitingForeground(false);
+            pending.current?.();
         };
         const unsubscribe = getSessionAccess(model).subscribeInvalidation(cancel);
         document.addEventListener('visibilitychange', visibility);
@@ -157,17 +164,18 @@ function PairingSession({ model, onPaired, onStart }: Props) {
             }
         }
         try {
-            const result = await sync.request(text, '', {
+            const result = await sync.startPairing(text, {
                 current, failed,
                 invite(text) { if (current()) setInvite(text); },
                 retrying() { if (current()) setPhase('retry'); },
                 negotiating() { if (current()) setPhase('direct'); },
                 compare(code) { if (current()) setCode(code); },
-                confirmReplacement(device) {
+                awaitingForeground() { if (current()) setAwaitingForeground(true); },
+                confirmReplacement() {
                     if (!current()) return Promise.resolve(false);
                     return new Promise<boolean>(resolve => {
                         decision.current = resolve;
-                        setReplacement(device.name || t('Device {}', device.key.slice(-6)));
+                        setReplacement(true);
                     });
                 },
                 paired: device => {
@@ -183,13 +191,13 @@ function PairingSession({ model, onPaired, onStart }: Props) {
         input.value = '';
         if (!file) return;
         // A native camera picker can return a file before the page is visible.
-        // Only resume this selection. Hiding an active handshake still cancels it.
+        // Only resume the file selected by the user.
         if (document.hidden) pending.current = () => void start(file);
         else void start(file);
     }
     function activeStep() {
         if (replacement) return <>
-            <p role="status">{t('{} is already paired here. Replacing this pairing stops sharing with this device. Existing vaults and backups are kept.', replacement)}</p>
+            <p role="status">{t('This device is already paired here. Replacing the pairing stops sharing with it. Existing vaults and backups are kept.')}</p>
             <button type="button" class="pill pill--tinted" onClick={() => {
                 setAccepted(true);
                 decide(true);
@@ -215,7 +223,7 @@ function PairingSession({ model, onPaired, onStart }: Props) {
         </>;
         return <p role="status">{progress || t('Connecting to the other device…')}</p>;
     }
-    return <div class="device-sync__pair">
+    return <div class="device-sync__pair" data-awaiting-foreground={awaitingForeground || undefined}>
         {!busy && <>
             <div class="device-sync__choices">
                 <button type="button" class="pill" onClick={() => void start()}>

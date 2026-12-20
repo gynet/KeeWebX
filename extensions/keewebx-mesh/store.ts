@@ -141,6 +141,16 @@ function validateDeviceList(list: Device[]) {
         new Set(list.map(device => device.key)).size === list.length, 'invalid device list');
 }
 
+// Read the roster in the same transaction as the grants. A different tab
+// may have unpaired or replaced a device since the user saw the selection.
+export function assertPaired(store: IDBObjectStore, read: Operation<void>['read'], members: readonly Device[]) {
+    read(store.get(devicesKey), (list: Device[]) => {
+        validateDeviceList(list);
+        const pairs = new Map(list.map(device => [device.key, device.secret]));
+        check(members.every(device => pairs.get(device.key) === device.secret), 'stale pairing');
+    });
+}
+
 export async function devices(): Promise<Device[]> {
     const list = await transaction<Device[] | undefined>(devicesKey);
     if (list === undefined) return [];

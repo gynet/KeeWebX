@@ -7,7 +7,6 @@ import { maxBytes } from '@keewebx/p2p/transport';
 import type { Snapshot, VaultHost } from '@keewebx/sync/exchange';
 import { canSyncVault, createVaultSyncHost, hasSavedVault, readSharedVault, reviewVaultMerge, vaultReadGuard } from 'app/vault-sync-host';
 import { blocksVaultReplacement } from 'app/pending-drafts';
-import { hasManagementAccess } from './management';
 import { openConflictCopies, saved, state, update, type Peer, type VaultState } from './store';
 import { scope } from './enrollment';
 
@@ -16,14 +15,10 @@ export function allowed(model: AppModel) {
         model.settings.canSaveTo && model.settings.canOpen && model.settings.canOpenStorage && model.settings.canOpenSettings && !model.settings.disableOfflineStorage &&
         Storage.cache.enabled && window.top === window;
 }
-// Pairing is an app action. A locked profile may add a new device, but it
-// cannot browse old pairings or disclose anything about its stored vaults.
+// The browser profile owns the device list. Joining, managing and contacting
+// peers all use the app session, even with no vault open.
 export function canPairDevice(model: AppModel) {
-    return allowed(model) && getSessionAccess(model).state === 'open' &&
-        (!model.files.hasOpenFiles() || model.files.some(file => file.active && !file.demo));
-}
-export function canManageDevices(model: AppModel) {
-    return canPairDevice(model) && hasManagementAccess(model);
+    return allowed(model) && getSessionAccess(model).state === 'open';
 }
 export function eligible(model: AppModel, file: FileModel) {
     return allowed(model) && canSyncVault(model, file);

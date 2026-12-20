@@ -23,7 +23,6 @@ const identity = { publicKey: nonce() };
 const device: Device = { name: 'Phone', key: nonce(), secret: nonce() };
 const additional: Device = { name: 'Tablet', key: nonce(), secret: nonce() };
 let installed: Device[];
-let managementAccess: boolean;
 let pendingDraft: FileModel | undefined;
 const readDevices = mock(async () => installed);
 const files = [{ id: 'work', active: true }, { id: 'travel', active: true }] as FileModel[];
@@ -92,7 +91,7 @@ mock.module('comp/app/session-access', () => ({
     })
 }));
 mock.module('../host', () => ({
-    allowed, canManageDevices: () => managementAccess && allowed(), canPairDevice: allowed, eligible: allowed,
+    allowed, canPairDevice: allowed, eligible: (_model: AppModel, file: FileModel) => allowed() && file.active,
     clean: (_model: AppModel, file: FileModel) => allowed() && file !== pendingDraft,
     ownsVault: allowed, vaultHost: reviewHost, reviewPlan: async () => ({ apply: async () => new ArrayBuffer(1) }),
     recoveryGuard: (_model: AppModel, _file: FileModel, current: () => void) => current
@@ -133,6 +132,11 @@ mock.module('../store', () => ({
     grantSecret: async (scope: string) => scope,
     inbox: async (_device: Device, recipient: string) => recipient,
     devices: readDevices, deviceIdentity: async () => identity,
+    assertPaired(_store: unknown, _read: unknown, members: readonly Device[]) {
+        for (const member of members) {
+            if (!installed.some(d => d.key === member.key && d.secret === member.secret)) throw Error('stale pairing');
+        }
+    },
     removalId: (key: string, vault: string) => key + '/' + vault,
     pendingRemovals: scan, clearRemoval: mock(), hasGrant: mock(), withdraw: mock(),
     removeDevice: mock(), addDevice: mock(), pairedDevice: mock(), saveDeviceLabel, saveProposedName,
@@ -149,8 +153,8 @@ mock.module('../store', () => ({
 }));
 const { runtime } = await import('../runtime');
 const { scope } = await import('../enrollment');
-function profile() {
-    return runtime({ files, settings, fileInfos: { get: () => undefined } } as unknown as AppModel);
+function profile(openVaults = files) {
+    return runtime({ files: openVaults, settings, fileInfos: { get: () => undefined } } as unknown as AppModel);
 }
 function turnInput() {
     return {
@@ -173,7 +177,6 @@ async function waitForGuard(vault: string) {
 }
 
 beforeEach(async () => {
-    managementAccess = true;
     readDevices.mockClear();
     installed = [device];
     catalogs.length = 0;
@@ -265,10 +268,9 @@ test('without any shared vault the app maintains one session per paired device, 
     } finally { detach(); }
 });
 
-test('permission to pair a new device does not authorize a background scan of saved pairings', async () => {
-    unshareAll();
-    managementAccess = false;
-    const sync = profile();
+test('storage policy suspends and resumes discovery even when no vaults are open', async () => {
+    settings.disableOfflineStorage = true;
+    const sync = profile([]);
     using clock = deadlineClock();
     const detach = sync.attach();
     try {
@@ -276,11 +278,11 @@ test('permission to pair a new device does not authorize a background scan of sa
         await Promise.resolve();
         expect(readDevices).not.toHaveBeenCalled();
         expect(catalogs).toHaveLength(0);
-        managementAccess = true;
+        settings.disableOfflineStorage = false;
         clock.advance(2000);
         await waitForCatalog();
         expect(catalogs[0].key).toBe(device.key);
-        managementAccess = false;
+        settings.disableOfflineStorage = true;
         clock.advance(2000);
         expect(catalogs[0].hooks.current()).toBe(false);
         expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
@@ -297,13 +299,13 @@ test('a permission change while opening a catalog cannot leave a stopped channel
     try {
         await waitForCatalog();
         const old = catalogs[0];
-        managementAccess = false;
+        settings.disableOfflineStorage = true;
         opening.resolve();
         await Bun.sleep(0);
         expect(old.stop).toHaveBeenCalledTimes(1);
 
         // Access was restored before the next periodic scan could see the change.
-        managementAccess = true;
+        settings.disableOfflineStorage = false;
         expect(old.hooks.current()).toBe(false);
         clock.advance(2000);
         await waitForCatalog(2);
@@ -314,28 +316,50 @@ test('a permission change while opening a catalog cannot leave a stopped channel
     } finally { opening.resolve(); detach(); }
 });
 
-test('a first import can reach the newly paired device only while its view is open', async () => {
-    unshareAll();
-    managementAccess = false;
-    installed = [device, additional];
-    const sync = profile();
+test('a browser with no open vaults keeps every paired device online independently of the picker', async () => {
+    installed = [device, { ...additional, kind: 'headless' }];
+    const sync = profile([]);
     using clock = deadlineClock();
     const detach = sync.attach();
     try {
-        const observer = { changed: mock(), received: mock() };
-        const other = sync.peerSessions.observe(device, observer);
-        const leave = sync.peerSessions.observe(additional, { ...observer, firstImport: () => true });
-        clock.advance(2000);
-        await waitForCatalog();
-        expect(catalogs.map(room => room.key)).toEqual([additional.key]);
-        ready(catalogs[0].hooks);
-        expect(sync.peerSessions.status(additional.key)).toBe('online');
+        await waitForCatalog(2);
+        expect(catalogs.map(room => room.key)).toEqual([device.key, additional.key]);
+        for (const room of catalogs) ready(room.hooks);
+        const leave = sync.peerSessions.observe(device, { changed: mock(), received: mock() });
         leave();
-        expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
-        expect(catalogs[0].hooks.current()).toBe(false);
         clock.advance(8000);
-        expect(catalogs).toHaveLength(1);
-        other();
+        expect(catalogs).toHaveLength(2);
+        expect(connections.size).toBe(0);
+        for (const room of catalogs) {
+            expect(room.stop).not.toHaveBeenCalled();
+            expect(sync.peerSessions.status(room.key)).toBe('online');
+        }
+    } finally { detach(); }
+});
+
+test('closing a shared vault refreshes only the affected listing and clears its receipt', async () => {
+    installed = [{ ...device, kind: 'headless' }, additional];
+    const file = { ...files[0] } as FileModel;
+    const sync = profile([file]);
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [shared, other] = catalogs;
+        ready(shared.hooks);
+        ready(other.hooks);
+        const head = nonce();
+        shared.hooks.stored!(file, head);
+        expect(sync.peerSessions.confirmed(device.key, file, head)).toBe(true);
+        file.active = false;
+        clock.advance(2000);
+        await waitForCatalog(3);
+        expect(catalogs[2].key).toBe(device.key);
+        expect(shared.stop).toHaveBeenCalledTimes(1);
+        shared.hooks.stored!(file, head);
+        expect(sync.peerSessions.confirmed(device.key, file, head)).toBe(false);
+        expect(other.stop).not.toHaveBeenCalled();
+        expect(sync.peerSessions.status(additional.key)).toBe('online');
     } finally { detach(); }
 });
 
@@ -776,7 +800,7 @@ test('new browser shares use the existing catalog and subsequent saves stay on t
     try {
         await waitForCatalog(2);
         for (const room of catalogs) ready(room.hooks);
-        await sync.allowCopy(file, device, true);
+        await sync.allowCopies(file, [device], true);
         expect(catalogs[0].refresh).toHaveBeenCalledWith(id);
         file.editSeq = 1;
         clock.advance(2000);
@@ -785,6 +809,55 @@ test('new browser shares use the existing catalog and subsequent saves stay on t
         expect(catalogs).toHaveLength(2);
         for (const room of catalogs) expect(room.stop).not.toHaveBeenCalled();
     } finally { file.editSeq = stamp; detach(); }
+});
+
+test('one share adds browser and Headless grants together and stops both without altering another vault', async () => {
+    unshareAll();
+    installed = [device, { ...additional, kind: 'headless' }];
+    streaming = true;
+    const [file, sibling] = files;
+    const sync = profile();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        for (const room of catalogs) ready(room.hooks);
+        await sync.allowCopies(file, installed, true);
+        const record = records.get(file.id)!;
+        const expected = await Promise.all(installed.map(async member => ({
+            key: member.key, id: await offerId(member, file.id), sync: true
+        })));
+        expect(record.copyGrants).toEqual(expected);
+        expect(record.peers.map(p => p.key)).toEqual(installed.map(d => d.key));
+        for (const [index, room] of catalogs.entries()) {
+            expect(room.refresh).toHaveBeenCalledWith(expected[index].id);
+            expect(room.stop).not.toHaveBeenCalled();
+        }
+        await sync.allowCopies(file, installed, false);
+        expect(record.copyGrants).toEqual([]);
+        expect(record.peers.every(p => p.paused)).toBe(true);
+        expect(pending.map(p => p.key)).toEqual(installed.map(d => d.key));
+        expect(records.get(sibling.id)).toEqual({ peers: [], copyGrants: [] });
+    } finally { detach(); }
+});
+
+test('a changed pairing during a bulk share leaves existing grants intact and no partial additions', async () => {
+    installed = [device, additional];
+    const [file] = files;
+    records.get(file.id)!.peers[0].grantId = nonce();
+    const before = structuredClone(records.get(file.id));
+    const sync = profile();
+    const detach = sync.attach();
+    const held = Promise.withResolvers<void>();
+    try {
+        await waitForCatalog(2);
+        holdWrite = held.promise;
+        const change = sync.allowCopies(file, installed, true);
+        installed = [device, { ...additional, secret: nonce() }];
+        held.resolve();
+        await expect(change).rejects.toThrow('stale pairing');
+        expect(records.get(file.id)).toEqual(before);
+        expect(pending).toEqual([]);
+    } finally { held.resolve(); detach(); }
 });
 
 test('an existing browser grant omitted during a draft is offered once when the vault becomes clean', async () => {
@@ -830,7 +903,7 @@ test('a new share and each saved version refresh only the authorized node withou
         file.editSeq = 1;
         clock.advance(2000);
         expect(catalogs).toHaveLength(2);
-        await sync.allowCopy(file, device, true);
+        await sync.allowCopies(file, [device], true);
         expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
         clock.advance(2000);
         await Promise.resolve(); // The newly opened channel has returned to the runtime.
@@ -884,7 +957,7 @@ test('a slow withdrawal holds only the affected peer until its old grant is gone
         await waitForCatalog(2);
         ready(catalogs[1].hooks);
         holdWrite = held.promise;
-        const pending = sync.allowCopy(files[0], device, false);
+        const pending = sync.allowCopies(files[0], [device], false);
         expect(catalogs[0].hooks.current()).toBe(false);
         clock.advance(6000);
         await Promise.resolve();
@@ -1208,7 +1281,7 @@ test('withdrawal suspends the selected vault before persistence and wakes idle n
         guard('send');
         let commit!: () => void;
         holdWrite = new Promise<void>(resolve => { commit = resolve; });
-        const withdrawal = sync.allowCopy(files[0], device, false);
+        const withdrawal = sync.allowCopies(files[0], [device], false);
         expect(() => guard('send')).toThrow();
         expect(() => guard('apply')).toThrow();
         sibling('send');
@@ -1252,7 +1325,7 @@ test('policy denial immediately ends pairing, notice listeners and the temporary
         sync.allowTurn(turnInput());
         const grant = sync.turn!;
         const failed = mock(() => {});
-        await sync.request(undefined, 'Test', {
+        await sync.startPairing(undefined, {
             current: () => true, invite() {}, compare() {}, paired() {}, retrying() {}, failed
         });
         await waitForRooms(3);
@@ -1276,14 +1349,14 @@ test('offline cancels both invitation rooms and reconnect starts only authorized
     const failed = mock(() => {});
     const events = { current: () => true, invite() {}, compare() {}, paired() {}, retrying() {}, failed };
     try {
-        await sync.request(undefined, 'Test', events);
+        await sync.startPairing(undefined, events);
         await waitForRooms(3);
         browser.dispatchEvent(new Event('offline'));
         expect(rooms.size).toBe(0);
         expect(failed).toHaveBeenCalledTimes(1);
         browser.dispatchEvent(new Event('online'));
         await waitForRooms(1);
-        const next = await sync.request(undefined, 'Test', events);
+        const next = await sync.startPairing(undefined, events);
         expect(rooms.size).toBe(3);
         next.stop();
     } finally { detach(); }

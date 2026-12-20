@@ -16,7 +16,8 @@ declare global {
 
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).filter({ visible: true });
 const row = (p: Page, title: string) => p.locator('.entry-row').filter({ hasText: title });
-const checkbox = (p: Page, vault: string) => p.getByRole('checkbox', { name: new RegExp('Sync ' + vault + ' with') });
+const checkbox = (p: Page, vault: string) =>
+    p.getByRole('checkbox', { name: new RegExp('^Sync ' + vault + ' with '), includeHidden: true });
 const password = 'test-only';
 async function vault(name: string) {
     kdbx.CryptoEngine.setArgon2Impl(argon2);
@@ -68,20 +69,19 @@ async function renameSelf(page: Page, name: string) {
 }
 
 const vaultPanel = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
-async function openVaultSection(page: Page, vault: string, section: 'sharing' | 'links') {
-    const panel = vaultPanel(page, vault).locator('details.vault-' + section);
+const shareAll = (page: Page, vault = 'Travel') =>
+    vaultPanel(page, vault).locator('.vault-sharing').getByRole('checkbox', { name: 'Share ' + vault + ' with all members', exact: true });
+
+async function linkCopies(page: Page, vault = 'Travel') {
+    const panel = vaultPanel(page, vault).locator('details.vault-links');
     const summary = panel.locator(':scope > summary');
-    await expect(summary).toContainText(section === 'sharing' ? 'Manage sharing' : 'Link existing copies');
+    await expect(summary).toHaveText('Link existing copies');
     if (!await panel.evaluate((el: HTMLDetailsElement) => el.open)) await summary.click();
     await expect(panel).toHaveJSProperty('open', true);
     return panel;
 }
 
-const manageSharing = (page: Page, vault = 'Travel') => openVaultSection(page, vault, 'sharing');
-const linkCopies = (page: Page, vault = 'Travel') => openVaultSection(page, vault, 'links');
-
 async function expectStopped(page: Page, timeout = 30000) {
-    // The last selected link collapses when the remote stop arrives.
     const stopped = vaultPanel(page, 'Travel').getByText('Sync stopped on the other device', { exact: true });
     await expect(stopped).toBeAttached({ timeout });
     await linkCopies(page);
@@ -106,7 +106,7 @@ async function configure(p: Page, name: string, fresh = false, stun = '') {
 }
 async function pair(a: Page, b: Page, beforeConfirm?: () => Promise<void>, viaFile = false) {
     await button(a, 'Invite device Show QR code').click();
-    const picker = b.locator('.device-sync input[type=file]').last();
+    const picker = b.locator('.device-sync__pair input[type=file]:not([capture])');
     if (viaFile) {
         const download = a.waitForEvent('download');
         await button(a, 'Download invitation').click();
@@ -161,10 +161,9 @@ test('a paired device updates its name live while a local alias takes priority',
         await expect(peer).toHaveText('Phone');
         await expect(phone.locator('.device-sync__member-name strong')).toHaveText('Laptop');
         await expect(laptop.getByText('1 of 1 online', { exact: true })).toBeVisible({ timeout: 20000 });
-        const sharing = await manageSharing(laptop);
         await renameSelf(phone, 'Travel phone');
         await expect(peer).toHaveText('Travel phone');
-        await expect(sharing.getByLabel('Share Travel with Travel phone', { exact: true })).not.toBeChecked();
+        await expect(shareAll(laptop)).not.toBeChecked();
 
         const alias = laptop.getByLabel('Device name', { exact: true });
         await button(laptop, 'Rename Travel phone').click();
@@ -178,7 +177,7 @@ test('a paired device updates its name live while a local alias takes priority',
         await alias.fill('');
         await button(laptop, 'Save name').click();
         await expect(peer).toHaveText('Work phone');
-        await expect(sharing.getByLabel('Share Travel with Work phone', { exact: true })).not.toBeChecked();
+        await expect(shareAll(laptop)).not.toBeChecked();
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
@@ -268,7 +267,7 @@ test('paired browsers keep exchanging heartbeats outside Mesh without sharing a 
             await expect(page.locator('.device-sync__vault')).toHaveCount(1);
             await expect(vaultPanel(page, local)).toBeVisible();
             await expect(page.locator('.vault-offer')).toHaveCount(0);
-            await expect((await manageSharing(page, local)).getByRole('checkbox')).not.toBeChecked();
+            await expect(shareAll(page, local)).not.toBeChecked();
             expect(await probes[i].evaluate(read => read().original)).toBe(true);
         }));
     } finally { await Promise.all(contexts.map(context => context.close())); }
@@ -544,7 +543,7 @@ test('a relay outage before the scan keeps the original QR reachable on the firs
         await button(issuer, 'Invite device Show QR code').click();
         const image = await issuer.locator('.device-sync img').screenshot();
         await expect.poll(() => server.clients.size).toBe(1);
-        await scanner.locator('.device-sync input[type=file]').last()
+        await scanner.locator('.device-sync__pair input[type=file]:not([capture])')
             .setInputFiles({ name: 'invite.png', mimeType: 'image/png', buffer: image });
         const code = (page: Page) => page.locator('.device-sync__code');
         await Promise.all([issuer, scanner].map(page => expect(code(page)).toBeVisible({ timeout: 12000 })));
@@ -578,7 +577,7 @@ test('a lost offer recovers with bundled ICE on the same invitation and still re
         const image = a.locator('.device-sync img');
         const photo = await image.screenshot();
         const original = await image.getAttribute('src');
-        await b.locator('.device-sync input[type=file]').last()
+        await b.locator('.device-sync__pair input[type=file]:not([capture])')
             .setInputFiles({ name: 'invite.png', mimeType: 'image/png', buffer: photo });
         await expect.poll(() => dropped, { timeout: 12000 }).toBeGreaterThan(0);
         await b.clock.fastForward(26000);
@@ -596,7 +595,7 @@ test('a lost offer recovers with bundled ICE on the same invitation and still re
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
-test('a new import cannot reveal or remove devices paired with a locked profile', async ({ browser, baseURL }) => {
+test('a new import keeps the same paired devices without exposing the locked vault', async ({ browser, baseURL }) => {
     test.setTimeout(90000);
     const server = relay();
     const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
@@ -615,14 +614,16 @@ test('a new import cannot reveal or remove devices paired with a locked profile'
         await button(a, 'Back to vault').click();
         await activateVaultUtility(a, 'Lock');
         await open(a, await vault('Unrelated'));
-        const expectHidden = async () => {
+        async function expectUnrelatedVault() {
             await settings(a);
-            await expect(a.getByText(/To see earlier pairings, unlock the original copy/)).toBeVisible();
-            await expect(button(a, 'Invite device Show QR code')).toBeVisible();
-            await expect(button(a, 'Remove device')).toHaveCount(0);
-            await expect(a.getByText('Private phone', { exact: true })).toHaveCount(0);
-        };
-        await expectHidden();
+            await expect(name).toBeVisible();
+            await expect(button(a, 'Pair another device')).toBeVisible();
+            await expect(button(a, 'Remove device')).toBeVisible();
+            await expect(button(a, 'Unlock a saved vault')).toHaveCount(0);
+            await expect(vaultPanel(a, 'Original')).toHaveCount(0);
+            await expect(shareAll(a, 'Unrelated')).not.toBeChecked();
+        }
+        await expectUnrelatedVault();
         await a.reload();
         const unlock = async (vaultName: string) => {
             await a.locator('[data-vault="' + vaultName + '"]').click();
@@ -631,7 +632,7 @@ test('a new import cannot reveal or remove devices paired with a locked profile'
             await expect(row(a, vaultName + ' Maps')).toBeVisible();
         };
         await unlock('Unrelated');
-        await expectHidden();
+        await expectUnrelatedVault();
         await button(a, 'Back to vault').click();
         await activateVaultUtility(a, 'Lock');
         await unlock('Original');
@@ -789,7 +790,11 @@ test('one pairing, explicit vault consent, interruption, conflict review and loc
         await expect(a.getByRole('region', { name: 'Work', exact: true }).getByText(/Conflict copies/)).toHaveCount(0);
         await back();
         await both(p => activateVaultUtility(p, 'Lock'));
-        await expect.poll(() => server.clients.size).toBe(0);
+        await both(async p => {
+            await button(p, 'Pair a device').click();
+            await expect(p.getByText('1 of 1 online', { exact: true })).toBeVisible({ timeout: 30000 });
+            await expect(p.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
+        });
         expect([...server.addresses]).toEqual(['wss://relay.example.test/']);
         await both(async p => {
             const counts = await p.evaluate(() => window.syncIceCounts);
@@ -940,6 +945,7 @@ test('three profiles reconnect, protect an active draft and stop one sync on bot
         await expect(row(phone, 'New tickets')).toBeVisible({ timeout: 30000 });
         await settings(laptop);
         await confirmed(2);
+        await linkCopies(laptop);
         await tabletGrant.click();
         await confirmed(1);
         await expect(tablet.locator('.vault-p2p')).toHaveCount(0, { timeout: 30000 });
@@ -1053,9 +1059,8 @@ test('Mesh and a linked file are exclusive per vault without losing the pairing'
         await settings(a);
         await expect(a.getByText('Unlink this file to use Mesh. Your browser copy and the file on disk are kept.')).toBeVisible();
         await expect(checkbox(a, 'Travel')).toHaveCount(0);
-        await expect(a.getByRole('checkbox', { name: 'Share Travel with Phone' })).toHaveCount(0);
-        await manageSharing(a, 'Work');
-        await expect(a.getByRole('checkbox', { name: 'Share Work with Phone' })).toBeVisible();
+        await expect(shareAll(a)).toHaveCount(0);
+        await expect(shareAll(a, 'Work')).toBeVisible();
         await expect(button(a, 'Remove device')).toBeVisible();
         await button(a, 'Back to vault').click();
         await local.click();
@@ -1064,10 +1069,12 @@ test('Mesh and a linked file are exclusive per vault without losing the pairing'
         await linkCopies(a);
         await expect(checkbox(a, 'Travel')).toBeVisible();
         await expect(checkbox(a, 'Travel')).not.toBeChecked();
+        await linkCopies(a, 'Work');
         await expect(checkbox(a, 'Work')).toBeChecked();
         await settings(b);
         await expectStopped(b);
         await expect(checkbox(b, 'Travel')).not.toBeChecked();
+        await linkCopies(b, 'Work');
         await expect(checkbox(b, 'Work')).toBeChecked();
         await expect(button(b, 'Remove device')).toBeVisible();
     } finally { await Promise.all(contexts.map(context => context.close())); }
@@ -1110,9 +1117,9 @@ async function shareWithEmptyDevice(contexts: BrowserContext[], server: ReturnTy
         await expect(page.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
         await expect(page.getByText('1 of 1 online', { exact: true })).toBeVisible();
     }
-    await expect(local.locator('details.vault-sharing')).toHaveJSProperty('open', false);
-    const sharing = await manageSharing(a);
-    const share = sharing.getByRole('checkbox', { name: 'Share Travel with Phone', exact: true });
+    await expect(local.locator('.vault-sharing').getByRole('checkbox')).toHaveCount(1);
+    const share = shareAll(a);
+    await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await share.click();
     await expect(share).toBeChecked();
@@ -1129,6 +1136,53 @@ async function shareWithEmptyDevice(contexts: BrowserContext[], server: ReturnTy
     }));
     return { a, b, share, openShared, confirmed };
 }
+
+test('one vault checkbox shares with both members and withdraws both offers', async ({ browser, baseURL }) => {
+    test.setTimeout(120000);
+    const server = relay();
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    try {
+        const { a: owner, b: phone, share, openShared } = await shareWithEmptyDevice(contexts, server);
+        const third = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+        contexts.push(third);
+        await server.install(third);
+        const tablet = await third.newPage();
+        await tablet.goto('/next.html');
+        await tablet.locator('#open-demo').click();
+        await configure(tablet, 'Tablet');
+        await button(owner, 'Pair another device').click();
+        await pair(owner, tablet, undefined, true);
+        await expect(owner.getByText('2 of 2 online', { exact: true })).toBeVisible({ timeout: 30000 });
+        await expect(tablet.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
+        await expect(tablet.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
+
+        // The new pairing must not inherit the grant the phone already has.
+        await expect(openShared).toBeVisible();
+        await expect(share).toHaveJSProperty('indeterminate', true);
+        const stop = vaultPanel(owner, 'Travel').getByRole('button', { name: 'Stop sharing', exact: true });
+        await stop.click();
+        await expect(openShared).toHaveCount(0, { timeout: 30000 });
+        await expect(share).toHaveJSProperty('indeterminate', false);
+        await expect(share).not.toBeChecked();
+        await expect(stop).toHaveCount(0);
+
+        await share.click();
+        await expect(share).toBeChecked();
+        await expect(share).toHaveJSProperty('indeterminate', false);
+        await expect(owner.getByText('2 selected · 0 synced before · 0 confirmed this version')).toBeVisible();
+        for (const device of [phone, tablet]) {
+            await expect(button(device, 'Open shared vault')).toBeVisible({ timeout: 30000 });
+            await expect(device.locator('.vault-offer')).toContainText('Original owner · Laptop');
+        }
+        await share.click();
+        await expect(share).not.toBeChecked();
+        for (const device of [phone, tablet]) {
+            await expect(device.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
+            await expect(device.locator('.vault-offer')).toHaveCount(0);
+        }
+        await expect(owner.getByText('2 of 2 online', { exact: true })).toBeVisible();
+    } finally { await Promise.all(contexts.map(context => context.close())); }
+});
 
 test('withdrawing an unopened share removes the offer and stops owner sync', async ({ browser, baseURL }) => {
     test.setTimeout(100000);
@@ -1261,9 +1315,8 @@ test('empty device can open a shared vault and sync with its owner but cannot fo
     try {
         const { a, b, share, openShared, confirmed } = await shareWithEmptyDevice(contexts, server);
         const syncWithLaptop = b.getByRole('checkbox', { name: 'Sync Travel with Laptop', exact: true });
-        const reverse = b.getByRole('checkbox', { name: 'Share Travel with Laptop' });
+        const reverse = shareAll(b);
         const alreadyHere = async () => {
-            await manageSharing(a);
             await linkCopies(b);
             await expect(share).toBeChecked();
             await expect(a.getByText('Shared with Phone', { exact: true })).toBeVisible();
@@ -1342,7 +1395,6 @@ test('empty device can open a shared vault and sync with its owner but cannot fo
         await expect(vaultPanel(b, 'Travel').locator('.vault-owner')).toHaveText('Original owner · Laptop');
         await expect(reverse).toHaveCount(0);
         await expect(b.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
-        await manageSharing(a);
         await share.click();
         await alreadyHere();
         await expect(a.getByText('1 selected · 1 synced before · 0 confirmed this version')).toBeVisible();
@@ -1366,14 +1418,14 @@ test('empty device can open a shared vault and sync with its owner but cannot fo
         await pair(b, tablet);
         await expect(button(b, 'Remove device')).toHaveCount(2);
         await expect(tablet.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
-        await expect(b.getByRole('checkbox', { name: 'Share Travel with Tablet' })).toHaveCount(0);
+        await expect(reverse).toHaveCount(0);
+        await linkCopies(b);
         await expect(b.getByRole('checkbox', { name: 'Sync Travel with Tablet' })).toHaveCount(0);
         await expect(syncWithLaptop).toBeChecked();
         await expect(b.getByText('1 selected · 1 synced before · 1 confirmed this version')).toBeVisible({ timeout: 30000 });
 
         // The recipient can also stop sync without losing the received vault.
         await syncWithLaptop.click();
-        await expect(vaultPanel(b, 'Travel').locator('details.vault-links')).toHaveJSProperty('open', false);
         await linkCopies(b);
         await expect(syncWithLaptop).not.toBeChecked();
         await expect(a.locator('.vault-p2p')).toHaveCount(0, { timeout: 30000 });
@@ -1412,8 +1464,7 @@ test('either peer can share, and unrelated vaults with the same name stay separa
             };
         }));
         await expect(b.locator('body')).toHaveAttribute('data-negotiating', 'true', { timeout: 20000 });
-        const sharing = await manageSharing(b);
-        const share = sharing.getByRole('checkbox', { name: 'Share Travel with Laptop' });
+        const share = shareAll(b);
         await share.click();
         await expect(share).toBeChecked();
         await b.evaluate(() => { window.dispatchEvent(new Event('resume-ice')); });
@@ -1449,10 +1500,10 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await expect(row(a, 'Phone maps')).toHaveCount(0);
         await expect(original.locator('.vault-p2p')).toHaveCount(0);
         await settings(a);
-        await manageSharing(a);
         await linkCopies(a);
-        await expect(a.getByRole('checkbox', { name: 'Share Travel with Phone' })).toBeVisible();
-        await expect(a.getByRole('checkbox', { name: 'Share Travel (2) with Phone' })).toHaveCount(0);
+        await expect(shareAll(a)).toBeVisible();
+        await expect(shareAll(a, 'Travel (2)')).toHaveCount(0);
+        await linkCopies(a, 'Travel (2)');
         await expect(a.getByRole('checkbox', { name: 'Sync Travel with Phone' })).not.toBeChecked();
         await expect(a.getByRole('checkbox', { name: 'Sync Travel (2) with Phone' })).toBeChecked();
         await button(a, 'Back to vault').click();
@@ -1461,8 +1512,9 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         await expect(button(a, 'Pair a device')).toBeVisible();
         await button(a, 'Extensions').click();
         await button(a, 'Mesh').click();
-        await expect(a.getByText('To see paired devices, unlock a saved vault under Your vaults.')).toBeVisible();
-        await expect(a.locator('.device-sync__peer')).toHaveCount(0);
+        const names = a.locator('.device-sync__member-name strong');
+        await expect(names).toHaveText(['Phone']);
+        await expect(button(a, 'Unlock a saved vault')).toHaveCount(0);
         await expect(a.locator('.device-sync__vault')).toHaveCount(0);
         const fresh = await browser.newContext({ baseURL, serviceWorkers: 'block' });
         contexts.push(fresh);
@@ -1470,20 +1522,19 @@ test('either peer can share, and unrelated vaults with the same name stay separa
         const c = await fresh.newPage();
         await c.goto('/next.html');
         await configure(c, 'Tablet', true);
+        await button(a, 'Pair another device').click();
         await pair(a, c, undefined, true);
-        await expect(a.getByText(/Pairing saved. Unlock a previously saved vault/)).toBeVisible();
-        await expect(a.locator('.device-sync__peer')).toHaveCount(1);
-        await expect(a.locator('.device-sync__peer')).toContainText('Tablet');
-        await expect(a.locator('.device-sync__peer')).not.toContainText('Phone');
+        await expect(names).toHaveText(['Phone', 'Tablet']);
         await expect(c.getByText('No vaults shared yet.')).toBeVisible({ timeout: 30000 });
         await expect(c.locator('.device-sync')).not.toContainText('Travel');
 
-        // A pairing completed on the locked start screen must outlive that
-        // panel. Unlock the original browser copy before reading the list.
+        // Both original and new pairings survive a reload before either vault opens.
         await a.reload();
         await button(a, 'Pair a device').click();
-        await expect(a.locator('.device-sync__peer')).toHaveCount(0);
-        await button(a, 'Unlock a saved vault').click();
+        await expect(names).toHaveText(['Phone', 'Tablet']);
+        await expect(a.locator('.device-sync__vault')).toHaveCount(0);
+        await expect(button(a, 'Unlock a saved vault')).toHaveCount(0);
+        await a.reload();
         await a.locator('[data-vault="Travel"]').click();
         await a.locator('#password').fill(password);
         await a.locator('#unlock').click();
@@ -1526,8 +1577,7 @@ test('offline vault removal and unpair notify the peer without deleting other co
             };
         }));
         await pair(a, b);
-        const sharing = await manageSharing(b);
-        const share = sharing.getByRole('checkbox', { name: 'Share Travel with Laptop' });
+        const share = shareAll(b);
         await share.click();
         await expect(share).toBeChecked();
         // Laptop imported this copy separately. Seeing Phone's offer doesn't opt Laptop in.
@@ -1548,7 +1598,7 @@ test('offline vault removal and unpair notify the peer without deleting other co
         }));
         const status = (name: string) => a.locator('.open-vaults__item').filter({ hasText: name }).locator('.vault-p2p summary');
         await activateVaultUtility(b, 'Lock');
-        await expect(status('Travel')).toHaveText('Mesh · Waiting for device', { timeout: 15000 });
+        await expect(status('Travel')).toHaveText('Mesh · 0 of 1 confirmed', { timeout: 30000 });
         await contexts[1].setOffline(true);
         const remove = b.getByRole('button', { name: 'Remove Travel.kdbx from this browser' });
         await b.locator('.vault-row-wrap').filter({ has: remove }).hover();
@@ -1559,7 +1609,7 @@ test('offline vault removal and unpair notify the peer without deleting other co
         await remove.click();
         await expect(remove).toHaveCount(0);
         expect(await pending()).toBe(1);
-        await expect(status('Travel')).toHaveText('Mesh · Waiting for device');
+        await expect(status('Travel')).toHaveText('Mesh · Waiting for device', { timeout: 30000 });
         await contexts[1].setOffline(false);
         await expect(status('Travel')).toHaveCount(0, { timeout: 35000 });
         await expect.poll(pending, { timeout: 10000 }).toBe(0);
@@ -1574,13 +1624,14 @@ test('offline vault removal and unpair notify the peer without deleting other co
         await settings(a);
         await expectStopped(a);
         await expect(checkbox(a, 'Travel')).not.toBeChecked();
+        await linkCopies(a, 'Work');
         await expect(checkbox(a, 'Work')).toBeChecked();
         await activateVaultUtility(b, 'Open another vault');
         await open(b, travel);
         await settings(b);
-        await manageSharing(b);
         await linkCopies(b);
         await expect(checkbox(b, 'Travel')).not.toBeChecked();
+        await linkCopies(b, 'Work');
         await expect(checkbox(b, 'Work')).toBeChecked();
         await expect(share).not.toBeChecked();
         await expect(button(b, 'Remove device')).toHaveCount(1);
@@ -1636,7 +1687,8 @@ for (const legacy of [false, true]) {
             if (legacy) await contexts[1].setOffline(true);
             await activateVaultUtility(b, 'Lock');
             await expect(confirmed).toHaveCount(0, { timeout: 15000 });
-            await expect(a.locator('.device-sync').getByText('Waiting for the other device')).toBeVisible();
+            const waiting = legacy ? 'Waiting for the other device' : 'Waiting for vault confirmation';
+            await expect(a.locator('.device-sync').getByText(waiting)).toBeVisible({ timeout: 30000 });
             await expect(checkbox(a, 'Travel')).toBeChecked();
             const remove = b.getByRole('button', { name: 'Remove Travel.kdbx from this browser' });
             await b.locator('.vault-row-wrap').filter({ has: remove }).hover();

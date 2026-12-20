@@ -11,7 +11,7 @@ function suites(workspace: string, ...names: string[]) {
 
 const modules = new Map([
     ['pairing', [
-        ...suites(mesh, 'catalog-invitation', 'mesh-invitation'),
+        ...suites(mesh, 'catalog-invitation', 'mesh-invitation', 'pairing-focus', 'pairing-record', 'device-pairing'),
         ...suites('shared/p2p', 'pairing', 'device-names')
     ]],
     ['members', [

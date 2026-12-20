@@ -3,7 +3,7 @@ import { t } from 'app/i18n';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { VaultRevision } from '@keewebx/sync/revision';
-import { canManageDevices, clean, ownsVault, recoveryGuard } from './host';
+import { canPairDevice, clean, ownsVault, recoveryGuard } from './host';
 import { previewPublication, publishBranchHistory, type Publication } from './network/publication';
 import { runtime } from './runtime';
 import { cacheDb } from './store';
@@ -33,10 +33,10 @@ export function HistoryPublication({ model, file, vaultId, head, revisions }: Pr
         setPreview(undefined);
         setStatus('idle');
         async function inspect() {
-            if (!canManageDevices(model)) return;
+            if (!canPairDevice(model)) return;
             const current = recoveryGuard(model, file, () => {
                 signal.throwIfAborted();
-                if (!sync.config.enabled || file.editSeq !== editSeq || !canManageDevices(model) ||
+                if (!sync.config.enabled || file.editSeq !== editSeq || !canPairDevice(model) ||
                     !ownsVault(model, file) || !clean(model, file)) throw Error('history changed');
             });
             const history = { fileId, vaultId, current };

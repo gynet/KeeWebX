@@ -9,6 +9,7 @@ import { openSyncPanel } from '../core/queue-editor';
 
 const password = 'disposable fixture';
 const deviceName = 'Headless';
+const localAlias = 'Personal backup node';
 const browserName = 'Test browser';
 const deliveryEvents = new Set([
     'discovery.started', 'webrtc.direct', 'webrtc.relay', 'peer.online', 'peer.offline',
@@ -205,22 +206,16 @@ test.beforeEach(async ({ page }) => {
 
 function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
     const panel = page.locator('.device-sync__pair');
+    const comparison = panel.locator('.device-sync__code');
     const devices = page.getByRole('region', { name: 'Paired devices' });
     const member = devices.locator('.device-sync__member-name strong');
     const status = devices.locator('.device-sync__member [data-presence]');
     const meshBackup = page.locator('.device-sync__vault .vault-headless');
     const homeBackup = page.locator(':is(.side__content, .open-vaults__item) > .vault-headless');
-    const sharing = page.locator('.device-sync__vault details.vault-sharing');
-    const share = sharing.getByRole('checkbox', { name: 'Share Empty fixture with ' + deviceName, exact: true });
-    async function manageSharing() {
-        const summary = sharing.locator(':scope > summary');
-        await expect(summary).toContainText('Manage sharing');
-        if (!await sharing.evaluate(el => el.hasAttribute('open'))) await summary.click();
-        await expect(sharing).toHaveJSProperty('open', true);
-    }
-    async function confirmed(backup: Locator) {
+    const share = page.getByRole('checkbox', { name: 'Share Empty fixture with all members', exact: true });
+    async function confirmed(backup: Locator, name = deviceName) {
         await expect(backup).toBeVisible({ timeout: 30_000 });
-        await expect(backup).toContainText(deviceName);
+        await expect(backup).toContainText(name);
         await expect(backup).toHaveAttribute('data-presence', 'online', { timeout: 30_000 });
         await expect(backup).toHaveAttribute('data-backup', 'confirmed', { timeout: 30_000 });
         await expect(backup).toContainText('Backup confirmed for this version');
@@ -230,36 +225,66 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await Promise.all([node.online(), expect(status).toHaveText('Online', { timeout: 90_000 })]);
         await expect(devices.getByText('1 of 1 online', { exact: true })).toBeVisible();
     }
+    async function expectLockedProfile() {
+        const mesh = page.locator('.device-sync');
+        await expect(member).toHaveText([localAlias]);
+        await expect(mesh).not.toContainText('Empty fixture');
+        await expect(mesh.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
+    }
     async function approveReplacement() {
         const replace = panel.getByRole('button', { name: 'Replace pairing', exact: true });
         await replace.waitFor({ timeout: 45_000 });
+        await expectLockedProfile();
+        await expect(member).toHaveCount(1);
         await expect(page.locator('.device-sync__paired')).toHaveCount(0);
         // The CLI has confirmed the code, but neither side may commit before consent.
         cli.checkDevices(0);
-        await expect(share).toBeChecked();
         await replace.click();
     }
-    async function pair(mode: 'new' | 'replace') {
+    function setHidden(hidden: boolean) {
+        return page.evaluate(value => {
+            if (value) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+            else Reflect.deleteProperty(document, 'hidden');
+            document.dispatchEvent(new Event('visibilitychange'));
+        }, hidden);
+    }
+    async function resumeAfterApproval(displayed: string) {
+        try {
+            // Check both sides once the browser has actually received the approval.
+            await page.locator('.device-sync__pair[data-awaiting-foreground="true"]')
+                .waitFor({ state: 'attached', timeout: 30_000 });
+            if (await comparison.innerText({ timeout: 5000 }) !== displayed) throw Error('The comparison changed while hidden');
+            await expect(member).toHaveCount(0);
+            cli.checkDevices(0);
+        } finally {
+            await setHidden(false);
+        }
+    }
+    async function pair(mode: 'new' | 'switch-apps' | 'replace') {
         const node = cli.start();
         await node.invitation(cli.invitationFile);
         await panel.locator('input[type=file]:not([capture])').setInputFiles(cli.invitationFile);
-        const code = await panel.locator('.device-sync__code').innerText({ timeout: 90_000 });
-        await Promise.all([
-            node.confirm(code),
-            mode === 'replace' ? approveReplacement() : member.waitFor({ timeout: 45_000 })
-        ]);
-        // A prior pairing already has a row. Only a successful receipt closes this form.
+        const code = await comparison.innerText({ timeout: 90_000 });
+        if (mode === 'switch-apps') await setHidden(true);
+        const browser = async () => {
+            if (mode === 'replace') return approveReplacement();
+            if (mode === 'switch-apps') await resumeAfterApproval(code);
+            await member.waitFor({ timeout: 45_000 });
+        };
+        await Promise.all([node.confirm(code), browser()]);
+        // The pairing form stays mounted until the final receipt.
         await expect(panel).toHaveCount(0, { timeout: 15_000 });
-        await expect(member).toHaveText([deviceName]);
+        await expect(member).toHaveText([mode === 'replace' ? localAlias : deviceName]);
         await online(node);
         cli.checkDevices(1);
         return node;
     }
-    return { devices, member, status, meshBackup, homeBackup, sharing, share, manageSharing, confirmed, online, pair };
+    return { devices, member, status, meshBackup, homeBackup, share, confirmed,
+        online, pair, expectLockedProfile };
 }
 
 test('start pairs once and stays online, restart reuses the pairing and unpair keeps the backup', async ({ page, cli }) => {
-    const { devices, member, status, meshBackup, homeBackup, sharing, share, manageSharing, confirmed, online, pair } =
+    const { devices, member, status, meshBackup, homeBackup, share, confirmed, online, pair } =
         meshPanel(page, cli);
     // The same start process must pair, stay alive and accept the browser's first catalog.
     const first = await pair('new');
@@ -286,8 +311,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await expect(kind).toHaveValue('headless');
     await expect(page.getByRole('group', { name: 'Storage destinations' })).toHaveCount(0);
     await online(first);
-    await expect(sharing).toHaveJSProperty('open', false);
-    await manageSharing();
+    await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
     cli.checkEmpty();
@@ -351,7 +375,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await confirmed(meshBackup);
     await expect(kind).toHaveValue('headless');
     await expect(member).toHaveText(deviceName);
-    await manageSharing();
+    await expect(share).toBeVisible();
     await expect(share).toBeChecked();
     expect(invitationStamp()).toBe(before);
     cli.checkDevices(1);
@@ -363,15 +387,20 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     cli.checkBackup(2);
 });
 
-test('a one-sided unpair requires consent to replace the pairing and never restores old sharing', async ({ page, cli }) => {
-    const { pair, online, member, manageSharing, share, meshBackup, confirmed } = meshPanel(page, cli);
-    const first = await pair('new');
-    await manageSharing();
+test('a one-sided unpair can be repaired from the locked start screen without restoring old sharing', async ({ page, cli }) => {
+    const { pair, online, devices, member, share, meshBackup, confirmed, expectLockedProfile } =
+        meshPanel(page, cli);
+    const first = await pair('switch-apps');
+    await devices.getByRole('button', { name: 'Rename ' + deviceName, exact: true }).click();
+    await devices.getByLabel('Device name', { exact: true }).fill(localAlias);
+    await devices.getByRole('button', { name: 'Save name', exact: true }).click();
+    await expect(member).toHaveText([localAlias]);
+    await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await share.click();
     await expect(share).toBeChecked();
     await first.snapshot('saved');
-    await confirmed(meshBackup);
+    await confirmed(meshBackup, localAlias);
     await cli.stop();
     cli.unpair();
     cli.checkDevices(0);
@@ -380,11 +409,14 @@ test('a one-sided unpair requires consent to replace the pairing and never resto
     // The disposable node issues a fresh invitation at an exclusively created path.
     // Keep both its identity and the browser's previous pairing intact.
     rmSync(cli.invitationFile);
-    await page.getByRole('button', { name: 'Pair another device', exact: true }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
+    await expectLockedProfile();
+    await page.getByRole('button', { name: 'Pair another device' }).click();
     const second = await pair('replace');
-    await manageSharing();
-    await expect(share).not.toBeChecked();
-    await expect(meshBackup).toHaveCount(0);
+    await expectLockedProfile();
+    await expect(devices.getByRole('button', { name: 'Remove device' })).toHaveCount(1);
     const beforeReload = await cli.directSession('empty');
 
     await page.reload();
@@ -393,8 +425,8 @@ test('a one-sided unpair requires consent to replace the pairing and never resto
     await cli.directSession('empty', beforeReload);
     await openSyncPanel(page);
     await online(second);
-    await expect(member).toHaveText([deviceName]);
-    await manageSharing();
+    await expect(member).toHaveText([localAlias]);
+    await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
     await expect(meshBackup).toHaveCount(0);
     cli.checkDevices(1);
@@ -404,6 +436,6 @@ test('a one-sided unpair requires consent to replace the pairing and never resto
     // replacement pairing. Verify both copies, including the retained one.
     await share.click();
     await second.snapshot('saved');
-    await confirmed(meshBackup);
+    await confirmed(meshBackup, localAlias);
     cli.checkBackup(2, 2);
 });

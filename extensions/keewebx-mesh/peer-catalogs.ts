@@ -13,9 +13,6 @@ export type CatalogSession = Readonly<CatalogState & {
     cancel(): void;
 }>;
 interface Observer {
-    // A first import may target just the device paired on this screen,
-    // even when the profile's existing pairings cannot be enumerated.
-    firstImport?(): boolean;
     changed(view?: CatalogSession): void;
     received(offer: Offer, bytes: ArrayBuffer): void;
 }
@@ -45,12 +42,11 @@ interface Confirmation {
 const staleAfter = presenceStaleMs('browser');
 const scanDelay = 5000;
 
-// A catalog belongs to the unlocked app session. Mounting, collapsing or
-// leaving the settings panel only changes who observes that session.
+// The paired device list drives presence even with no open vaults.
+// Opening settings only adds observers to the existing sessions.
 export class PeerCatalogs {
     private nodes = new Map<string, Node>();
-    private observers = new Map<string, Observer & { device: Device }>();
-    private managed = false;
+    private observers = new Map<string, Observer>();
     private holds = new Map<string, number>();
     private saved = new WeakMap<FileModel, { stamp: number; keys: Map<string, string> }>();
     private receipts = new WeakMap<FileModel, Map<string, Confirmation>>();
@@ -83,7 +79,7 @@ export class PeerCatalogs {
         this.lastTick = now;
         // Another tab may have changed the pairings. Supersede even a stuck
         // read, but coalesce pageshow, visibility and focus on the same return.
-        if (this.managed && (slept || (!networkChanged && now >= this.nextForegroundScan))) {
+        if (slept || (!networkChanged && now >= this.nextForegroundScan)) {
             this.nextForegroundScan = now + scanDelay;
             this.scan = undefined;
             if (this.nextScan === Infinity) this.nextScan = 0;
@@ -110,7 +106,7 @@ export class PeerCatalogs {
 
     observe(device: Device, observer: Observer) {
         const { key } = device;
-        const subscription = { ...observer, device };
+        const subscription = { ...observer };
         // A delivered offer is single-use. If the unlock was cancelled,
         // fetch a fresh grant on the next visit to this device's picker.
         if (this.nodes.get(key)?.awaitingUnlock) this.restart(key);
@@ -120,8 +116,7 @@ export class PeerCatalogs {
             if (this.observers.get(key) !== subscription) return;
             this.observers.delete(key);
             // A queued import belongs to the panel that requested it.
-            if (!this.managed) this.relabel(key);
-            else if (this.nodes.get(key)?.view?.requested) this.restart(key);
+            if (this.nodes.get(key)?.view?.requested) this.restart(key);
         };
     }
 
@@ -186,6 +181,16 @@ export class PeerCatalogs {
         this.saved.get(file)?.keys.delete(key);
     }
 
+    closedVault(file: FileModel) {
+        const saved = this.saved.get(file);
+        this.receipts.delete(file);
+        this.saved.delete(file);
+        // Streaming refresh can only add offers. Rebuild just the listings
+        // that could still advertise the closed vault.
+        if (!saved) return;
+        for (const [key] of saved.keys) this.restart(key);
+    }
+
     added(file: FileModel, key: string, id: string) {
         this.receipts.get(file)?.delete(key);
         this.saved.get(file)?.keys.set(key, id);
@@ -207,12 +212,6 @@ export class PeerCatalogs {
         }
     }
 
-    private include(device: Device) {
-        if (!this.nodes.has(device.key)) {
-            this.nodes.set(device.key, { device, failures: 0, retryAt: 0 });
-        }
-    }
-
     private reconcile(model: AppModel, list: Device[]) {
         const additions = new Map(list.map(device => [device.key, device]));
         let removed = false;
@@ -230,39 +229,30 @@ export class PeerCatalogs {
             for (const file of model.files) this.receipts.get(file)?.delete(key);
             node.stop?.();
         }
-        for (const device of additions.values()) this.include(device);
+        for (const [key, device] of additions) {
+            this.nodes.set(key, { device, failures: 0, retryAt: 0 });
+        }
         if (removed || additions.size) this.notify();
     }
 
-    tick(model: AppModel, transport: PairTransport, network: Network, allowed: () => boolean, canManage: () => boolean) {
+    tick(model: AppModel, transport: PairTransport, network: Network, allowed: () => boolean) {
         if (!allowed()) return this.reset();
-        const managed = canManage();
-        if (this.managed !== managed) this.reset();
-        this.managed = managed;
-        if (!managed) {
-            for (const [key, observer] of this.observers) {
-                if (observer.firstImport?.()) this.include(observer.device);
-                else if (this.nodes.has(key)) this.relabel(key);
-            }
-        }
         if (this.lastTick !== undefined && Date.now() - this.lastTick > staleAfter) this.wake(true);
         this.lastTick = Date.now();
         const connect = () => {
             for (const node of this.nodes.values()) {
                 if (node.stop || this.holds.has(node.device.key) || node.retryAt > Date.now()) continue;
-                const current = () => allowed() && (managed ? canManage() :
-                    !!this.observers.get(node.device.key)?.firstImport?.());
-                void this.open(node, model, transport, network, current);
+                void this.open(node, model, transport, network, allowed);
             }
         };
-        if (!managed || this.nextScan === Infinity) return connect();
+        if (this.nextScan === Infinity) return connect();
         // Wait for the latest list before reopening a previously known peer.
         // A suspended IndexedDB request may never complete.
         const now = Date.now();
         if (this.nextScan > now || (this.scan && now - this.scan.started < staleAfter)) return;
         const scan = this.scan = { started: now };
         void devices().then(list => {
-            if (this.scan !== scan || !allowed() || !canManage()) return;
+            if (this.scan !== scan || !allowed()) return;
             this.reconcile(model, list);
             if (this.scan !== scan) return;
             this.nextScan = Infinity;

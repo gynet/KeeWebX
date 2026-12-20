@@ -5,24 +5,24 @@ import type { Device } from '../store';
 
 const old = { key: 'mini', name: 'Office', secret: 'old' };
 const peer = { key: old.key, secret: 'new' };
-function fixture(initial?: Device) {
-    const state = { current: true, managed: true, existing: initial };
+function fixture(initial?: Device, withPrompt = true) {
+    const state = { current: true, existing: initial };
     const confirm = mock(async () => true);
-    const find = mock(async () => state.existing);
+    const find = mock(async (_key: string) => state.existing);
     const commit = mock(async (device: Device, current: () => boolean, previous?: Device) => {
         if (!current()) throw Error('inactive');
-        return previous ? { ...device, name: previous.name } : device;
+        return previous ? { ...device, name: previous.name, alias: previous.name } : device;
     });
-    const record = pairingRecord('', {
-        current: () => state.current, canManage: () => state.managed, find, confirm, commit
+    const record = pairingRecord({
+        current: () => state.current, find, confirm: withPrompt ? confirm : undefined, commit
     });
     return { state, record, confirm, find, commit };
 }
 
-test('the first pairing can be saved without browsing any previous devices', async () => {
-    const { state, record, confirm, commit } = fixture();
-    state.managed = false;
+test('the first pairing needs no vault or access to a list of devices', async () => {
+    const { record, confirm, find, commit } = fixture();
     expect(await record.beforeJoin(peer.key, 'headless')).toBe(true);
+    expect(find.mock.calls).toEqual([[peer.key]]);
     expect(confirm).not.toHaveBeenCalled();
     expect(record.reason('interrupted')).toBe('interrupted');
     const { device, replaced } = await record.save(peer, 'headless', 'Mini');
@@ -32,44 +32,114 @@ test('the first pairing can be saved without browsing any previous devices', asy
     expect(record.reason('interrupted')).toBe('unconfirmed');
 });
 
-test('only the approved replacement reaches storage and the committed alias wins', async () => {
-    const { record, confirm, commit } = fixture(old);
-    expect(await record.beforeJoin(peer.key, 'headless')).toBe(true);
-    expect(confirm).toHaveBeenCalledWith({ key: old.key, name: old.name });
-    expect(commit).not.toHaveBeenCalled();
-    const { replaced } = await record.save(peer, 'headless', 'Mini');
-    expect(replaced).toBe(true);
-    expect(commit.mock.calls[0][2]).toBe(old);
-    expect(record.installed?.name).toBe(old.name);
+test('an issuer can pair a new browser without a vault or a replacement decision', async () => {
+    const { record, find, confirm, commit } = fixture();
+    const result = await record.save(peer, undefined, 'New browser');
+    expect(result.replaced).toBe(false);
+    expect(find).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(commit.mock.calls[0][2]).toBeUndefined();
 });
 
-test('a locked profile never discloses the old name, and a browser cannot silently replace a pairing', async () => {
-    for (const locked of [true, false]) {
-        const { state, record, confirm, commit } = fixture(old);
-        state.managed = !locked;
-        expect(await record.beforeJoin(peer.key, locked ? 'headless' : undefined)).toBe(false);
-        expect(record.reason('interrupted')).toBe(locked ? 'locked' : 'duplicate');
+test('replacement waits for explicit consent without revealing the previous alias or identifier', async () => {
+    const { record, confirm, find, commit } = fixture(old);
+    const asked = Promise.withResolvers<void>();
+    const choice = Promise.withResolvers<boolean>();
+    confirm.mockImplementation(() => {
+        asked.resolve();
+        return choice.promise;
+    });
+    const join = record.beforeJoin(peer.key, 'headless');
+    await asked.promise;
+    expect(confirm.mock.calls).toEqual([[]]);
+    expect(find).toHaveBeenCalledTimes(1);
+    await expect(record.save(peer, 'headless', 'Mini')).rejects.toThrow('inactive pairing');
+    expect(commit).not.toHaveBeenCalled();
+    choice.resolve(true);
+    expect(await join).toBe(true);
+    expect(find.mock.calls).toEqual([[peer.key], [peer.key]]);
+    const { device, replaced } = await record.save(peer, 'headless', 'Mini');
+    expect(replaced).toBe(true);
+    expect(commit.mock.calls[0][2]).toBe(old);
+    expect(device).toEqual({ ...peer, kind: 'headless', name: 'Mini', proposedName: 'Mini' });
+    expect(record.installed).toEqual(device);
+});
+
+test('a replacement without a name proposal never falls back to the previous alias', async () => {
+    const { record } = fixture(old);
+    expect(await record.beforeJoin(peer.key, 'headless')).toBe(true);
+    const { device } = await record.save(peer, 'headless');
+    expect(device).toEqual({ ...peer, kind: 'headless', name: '' });
+    expect(record.installed).toEqual(device);
+});
+
+test('browser invitations and Headless invitations without a prompt cannot replace a pairing', async () => {
+    for (const kind of [undefined, 'headless'] as const) {
+        const { record, confirm, commit } = fixture(old, kind !== 'headless');
+        expect(await record.beforeJoin(peer.key, kind)).toBe(false);
+        expect(record.reason('interrupted')).toBe('duplicate');
+        await expect(record.save(peer, kind)).rejects.toThrow('inactive pairing');
         expect(confirm).not.toHaveBeenCalled();
         expect(commit).not.toHaveBeenCalled();
     }
 });
 
-test.each(['decline', 'lock', 'cancel', 'remove', 'replace', 'read failure'])(
+test.each(['decline', 'cancel', 'remove', 'replace', 'identity change', 'read failure'])(
     'a pending replacement does not release join after %s', async event => {
         const { state, record, confirm, find, commit } = fixture(old);
         confirm.mockImplementation(async () => {
-            if (event === 'lock') state.managed = false;
             if (event === 'cancel') state.current = false;
             if (event === 'remove') state.existing = undefined;
             if (event === 'replace') state.existing = { ...old, secret: 'other tab' };
+            if (event === 'identity change') state.existing = { ...old, key: 'other' };
             if (event === 'read failure') find.mockRejectedValueOnce(Error('storage'));
             return event !== 'decline';
         });
         expect(await record.beforeJoin(peer.key, 'headless')).toBe(false);
+        await expect(record.save(peer, 'headless')).rejects.toThrow('inactive pairing');
         expect(commit).not.toHaveBeenCalled();
-        if (event === 'replace' || event === 'remove') expect(record.reason()).toBe('changed');
+        if (['replace', 'remove', 'identity change'].includes(event)) expect(record.reason()).toBe('changed');
         if (event === 'read failure') expect(record.reason()).toBe('read-failed');
     });
+
+test('consent cannot transfer to another key, role or expired attempt', async () => {
+    const { record, state, commit } = fixture(old);
+    await expect(record.save(peer, 'headless')).rejects.toThrow('inactive pairing');
+    expect(await record.beforeJoin(peer.key, 'headless')).toBe(true);
+    await expect(record.save({ ...peer, key: 'other' }, 'headless')).rejects.toThrow('inactive pairing');
+    await expect(record.save(peer)).rejects.toThrow('inactive pairing');
+    state.current = false;
+    await expect(record.save(peer, 'headless')).rejects.toThrow('inactive pairing');
+    expect(commit).not.toHaveBeenCalled();
+});
+
+test('a replacement losing the commit race cannot be reported as installed', async () => {
+    const { record, state, commit } = fixture(old);
+    expect(await record.beforeJoin(peer.key, 'headless')).toBe(true);
+    commit.mockImplementationOnce(async (_device, current, previous) => {
+        state.current = false;
+        expect(current()).toBe(false);
+        expect(previous).toBe(old);
+        throw Error('stale pairing');
+    });
+    await expect(record.save(peer, 'headless', 'Mini')).rejects.toThrow('stale pairing');
+    expect(record.reason()).toBe('save-failed');
+    expect(record.installed).toBeUndefined();
+});
+
+test('cancellation while rechecking the approved record prevents join and save', async () => {
+    const { state, record, find, confirm, commit } = fixture(old);
+    confirm.mockImplementation(async () => {
+        find.mockImplementationOnce(async () => {
+            state.current = false;
+            return old;
+        });
+        return true;
+    });
+    expect(await record.beforeJoin(peer.key, 'headless')).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
+    expect(record.installed).toBeUndefined();
+});
 
 test('a suspended device read cannot become an empty result or a late replacement prompt', async () => {
     using clock = deadlineClock();

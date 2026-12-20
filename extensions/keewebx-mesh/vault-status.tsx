@@ -42,6 +42,7 @@ interface Report {
     sharing?: {
         source?: string;
         names: string[];
+        shared: Set<string>;
         linked: Set<string>;
         backups: Map<string, string>;
         targets?: Map<string, StorageTarget>;
@@ -53,9 +54,9 @@ export function deviceName(device: Pick<Receipt, 'name' | 'key'>) {
     return device.name || t('Device {}', device.key.slice(-6));
 }
 
-export type ShareMode = 'copy' | 'sync';
+type ShareMode = 'copy' | 'sync';
 
-export function shareMode(record: VaultState, key: string, id: string): ShareMode | undefined {
+function shareMode(record: VaultState, key: string, id: string): ShareMode | undefined {
     const grant = record.copyGrants?.find(g => g.key === key && g.id === id);
     if (!grant) return;
     // Earlier grants allowed copying only, even if the devices also synced manually.
@@ -110,7 +111,7 @@ export function useStorageTargets() {
         for (const choices of targets.values()) if (choices.get(key)?.selected) count++;
         return count;
     }
-    return { register, selectedVaults, canShare: (file: FileModel, key: string) => targets.get(file)?.has(key) === false };
+    return { register, selectedVaults };
 }
 
 // Catalog publication is independent of live sync. Avoid reopening the
@@ -183,7 +184,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
                 return { name: memberName(peer, paired), key, head, confirmed, paused, removed, pendingHead, pending: !!pending };
             });
             const saved = receipts?.contentHash ?? (bytes && await hash(bytes));
-            const sharing: Report['sharing'] = { names: [], linked: new Set(), backups: new Map() };
+            const sharing: Report['sharing'] = { names: [], shared: new Set(), linked: new Set(), backups: new Map() };
             if (register && !received && !created) {
                 sharing.targets = await storageTargets(await cacheDb(), fileId, await scope(file), record, () => {
                     if (!active || file.db !== database || file.id !== fileId) throw Error('vault changed');
@@ -199,6 +200,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
                         const id = await offerId(device, root);
                         const mode = shareMode(record, device.key, id);
                         if (!mode) continue;
+                        sharing.shared.add(device.key);
                         if (device.kind === 'headless') sharing.backups.set(device.key, deviceName(device));
                         if (mode === 'sync') sharing.linked.add(device.key);
                     }

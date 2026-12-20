@@ -46,17 +46,22 @@ async function pairEditors(owner: Page, guest: Page) {
 }
 
 function repairButton(page: Page) {
-    return page.locator('.device-sync__peer').getByRole('button', { name: 'Repair version history', exact: true });
+    return page.locator('.device-sync__catalog').getByRole('button', { name: 'Repair version history', exact: true });
+}
+
+async function openCatalog(page: Page) {
+    await page.getByText('Advanced settings', { exact: true }).click();
+    await page.getByText('Shared history catalog', { exact: true }).click();
 }
 
 async function joinCatalog(owner: Page, guest: Page, password: string) {
     const pages = [owner, guest];
-    const summary = (page: Page) => page.locator('summary').filter({ hasText: 'Shared history catalog' });
     const panels = pages.map(page => page.locator('.device-sync__catalog'));
     const finish = panels.map(panel => panel.getByRole('button', { name: 'Finish setup', exact: true }));
     await Promise.all(pages.map(async page => {
+        await openCatalog(page);
+        await expect(page.getByRole('button', { name: 'Create catalog and invite', exact: true })).toBeVisible();
         await expect(repairButton(page)).toHaveCount(0);
-        await summary(page).click();
     }));
     await panels[0].getByRole('button', { name: 'Create catalog and invite', exact: true }).click();
     await transferInvitation(owner, panels[0].getByRole('button', { name: 'Download catalog invitation', exact: true }),
@@ -69,7 +74,7 @@ async function joinCatalog(owner: Page, guest: Page, password: string) {
     await Promise.all(pages.map(async (page, index) => {
         await reopen(page, password, 'Travel');
         await openSyncPanel(page);
-        await summary(page).click();
+        await openCatalog(page);
         await expect(finish[index]).toBeEnabled();
     }));
     await Promise.all(finish.map(button => button.click()));
@@ -79,7 +84,6 @@ async function joinCatalog(owner: Page, guest: Page, password: string) {
         await expect(panel.getByRole('alert')).toHaveCount(0);
     }));
     await Promise.all(pages.map(async page => {
-        await summary(page).click();
         await expect(repairButton(page)).toBeVisible();
         await expect(repairButton(page)).toBeEnabled();
     }));
@@ -128,6 +132,7 @@ test('two editors repair missing KDBX history from settings without changing the
             await page.bringToFront();
             await reopen(page, password, 'Travel');
             await openSyncPanel(page);
+            await openCatalog(page);
             await expect(repairButton(page)).toBeVisible();
             await expect(repairButton(page)).toBeEnabled();
         }));

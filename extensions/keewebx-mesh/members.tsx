@@ -7,7 +7,6 @@ import { memberAlias, memberKind, memberNameLimit, type MemberKind } from './mem
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName, nodePresence, statusLabel } from './vault-status';
-import { HistoryRepair } from './history-repair';
 
 const icons = { desktop: 'desktop', mobile: 'mobile', headless: 'server' } as const;
 
@@ -77,16 +76,13 @@ export function ThisDevice({ model }: { model: AppModel }) {
 interface MembersProps {
     model: AppModel;
     list: Device[];
-    manage: boolean;
-    offline: boolean;
     selectedVaults(key: string): number;
     removed(device: Device): void;
     failed(): void;
 }
 
-export function Members({ model, list, manage, offline, selectedVaults, removed, failed }: MembersProps) {
+export function Members({ model, list, selectedVaults, removed, failed }: MembersProps) {
     const sync = runtime(model);
-    const { enabled } = sync.config;
     const [editing, edit] = useState<string>();
     const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
     const count = members.filter(({ status }) => status === 'online').length;
@@ -98,17 +94,17 @@ export function Members({ model, list, manage, offline, selectedVaults, removed,
         {members.map(({ device, status }) => {
             const kind = memberKind(device.kind);
             const name = deviceName(device);
-            const destinations = manage ? selectedVaults(device.key) : 0;
+            const destinations = selectedVaults(device.key);
             return <div key={device.key} class="device-sync__peer">
                 <div class="device-sync__member">
                     <Icon name={kind ? icons[kind] : 'user-lock'} size={20} />
                     <span class="device-sync__member-name">
                         <strong>{name}</strong>
-                        {manage && editing !== device.key && <button class="link" type="button"
+                        {editing !== device.key && <button class="link" type="button"
                             aria-label={t('Rename {}', name)} onClick={() => edit(device.key)}>{t('Rename')}</button>}
                     </span>
                     <small data-presence={status}>{statusLabel(status)}</small>
-                    {manage && <select aria-label={t('Device type for {}', name)} value={kind ?? ''}
+                    <select aria-label={t('Device type for {}', name)} value={kind ?? ''}
                         onChange={event => {
                             const value = memberKind(event.currentTarget.value);
                             event.currentTarget.value = kind ?? '';
@@ -117,14 +113,14 @@ export function Members({ model, list, manage, offline, selectedVaults, removed,
                         <option value="">{kindLabel()}</option>
                         {(['desktop', 'mobile', 'headless'] as const).map(type =>
                             <option value={type} key={type}>{kindLabel(type)}</option>)}
-                    </select>}
-                    {manage && <button type="button" class="link" onClick={() => {
+                    </select>
+                    <button type="button" class="link" onClick={() => {
                         if (confirm(t('Unpair {}? Sharing and sync stop for all vaults. Both devices keep their copies.', name))) {
                             void sync.revoke(device).then(() => removed(device)).catch(failed);
                         }
-                    }}>{t('Remove device')}</button>}
+                    }}>{t('Remove device')}</button>
                 </div>
-                {manage && editing === device.key && <NameEditor name={memberAlias(device)} label={t('Device name')}
+                {editing === device.key && <NameEditor name={memberAlias(device)} label={t('Device name')}
                     placeholder={device.proposedName || deviceName({ key: device.key, name: '' })}
                     hint={t('This label stays in this browser.')}
                     save={name => sync.labelDevice(device, { name })}
@@ -132,9 +128,8 @@ export function Members({ model, list, manage, offline, selectedVaults, removed,
                 {destinations > 0 && <small class="muted">
                     {t('Open vaults using this device for storage · {}', String(destinations))}
                 </small>}
-                {manage && enabled && <HistoryRepair model={model} peer={device.key} offline={offline} />}
             </div>;
         })}
-        {manage && <small class="muted">{t('Device types are labels you choose in this browser.')}</small>}
+        <small class="muted">{t('Device types are labels you choose in this browser.')}</small>
     </section>;
 }

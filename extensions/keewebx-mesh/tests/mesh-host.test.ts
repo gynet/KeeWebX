@@ -1,7 +1,6 @@
 import { test, expect, mock, beforeEach } from 'bun:test';
 import EventEmitter from 'node:events';
 import { Kdbx, Credentials, ProtectedValue } from 'kdbxweb';
-import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { VaultState } from '../store';
 import { offerId } from '@keewebx/sync/catalog';
@@ -18,8 +17,7 @@ const { browser, cache, access, session, preferences } = installVaultFixtures(()
         afterCommit();
     }
 }), id => draft === id, () => beforeCommit());
-const { rememberManagementVaults } = await import('../management');
-const { allowed, canManageDevices, canPairDevice, clean, eligible, vaultHost, reviewPlan, readSharedCopy, recoveryGuard }:
+const { allowed, canPairDevice, clean, eligible, vaultHost, reviewPlan, readSharedCopy, recoveryGuard }:
     typeof import('../host') = require('../host');
 const { listShared, matchOpenVaults }: typeof import('../discovery') = require('../discovery');
 
@@ -78,67 +76,22 @@ test('embedded, insecure and policy-restricted contexts deny transfers', () => {
     cache.enabled = false;
     expect(allowed(model)).toBe(false);
 });
-test('device management allows a blank profile but requires unlocking a remembered vault', () => {
-    const { model, files, file, info, fileInfos } = modelFixture();
-    files.length = fileInfos.length = 0;
-    expect(canManageDevices(model)).toBe(true);
-    fileInfos.push(info);
-    expect(canPairDevice(model)).toBe(true);
-    expect(canManageDevices(model)).toBe(false);
-    for (const phase of ['securing', 'recovery-required', 'closed']) {
-        access.state = phase;
-        expect(canPairDevice(model)).toBe(false);
-    }
-    access.state = 'open';
-    files.push(file);
-    expect(canManageDevices(model)).toBe(true);
-    file.active = false;
-    expect(canManageDevices(model)).toBe(false);
-    file.active = true;
-    access.state = 'securing';
-    expect(canManageDevices(model)).toBe(false);
-});
-test('unrelated imports cannot expose previous pairings, including after a reload', () => {
-    const { model, files, file, fileInfos, info } = modelFixture();
-    file.db = Kdbx.create(new Credentials(null), 'Original');
-    rememberManagementVaults(model, true);
+test('a closed vault with a copy grant keeps devices available but cannot be offered', async () => {
+    const { model, files, file, device, id } = await sharedFixture();
     files.length = 0;
-    const replacement = { ...file, db: Kdbx.create(new Credentials(null), 'Original') } as FileModel;
-    files.push(replacement);
-    expect(canManageDevices(model)).toBe(false);
-    rememberManagementVaults(model, true);
-    files.length = 0;
-    const other = { ...replacement, id: 'other' } as FileModel;
-    files.push(other);
-    fileInfos.push({ ...info, id: other.id });
     expect(canPairDevice(model)).toBe(true);
-    expect(canManageDevices(model)).toBe(false);
-    rememberManagementVaults(model, true);
-    const reloaded = { ...model } as AppModel;
-    expect(canManageDevices(reloaded)).toBe(false);
+    expect((await listShared(model, device)).offers).toEqual([]);
     files.push(file);
-    expect(canManageDevices(reloaded)).toBe(true);
-    rememberManagementVaults(reloaded, true);
-    files.pop();
-    expect(canManageDevices(reloaded)).toBe(true);
-    files.length = fileInfos.length = 0;
-    rememberManagementVaults(reloaded, true);
-    expect(canManageDevices(reloaded)).toBe(true);
+    expect((await listShared(model, device)).offers).toEqual([{ id, name: 'Personal' }]);
 });
 
-test('a demo alone cannot authorize device management', () => {
-    const { model, file, fileInfos } = modelFixture();
-    fileInfos.length = 0;
-    file.demo = true;
-    expect(canManageDevices(model)).toBe(false);
-});
 test('disabled offline storage blocks discovery and device management, even on a blank profile', async () => {
     const { model, files, fileInfos, settings, device } = await sharedFixture();
     settings.disableOfflineStorage = true;
-    expect(canManageDevices(model)).toBe(false);
+    expect(canPairDevice(model)).toBe(false);
     expect((await listShared(model, device)).offers).toEqual([]);
     files.length = fileInfos.length = 0;
-    expect(canManageDevices(model)).toBe(false);
+    expect(canPairDevice(model)).toBe(false);
 });
 test('an old name-only grant does not grant access to a copy', async () => {
     const { model, device, id } = await sharedFixture();

@@ -1,108 +1,61 @@
-import { afterEach, expect, mock, test } from 'bun:test';
-import { Credentials, Kdbx } from 'kdbxweb';
+import { beforeEach, expect, test } from 'bun:test';
 import { installVaultFixtures, modelFixture } from './vault-fixture';
 
-installVaultFixtures(() => { throw Error('Management should not read vault contents'); });
-const { hasManagementAccess, managementUnavailable, rememberManagementVaults } = await import('../management');
-const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-afterEach(() => {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
+const { access, cache, preferences } = installVaultFixtures(() => { throw Error('Unexpected vault read'); });
+const { canPairDevice } = await import('../host');
+
+beforeEach(() => {
+    access.state = 'open';
+    cache.enabled = true;
+    preferences.clear();
 });
 
-function storage(raw: string | null = null) {
-    const state = { raw, blocked: false };
-    const getItem = mock(() => {
-        if (state.blocked) throw Error('Storage unavailable');
-        return state.raw;
-    });
-    const setItem = mock((_key: string, value: string) => { state.raw = value; });
-    Object.defineProperty(globalThis, 'localStorage', { value: { getItem, setItem }, configurable: true });
-    return { state, getItem, setItem };
-}
-
-function vault(id = 'personal') {
-    const fixture = modelFixture(id);
-    fixture.file.db = Kdbx.create(new Credentials(null), 'Personal');
-    return fixture;
-}
-
-test('a failed read recovers on the same model and still requires the remembered vault root', () => {
-    const { state, getItem, setItem } = storage();
-    const original = vault();
-    rememberManagementVaults(original.model, true);
-    const { model, files } = vault();
-    state.blocked = true;
-    expect(managementUnavailable(model)).toBe(false);
-    expect(hasManagementAccess(model)).toBe(false);
-    expect(managementUnavailable(model)).toBe(true);
-    expect(getItem).toHaveBeenCalledTimes(2);
-    state.blocked = false;
-    // An unrelated import reused the same local ID and display name.
-    expect(hasManagementAccess(model)).toBe(false);
-    expect(managementUnavailable(model)).toBe(false);
-    rememberManagementVaults(model, true);
-    files.length = 0;
-    expect(hasManagementAccess(model)).toBe(false);
-    files.push(original.file);
-    expect(hasManagementAccess(model)).toBe(true);
-    expect(getItem).toHaveBeenCalledTimes(3);
-    expect(setItem).toHaveBeenCalledTimes(1);
-});
-
-test('legacy recovery only trusts slots known before the first read failed', () => {
-    const { state } = storage();
-    const { model, file, files, fileInfos } = vault();
-    files.length = 0;
-    state.blocked = true;
-    rememberManagementVaults(model, false);
-    const other = vault('other');
-    files.push(other.file);
-    fileInfos.push(other.info);
-    state.blocked = false;
-    rememberManagementVaults(model, true);
-    expect(hasManagementAccess(model)).toBe(false);
-    expect(state.raw).toBe(JSON.stringify([[file.id, null]]));
-    files.push(file);
-    expect(hasManagementAccess(model)).toBe(true);
-});
-
-test('an unlocked legacy slot cannot be replaced while the first read is pending', () => {
-    const { state } = storage();
-    const { model, file, files } = vault();
-    state.blocked = true;
-    expect(hasManagementAccess(model)).toBe(false);
-    files[0] = vault().file;
-    state.blocked = false;
-    expect(hasManagementAccess(model)).toBe(false);
-    files[0] = file;
-    expect(hasManagementAccess(model)).toBe(true);
-});
-
-test('malformed records stay closed and untouched until repaired', () => {
-    for (const invalid of ['{', 'false', '[["personal","bad"]]', '[["personal",null],["personal",null]]']) {
-        const { state, setItem } = storage(invalid);
-        const { model } = vault();
-        expect(hasManagementAccess(model)).toBe(false);
-        rememberManagementVaults(model, true);
-        expect(managementUnavailable(model)).toBe(true);
-        expect(setItem).not.toHaveBeenCalled();
-        state.raw = JSON.stringify([['personal', null]]);
-        expect(hasManagementAccess(model)).toBe(true);
-        expect(managementUnavailable(model)).toBe(false);
-    }
-});
-
-test('a blank profile distinguishes unavailable storage from a locked vault and recovers without a reload', () => {
-    const { state, getItem, setItem } = storage();
-    const { model, fileInfos, files } = modelFixture();
+test('a browser can manage devices before opening a vault and after closing its last one', () => {
+    const { model, file, files, fileInfos, info } = modelFixture();
     files.length = fileInfos.length = 0;
-    state.blocked = true;
-    expect(hasManagementAccess(model)).toBe(false);
-    expect(managementUnavailable(model)).toBe(true);
-    expect(getItem).toHaveBeenCalledTimes(1);
-    state.blocked = false;
-    expect(hasManagementAccess(model)).toBe(true);
-    expect(managementUnavailable(model)).toBe(false);
-    expect(setItem).not.toHaveBeenCalled();
+    expect(canPairDevice(model)).toBe(true);
+    fileInfos.push(info);
+    expect(canPairDevice(model)).toBe(true);
+    files.push(file);
+    expect(canPairDevice(model)).toBe(true);
+    file.active = false;
+    expect(canPairDevice(model)).toBe(true);
+    files.length = 0;
+    expect(canPairDevice(model)).toBe(true);
+    const reloaded = modelFixture();
+    reloaded.files.length = 0;
+    expect(canPairDevice(reloaded.model)).toBe(true);
+});
+
+test('demo files do not change the device policy', () => {
+    const { model, file, fileInfos } = modelFixture();
+    fileInfos.length = 0;
+    file.demo = true;
+    expect(canPairDevice(model)).toBe(true);
+    cache.enabled = false;
+    expect(canPairDevice(model)).toBe(false);
+});
+
+test('device access never reads open files, saved vaults or a legacy vault binding', () => {
+    const { model } = modelFixture();
+    preferences.set('deviceSync.management.v1', 'invalid');
+    const isolated = new Proxy(model, {
+        get(target, name, receiver) {
+            if (name === 'files' || name === 'fileInfos') throw Error('Unexpected vault access');
+            return Reflect.get(target, name, receiver);
+        }
+    });
+    expect(canPairDevice(isolated)).toBe(true);
+    expect(preferences.get('deviceSync.management.v1')).toBe('invalid');
+});
+
+test('device access pauses during app suspension and resumes on returning to the start screen', () => {
+    const { model, files } = modelFixture();
+    for (const phase of ['securing', 'recovery-required', 'closed']) {
+        access.state = phase;
+        expect(canPairDevice(model)).toBe(false);
+    }
+    files.length = 0;
+    access.state = 'open';
+    expect(canPairDevice(model)).toBe(true);
 });
