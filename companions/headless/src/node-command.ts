@@ -57,7 +57,7 @@ async function listen(profile: Profile, devices: Devices, store: HeadlessStore, 
     const stop = () => group.abort();
     signal.addEventListener('abort', stop, { once: true });
     listener.diagnostic('node.listening');
-    console.log('Waiting for paired devices. Keep the browser tab visible and the vault unlocked.');
+    console.log('Waiting for paired devices. Keep the browser tab visible. Unlock a shared vault to send backups.');
     console.log('For older pairings, check that the device type in Mesh is Headless.');
     const connectivity = new EventTarget();
     const checkConnectivity = connectivityCheck(connectivity, listener.diagnostic);

@@ -43,9 +43,11 @@ Open a terminal in the extracted package and run
    the two codes. Type `yes` on the node only if they match.
 2. Keep the command running. Mesh recognizes new Headless pairings
    automatically. For existing pairings, check that the type in **Mesh**
-   is **Headless**. The browser reconnects when you unlock the vault and
-   shows **Online** when connected.
-3. Unlock the vault you want to share. Under **Vaults**, check **Share with all members**. This includes all currently paired eligible devices. Headless stores backups, while browsers can sync edits.
+   is **Headless**. The browser reconnects even if all vaults are locked.
+   **Online** indicates that the device is reachable.
+3. Unlock the vault you want to share. Under **Vaults**, check
+   **Share with all members**. This includes all currently paired eligible
+   devices. Headless stores backups, while browsers can sync edits.
    Pairing alone transfers no files. Check for **Backup confirmed for this version**
    in the browser after saving a change.
 

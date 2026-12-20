@@ -283,7 +283,7 @@ class Runtime {
         link.savingReview = true;
         return link;
     }
-    private async changeVault(file: FileModel, action: VaultChange, change: () => Promise<void | Peer>) {
+    private async changeVault(file: FileModel, action: VaultChange, change: () => Promise<void | Peer[]>) {
         check(!this.mutations.has(file), 'vault change in progress');
         this.mutations.add(file);
         if (action === 'withdrawAll') {
@@ -293,7 +293,7 @@ class Runtime {
         const review = typeof action === 'object' && 'review' in action;
         const releases = typeof action === 'object' && 'withdraw' in action ?
             action.withdraw.map(key => this.peerSessions.hold(key)) : [];
-        let added: Peer | void = undefined;
+        let added: Peer[] | void = undefined;
         let held: Link | undefined;
         let committed = false;
         try {
@@ -323,7 +323,11 @@ class Runtime {
             }
             if (added) {
                 this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
-                if (this.loaded.has(file) && this.active(file)) this.connectPeer(file, added);
+                // connectPeer refuses to run during a mutation. Open each
+                // committed editor only after releasing this vault's lock.
+                if (this.loaded.has(file) && this.active(file)) {
+                    for (const peer of added) this.connectPeer(file, peer);
+                }
             }
             this.catalogEpoch++;
             this.tick();
@@ -432,10 +436,16 @@ class Runtime {
         // Withdraw live permissions before awaiting storage. A single vault
         // transaction commits the entire selection, including removal notices.
         return this.changeVault(file, enabled ? 'add' : { withdraw: [...keys] }, async () => {
-            const version = this.catalogVersion();
+            // Catalog updates are global UI notifications. Only a session
+            // change or a change to this vault invalidates this transaction.
+            const generation = this.generation;
+            const fileId = file.id, database = file.db;
+            const loaded = this.loaded.has(file);
+            const sameVault = () => generation === this.generation && file.id === fileId &&
+                file.db === database && this.loaded.has(file) === loaded;
             const root = vaultRoot(file);
             const current = () => {
-                check(version === this.catalogVersion() && eligible(this.model, file) &&
+                check(sameVault() && eligible(this.model, file) &&
                     vaultRoot(file) === root, 'vault changed');
                 if (enabled) check(ownsVault(this.model, file) && this.active(file) && clean(this.model, file), 'inactive');
             };
@@ -443,7 +453,7 @@ class Runtime {
                 id: await offerId(device, root), grant: await syncGrant(file, device)
             })));
             const added: Peer[] = [];
-            await update(file.id, (record, store, read) => {
+            await update(fileId, (record, store, read) => {
                 current();
                 assertPaired(store, read, members);
                 const retained = (record.copyGrants ?? []).filter(g => !keys.has(g.key));
@@ -454,20 +464,17 @@ class Runtime {
                         added.push(enablePeer(record, store, grant));
                     } else if (record.copyGrants?.some(g => g.key === key && g.sync && g.id === id)) {
                         const peer = record.peers.find(p => p.key === key && p.secret === grant.secret);
-                        if (peer) stopGrants(store, file.id, record, grant.scope, peer);
+                        if (peer) stopGrants(store, fileId, record, grant.scope, peer);
                     }
                 }
                 record.copyGrants = retained;
             }, undefined, undefined, current);
-            if (version !== this.catalogVersion()) return;
+            if (!sameVault()) return;
             for (const { id, grant } of grants) {
                 if (enabled) this.peerSessions.added(file, grant.key, id);
                 else this.peerSessions.forgetGrant(file, grant.key);
             }
-            if (this.loaded.has(file) && this.active(file)) {
-                for (const peer of added) this.connectPeer(file, peer);
-            }
-            this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
+            if (enabled) return added;
         });
     }
     // Called only for a newly received file, after a successful user unlock.
@@ -581,7 +588,7 @@ class Runtime {
                     record.copyGrants = record.copyGrants?.filter(g => g.key !== device.key || !g.sync);
                 }
             });
-            return selected;
+            if (selected) return [selected];
         });
     }
     keepLocal(file: FileModel, peer: Peer, expected: string) {

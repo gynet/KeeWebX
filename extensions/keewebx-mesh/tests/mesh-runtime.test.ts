@@ -832,11 +832,42 @@ test('one share adds browser and Headless grants together and stops both without
             expect(room.refresh).toHaveBeenCalledWith(expected[index].id);
             expect(room.stop).not.toHaveBeenCalled();
         }
+        const vault = await scope(file);
+        const guard = await waitForGuard(vault);
+        guard('send');
+        expect(sync.status(file, device)).toBe('waiting');
+        expect(connections.get(vault)).toHaveLength(1);
         await sync.allowCopies(file, installed, false);
+        expect(() => guard('apply')).toThrow();
         expect(record.copyGrants).toEqual([]);
         expect(record.peers.every(p => p.paused)).toBe(true);
         expect(pending.map(p => p.key)).toEqual(installed.map(d => d.key));
         expect(records.get(sibling.id)).toEqual({ peers: [], copyGrants: [] });
+    } finally { detach(); }
+});
+
+test('two vaults can independently start and stop sharing with the same members at once', async () => {
+    unshareAll();
+    installed = [device, additional];
+    streaming = true;
+    const sync = profile(), detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        for (const room of catalogs) ready(room.hooks);
+        await Promise.all(files.map(file => sync.allowCopies(file, installed, true)));
+        for (const file of files) {
+            const vault = await scope(file);
+            await waitForGuard(vault);
+            expect(records.get(file.id)!.copyGrants).toHaveLength(2);
+            expect(connections.get(vault)).toHaveLength(2);
+        }
+        for (const room of catalogs) expect(room.refresh).toHaveBeenCalledTimes(2);
+        await Promise.all(files.map(file => sync.allowCopies(file, installed, false)));
+        for (const file of files) {
+            expect(records.get(file.id)!.copyGrants).toEqual([]);
+            for (const guard of connections.get(await scope(file))!) expect(() => guard('send')).toThrow();
+        }
+        expect(pending).toHaveLength(4);
     } finally { detach(); }
 });
 
