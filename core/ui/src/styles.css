@@ -16,6 +16,29 @@ body { font-size: var(--kx-font-base); }
 #root {
     height: 100%;
 }
+/* The installed shell stays fixed. Only the active pane can scroll. */
+html[data-standalone],
+html[data-standalone] body,
+html[data-standalone] #root {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+}
+html[data-standalone] body {
+    position: fixed;
+    inset: 0;
+}
+/* The mobile start page normally uses the document as its scrollport. */
+html[data-standalone] .app-workspace__body:has(> .start),
+html[data-standalone] #root > :is(.session-recovery, .start__main) {
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: none;
+}
+/* Phones scroll the results wrapper; wider layouts scroll the items. */
+html[data-standalone] :is(.list__results, .list__items, .entry-list-controls) {
+    overscroll-behavior-y: contain;
+}
 .community-workspace-theme {
     background: var(--kx-bg);
     color: var(--kx-text);
@@ -52,6 +75,13 @@ select,
 textarea {
     font: inherit;
     color: inherit;
+}
+/* iOS zooms small fields on focus, including in landscape and in dialogs. */
+@media (any-pointer: coarse), (max-width: 760px) {
+    html[data-standalone] #root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+        [type="file"], [type="button"], [type="submit"], [type="reset"], [type="hidden"]), textarea, select) {
+        font-size: max(16px, var(--kx-font-md));
+    }
 }
 button {
     cursor: pointer;

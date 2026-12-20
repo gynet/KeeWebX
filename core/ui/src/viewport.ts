@@ -1,4 +1,32 @@
 import { useLayoutEffect, useMemo, useState } from 'preact/hooks';
+import { isStandalone, standaloneMode } from 'comp/browser/standalone';
+
+export function useStandalone() {
+    return isStandalone(useMediaQuery(standaloneMode));
+}
+
+export function useStandaloneViewport() {
+    const installed = useStandalone();
+    useLayoutEffect(() => {
+        if (!installed) return;
+        const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+        const original = viewport?.content;
+        if (viewport) viewport.content += ', minimum-scale=1, maximum-scale=1, user-scalable=no';
+        document.documentElement.setAttribute('data-standalone', '');
+
+        // WebKit can ignore viewport scale limits. Cancel its zoom gestures
+        // without intercepting single-finger scrolling or toolbar drags.
+        const preventZoom = (event: Event) => event.preventDefault();
+        document.addEventListener('gesturestart', preventZoom, { passive: false });
+        document.addEventListener('gesturechange', preventZoom, { passive: false });
+        return () => {
+            document.removeEventListener('gesturestart', preventZoom);
+            document.removeEventListener('gesturechange', preventZoom);
+            document.documentElement.removeAttribute('data-standalone');
+            if (viewport && original !== undefined) viewport.content = original;
+        };
+    }, [installed]);
+}
 
 // A vault can finish opening as a window is resized or rotated. Subscribe
 // before paint and read again so a change during mount cannot be missed.

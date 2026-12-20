@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { AppSettingsModel as settings } from 'models/app-settings-model';
 import { Events } from 'framework/events';
 import { IdleTracker } from 'comp/browser/idle-tracker';
+import { useStandaloneViewport } from './viewport';
 import { Links } from 'const/links';
 import { RuntimeInfo } from 'const/runtime-info';
 import { currentLocale, t } from './i18n';
@@ -91,6 +92,7 @@ export function AuditPreferences() {
 export function PreferenceEffects() {
     const values = usePreferences();
     const locale = currentLocale();
+    useStandaloneViewport();
     useEffect(() => { document.documentElement.lang = locale; }, [locale]);
     useEffect(() => {
         const changed = () => Events.emit('set-locale');

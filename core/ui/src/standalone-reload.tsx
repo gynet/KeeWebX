@@ -1,21 +1,15 @@
-import { useEffect, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import { getSessionAccess } from 'comp/app/session-access';
 import { isStandalone } from 'comp/browser/standalone';
+import { useStandalone } from './viewport';
 import { hasPendingDrafts } from './pending-drafts';
 import { useVaultVersion } from './vault-state';
 import { reloadAllowed, requestStandaloneReload } from './standalone-reload-guard';
 import { t } from './i18n';
 
 export function StandaloneReload({ model }: { model: AppModel }) {
-    const [installed, setInstalled] = useState(isStandalone);
+    const installed = useStandalone();
     useVaultVersion(model);
-    useEffect(() => {
-        const query = matchMedia('(display-mode: standalone)');
-        const changed = () => setInstalled(isStandalone());
-        query.addEventListener('change', changed);
-        return () => query.removeEventListener('change', changed);
-    }, []);
     if (!installed) return null;
     const read = () => ({ standalone: isStandalone(), openVaults: model.files.hasOpenFiles(), drafts: hasPendingDrafts(),
         phase: getSessionAccess(model).state, epoch: getSessionAccess(model).epoch });
