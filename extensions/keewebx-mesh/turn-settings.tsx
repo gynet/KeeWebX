@@ -116,12 +116,9 @@ function TurnFields({ session, signal, kind, allow, dismiss }: DraftProps) {
     </div>;
 }
 
-// The hosted Beta supplies its own selector on its app page. This hint
-// never grants relay access or selects a service for a downloaded build.
+// Only a build that supplies a relay provider can replace this hint.
 function UnavailableRelay({ name }: { name: string }) {
     const description = useId();
-    if (location.origin === 'https://beta.keewebx.app' && /^\/app\/?$/.test(location.pathname) &&
-        window.top === window) return null;
     return <div class="device-sync__turn-options">
         <label class="device-sync__turn-unavailable">
             <input type="radio" name={name} value="hosted" autoComplete="off" disabled checked={false}

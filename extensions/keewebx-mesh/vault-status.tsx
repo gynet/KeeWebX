@@ -337,16 +337,28 @@ function NodeBackup({ node, children }: { node: BackupReceipt; children?: Compon
     </div>;
 }
 
-function ReceiptLine({ message, date, current }: { message: string; date?: Date; current: boolean }) {
+function ReceiptLine({ message, date, current, lastVersion }: {
+    message: string | undefined;
+    date?: Date;
+    current: boolean;
+    lastVersion?: 'same' | 'different';
+}) {
     const last = date && t('Last confirmed {}', date.toLocaleString());
-    return <small class="muted vault-receipt">
-        <span title={current ? t('Current version confirmed') : undefined}>{message}</span>
-        {date && <time title={last} aria-label={last} dateTime={date.toISOString()}>
-            {date.toDateString() === new Date().toDateString()
-                ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-                : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-        </time>}
-    </small>;
+    // The timestamp belongs to the receipt, never to a disconnect, retry or
+    // ongoing sync. A matching receipt can predate the current connection.
+    const history = !current && date && (lastVersion === 'same' ? t('This version last confirmed') :
+        lastVersion === 'different' ? t('Last confirmation was for a different version') : t('Last confirmed'));
+    return <>
+        {history && message && <small class="muted">{message}</small>}
+        <small class="muted vault-receipt">
+            <span title={current ? t('Current version confirmed') : undefined}>{history || message}</span>
+            {date && <time title={last} aria-label={last} dateTime={date.toISOString()}>
+                {date.toDateString() === new Date().toDateString()
+                    ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+                    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+            </time>}
+        </small>
+    </>;
 }
 
 export function DeviceReceipt({ model, file, peer, status, confirmed, ready, lastVersion }: {
@@ -361,11 +373,7 @@ export function DeviceReceipt({ model, file, peer, status, confirmed, ready, las
         status === 'failed' ? t('Vault sync interrupted') : status === 'syncing' ? t('Syncing…') :
         nodePresence(model, peer.key) === 'online' ? t('Waiting for vault confirmation') : t('Waiting for the other device');
     return <>
-        <ReceiptLine message={message} date={confirmationDate(peer.confirmed)} current={isCurrent} />
-        {!confirmed && lastVersion && <small class="muted">
-            {lastVersion === 'same' ? t('Last confirmation matches this saved version') :
-                t('Last confirmation was for a different version')}
-        </small>}
+        <ReceiptLine message={message} date={confirmationDate(peer.confirmed)} current={isCurrent} lastVersion={lastVersion} />
         {status === 'failed' && ready && !peer.pending && !peer.removed && !peer.paused && <button type="button" class="link"
             onClick={() => sync.retryFailed(file, peer)}>{t('Retry connection')}</button>}
     </>;
@@ -398,10 +406,9 @@ export function VaultDeviceRows({ model, file, report }: {
         {peers.map(peer => <BrowserRow key={peer.key} model={model} device={peer}>{receipt(peer)}</BrowserRow>)}
         {members.map(member => {
             const message = !ready ? t('Unsaved changes') : member.version === 'same' ? t('Confirmed') :
-                member.version === 'different' ? t('Last confirmation was for a different version') :
-                    t('Waiting for vault confirmation');
+                member.version === 'different' ? undefined : t('Waiting for vault confirmation');
             return <BrowserRow key={member.key} model={model} device={member}>
-                <ReceiptLine message={message} date={member.date} current={member.version === 'same'} />
+                <ReceiptLine message={message} date={member.date} current={member.version === 'same'} lastVersion={member.version} />
             </BrowserRow>;
         })}
     </>;

@@ -185,6 +185,41 @@ test('replaced browser data cannot confirm any member against the still-open ver
     await show();
     expect(summary()).toBe('Mesh · 0 of 3 confirmed');
     expect(root.textContent).not.toContain('Backup confirmed for this version');
+    const times = Array.from(root.getElementsByTagName('time'));
+    expect(times).toHaveLength(2);
+    for (const time of times) {
+        expect(time.parentNode?.textContent).toContain('Last confirmed');
+        expect(time.parentNode?.textContent).not.toContain('Waiting');
+    }
+});
+
+test('a returning device needs a fresh vault receipt, and its old timestamp stays on the history label', async () => {
+    reports = [{ device: node }];
+    offers = [];
+    online.delete(node.key);
+    online.add(owner.key);
+    ownerConfirmed = false;
+    await show();
+
+    expect(summary()).toBe('Mesh · 0 of 2 confirmed');
+    expect(root.textContent).toContain('Waiting for vault confirmation');
+    expect(root.textContent).toContain('Backup not confirmed');
+    const timestamp = () => root.getElementsByTagName('time')[0];
+    expect(timestamp().parentNode?.textContent).toContain('This version last confirmed');
+    expect(timestamp().parentNode?.textContent).not.toContain('Waiting');
+    expect(timestamp().getAttribute('dateTime')).toBe(new Date(123).toISOString());
+
+    online.add(node.key);
+    await show();
+    expect(summary()).toBe('Mesh · 0 of 2 confirmed');
+    ownerConfirmed = true;
+    await show();
+    expect(summary()).toBe('Mesh · 1 of 2 confirmed');
+    expect(timestamp().parentNode?.textContent).toContain('Confirmed');
+    expect(root.textContent).not.toContain('This version last confirmed');
+    offers = [backup];
+    await show();
+    expect(summary()).toBe('Mesh · 2 of 2 confirmed');
 });
 
 test('a received vault counts the matching node while its original owner is offline', async () => {

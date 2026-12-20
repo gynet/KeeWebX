@@ -104,7 +104,7 @@ test('an offline tab cannot attribute a replacement file confirmation to its ope
     await backFromSyncPanel(page);
     await expect(page.locator('.entry-row').filter({ hasText: 'Travel' })).toBeVisible();
     const status = page.locator('.vault-p2p');
-    const match = 'Last confirmation matches this saved version';
+    const match = 'This version last confirmed';
     const different = 'Last confirmation was for a different version';
     await expect(status.getByTitle(/Last confirmed/)).toHaveCount(1);
     await expect(status).not.toContainText(match);
@@ -180,7 +180,7 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
     async function checkVault(name: string) {
         await expect(status.locator('strong')).toHaveText(name);
         await expect(status.locator('time')).toHaveAttribute('datetime', confirmed);
-        await expect(status).toContainText('Last confirmation matches this saved version');
+        await expect(status).toContainText('This version last confirmed');
     }
     async function rename(from: string, value: string, expected: string) {
         await openSyncPanel(page, 'Devices');
@@ -203,7 +203,7 @@ test('local aliases preserve confirmations across offline reloads', { tag: '@mem
         await expect(receipt.locator('strong')).toHaveText(expected);
         await expect(receipt.locator('time')).toBeVisible();
         await expect(receipt.locator('time')).toHaveAttribute('datetime', confirmed);
-        await expect(receipt.getByText('Last confirmation matches this saved version')).toBeVisible();
+        await expect(receipt.getByText('This version last confirmed')).toBeVisible();
         await links.locator('summary').click();
         await expect(links.getByRole('checkbox', { name: 'Sync Tasks with ' + expected, exact: true })).toBeChecked();
         await expect(vault.locator('time')).toHaveCount(1);
