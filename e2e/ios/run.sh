@@ -68,7 +68,7 @@ kill -0 "$server" "$driver"
 
 # The storage workflow keeps only its checkpoint log. Avoid running a video
 # encoder while Safari starts on a cold simulator.
-if [[ ${IOS_SCENARIO:-demo} == demo ]]; then
+if [[ ${IOS_SCENARIO:-demo} != storage ]]; then
     xcrun simctl io "$udid" recordVideo --codec=h264 "$out/demo.mp4" &
     recorder=$!
 fi
