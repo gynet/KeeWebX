@@ -98,13 +98,23 @@ async function audit(driver, label) {
     return data;
 }
 
-async function nativeTap(driver, label, point) {
-    const record = { kind: 'native-tap', label, point, at: new Date().toISOString() };
+// Native tap = WebDriver element click: safaridriver taps the element's
+// in-view center point. Buttons under test are already in the viewport, so
+// the driver should not scroll; scrollTop is recorded before/after to prove
+// it. (The W3C actions pointer API errors out on safaridriver: run
+// 51525046882, all three actions taps failed with WebDriverError.)
+async function nativeTap(driver, label, locator, expectedCenter) {
+    const record = { kind: 'native-tap', label, expectedCenter, at: new Date().toISOString() };
     try {
-        await driver.actions({ async: true })
-            .move({ x: Math.round(point.x), y: Math.round(point.y), origin: 'viewport' })
-            .press().pause(50).release().perform();
+        const element = await driver.findElement(locator);
+        record.scrollTopBefore = await driver.executeScript(`
+            const s = document.querySelector('.extensions-page .settings, .settings');
+            return s ? s.scrollTop : null;`);
+        await element.click();
         record.ok = true;
+        record.scrollTopAfter = await driver.executeScript(`
+            const s = document.querySelector('.extensions-page .settings, .settings');
+            return s ? s.scrollTop : null;`);
     } catch (cause) {
         record.ok = false;
         record.error = String(cause && cause.message || cause).slice(0, 300);
@@ -173,7 +183,9 @@ export async function runPairingHit({ driver, visible, activate, capture }) {
         // (message + QR image + Download + Cancel insert).
         const inviteCenter = buttonCenter(choicesAudit, 'Invite device');
         log({ kind: 'note', label: 'tap-invite', center: inviteCenter });
-        await nativeTap(driver, 'invite-center', inviteCenter);
+        await nativeTap(driver, 'invite-center',
+            By.xpath("//div[contains(@class,'device-sync__choices')]//button[contains(.,'Invite device')]"),
+            inviteCenter);
         const qr = await waitFor(driver, 'qr-visible',
             `return !!document.querySelector('.device-sync__pair img')`, 20000);
         await delay(500);
@@ -208,7 +220,9 @@ export async function runPairingHit({ driver, visible, activate, capture }) {
         // If still busy (QR state persisted), native-tap Cancel at center.
         const cancelCenter = buttonCenter(errorAudit, 'Cancel');
         if (cancelCenter && !errored) {
-            await nativeTap(driver, 'cancel-center', cancelCenter);
+            await nativeTap(driver, 'cancel-center',
+                By.xpath("//div[contains(@class,'device-sync__pair')]//button[normalize-space(.)='Cancel']"),
+                cancelCenter);
             await waitFor(driver, 'choices-after-cancel',
                 `return !!document.querySelector('.device-sync__choices button')`, 10000);
             await delay(500);
@@ -253,7 +267,7 @@ export async function runPairingHit({ driver, visible, activate, capture }) {
         // Native tap at synthetic Cancel visual center after insertion.
         const synthCancel = buttonCenter(progressAudit, 'Cancel');
         if (synthCancel) {
-            await nativeTap(driver, 'synthetic-cancel-center', synthCancel);
+            await nativeTap(driver, 'synthetic-cancel-center', By.css('#synth-cancel'), synthCancel);
             await delay(400);
             const clicks = await driver.executeScript('return window.__synthClicks');
             log({ kind: 'note', label: 'synthetic-cancel-clicks', clicks });
@@ -277,13 +291,22 @@ export async function runPairingHit({ driver, visible, activate, capture }) {
         const codeAudit = await audit(driver, 'synthetic-code-state');
         const matchCenter = buttonCenter(codeAudit, 'Codes match');
         if (matchCenter) {
-            await nativeTap(driver, 'synthetic-codes-match-center', matchCenter);
+            await nativeTap(driver, 'synthetic-codes-match-center', By.css('#synth-match'), matchCenter);
             await delay(400);
             const clicks = await driver.executeScript('return window.__synthClicks');
             log({ kind: 'note', label: 'synthetic-match-clicks', clicks });
             capture('hit-10-synth-after-match-tap');
             await audit(driver, 'synthetic-after-match-tap');
         }
+
+        // Final: native tap on the settings back button (user reports it
+        // also drifts). Success = pairing view leaves the screen.
+        await nativeTap(driver, 'back-center', By.css('.settings__phone-back'), null);
+        const left = await waitFor(driver, 'left-pairing-view',
+            `return !document.querySelector('.device-sync__pair')`, 10000);
+        await delay(500);
+        capture('hit-11-after-back-tap');
+        log({ kind: 'note', label: 'back-tap-outcome', leftPairingView: !!left });
     } finally {
         writeFileSync('test-results/ios/hit-audit.json', JSON.stringify(records, null, 2));
         console.log('hit-audit.json records:', records.length);
