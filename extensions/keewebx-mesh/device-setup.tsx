@@ -238,20 +238,25 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
                 t('If the codes match, confirm on the other device.')}</p>
             <strong class="device-sync__code" role="status">{code.slice(0, 5)} {code.slice(5)}</strong>
             {needsApproval && <small class="muted">{t('The network owner must approve this request within 24 hours.')}</small>}
-            {invite && (accepted ? <p role="status">{needsApproval ? t('Submitting request…') : t('Adding device…')}</p> :
+            {invite && <div class="device-sync__confirm">
+                {accepted ? <p role="status">{needsApproval ? t('Submitting request…') : t('Adding device…')}</p> :
                 <button type="button" class="pill pill--tinted" onClick={() => {
                     setAccepted(true); void job.current?.accept?.();
-                }}>{t('Codes match. Connect')}</button>)}
+                }}>{t('Codes match. Connect')}</button>}
+            </div>}
         </>;
         if (invite) return <>
-            {progress && <p role="status">{progress}</p>}
+            {/* The progress line is always mounted so a status message
+                appearing cannot push the QR code and buttons down. */}
+            <p class="device-sync__progress" role="status">{progress}</p>
             <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
             <InvitationImage text={invite} alt={t('Private invitation code')} />
             <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
         </>;
         return <p role="status">{progress || t('Connecting to the other device…')}</p>;
     }
-    return <div class="device-sync__setup" data-awaiting-foreground={awaitingForeground || undefined}>
+    return <div class="device-sync__setup" data-awaiting-foreground={awaitingForeground || undefined}
+        data-busy={busy || undefined}>
         {!busy && <>
             <div class="device-sync__choices">
                 {canInvite ? <button type="button" class="pill pill--primary" onClick={() => void start()}>
@@ -286,9 +291,13 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
             </small>
         </>}
         {busy && <button type="button" class="pill" onClick={cancel}>{t('Cancel')}</button>}
-        {!member && liveCamera &&
-            <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />}
-        {busy && activeStep()}
+        {/* The step region keeps one height across busy states (QR, code,
+            progress and error messages) so buttons never jump under a tap. */}
+        <div class="device-sync__step" hidden={!busy}>
+            {!member && liveCamera &&
+                <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />}
+            {busy && activeStep()}
+        </div>
         {error && <p role="alert">{error}</p>}
     </div>;
 }

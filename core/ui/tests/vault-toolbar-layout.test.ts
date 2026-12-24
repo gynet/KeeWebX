@@ -6,20 +6,20 @@ const grip = { x: 288, y: 691, width: 26, height: 44 };
 const pointer = (clientX: number, clientY: number, pointerId = 1) => ({ pointerId, clientX, clientY });
 
 test('the floating toolbar fits a 320px display and keeps the right grip or More button under the finger', () => {
-    const frame = floatingFrame(grip, 6);
+    const frame = floatingFrame(grip, 6, 5);
     expect(frame).toEqual({ x: 19, y: 686, width: 300, height: 54 });
     expect(frame.width + 12).toBeLessThanOrEqual(view.width);
     const hit = { x: 241, y: 691, width: 47, height: 44 };
     for (const ratio of [0, .25, .5, 1]) {
         const pointerX = hit.x + hit.width * ratio;
-        const fromMore = floatingFrame(grip, 6, { hit, pointerX });
+        const fromMore = floatingFrame(grip, 6, 5, { hit, pointerX });
         expect(fromMore.x + 5 + (5 + ratio) * 44).toBe(pointerX);
     }
-    expect(floatingFrame(grip, 4)).toMatchObject({ x: 107, width: 212 });
+    expect(floatingFrame(grip, 4, 5)).toMatchObject({ x: 107, width: 212 });
 });
 
 test('small movements and secondary pointers leave a tap intact, crossing the threshold commits to drag', () => {
-    const drag = beginToolbarDrag(pointer(301, 713), floatingFrame(grip, 6));
+    const drag = beginToolbarDrag(pointer(301, 713), floatingFrame(grip, 6, 5));
     expect(drag.move(pointer(200, 0, 2), view)).toBeNull();
     expect(drag.move(pointer(301, 705), view)).toBeNull();
     expect(drag.moved).toBe(false);
@@ -91,7 +91,7 @@ test('the drag stays anchored to More in a narrow or vertically folded sidebar',
     const desktop = { x: 0, y: 0, width: 1280, height: 820 };
     const handle = { x: 22, y: 700, width: 20, height: 44 };
     const hit = { x: 10, y: 656, width: 28, height: 44 };
-    const frame = floatingFrame(handle, 5, { hit, pointerX: 24 });
+    const frame = floatingFrame(handle, 5, 5, { hit, pointerX: 24 });
     const drag = beginToolbarDrag(pointer(24, 678), frame);
     const point = drag.move(pointer(650, 335), desktop)!;
     expect(point.x + 5 + 4.5 * 44).toBe(650);

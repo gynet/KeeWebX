@@ -2,19 +2,33 @@
 .vault--settings[hidden], .settings [role="tabpanel"][hidden] { display: none; }
 .settings {
     container-type: inline-size;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     min-height: 0;
     flex-grow: 1;
-    overflow: auto;
+    overflow: hidden;
     background: var(--kx-pane, var(--kx-side));
     padding-inline: max(var(--kx-gutter), env(safe-area-inset-left)) max(var(--kx-gutter), env(safe-area-inset-right));
-    padding-bottom: max(var(--kx-space-8), env(safe-area-inset-bottom));
-    scroll-padding-block: 190px var(--kx-space-6);
-    overscroll-behavior: contain;
 }
 .settings__inner {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
     max-width: 680px;
     margin-inline: auto;
+}
+/* The header stays in flow above this scroller, so page content can never
+   slide underneath it and no hard-coded header height is needed. */
+.settings__scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding-bottom: max(var(--kx-space-8), env(safe-area-inset-bottom));
+    scroll-padding-block: var(--kx-space-4) var(--kx-space-6);
+    overscroll-behavior: contain;
 }
 .settings__tabs { margin-top: var(--kx-space-3); }
 .settings__tabs.mesh-tabs {
@@ -65,7 +79,7 @@
 .settings .pill { min-width: 0; max-width: 100%; }
 .settings summary { min-height: var(--kx-hit); }
 .settings .database-settings dd { margin-inline-start: var(--kx-space-4); }
-.settings .database-passkey { scroll-margin-top: 190px; }
+.settings .database-passkey { scroll-margin-top: var(--kx-space-4); }
 
 @container (max-width: 560px) {
     .settings__header .settings__tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

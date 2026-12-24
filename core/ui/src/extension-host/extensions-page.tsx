@@ -31,7 +31,7 @@ function Workspace({ name, back, onBack, children }: {
         <main class="settings" aria-labelledby={heading}>
             <div class="settings__inner">
                 <PageHeader title={t(name)} titleRef={title} titleId={heading} backLabel={back} onBack={onBack} />
-                {children}
+                <div class="settings__scroll">{children}</div>
             </div>
         </main>
     </div>;
@@ -57,8 +57,10 @@ export function ExtensionsPage({ model, route, syncTarget, fromSettings, session
                 <div class="settings__inner extensions-page__inner">
                     <PageHeader title={t('Extensions')} titleRef={title} titleId="extensions-title"
                         backLabel={back} onBack={onBack} />
-                    <ExtensionManager model={model} initialRoute={route} sessions={sessions} control={control}
-                        pageTitle={title} onOpenPage={(id, trigger) => setSelection({ id, trigger })} />
+                    <div class="settings__scroll">
+                        <ExtensionManager model={model} initialRoute={route} sessions={sessions} control={control}
+                            pageTitle={title} onOpenPage={(id, trigger) => setSelection({ id, trigger })} />
+                    </div>
                 </div>
             </main>
         </div>}

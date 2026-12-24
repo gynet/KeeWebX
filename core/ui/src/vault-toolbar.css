@@ -1,5 +1,6 @@
-.vault {
-    /* Match floatingFrame's 5px inset and 6px viewport margin. */
+:root {
+    /* Match floatingFrame's inset and viewport margin. Notices outside the
+       vault shell clear the same toolbar frame. */
     --toolbar-frame: calc(var(--kx-hit) + 2 * (var(--kx-space-1) + 1px));
     --toolbar-margin: 6px;
 }

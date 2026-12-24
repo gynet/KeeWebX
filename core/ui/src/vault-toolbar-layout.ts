@@ -20,9 +20,10 @@ const dragThreshold = 8;
 const edgeMargin = 6;
 const dockDistance = 24;
 
-/** The grip follows the last button. Preserve the touch offset as docked buttons shrink. */
-export function floatingFrame(grip: Bounds, buttons: number, more?: { hit: Bounds; pointerX: number }): Bounds {
-    const inset = 5; // Four pixels of padding and one pixel of border.
+/** The grip follows the last button. Preserve the touch offset as docked buttons shrink.
+ *  `inset` is the bar's padding plus border, measured from the element so the
+ *  frame follows the stylesheet instead of a copied constant. */
+export function floatingFrame(grip: Bounds, buttons: number, inset: number, more?: { hit: Bounds; pointerX: number }): Bounds {
     const side = grip.height;
     const width = buttons * side + grip.width + 2 * inset;
     const gripLeft = more

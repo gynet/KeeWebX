@@ -83,13 +83,14 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
                     <span class="nav-row__label">{t('Back to vault')}</span>
                 </button>
             </nav>
-            <main class="settings" ref={content}>
+            <main class="settings">
                 <div class="settings__inner">
                     <PageHeader title={t('Settings')} backLabel={t('Back to vault')} mobileBack onBack={onBack}>
                         <SegmentedTabs<SettingsSection> class="settings__tabs" prefix="settings" label={t('Settings categories')}
                             options={SECTIONS.map(([id, label]) => ({ id, label: t(label) }))}
                             active={section} onSelect={select} />
                     </PageHeader>
+                    <div class="settings__scroll" ref={content}>
                     {/* Keep editors mounted across tabs so unsaved drafts and lock guards stay intact. */}
                     <section id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" hidden={section !== 'appearance'}>
                     <h2 class="group-title">{t('Appearance')}</h2>
@@ -153,6 +154,7 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
                     {model.files.map((file) => <DatabaseSettingsEditor key={file.id} model={model} file={file} onClose={() => onCloseVault?.(file)}
                         onCancel={() => { discardPendingDrafts('database', file.id); if (model.files.length === 1) onBack(); }} />)}
                     </section>
+                    </div>
                 </div>
             </main>
         </div>

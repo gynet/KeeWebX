@@ -523,7 +523,7 @@
 .device-sync-notice {
     position: fixed;
     z-index: 1200;
-    inset: auto var(--kx-space-4) calc(64px + env(safe-area-inset-bottom));
+    inset: auto var(--kx-space-4) calc(var(--toolbar-frame) + var(--toolbar-margin) + env(safe-area-inset-bottom));
     margin: auto;
     width: fit-content;
     max-width: min(480px, calc(100vw - var(--kx-space-8)));

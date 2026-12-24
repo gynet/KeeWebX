@@ -20,6 +20,36 @@
     line-height: var(--kx-leading-tight);
 }
 .device-sync__summary > .device-sync__setup { width: 100%; gap: var(--kx-space-2); }
+.device-sync__setup {
+    /* Resizing this panel must not make the browser re-anchor the page
+       scroller and jump the controls under the user's finger. */
+    overflow-anchor: none;
+}
+.device-sync__step {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--kx-space-4);
+    align-content: start;
+}
+.device-sync__step[hidden] { display: none; }
+/* Reserve the QR state's height for every busy state. The QR code, the
+   comparison code and status messages then swap inside a stable region:
+   page height, scroll position and button positions do not change.
+   The QR width is min(setup width, 360px, 50dvh); setup width is the
+   .device-sync container width minus the card insets. */
+.device-sync__setup[data-busy] .device-sync__step {
+    min-height: calc(min(100cqw - 2 * var(--mesh-inset, var(--kx-space-4)) - 2px, 360px, 50dvh) + var(--kx-hit)
+        + 3 * var(--kx-space-4) + 5 * var(--kx-font-base) * var(--kx-leading));
+}
+/* Two lines cover the longest progress message without moving the QR code. */
+.device-sync__progress {
+    min-height: calc(2 * var(--kx-font-base) * var(--kx-leading));
+}
+.device-sync__confirm {
+    display: grid;
+    align-content: center;
+    min-height: var(--kx-hit);
+}
 .device-sync__choices {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

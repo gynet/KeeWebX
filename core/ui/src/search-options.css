@@ -37,7 +37,7 @@
 .vault-commands { display: flex; flex-wrap: wrap; gap: var(--kx-space-2); margin: 0 var(--kx-gutter) var(--kx-space-2); }
 .command-status {
     position: fixed;
-    bottom: calc(var(--kx-hit) + var(--kx-space-8));
+    bottom: calc(var(--toolbar-frame) + var(--toolbar-margin) + var(--kx-space-4) + env(safe-area-inset-bottom));
     left: var(--kx-space-3);
     max-width: calc(100vw - var(--kx-space-6));
     padding: var(--kx-space-3);

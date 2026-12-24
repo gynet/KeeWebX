@@ -10,6 +10,12 @@ function preference(key: string): unknown {
     catch { return null; }
 }
 
+/** Padding plus border on one side of the bar, as the stylesheet computes it. */
+function barInset(bar: HTMLElement): number {
+    const style = getComputedStyle(bar);
+    return (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.borderLeftWidth) || 0);
+}
+
 function save(key: string, value: unknown) {
     try { localStorage.setItem(storageKey(key), JSON.stringify(value)); }
     catch { /* Layout preferences are optional. */ }
@@ -71,7 +77,7 @@ export function useVaultToolbar(mobile: boolean) {
             const bar = grip.current?.parentElement;
             const hit = handle.getBoundingClientRect();
             const frame = grip.current && bar
-                ? floatingFrame(grip.current.getBoundingClientRect(), bar.childElementCount - 1,
+                ? floatingFrame(grip.current.getBoundingClientRect(), bar.childElementCount - 1, barInset(bar),
                     handle === grip.current ? undefined : { hit, pointerX: event.clientX })
                 : hit;
             handle.setPointerCapture(event.pointerId);
@@ -119,7 +125,8 @@ export function useVaultToolbar(mobile: boolean) {
         if ((!dx && !dy) || !grip.current?.parentElement) return;
         event.preventDefault();
         event.stopPropagation();
-        const rect = floatingFrame(grip.current.getBoundingClientRect(), grip.current.parentElement.childElementCount - 1);
+        const bar = grip.current.parentElement;
+        const rect = floatingFrame(grip.current.getBoundingClientRect(), bar.childElementCount - 1, barInset(bar));
         move('floating', clampToolbar({ ...rect, x: rect.x + dx, y: rect.y + dy }, viewport()));
         dismiss()?.focus({ preventScroll: true });
     }
