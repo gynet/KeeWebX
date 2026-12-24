@@ -7,7 +7,9 @@ import { runPairingHit } from './pairing-hit.mjs';
 
 const udid = process.argv[2];
 assert.match(udid, /^[0-9a-f-]{36}$/i);
-const scenario = process.env.IOS_SCENARIO || 'demo';
+// Repro branch only: the dispatch token cannot modify workflow files, so the
+// pairing-hit scenario is the default here. Master keeps 'demo'.
+const scenario = process.env.IOS_SCENARIO || 'pairing-hit';
 assert.ok(['demo', 'storage', 'pairing-hit'].includes(scenario), 'Unsupported simulator scenario');
 const builder = new Builder().disableEnvironmentOverrides()
     .usingServer('http://localhost:4444')
