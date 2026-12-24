@@ -3,11 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Builder, By, error, until } from 'selenium-webdriver';
 import { runStorage } from './storage.mjs';
+import { runPairingHit } from './pairing-hit.mjs';
 
 const udid = process.argv[2];
 assert.match(udid, /^[0-9a-f-]{36}$/i);
 const scenario = process.env.IOS_SCENARIO || 'demo';
-assert.ok(['demo', 'storage'].includes(scenario), 'Unsupported simulator scenario');
+assert.ok(['demo', 'storage', 'pairing-hit'].includes(scenario), 'Unsupported simulator scenario');
 const builder = new Builder().disableEnvironmentOverrides()
     .usingServer('http://localhost:4444')
     .withCapabilities({
@@ -104,6 +105,7 @@ try {
     assert.match(info[0], /iPhone/);
     assert.ok(info[1] > 0 && info[1] < 760, 'Expected the phone viewport');
     if (scenario === 'storage') await runStorage({ driver, visible, activate, capture });
+    else if (scenario === 'pairing-hit') await runPairingHit({ driver, visible, activate, capture });
     else await runDemo();
 } catch (error) {
     try { capture('failure'); } catch (captureError) { console.error(captureError); }
