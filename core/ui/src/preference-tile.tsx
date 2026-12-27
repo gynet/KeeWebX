@@ -18,7 +18,8 @@ export function PreferenceTile({ title, icon, customIcon, url, large, list }: {
     const size = large || (list && settings.largeListIcons);
     return <span class={`preference-tile${settings.colorfulIcons ? '' : ' preference-tile--muted'}`}>
         {favicon && failed !== favicon ? <span class={size ? 'tile tile--image tile--large' : 'tile tile--image'} aria-hidden="true">
-            <img src={favicon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(favicon)} />
+            <img src={favicon} alt="" referrerPolicy="no-referrer" loading={list ? 'lazy' : undefined}
+                decoding="async" onError={() => setFailed(favicon)} />
         </span> : <Tile title={title} icon={icon} customIcon={customIcon} large={size} />}
     </span>;
 }

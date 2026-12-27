@@ -1,5 +1,5 @@
-import { toChildArray, type ComponentChildren } from 'preact';
-import { useLayoutEffect, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useLayoutEffect, useMemo, useState } from 'preact/hooks';
 import { useMediaQuery } from './viewport';
 import type { EntryModel } from 'models/entry-model';
 import { summarizeEntry } from 'comp/app/entry-list';
@@ -38,17 +38,18 @@ function cell(entry: EntryModel, key: TableColumn): string {
     return key === 'user' ? entry.user : key === 'website' ? entry.displayUrl || entry.url : key === 'notes' ? entry.notes
         : key === 'tags' ? entry.tags.join(', ') : key === 'group' ? entry.groupName : key === 'file' ? entry.fileName : entry.title;
 }
-export function EntryListing({ entries, selected, choose, historyMatch, children }: {
+export function EntryListing({ entries, selected, choose, historyMatch, renderRow }: {
     entries: readonly EntryModel[]; selected?: string; choose(id: string): void;
-    historyMatch(entry: EntryModel): boolean; children: ComponentChildren;
+    historyMatch(entry: EntryModel): boolean; renderRow(entry: EntryModel): ComponentChildren;
 }) {
     const settings = usePreferences();
     const wide = useMediaQuery('(min-width: 901px)');
     const [page, setPage] = useState(0);
     const currentPage = entryPage(page, entries.length);
-    const ids = entries.map(entry => entry.id).join('\0');
+    // Ignore refreshes that preserve the result order when paging manually.
+    const ids = useMemo(() => entries.map(entry => entry.id).join('\0'), [entries]);
     useLayoutEffect(() => {
-        const index = entries.findIndex(entry => entry.id === selected);
+        const index = selected ? entries.findIndex(entry => entry.id === selected) : -1;
         setPage(current => index >= 0 ? Math.floor(index / ENTRY_PAGE_SIZE) : entryPage(current, entries.length));
     }, [selected, ids]);
     const start = currentPage * ENTRY_PAGE_SIZE;
@@ -60,7 +61,10 @@ export function EntryListing({ entries, selected, choose, historyMatch, children
             <span role="status">{t('Entries {}–{} of {}', String(start + 1), String(Math.min(start + ENTRY_PAGE_SIZE, entries.length)), String(entries.length))}</span>
             <button type="button" class="pill" disabled={start + ENTRY_PAGE_SIZE >= entries.length} onClick={() => setPage(currentPage + 1)}>{t('Next page')}</button>
         </nav>}
-        {!settings.tableView || !wide ? <div class="list__items">{toChildArray(children).slice(start, start + ENTRY_PAGE_SIZE)}</div>
+        {/* Paginate before constructing rows, including summaries, icons and history matches. */}
+        {!settings.tableView || !wide ? <div class="list__items" data-large-icons={settings.largeListIcons || undefined}>
+            {shown.map(renderRow)}
+        </div>
             : <div class="list__items entry-table-scroll"><table class="entry-table" style={{ minWidth: `${columns.length * 120 + 30}px` }} aria-label={t('Entries table')}>
                 <thead><tr>{columns.map(key => <th scope="col" key={key}>{t(tableColumns.find(column => column[0] === key)![1])}</th>)}</tr></thead>
                 <tbody>{shown.map(entry => {

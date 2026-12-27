@@ -24,7 +24,7 @@ export function Tile({
     const size = large ? ' tile--large' : '';
     if (customIcon) {
         return <span class={'tile tile--image' + size} aria-hidden="true">
-            <img src={customIcon} alt="" />
+            <img src={customIcon} alt="" decoding="async" />
         </span>;
     }
     let hash = 0;
