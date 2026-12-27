@@ -1,4 +1,4 @@
-.remote-key-notices { position: fixed; z-index: 40; right: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); max-height: 35dvh; overflow: auto; }
+.remote-key-notices { position: fixed; z-index: 40; right: var(--kx-space-4); bottom: calc(var(--toolbar-frame) + var(--toolbar-margin) + var(--kx-space-4) + env(safe-area-inset-bottom)); width: min(380px, calc(100vw - 2 * var(--kx-space-4))); max-height: 35dvh; overflow: auto; }
 /* Reserve the notice's actual height instead of covering Settings controls. */
 :has(> .remote-key-notices):has(> .vault--settings) { display: flex; flex-direction: column; max-height: 100dvh; }
 .remote-key-notices:has(~ .vault--settings) { position: static; order: 1; flex: none; align-self: flex-end; margin: 0 max(var(--kx-space-4), env(safe-area-inset-right)) max(var(--kx-space-4), env(safe-area-inset-bottom)); }

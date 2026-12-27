@@ -20,6 +20,8 @@
     line-height: var(--kx-leading-tight);
 }
 .device-sync__summary > .device-sync__setup { width: 100%; gap: var(--kx-space-2); }
+/* Keep the surrounding scroller stable as the invitation changes phase. */
+.device-sync__setup { overflow-anchor: none; }
 .device-sync__pair-mode {
     display: flex;
     flex-wrap: wrap;
@@ -28,7 +30,7 @@
     column-gap: var(--kx-space-2);
     font-size: var(--kx-font-sm);
 }
-.device-sync__pair-mode small { flex-basis: 100%; }
+.device-sync__pair-mode small { flex-basis: 100%; min-block-size: 3lh; }
 .device-sync__setup :is(.device-sync__pair-mode, .device-sync__actions) button.link {
     min-height: var(--kx-hit);
     font-size: var(--kx-font-sm);
@@ -113,6 +115,11 @@
     gap: var(--kx-space-2);
 }
 .device-sync__comparison button.pill { width: 100%; }
+.device-sync__comparison > p[role="status"] {
+    display: grid;
+    align-content: center;
+    min-block-size: var(--kx-hit);
+}
 .device-sync__code {
     padding: var(--kx-space-3) var(--kx-space-2);
     border-radius: var(--kx-radius-control);
