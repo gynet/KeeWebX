@@ -1,11 +1,11 @@
 import { activateEntryAction, recycleEntry } from '../entry-actions';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, openStartAutoSave } from './vault-utilities';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 // Same real-UI/encrypted-download pattern as next-entry-history/move.
 const name = 'Clone and sort';
@@ -148,6 +148,7 @@ test.describe('New entry clone and sort', () => {
         test.use({ viewport: mobile ? { width: 320, height: 350 } : { width: 1280, height: 800 }, hasTouch: mobile, colorScheme });
         test('sort and clone remain reachable; new UUID/current protected content survives export and independent edit', async ({ page, browser }) => {
             const source = await fixture(); await open(page, source);
+            if (mobile) await page.locator('.search-options > summary').click();
             await page.getByRole('combobox', { name: 'Sort entries', exact: true }).selectOption('-title');
             await expect(page.locator('.entry-row__title')).toHaveText(['needle', 'Beta', 'Alpha']);
             await page.screenshot({ path: test.info().outputPath('sort-list.png'), fullPage: true });
@@ -176,7 +177,8 @@ test.describe('New entry clone and sort', () => {
 
     test('all Classic sort choices use active query, retain selection/drafts, and never mutate encrypted data', async ({ page }) => {
         const source = await fixture(); await open(page, source); await row(page).click();
-        await page.getByRole('button', { name: 'Edit', exact: true }).click();
+        const edit = page.getByRole('button', { name: 'Edit', exact: true });
+        await edit.click();
         await page.locator('.entry-editor').getByLabel('Title', { exact: true }).fill('Keep this unsaved draft');
         const orders: Record<string, string[]> = {
             title: ['Alpha', 'Beta', 'needle'], '-title': ['needle', 'Beta', 'Alpha'],
@@ -188,20 +190,24 @@ test.describe('New entry clone and sort', () => {
         };
         for (const [sort, titles] of Object.entries(orders)) {
             await page.getByRole('combobox', { name: 'Sort entries', exact: true }).selectOption(sort);
-            await expect(page.locator('.entry-row__title')).toHaveText(titles);
+            await expect(page.locator('.entry-row__title'), `Sort by ${sort}`).toHaveText(titles);
             await expect(page.locator('.entry-row--on')).toHaveAttribute('data-entry', 'needle');
             await expect(page.locator('.entry-editor').getByLabel('Title', { exact: true })).toHaveValue('Keep this unsaved draft');
         }
         await page.locator('.entry-editor').getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.locator('#search').fill('needle');
+        // Cancel restores focus on the next frame, which can interrupt search input.
+        await expect(edit).toBeFocused();
+        const search = page.locator('#search');
+        await search.fill('needle');
+        await expect(search).toHaveValue('needle');
         await page.getByRole('combobox', { name: 'Sort entries', exact: true }).selectOption('-rank');
         // Shared weights: exact title 10*10 > exact user 10*5 > URL substring 3*8.
         await expect(page.locator('.entry-row__title')).toHaveText(['needle', 'Beta', 'Alpha']);
-        await page.locator('#search').fill('a');
+        await search.fill('a');
         await expect(page.locator('.entry-row__title')).toHaveText(['Alpha', 'Beta', 'needle']);
-        await page.locator('#search').fill('bravo');
+        await search.fill('bravo');
         await expect(page.locator('.entry-row__title')).toHaveText(['needle']);
-        await page.locator('#search').fill('');
+        await search.fill('');
         await expect(page.locator('.entry-row')).toHaveCount(3);
         const exported = (await download(page)).db;
         expect(entries(exported).map(semantic)).toEqual(entries(await decrypt(source.data)).map(semantic));
@@ -244,9 +250,10 @@ test.describe('New entry clone and sort', () => {
     test('stale clone after encrypted remote movement cannot create or write a copy', async ({ page }) => {
         const source = await fixture(); const dav = await peer(source);
         try {
-            await page.clock.install(); await page.goto('/index.html?ui=classic');
-            await page.locator('#open__icon-more').click(); await page.locator('#open__icon-settings').click();
-            await page.locator('#settings__general-auto-save-interval').selectOption('1'); await page.clock.runFor(100);
+            await page.clock.install(); await page.goto('/next.html');
+            const autoSave = await openStartAutoSave(page);
+            await autoSave.selectOption('1');
+            await page.clock.runFor(100);
             await page.goto('/next.html'); await page.locator('#open-webdav').click();
             await page.locator('#webdav-url').fill(dav.url); await page.locator('#webdav-user').fill('tester');
             await page.locator('#webdav-pass').fill('disposable'); await page.locator('#webdav-next').click();
@@ -265,9 +272,10 @@ test.describe('New entry clone and sort', () => {
     });
     test('idle recovery invalidates the old clone confirmation without creating an entry', async ({ page }) => {
         const source = await fixture();
-        await page.clock.install(); await page.goto('/index.html?ui=classic');
-        await page.locator('#open__icon-more').click(); await page.locator('#open__icon-settings').click();
-        await page.locator('#settings__general-auto-save-interval').selectOption('0'); await page.clock.runFor(100);
+        await page.clock.install(); await page.goto('/next.html');
+        const autoSave = await openStartAutoSave(page);
+        await autoSave.selectOption('0');
+        await page.clock.runFor(100);
         await open(page, source);
         await activateVaultUtility(page, 'Settings');
         await page.getByRole('tab', { name: 'Security', exact: true }).click();

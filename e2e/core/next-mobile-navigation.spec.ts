@@ -1,7 +1,7 @@
 import { revealEntryAction } from '../entry-actions';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import * as kdbxweb from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbxweb from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const longTag = 'UnbrokenTag'.repeat(24);
 
@@ -14,7 +14,9 @@ async function openFixture(page: Page) {
     const tagged = db.createEntry(work);
     tagged.fields.set('Title', 'Tagged work entry');
     tagged.tags = [longTag];
-    db.createEntry(personal).fields.set('Title', 'Personal entry');
+    const home = db.createEntry(personal);
+    home.fields.set('Title', 'Personal entry');
+    home.tags = ['A', 'Home'];
     const removed = db.createEntry(work);
     removed.fields.set('Title', 'Trashed entry');
     db.remove(removed);
@@ -84,8 +86,11 @@ for (const width of [320, 390]) {
         const close = browse;
         await expect(close).toBeFocused();
         // Keyboard users must remain inside the drawer and return to its trigger.
-        const first = navigation.locator('.nav-row').first();
+        const localFileLink = navigation.getByRole('checkbox', { name: 'Link to local file', exact: true });
+        const allItems = navigation.getByRole('button', { name: 'All items', exact: true });
+        const first = await localFileLink.isVisible() ? localFileLink : allItems;
         await first.focus();
+        await expect(first).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await expect(toolbar.getByRole('button', { name: 'Database actions', exact: true })).toBeFocused();
         await page.keyboard.press('Tab');
@@ -104,6 +109,18 @@ for (const width of [320, 390]) {
         await expectClosed();
         await expect(page.locator('.entry-row')).toHaveCount(1);
         await expect(page.locator('.entry-row')).toHaveAttribute('data-entry', 'Tagged work entry');
+
+        await openNavigation();
+        const shortTag = navigation.getByRole('button', { name: 'A', exact: true });
+        const target = (await shortTag.boundingBox())!;
+        const chip = (await shortTag.locator('.tag__text').boundingBox())!;
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(chip.height).toBeLessThanOrEqual(32);
+        expect(chip.y).toBeGreaterThan(target.y + 2);
+        await shortTag.click({ position: { x: 12, y: 2 } });
+        await expectClosed();
+        await expect(page.locator('.entry-row')).toHaveAttribute('data-entry', 'Personal entry');
 
         await openNavigation();
         const tag = navigation.getByRole('button', { name: longTag, exact: true });
