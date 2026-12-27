@@ -1,7 +1,7 @@
 import { activateVaultUtility } from './vault-utilities';
 import { test, expect } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'Table fixture master';
 test('desktop table uses shared search, sorting and keyboard selection and preserves drafts on mobile fallback', async ({ page }) => {
@@ -35,6 +35,7 @@ test('desktop table uses shared search, sorting and keyboard selection and prese
     const table = page.getByRole('table', { name: 'Entries table', exact: true });
     await expect(table.getByRole('columnheader')).toHaveText(['Title', 'Username', 'Website', 'Notes', 'Group', 'Database']);
     await expect(table.getByRole('row')).toHaveCount(3);
+    await expect(table).toHaveCSS('min-width', '750px');
     await expect(table).toContainText('Alpha-user');
     for (const secret of ['ProtectedUserNeverRender', 'protected.example.com', 'second secret line']) await expect(table).not.toContainText(secret);
     await expect(table).toContainText('••••••');

@@ -1,7 +1,7 @@
 import { choosePasswordUnlock, choosePasskeyUnlock, expectUnlockScreen } from './unlock-mode';
 import { test, expect, type Page, type BrowserContext } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 import { activateVaultUtility } from './vault-utilities';
 
 // Same CDP WebAuthn harness as Classic passkey-unlock.spec.ts. Successful ceremonies
@@ -85,6 +85,35 @@ test.beforeEach(async ({ page }) => {
             platform: { os: 'macos', browser: 'chrome', osVersion: '15.0.0' } };
     });
     await page.goto('/next.html');
+});
+
+test('a recent browser vault can link a file when unlocked by passkey', async ({ page, context }) => {
+    await authenticator(context, page);
+    const source = await fixture();
+    await page.addInitScript(() => {
+        Object.defineProperty(window, 'showOpenFilePicker', { configurable: true,
+            value: async () => [await (await navigator.storage.getDirectory()).getFileHandle('Passkey linked.kdbx', { create: true })] });
+        Object.defineProperties(FileSystemFileHandle.prototype, {
+            queryPermission: { configurable: true, value: async () => sessionStorage.getItem('filePermission') || 'granted' },
+            requestPermission: { configurable: true, value: async () => {
+                sessionStorage.setItem('filePermission', 'granted');
+                return 'granted';
+            } }
+        });
+    });
+    await page.reload();
+    await openFile(page, source); await openSettings(page); await enroll(page, source); await lock(page);
+    await page.getByRole('checkbox', { name: 'Link to local file', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: 'Link to local file', exact: true })).toBeChecked();
+    await page.getByRole('button', { name: 'Unlock with passkey', exact: true }).click();
+    await expect(page.locator('.side__vault-location')).toHaveText('Linked local file');
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible();
+    expect((await record(page))?.passkeyWrappedKey).toBeTruthy();
+    await lock(page);
+    await page.evaluate(() => sessionStorage.setItem('filePermission', 'prompt'));
+    await page.getByRole('button', { name: 'Unlock with passkey', exact: true }).click();
+    await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem('filePermission'))).toBe('granted');
 });
 
 
