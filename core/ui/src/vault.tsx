@@ -231,7 +231,7 @@ export function Vault(props: {
     }, [mobile, query, filter, options, sort, scopeId]);
     const historyFilter = options.history && query && !searchError ? { ...prepared, advanced: { ...prepared.advanced, history: false } } : undefined;
 
-    const liveEntry = entries.find((e) => e.id === selected) ?? null;
+    const liveEntry = selected ? entries.find((e) => e.id === selected) ?? null : null;
     const retainedEntry = useRef<EntryModel | null>(null);
     if (liveEntry) retainedEntry.current = liveEntry;
     // Keep an inline draft mounted if a remote deletion/filter change removes its row.
@@ -256,7 +256,7 @@ export function Vault(props: {
         .map((file) => ({ file, group: file.getGroup(filter.group!) }))
         .find((target): target is { file: FileModel; group: GroupModel } => !!target.group) : undefined;
     const groupTarget = filter.group ? selectedGroup : roots.find(({ group }) => group.id === rootChoice);
-    const tags = indexTags(files);
+    const tags = useMemo(() => indexTags(files), [model, scopeId, props.version]);
     const pinScope = tagPinScope(files);
     const tagPins = useMemo(() => new TagPinStore(pinScope), [pinScope]);
     const switchVault = (id: string) => {
@@ -626,8 +626,9 @@ export function Vault(props: {
                         if (filter.tag) tagPins.rename(filter.tag, tag);
                         setEditing(null); setSelected(undefined); setFilter(tag ? { tag } : {}); setQuery('');
                     }} />}
-                    <EntryListing entries={entries} selected={selected} choose={chooseEntry} historyMatch={entry => !!historyFilter && !entry.matches(historyFilter)}>
-                        {entries.map((e) => {
+                    <EntryListing entries={entries} selected={selected} choose={chooseEntry}
+                        historyMatch={entry => !!historyFilter && !entry.matches(historyFilter)}
+                        renderRow={e => {
                             const s = summarizeEntry(e);
                             const subtitle = historyFilter && !e.matches(historyFilter) ? t('Match in history — open History') : s.user || s.url;
                             return (
@@ -649,8 +650,7 @@ export function Vault(props: {
                                     {mobile && <span class="entry-row__next"><Icon name="forward" /></span>}
                                 </button>
                             );
-                        })}
-                    </EntryListing>
+                        }} />
                 </div>
             </section>
 

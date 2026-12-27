@@ -3,7 +3,7 @@ import { activateEntryAction } from '../entry-actions';
 import { test, expect, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, pressCommand } from './vault-utilities';
 
 const password = 'disposable search password';
 const timeout = 30_000;
@@ -68,7 +68,7 @@ async function showOptions(page: Page) {
 async function key(page: Page, command: string) { await page.keyboard.press(`Control+${command}`); }
 async function unfocus(page: Page) { await page.locator('body').click({ position: { x: 1, y: 1 } }); }
 async function find(page: Page, query: string) {
-    await key(page, 'f');
+    await pressCommand(page, 'f');
     await expect(search(page)).toBeFocused();
     await search(page).fill(query);
 }

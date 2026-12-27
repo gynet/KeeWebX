@@ -665,6 +665,15 @@ button.field__action:disabled { color: var(--kx-muted); background: var(--kx-sub
     }
     .list__meta { line-height: 18px; }
     .list__items { overflow: visible; }
+    /* Keep one native scroller and all buttons in the focus order. Reserve the
+       row's actual minimum while the browser skips offscreen content. */
+    .list__items[data-large-icons] {
+        --kx-list-row: calc(var(--kx-tile-lg) + 2 * var(--kx-space-2));
+    }
+    html:not([data-text-size="2"]) .list__items > .entry-row {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 0px;
+    }
     .detail__head .round {
         display: flex !important;
     }
