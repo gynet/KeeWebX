@@ -13,7 +13,7 @@ on:
       tier:
         description: Storage suite to run
         type: choice
-        options: [smoke, bronze, silver, all]
+        options: [smoke, bronze, silver, headless, all]
         default: smoke
         required: true
       cloud:
@@ -100,7 +100,7 @@ jobs:
 
   silver:
     if: inputs.tier == '' || inputs.tier == 'silver' || inputs.tier == 'all'
-    name: Silver / ${{ matrix.pair }} / ${{ matrix.side }} / ${{ matrix.browser || 'Bun' }}
+    name: &exchange-name Silver / ${{ matrix.pair }} / ${{ matrix.side }} / ${{ matrix.browser || 'Bun' }}
     runs-on: ${{ matrix.os }}
     env: &pair-env
       EXCHANGE_SIDE: ${{ matrix.side }}
@@ -113,10 +113,6 @@ jobs:
           - { pair: actions, side: runner, browser: firefox, os: ubuntu-24.04 }
           - { pair: reverse, side: host, browser: firefox, os: ubuntu-24.04 }
           - { pair: reverse, side: runner, browser: chromium, os: ubuntu-24.04-arm }
-          - { pair: headless-chromium, side: host, browser: chromium, os: ubuntu-24.04 }
-          - { pair: headless-chromium, side: runner, os: ubuntu-24.04-arm }
-          - { pair: headless-firefox, side: host, browser: firefox, os: ubuntu-24.04-arm }
-          - { pair: headless-firefox, side: runner, os: ubuntu-24.04 }
     timeout-minutes: 22
     steps: &exchange-steps
       - *source
@@ -145,6 +141,22 @@ jobs:
           EXCHANGE_ARTIFACT_SDK: ${{ runner.temp }}/sdk
           KEEWEBX_E2E_PORT: '39582'
         uses: ./.github/actions/storage-exchange
+
+  headless:
+    if: inputs.tier == '' || inputs.tier == 'silver' || inputs.tier == 'headless' || inputs.tier == 'all'
+    name: *exchange-name
+    runs-on: ${{ matrix.os }}
+    env: *pair-env
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pair: headless-chromium, side: host, browser: chromium, os: ubuntu-24.04 }
+          - { pair: headless-chromium, side: runner, os: ubuntu-24.04-arm }
+          - { pair: headless-firefox, side: host, browser: firefox, os: ubuntu-24.04-arm }
+          - { pair: headless-firefox, side: runner, os: ubuntu-24.04 }
+    steps: *exchange-steps
 
   editors:
     if: inputs.tier == '' || inputs.tier == 'silver' || inputs.tier == 'all'

@@ -31,6 +31,10 @@ After `bun run build:e2e:pair`, run
 Install `keepassxc-cli` on PATH or set `KEEWEBX_KEEPASSXC_CLI` for the
 independent reader. Actions always requires this check.
 
+To rerun just the two browser-to-SQLite pairs in **KeeWebX Storage E2E**,
+select the `headless` tier. Each browser and its receiver must run in the
+same workflow attempt. Scheduled runs, `silver` and `all` still include both pairs.
+
 ## Native CLI pairing
 
 Run `bun run build` and `(cd companions/headless && bun run build:native)`.
