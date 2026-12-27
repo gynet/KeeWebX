@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const installer = readFileSync(resolve(__dirname, '../../modules/extension/userscript/keewebx-connect.user.js'), 'utf8');
+const installer = readFileSync(resolve(__dirname, '../../extensions/connect/client/userscript/keewebx-connect.user.js'), 'utf8');
 const installerVersion = installer.match(/^\/\/ @version\s+(\d+\.\d+\.\d+)$/m)?.[1];
 if (!installerVersion) throw new Error('Userscript installer version is missing');
 
@@ -11,8 +11,8 @@ for (const width of [1280, 320]) test(`extension guidance and diagnostics are us
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/next.html'); await page.locator('#open-demo').click();
     await expect(page.locator('.entry-row').first()).toBeVisible();
-    await activateVaultUtility(page, 'Settings');
-    await page.getByRole('tab', { name: 'Browser extension', exact: true }).click();
+    await activateVaultUtility(page, 'Extensions');
+    await page.getByRole('button', { name: 'KeeWebX Connect', exact: true }).click();
     await page.getByText('Install and connect KeeWebX Connect', { exact: true }).click();
     const setup = page.getByRole('region', { name: 'Browser extension setup', exact: true });
     await expect(setup.getByRole('link', { name: 'Extension downloads', exact: true })).toHaveAttribute('href', 'https://github.com/gynet/keewebx/releases');
@@ -26,7 +26,7 @@ for (const width of [1280, 320]) test(`extension guidance and diagnostics are us
     await expect(setup.getByRole('link', { name: 'Download Connect userscript', exact: true }))
         .toHaveAttribute('href', `https://keewebx.app/connect-port/keewebx-connect.user.js?v=${installerVersion}`);
     await expect(setup.getByRole('link', { name: 'Userscripts setup guide', exact: true }))
-        .toHaveAttribute('href', 'https://github.com/gynet/keewebx/tree/master/modules/extension/userscript#readme');
+        .toHaveAttribute('href', 'https://github.com/gynet/keewebx/tree/master/extensions/connect/client/userscript#readme');
     await expect(setup).toContainText('select Allow for account listing once. All login websites then use this tab.');
     await expect(setup).toContainText('Tap to Install');
     await expect(setup).toContainText('The first connection on each page opens a temporary page');
@@ -36,6 +36,8 @@ for (const width of [1280, 320]) test(`extension guidance and diagnostics are us
     const empty = setup.getByLabel('Show the entry chooser when no website matches', { exact: true });
     await expect(locked).toBeChecked(); await expect(empty).toBeChecked();
     await locked.uncheck(); await empty.uncheck();
+    await page.getByRole('button', { name: 'Back to vault', exact: true }).click();
+    await activateVaultUtility(page, 'Settings');
     await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
     await page.getByText('Troubleshooting and issue reports', { exact: true }).click();
     const diagnostics = page.getByRole('region', { name: 'Help and diagnostics', exact: true });
@@ -64,7 +66,43 @@ for (const width of [1280, 320]) test(`extension guidance and diagnostics are us
     await page.screenshot({ path: test.info().outputPath(`help-${width}.png`), fullPage: true });
     await page.reload();
     await page.locator('#open-demo').click(); await expect(page.locator('.entry-row').first()).toBeVisible();
-    await activateVaultUtility(page, 'Settings');
-    await page.getByRole('tab', { name: 'Browser extension', exact: true }).click();
+    await activateVaultUtility(page, 'Extensions');
+    await page.getByRole('button', { name: 'KeeWebX Connect', exact: true }).click();
     await expect(locked).not.toBeChecked(); await expect(empty).not.toBeChecked();
+});
+
+test('Connect stops receiver diagnostics when disabled and starts with an empty log', async ({ page }) => {
+    await page.goto('/next.html');
+    await page.locator('#open-demo').click();
+    await expect(page.locator('.entry-row').first()).toBeVisible();
+    await activateVaultUtility(page, 'Extensions');
+    await page.getByRole('button', { name: 'KeeWebX Connect', exact: true }).click();
+    const enabled = page.getByRole('checkbox', { name: 'Allow browser extension connections' });
+    const slot = page.locator('#keewebx-connect-userscript-settings');
+    await page.evaluate(() => document.documentElement.setAttribute('data-kwx-connect-local-log', 'true'));
+    const snapshot = () => page.evaluate(() => new Promise<number | null>(resolve => {
+        const marker = 'keewebx-connect-observer-v1', nonce = crypto.randomUUID();
+        const done = (started: number | null) => {
+            window.removeEventListener('message', receive);
+            clearTimeout(timer);
+            resolve(started);
+        };
+        const receive = (event: MessageEvent) => {
+            if (event.source !== window || event.data?.marker !== marker || event.data.nonce !== nonce ||
+                event.data.kind !== 'snapshot-reply') return;
+            done(event.data.records[0].at);
+        };
+        const timer = setTimeout(() => done(null), 400);
+        window.addEventListener('message', receive);
+        window.postMessage({ marker, kind: 'snapshot', nonce }, location.origin);
+    }));
+    await expect(slot).toBeAttached();
+    const before = await snapshot();
+    expect(before).not.toBeNull();
+    await enabled.uncheck();
+    await expect(slot).not.toBeAttached();
+    expect(await snapshot()).toBeNull();
+    await enabled.check();
+    await expect(slot).toBeAttached();
+    expect(await snapshot()).toBeGreaterThan(before!);
 });
