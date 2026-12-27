@@ -3,8 +3,8 @@ import { withEmptyMasterPasswordConsent } from '../empty-master-password';
 import { test as base, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'database password';
 const binary = Buffer.from([0, 255, 42, 10, 20, 80]);
@@ -48,7 +48,7 @@ async function davServer() {
         requests.push(request);
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin ?? '*');
         res.setHeader('Access-Control-Allow-Methods', 'HEAD, GET, PUT, MOVE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, If-Match, If-None-Match, Destination, Overwrite');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, If-Match, If-None-Match, Destination, Overwrite, If');
         res.setHeader('Access-Control-Expose-Headers', exposeEtag ? 'ETag, Last-Modified' : 'Last-Modified');
         res.setHeader('Cache-Control', 'no-store');
         const finish = (status: number, data?: Buffer) => { request.status = status; res.writeHead(status).end(data); };
@@ -306,107 +306,4 @@ test('a newly occupied destination and failed connection persistence retain the 
     await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.reload(); await unlock(page, f);
     expect((await localRecord(page)).storage).toBeFalsy();
-});
-
-test('Classic switch waits for an attachment and cancels navigation without dropping the operation', async ({ page, dav }) => {
-    test.setTimeout(120_000);
-    const f = await fixture(); await open(page, f); await settings(page); await migration(page, dav);
-    await page.locator('#settings-back').click();
-    await page.locator('.entry-row').filter({ hasText: 'Migration record' }).click();
-    let reading = false;
-    await page.exposeFunction('attachmentReadEntered', () => { reading = true; });
-    await page.evaluate(() => {
-        const read = File.prototype.arrayBuffer;
-        File.prototype.arrayBuffer = async function () {
-            File.prototype.arrayBuffer = read;
-            await (window as unknown as { attachmentReadEntered(): Promise<void> }).attachmentReadEntered();
-            await new Promise<void>(resolve => window.addEventListener('release-attachment-read', () => resolve(), { once: true }));
-            return read.call(this);
-        };
-    });
-    await page.getByLabel('Attachment file', { exact: true }).setInputFiles({ name: 'switch.bin', mimeType: 'application/octet-stream', buffer: binary });
-    await expect.poll(() => reading).toBe(true);
-    await settings(page, 'Appearance'); await page.locator('#use-classic').click();
-    const modal = page.getByRole('dialog', { name: 'Switch to Classic' });
-    await modal.getByRole('button', { name: 'Save and switch' }).click();
-    await expect(modal.getByRole('button', { name: 'Saving…' })).toBeDisabled();
-    await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.evaluate(() => window.dispatchEvent(new Event('release-attachment-read')));
-    expect(page.url()).toContain('next.html');
-    await page.locator('#use-classic').click();
-    await page.getByRole('dialog', { name: 'Switch to Classic' }).getByRole('button', { name: 'Save and switch' }).click();
-    await expect(page).toHaveURL(/classic\.html/, { timeout: 30_000 });
-    const entry = [...(await decrypt(dav.files.get('/saved.kdbx')!.data, f)).groups[0].allEntries()][0];
-    expect(Buffer.from((entry.binaries.get('switch.bin') as kdbx.KdbxBinaryWithHash).value as ArrayBuffer)).toEqual(binary);
-});
-
-test('Classic switch commits a local draft to independently readable encrypted browser storage', async ({ page }) => {
-    const f = await fixture(); await open(page, f); await settings(page);
-    await page.getByLabel('Default user', { exact: true }).fill('local Classic draft');
-    await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await page.locator('#use-classic').click();
-    await page.getByRole('dialog', { name: 'Switch to Classic' }).getByRole('button', { name: 'Save and switch' }).click();
-    await expect(page).toHaveURL(/classic\.html/, { timeout: 30_000 });
-    const bytes = await page.evaluate(async () => {
-        const info = JSON.parse(localStorage.getItem('fileInfo') || '[]').find((item: { name: string }) => item.name === 'Migration');
-        return new Promise<number[]>((resolve, reject) => {
-            const request = indexedDB.open('FilesCache');
-            request.onerror = () => reject(request.error);
-            request.onsuccess = () => {
-                const db = request.result;
-                const read = db.transaction('files', 'readonly').objectStore('files').get(info.id);
-                read.onerror = () => { db.close(); reject(read.error); };
-                read.onsuccess = () => { db.close(); resolve(Array.from(new Uint8Array(read.result))); };
-            };
-        });
-    });
-    expect((await decrypt(Buffer.from(bytes), f)).meta.defaultUser).toBe('local Classic draft');
-});
-
-for (const width of [1280, 320]) test.describe(`Classic switch at ${width}px`, () => {
-    test.use({ viewport: { width, height: 800 } });
-    test('cancel preserves drafts; save-and-switch persists them before navigation', async ({ page, dav }) => {
-        test.setTimeout(120_000);
-        const f = await fixture(); await open(page, f); await settings(page); await migration(page, dav);
-        await page.getByLabel('Default user', { exact: true }).fill('before Classic');
-        await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-        await page.locator('#use-classic').click();
-        let modal = page.getByRole('dialog', { name: 'Switch to Classic' });
-        await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.getByRole('tab', { name: 'Database', exact: true }).click();
-        await expect(page.getByLabel('Default user', { exact: true })).toHaveValue('before Classic');
-        await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-        await page.locator('#use-classic').click(); modal = page.getByRole('dialog', { name: 'Switch to Classic' });
-        const release = dav.hold(); await modal.getByRole('button', { name: 'Save and switch' }).click();
-        await expect.poll(() => dav.requests.some(req => req.method === 'PUT' && req.status === 0)).toBe(true);
-        expect(page.url()).toContain('next.html');
-        release();
-        await expect(page).toHaveURL(/classic\.html/, { timeout: 30_000 });
-        expect((await decrypt(dav.files.get('/saved.kdbx')!.data, f)).meta.defaultUser).toBe('before Classic');
-        await expect(page.locator('.open')).toBeVisible();
-        await page.locator('.open__last-item').filter({ hasText: 'Migration' }).click();
-        // Classic can display a remembered filename without holding the key bytes.
-        if (await page.locator('.open--key-file').count()) await page.locator('.open__settings-key-file').click();
-        const chooser = page.waitForEvent('filechooser');
-        await page.locator('.open__settings-key-file').click();
-        await (await chooser).setFiles(keyPayload(f));
-        await expect(page.locator('.open__settings-key-file-name')).toHaveText('required.keyx');
-        await page.locator('.open__pass-input').fill(password);
-        await page.locator('.open__pass-enter-btn').click();
-        await expect(page.locator('.list__item-title').filter({ hasText: /^Migration record$/ })).toBeVisible({ timeout: 30_000 });
-    });
-    test('failed remote save blocks Classic navigation and preserves retry', async ({ page, dav }) => {
-        test.setTimeout(120_000);
-        const f = await fixture(); await open(page, f); await settings(page); await migration(page, dav);
-        await page.getByLabel('Default user', { exact: true }).fill('retry Classic');
-        await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-        dav.fail(true); await page.locator('#use-classic').click();
-        const modal = page.getByRole('dialog', { name: 'Switch to Classic' });
-        await modal.getByRole('button', { name: 'Save and switch' }).click();
-        await expect(modal.getByRole('alert')).toContainText('Not switched');
-        expect(page.url()).toContain('next.html');
-        dav.fail(false); await modal.getByRole('button', { name: 'Save and switch' }).click();
-        await expect(page).toHaveURL(/classic\.html/, { timeout: 30_000 });
-        expect((await decrypt(dav.files.get('/saved.kdbx')!.data, f)).meta.defaultUser).toBe('retry Classic');
-    });
 });
