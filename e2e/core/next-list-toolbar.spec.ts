@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 import { activateVaultUtility } from './vault-utilities';
 
 const password = 'Disposable toolbar fixture';
@@ -57,12 +57,22 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         await page.locator('#search').fill('Bravo');
         await expect(page.locator('.entry-row__title')).toHaveText(['Bravo account']);
         await page.locator('#search').fill('');
+        const mobile = viewport.width <= 760;
+        const toggle = page.locator('.search-options > summary');
+        if (mobile) {
+            expect(measurements.toolbar.height).toBeLessThanOrEqual(116);
+            await expect(page.locator('.entry-sort')).toBeHidden();
+            await toggle.click();
+        }
         await page.getByRole('combobox', { name: 'Sort entries', exact: true }).selectOption('-title');
         await expect(page.locator('.entry-row__title').first()).toHaveText('Foxtrot account');
         await page.getByRole('combobox', { name: 'Filter by color', exact: true }).selectOption('red');
         await expect(page.locator('.entry-row__title')).toHaveText(['Alpha account']);
         await page.getByRole('combobox', { name: 'Filter by color', exact: true }).selectOption('');
-        await page.locator('.search-options > summary').click();
+        if (mobile) {
+            await expect(page.locator('.search-options').getByLabel('Passwords', { exact: true })).toBeHidden();
+            await page.locator('.search-options__fields > summary').click();
+        } else await toggle.click();
         await page.locator('#search').fill('toolbar-secret');
         await expect(page.locator('.entry-row')).toHaveCount(0);
         await page.locator('.search-options').getByLabel('Passwords', { exact: true }).check();
@@ -90,6 +100,25 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
     });
 }
 
+test('320px toolbar fits two-line search options and template labels', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/next.html'); await unlock(page);
+    const controls = page.locator('.entry-list-controls');
+    const targets = [
+        controls.locator('.search-options > summary'),
+        controls.getByRole('button', { name: 'Entry templates…', exact: true })
+    ];
+    // Force the same word breaks as a wide fallback font without depending on installed fonts.
+    for (const target of targets) {
+        await target.evaluate(element => { element.style.wordSpacing = '5em'; });
+    }
+    expect((await controls.boundingBox())!.height).toBeLessThanOrEqual(116);
+    for (const target of targets) {
+        expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect(await target.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+});
+
 test('multiple vaults expose scope and retain visible rows on the shortest phone', async ({ page }, info) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto('/next.html'); await unlock(page);
@@ -106,6 +135,26 @@ test('multiple vaults expose scope and retain visible rows on the shortest phone
     expect(first.y + first.height).toBeLessThan(568);
     expect(await page.locator('.list').evaluate(element => element.scrollTop)).toBe(0);
     await page.screenshot({ path: info.outputPath('toolbar-multiple-320.png') });
+    const results = page.locator('.list__results');
+    const search = page.locator('#search');
+    const options = page.locator('.search-options > summary');
+    const positions = async () => Promise.all([search, options].map(async control => (await control.boundingBox())!.y));
+    const initial = await positions();
+    const last = page.locator('.entry-row').last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    expect(await results.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+    expect(await positions()).toEqual(initial);
+    await search.fill('account');
+    await expect.poll(() => results.evaluate(el => el.scrollTop)).toBe(0);
+    await expect(page.locator('.entry-row').first()).toBeInViewport({ ratio: 0.99 });
+    await search.fill('');
+    await options.click();
+    await page.locator('.search-options__fields > summary').click();
+    await page.locator('.search-options').getByLabel('Passwords', { exact: true }).check();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await options.click();
     const value = await filter.locator('option').nth(2).getAttribute('value');
     await filter.selectOption(value!);
     await expect(page.locator('.entry-row')).toHaveCount(6);
