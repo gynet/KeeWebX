@@ -87,8 +87,8 @@
     min-height: var(--kx-hit);
     font-size: var(--kx-font-ui);
 }
-.device-sync__help { border-top: 1px solid var(--kx-divider); padding-inline: var(--mesh-inset); }
-.device-sync__help[open] { padding-bottom: var(--mesh-inset); }
+.device-sync__empty > .device-sync__help { border-top: 1px solid var(--kx-divider); padding-inline: var(--mesh-inset); }
+.device-sync__empty > .device-sync__help[open] { padding-bottom: var(--mesh-inset); }
 
 .device-sync .device-sync__devices { gap: 0; }
 .device-sync__members-heading:has([aria-expanded=true]) {

@@ -316,7 +316,7 @@ test('the device list requires an explicit offer to an eligible device', async (
     await show(options);
     await click('Transfer ownership to Laptop');
     expect(root.textContent).toContain('Transfer network ownership to Laptop?');
-    expect(root.textContent).toContain('regular member only after the other device accepts');
+    expect(root.textContent).toContain('Once Laptop accepts, you’ll review join requests there. This device becomes a regular member.');
     expect(root.textContent).toContain('Vault ownership stays the same.');
     await click('Cancel');
     expect(button('Send offer')).toBeUndefined();
@@ -357,6 +357,7 @@ test('transfer prompts work without expanding members or opening a vault and can
     expect(ownership.cancel).toHaveBeenCalledTimes(1);
     await notice('incoming');
     expect(root.textContent).toContain('Laptop wants this device to become the network owner.');
+    expect(root.textContent).toContain('open KeeWebX on this device to approve new members');
     expect(root.textContent).toContain('Vault ownership stays the same.');
     expect(button('Cancel transfer')).toBeUndefined();
     await click('Decline');

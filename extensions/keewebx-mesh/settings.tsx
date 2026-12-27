@@ -29,7 +29,7 @@ import { Icon } from 'ui-kit/mark';
 import { Card, IconTile, Switch } from 'ui-kit/components';
 import { Members, ThisDevice } from './members';
 import { HeadlessInfo } from './headless-info';
-import { OwnershipNotice } from './ownership-ui';
+import { NetworkOwner, OwnerChoice, OwnershipNotice } from './ownership-ui';
 import { JoinRequests, joinRequestView } from './join-requests';
 import { MeshTabs, type MeshTab } from './mesh-tabs';
 import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
@@ -238,6 +238,7 @@ function LegacyDevices({ directory, enabled, draft, create }: {
     directory: DeviceDirectory; enabled: boolean; draft: boolean; create(): Promise<void>;
 }) {
     const [status, setStatus] = useState<'ready' | 'creating' | 'failed'>('ready');
+    const ownerHint = useId();
     if (!canCreateMeshWithBackup(directory)) return <div class="device-sync__role">
         <strong>{t('Linked devices without a Mesh')}</strong>
         <small class="muted">{t('These devices can still sync. Adding another device requires a new network.')}</small>
@@ -250,9 +251,10 @@ function LegacyDevices({ directory, enabled, draft, create }: {
     };
     return <div class="device-sync__role device-sync__upgrade">
         <strong>{t('Invite another device')}</strong>
-        <small class="muted">{t('This device will own the Mesh. Only this device will stay linked to your existing Headless backup.')}</small>
+        <OwnerChoice id={ownerHint} />
+        <small class="muted">{t('Only this device will stay linked to your existing Headless backup.')}</small>
         <button type="button" class="pill pill--primary" disabled={!enabled || draft || status === 'creating'}
-            onClick={() => void createMesh()}>{t('Create Mesh to invite devices')}</button>
+            aria-describedby={ownerHint} onClick={() => void createMesh()}>{t('Create Mesh to invite devices')}</button>
         {!enabled && <small>{t('Enable device sync to invite another device.')}</small>}
         {enabled && draft && <small>{t('Save your changes in Settings before adding a device.')}</small>}
         {status === 'failed' && <small role="alert">{t('Could not create the Mesh. Check your saved devices and try again.')}</small>}
@@ -355,11 +357,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
             </p> : !membership && (loading || list.length > 0) ? <small role="status">{t('Loading…')}</small> :
                 legacy ? showSetup && <LegacyDevices directory={{ network: membership, devices: list }} enabled={enabled}
                     draft={!!draft} create={() => sync.createNetwork({ network: membership, devices: list })} /> :
-                membership?.phase === 'joined' && <div class="device-sync__role">
-                    <small class="muted">{t('Network owner')}</small>
-                    <strong>{owner ? t('This device') : networkOwner ? deviceName(networkOwner) : t('Unknown owner')}</strong>
-                    {!enabled && <small>{t('Enable device sync to invite another device.')}</small>}
-                </div>}
+                membership?.phase === 'joined' && <NetworkOwner owner={owner} device={networkOwner} enabled={enabled} />}
             {enabled && draft && canSetup &&
                 <small role="status">{t('Save your changes in Settings before adding a device.')}</small>}
             {enabled && !draft && (sync.deviceSetupActive || canSetup) &&

@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pairingMode } from '@keewebx/p2p/transport';
 import { download } from './download';
 import { InvitationImage } from './invitation-image';
 import { PairingConnection, type PairingPhase } from './pairing-connection';
+import { OwnerChoice } from './ownership-ui';
 import { parseDeviceInvitation } from './member-invitation';
 import { invitationFileAccept } from 'app/database-file-accept';
 import { readCamera } from './camera';
@@ -81,6 +82,7 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy, o
     const member = role === 'member';
     const owner = role === 'owner';
     const canInvite = owner || member;
+    const ownerHint = useId();
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
@@ -279,12 +281,13 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy, o
         {connecting && <PairingConnection network={sync.config.network} phase={busy ? phase : undefined}
             onSettings={onSettings} />}
         {!busy && <>
+            {!canInvite && <OwnerChoice id={ownerHint} />}
             <div class="device-sync__choices">
                 {canInvite ? <button type="button" class="pill pill--primary" onClick={() => void start()}>
                     <Icon name="qrcode" size={24} />
                     <strong>{t('Invite device')}</strong>
                     <small>{t('Show QR code')}</small>
-                </button> : <button type="button" class="pill" disabled={creating} onClick={() => void create()}>
+                </button> : <button type="button" class="pill" aria-describedby={ownerHint} disabled={creating} onClick={() => void create()}>
                     <Icon name="plus" size={24} />
                     <strong>{t('Create network')}</strong>
                 </button>}
@@ -305,10 +308,10 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy, o
                 <input ref={picker} type="file" hidden accept={invitationFileAccept(navigator)} onChange={e => selected(e.currentTarget)} />
             </div>}
             <small class="muted device-sync__setup-hint">
-                {member ? t('The network owner must approve new devices. You can invite another browser.')
-                    : owner ? t('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.')
-                    : t('Create a network to become its owner, or join one using an invitation from another browser.')}
-                {!member && <> {t('Adding a device does not share any vaults. Only accept invitations from devices you trust.')}</>}
+                {member ? t('The network owner must approve new devices. You can invite another browser.') : <>
+                    {owner && <>{t('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.')} </>}
+                    {t('Adding a device does not share any vaults. Only accept invitations from devices you trust.')}
+                </>}
             </small>
         </>}
         {!member && liveCamera &&

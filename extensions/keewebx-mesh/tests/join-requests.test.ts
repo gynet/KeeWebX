@@ -108,7 +108,7 @@ test('an owner sees the applicant and local inviter alias, and approval still wa
     expect(controls.decide).toHaveBeenCalledWith(request, true);
     expect(root.textContent).not.toContain('Added');
     await show([{ ...request, status: 'approved' }]);
-    expect(root.textContent).toContain('Approved. Waiting for the new device to connect.');
+    expect(root.textContent).toContain('Approved. Keep KeeWebX open on the new device and the owner’s device');
     expect(buttons()).toEqual([]);
     await show([{ ...request, status: 'admitted' }]);
     expect(root.textContent).toBe('');
@@ -148,12 +148,12 @@ test('a double tap cannot send conflicting decisions or resolve a request after 
 test('an inviter can cancel before delivery, then sees the owner decision without owner controls', async () => {
     const request = entry('inviter');
     await show([request]);
-    expect(root.textContent).toContain('Waiting to send the request to the network owner.');
+    expect(root.textContent).toContain('To send the request, keep KeeWebX open here and on the owner’s device.');
     expect(buttons()).toEqual(['Cancel request']);
     await click('Cancel request');
     expect(controls.cancel).toHaveBeenCalledWith(request);
     await show([{ ...request, status: 'delivered' }]);
-    expect(root.textContent).toContain('Waiting for the network owner to approve.');
+    expect(root.textContent).toContain('Open Mesh → Devices on the network owner’s device');
     expect(buttons()).toEqual([]);
     await show([{ ...request, status: 'approved' }]);
     expect(buttons()).toEqual([]);
@@ -179,17 +179,35 @@ test('the member request limit blocks only new member invitations and ignores ex
     expect(root.getElementsByTagName('article')).toHaveLength(maxRequestsPerMember - 1);
 });
 
+test('only the inviter sees the local owner alias while awaiting approval', async () => {
+    const list = [inviter, { ...inviter, key: 'owner', name: 'Home iPad' }];
+    async function display(item: JoinEntry) {
+        const view = joinRequestView({ ...controls, entries: [item], ready: true, failed: false });
+        await act(() => render(h(JoinRequests, { view, list }), root));
+    }
+    await display(entry('inviter'));
+    expect(root.textContent).toContain('keep KeeWebX open here and on the owner’s device (Home iPad)');
+    await display(entry('inviter', 'delivered'));
+    expect(root.textContent).toContain('Open Mesh → Devices on Home iPad');
+    expect(root.textContent).not.toContain('Work Mac');
+    await display(entry('applicant'));
+    expect(root.textContent).not.toContain('Home iPad');
+    await display(entry('inviter', 'approved'));
+    expect(root.textContent).toContain('until they connect');
+    expect(root.textContent).not.toContain('Open Mesh');
+});
+
 test('an applicant cannot start another setup before canceling, dismissing a refusal or expiring', async () => {
     const request = entry('applicant');
     expect(await show([request])).toBe(false);
     expect(root.textContent).toContain('Request to join Mesh');
-    expect(root.textContent).toContain('Waiting for the network owner to approve.');
+    expect(root.textContent).toContain('Open Mesh → Devices on the network owner’s device');
     expect(buttons()).toEqual(['Cancel request']);
     await click('Cancel request');
     expect(controls.cancel).toHaveBeenCalledWith(request);
     expect(await show([])).toBe(true);
     expect(await show([{ ...request, status: 'approved' }])).toBe(false);
-    expect(root.textContent).toContain('Waiting to connect');
+    expect(root.textContent).toContain('until they connect');
     expect(await show([{ ...request, status: 'declined' }])).toBe(false);
     expect(root.textContent).toContain('The network owner declined this request.');
     expect(buttons()).toEqual(['Dismiss']);

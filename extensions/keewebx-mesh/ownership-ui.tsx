@@ -7,6 +7,33 @@ import { deviceName } from './vault-status';
 
 type Ownership = Pick<ReturnType<typeof runtime>['peerSessions']['ownership'], 'state' | 'accept' | 'cancel' | 'dismiss'>;
 
+export function OwnerChoice({ id }: { id: string }) {
+    return <small id={id} class="mesh-owner-choice">
+        <Icon name="info" size={18} />
+        <span>{t('Creating a Mesh makes this device the owner. Choose a device you keep handy, like your phone, to approve new members.')}</span>
+    </small>;
+}
+
+export function NetworkOwner({ owner, device, enabled }: { owner: boolean; device?: Device; enabled: boolean }) {
+    return <div class="device-sync__role">
+        <details class="device-sync__help">
+            <summary>
+                <span>
+                    <small class="muted">{t('Network owner')}</small>
+                    <strong>{owner ? t('This device') : device ? deviceName(device) : t('Unknown owner')}</strong>
+                </span>
+                <Icon name="chevron" />
+            </summary>
+            <p>{t('The owner approves new devices and can remove members. A phone you carry is a good choice.')}</p>
+            <p>{t('Members can sync while the network owner is offline. Each vault keeps its own owner and sharing settings.')}</p>
+            <p>{owner
+                ? t('Before replacing this device or clearing site data, choose “Transfer ownership” in an online member’s menu. Headless devices can’t own a Mesh.')
+                : t('To make this device the owner, keep both devices online. On the current owner’s device, open the menu next to this device and choose “Transfer ownership”.')}</p>
+        </details>
+        {!enabled && <small>{t('Enable device sync to invite another device.')}</small>}
+    </div>;
+}
+
 export function OfferOwnership({ name, send }: { name: string; send(): void }) {
     const [review, setReview] = useState(false);
     const hint = useId();
@@ -16,7 +43,7 @@ export function OfferOwnership({ name, send }: { name: string; send(): void }) {
     </button>;
     return <div class="mesh-transfer-review" role="group" aria-label={t('Network ownership')}>
         <strong>{t('Transfer network ownership to {}?', name)}</strong>
-        <p id={hint}>{t('This device becomes a regular member only after the other device accepts. Vault ownership stays the same.')}</p>
+        <p id={hint}>{t('Once {} accepts, you’ll review join requests there. This device becomes a regular member. Vault ownership stays the same.', name)}</p>
         <div class="device-sync__actions">
             <button type="button" class="pill pill--tinted" aria-describedby={hint}
                 onClick={() => { setReview(false); send(); }}>{t('Send offer')}</button>
@@ -48,7 +75,7 @@ export function OwnershipNotice({ ownership, list, pending }: {
         <h3><Icon name={kind === 'complete' ? 'check' : 'exchange-alt'} size={20} />{t('Network ownership')}</h3>
         <p role={kind === 'incoming' || kind === 'failed' ? 'alert' : 'status'}>{message(kind, name)}</p>
         {kind === 'incoming' && <small class="muted">
-            {t('This device will manage network membership. Vault ownership stays the same.')}
+            {t('You’ll need to open KeeWebX on this device to approve new members. Vault ownership stays the same.')}
         </small>}
         {kind !== 'accepted' && <div class="device-sync__actions">
             {kind === 'incoming' ? <>

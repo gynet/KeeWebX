@@ -19,14 +19,18 @@ export function joinRequestView(requests: Requests) {
     return { requests, entries, atLimit, canStart: ready && !applying && !atLimit };
 }
 
-function progress({ role, status }: JoinEntry) {
+function progress({ role, status, request }: JoinEntry, list: readonly Device[]) {
     if (status === 'declined') return t('The network owner declined this request.');
-    if (status === 'approved') return role === 'applicant'
-        ? t('Approved. Waiting to connect to the network owner.')
-        : t('Approved. Waiting for the new device to connect.');
+    if (status === 'approved') return t('Approved. Keep KeeWebX open on the new device and the owner’s device until they connect.');
     if (role === 'owner') return;
-    if (role === 'inviter' && status === 'pending') return t('Waiting to send the request to the network owner.');
-    return t('Waiting for the network owner to approve.');
+    // Only a member can resolve the owner's key to a name in its own directory.
+    const owner = role === 'inviter' && list.find(device => device.key === request.ownerKey);
+    if (role === 'inviter' && status === 'pending') return owner
+        ? t('To send the request, keep KeeWebX open here and on the owner’s device ({}).', deviceName(owner))
+        : t('To send the request, keep KeeWebX open here and on the owner’s device.');
+    return owner
+        ? t('Waiting for approval. Open Mesh → Devices on {} to review the request.', deviceName(owner))
+        : t('Waiting for approval. Open Mesh → Devices on the network owner’s device to review the request.');
 }
 
 function Request({ entry, requests, list }: {
@@ -41,7 +45,7 @@ function Request({ entry, requests, list }: {
     const inviter = role === 'owner' && list.find(device => device.key === request.inviterKey);
     const reviewing = role === 'owner' && status === 'pending';
     const cancelable = role === 'applicant' || (role === 'inviter' && status === 'pending');
-    const message = progress(entry);
+    const message = progress(entry, list);
     const expiry = new Date(request.expiresAt);
     const busy = action === 'busy';
 

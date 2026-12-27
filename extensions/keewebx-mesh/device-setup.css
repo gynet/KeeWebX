@@ -15,6 +15,14 @@
     gap: 2px;
 }
 .device-sync__role.device-sync__upgrade { gap: var(--kx-space-2); }
+.device-sync__role summary span { display: grid; gap: 2px; min-width: 0; }
+.device-sync__role .device-sync__help > p { font-size: var(--kx-font-sm); }
+.mesh-owner-choice {
+    display: flex;
+    align-items: start;
+    gap: var(--kx-space-2);
+}
+.mesh-owner-choice svg { color: var(--kx-acc); flex: none; margin-top: 2px; }
 .device-sync__role strong {
     font-size: var(--kx-font-md);
     line-height: var(--kx-leading-tight);

@@ -125,7 +125,26 @@ test.describe('installed Mesh navigation', () => {
         await page.goto('/next.html');
         await openMesh(page, 'Set up Mesh');
         await page.getByRole('checkbox', { name: 'Enable device sync', exact: true }).check();
+        await expect(button(page, 'Create network')).toHaveAccessibleDescription(/like your phone, to approve new members/);
+        await expect(page.getByRole('button', { name: /^Join existing network/ })).not.toHaveAccessibleDescription(/owner/);
         await button(page, 'Create network').tap();
+    });
+
+    test('owner guidance expands in place without changing sync or starting an invitation', async ({ page }) => {
+        const role = page.locator('.device-sync__role');
+        const summary = role.locator('summary');
+        const tip = role.getByText(/Before replacing this device/);
+        await expect(page.locator('.mesh-owner-choice')).toHaveCount(0);
+        await expect(tip).toBeHidden();
+        await tapVisibleCenter(summary);
+        await expect(tip).toBeVisible();
+        await expect(tip).toContainText('Headless devices can’t own a Mesh.');
+        await expect(role).toContainText('Members can sync while the network owner is offline.');
+        await expect(role).toContainText('Each vault keeps its own owner and sharing settings.');
+        await tapVisibleCenter(summary);
+        await expect(tip).toBeHidden();
+        await expect(page.getByRole('button', { name: /^Invite device/ })).toBeEnabled();
+        await checkSyncToggle(page, true);
     });
 
     test('connection settings opens before or during an invitation without pausing sync', async ({ page }) => {
@@ -476,6 +495,12 @@ test('a member can invite a browser for owner approval but cannot add Headless',
     await openWithDirectory(page, 'member');
     const members = group(page, 'Mesh members');
     await expect(page.locator('.device-sync__role').getByText('Laptop', { exact: true })).toBeVisible();
+    const owner = page.locator('.device-sync__role');
+    await owner.locator('summary').click();
+    await expect(owner.getByText(/The owner approves new devices/)).toBeVisible();
+    await expect(owner.getByText(/Before replacing this device/)).toHaveCount(0);
+    await expect(owner.getByText(/To make this device the owner/)).toBeVisible();
+    await owner.locator('summary').click();
     await expectMemberInvite(page);
     await expect(members.getByText('Laptop', { exact: true })).toBeVisible();
     await checkMemberSettings(page, 'Leave network');
@@ -545,7 +570,8 @@ test('a legacy Headless pairing can create a Mesh and invite devices without rep
     const invite = page.getByRole('button', { name: /^Invite device/ });
     const addHeadless = page.getByRole('button', { name: /^Add Headless/ });
     await expect(invite.or(addHeadless)).toHaveCount(0);
-    await expect(page.getByText('This device will own the Mesh. Only this device will stay linked to your existing Headless backup.',
+    await expect(createMesh(page)).toHaveAccessibleDescription(/like your phone, to approve new members/);
+    await expect(page.getByText('Only this device will stay linked to your existing Headless backup.',
         { exact: true })).toBeVisible();
     await expect(createMesh(page)).toBeInViewport({ ratio: 1 });
 
