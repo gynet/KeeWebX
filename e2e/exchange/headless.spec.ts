@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect } from '@playwright/test';
-import { checkSaved, editEntry, goOnline, historyRows, openSyncPanel, remoteEditor, reopen } from '../core/queue-editor';
+import { checkSaved, editEntry, goOnline, historyRows, openSyncPanel, remoteEditor, reopen, stopControls } from '../core/queue-editor';
 import { verifyCopy } from '../core/queue-forks';
 import { checkpoint, duplicateConfirmation, pendingTasks, resumeEditor, resumeStorage, test } from '../core/queue-restart';
 import { observeIdleReceiver } from '../pair/receiver';
@@ -75,7 +75,9 @@ test('the editor recovers two lost confirmations from a standalone SQLite receiv
         await resumeEditor(page, app, 'Latest');
         await goOnline(page);
         await openSyncPanel(page);
-        await expect(page.getByText('Storage receipts for this version · 1 of 1', { exact: true })).toBeVisible();
+        const { panel } = stopControls(page);
+        await expect(panel.getByText('Storage receipts for this version · 1 of 1', { exact: true })).toBeVisible();
+        await expect(panel.getByText('Queued uploads · 0', { exact: true })).toBeVisible();
         expect(await storedReceipts(app, versions)).toEqual([true, true, true]);
         await verifyCopy(app, versions[2], versions, []);
         expect(unexpected).toEqual([]);
