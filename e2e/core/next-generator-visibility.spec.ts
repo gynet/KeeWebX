@@ -1,9 +1,7 @@
-import { openStartTools } from './start-tool-controls';
 import { test, expect } from '@playwright/test';
 for (const width of [320, 1280]) test(`Generator visibility keeps the same password at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     await page.goto('/next.html');
-    await openStartTools(page);
     await page.getByRole('button', { name: 'Password generator', exact: true }).click();
     const generator = page.getByRole('region', { name: 'Password generator', exact: true });
     const result = generator.getByLabel('Generated password', { exact: true });
@@ -46,16 +44,20 @@ for (const width of [320, 1280]) test.describe(`Generator Advanced at ${width}px
             } });
         });
         await page.goto('/next.html');
-        await openStartTools(page);
         await page.getByRole('button', { name: 'Password generator', exact: true }).click();
         const generator = page.getByRole('region', { name: 'Password generator', exact: true });
         const result = generator.getByLabel('Generated password', { exact: true });
         const advanced = generator.locator('.password-generator__advanced');
         const summary = advanced.locator(':scope > summary');
+        const chevron = summary.locator('svg[aria-hidden="true"]');
+        await expect(summary).toHaveCSS('list-style-type', 'none');
+        await expect(chevron).toBeVisible();
+        await expect(chevron).toHaveCSS('transform', 'none');
         const original = await result.inputValue();
         await summary.focus();
         await summary.press('Enter');
         await expect(advanced).toHaveAttribute('open', '');
+        await expect(chevron).not.toHaveCSS('transform', 'none');
         await expect(result).toHaveValue(original);
         await page.keyboard.press('Tab');
         await expect(generator.getByLabel('Brackets', { exact: true })).toBeFocused();
@@ -70,6 +72,7 @@ for (const width of [320, 1280]) test.describe(`Generator Advanced at ${width}px
         await summary.focus();
         await summary.press('Space');
         await expect(advanced).not.toHaveAttribute('open');
+        await expect(chevron).toHaveCSS('transform', 'none');
         await expect(result).toHaveValue(candidate);
         await expect(result).toHaveAttribute('type', 'password');
         await page.keyboard.press('Tab');
