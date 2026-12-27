@@ -1,10 +1,10 @@
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, openStartAutoSave } from './vault-utilities';
 import { activateEntryAction, revealEntryAction, recycleEntry } from '../entry-actions';
 import { test, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const name = 'Entry deletion';
 const password = 'Disposable deletion password';
@@ -102,9 +102,10 @@ async function reload(page: Page) {
     await expect(row(page, 'Live sibling')).toBeVisible({ timeout });
 }
 async function syncSetting(page: Page, interval: '0' | '1') {
-    await page.clock.install(); await page.goto('/index.html?ui=classic');
-    await page.locator('#open__icon-more').click(); await page.locator('#open__icon-settings').click();
-    await page.locator('#settings__general-auto-save-interval').selectOption(interval); await page.clock.runFor(100);
+    await page.clock.install(); await page.goto('/next.html');
+    const autoSave = await openStartAutoSave(page);
+    await autoSave.selectOption(interval);
+    await page.clock.runFor(100);
 }
 async function peer(source: Fixture) {
     let data = source.data, revision = Date.UTC(2026, 10, 13), writes = 0;
