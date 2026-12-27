@@ -2,9 +2,17 @@ import { accessSync, constants, lstatSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { invitationTerminal } from '@keewebx/p2p/qr';
+import type { pairingMode } from '@keewebx/p2p/transport';
 
 const chooseFile = 'Choose a new writable path for invitationFile.';
 const needTerminal = 'Use a wide interactive terminal or set invitationFile in the configuration.';
+
+// Only the policy belongs in the prompt. The transport reports the actual path later.
+export const pairingHints = {
+    direct: 'Direct only (TURN off).',
+    fallback: 'Direct first. For KeeWebX Relay (TURN) fallback, allow it in the browser too.',
+    custom: 'Custom TURN configured.'
+} satisfies Record<ReturnType<typeof pairingMode>, string>;
 
 export class PairTerminalError extends Error {
     constructor(readonly hint: typeof chooseFile | typeof needTerminal) { super(hint); }

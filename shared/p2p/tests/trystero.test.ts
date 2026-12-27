@@ -13,6 +13,8 @@ class TestPeer extends EventTarget {
     localDescription: { sdp: string; type?: RTCSdpType } = description();
     remoteDescription: { sdp: string; type?: RTCSdpType } = description();
     signalingState: RTCSignalingState = 'stable';
+    iceGatheringState: RTCIceGatheringState = 'new';
+    gathering?: Promise<void>;
     async setRemoteDescription(value: RTCSessionDescriptionInit) {
         this.remoteDescription = { ...value, sdp: value.sdp ?? '' };
         this.signalingState = value.type === 'offer' ? 'have-remote-offer' : 'stable';
@@ -22,6 +24,10 @@ class TestPeer extends EventTarget {
         this.localDescription = { ...description(), type: 'answer' };
         this.signalingState = 'stable';
         this.dispatchEvent(new Event('signalingstatechange'));
+    }
+    async setLocalDescription() {
+        this.answer();
+        await this.gathering;
     }
     sctp = { transport: { iceTransport: new EventTarget() } };
     closed = mock(() => {});
@@ -251,6 +257,31 @@ test('both sides bundle ICE on retry using only the configured services, and onl
         expect(latest.config.rtcConfig.iceServers).toEqual([{ urls: address.stun[0] }]);
         await channel.close();
     }
+});
+
+test.each([undefined, 'bundled', 'passive'] as const)('the answering peer reports discovery before its answer is ready (%s)', async mode => {
+    const ready = mock(() => {});
+    const negotiating = mock((answer?: Promise<void>) => { void answer?.then(ready); });
+    const channel = trystero.open(address, { ...events, negotiating }, mode);
+    const gathering = Promise.withResolvers<void>();
+    try {
+        const peer = latest.connection;
+        await peer.setRemoteDescription({ type: 'offer', sdp: description().sdp });
+        expect(negotiating).toHaveBeenCalledTimes(1);
+        peer.gathering = gathering.promise;
+        peer.iceGatheringState = 'gathering';
+        const applied = peer.setLocalDescription();
+        expect(peer.signalingState).toBe('stable');
+        await Promise.resolve();
+        expect(ready).not.toHaveBeenCalled();
+        gathering.resolve();
+        await applied;
+        expect(ready).toHaveBeenCalledTimes(mode ? 0 : 1);
+        peer.iceGatheringState = 'complete';
+        peer.dispatchEvent(new Event('icegatheringstatechange'));
+        await Promise.resolve();
+        expect(ready).toHaveBeenCalledTimes(1);
+    } finally { gathering.resolve(); await channel.close(); }
 });
 
 function stats(local = 'host', remote = 'prflx') {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
-import { pair, route, type Pair } from '../src/pairing';
+import { pair, pairingDirectMs, route, type Pair } from '../src/pairing';
 import { connect } from '../src/session';
 import { ChannelInterrupted, createTurnGrant, type Network, type PairTransport, type TurnGrant } from '../src/transport';
 import { link, me, network } from './link';
@@ -214,6 +214,24 @@ test('a relay interruption before the handshake ends the attempt without request
     }
 });
 
+test.each(['sync', 'catalog'] as const)('%s keeps its ten-second direct window after pairing', async purpose => {
+    const grant = temporaryRelay();
+    const request = mock(async () => grant);
+    const { sessions, wire } = await editors(request, purpose);
+    try {
+        for (const side of wire.endpoints) side.events.negotiating!(new Promise<void>(() => {}));
+        jest.advanceTimersByTime(9_999);
+        expect(request).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(request).toHaveBeenCalledTimes(2);
+        await wire.bothRelayed;
+        await wire.handshake();
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
 test('pairing retains the invitation and requires the normal approval on the replacement channel', async () => {
     const grant = temporaryRelay();
     const requestRelay = mock(async () => grant);
@@ -229,11 +247,14 @@ test('pairing retains the invitation and requires the normal approval on the rep
             }));
         }
         const [issuer, standby, scanner] = wire.endpoints;
+        jest.advanceTimersByTime(11_000);
         issuer.events.negotiating!();
         scanner.events.negotiating!();
-        jest.advanceTimersByTime(10_000);
-        await wire.bothRelayed;
+        jest.advanceTimersByTime(3_999);
+        expect(requestRelay).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
         expect(requestRelay).toHaveBeenCalledTimes(2);
+        await wire.bothRelayed;
         expect(standby.closed).toBe(false);
         jest.advanceTimersByTime(35_000);
         await wire.handshake();
@@ -255,11 +276,12 @@ test('pairing retains the invitation and requires the normal approval on the rep
 });
 
 // Observe room creation under the fake clock while the new routes resolve.
-async function pairingTrial() {
+async function pairingTrial(directOnly?: 'issuer' | 'scanner') {
     const wire = link(), grant = temporaryRelay();
     const invitations: string[] = [], codes: string[] = [], saved: Pair[] = [], failures: unknown[] = [];
     const jobs: Awaited<ReturnType<typeof pair>>[] = [];
     const requestRelay = mock(async () => grant);
+    const retrying = mock((_side: number, _reason?: string) => {});
     const bothFailed = Promise.withResolvers<void>();
     let changed = () => {};
     const transport: PairTransport = {
@@ -270,8 +292,10 @@ async function pairingTrial() {
         }
     };
     for (const side of [0, 1]) {
-        jobs.push(await pair(transport, await me(), 'device', { ...network, requestRelay }, invitations[0], {
+        const local = directOnly === (side === 0 ? 'issuer' : 'scanner') ? network : { ...network, requestRelay };
+        jobs.push(await pair(transport, await me(), 'device', local, invitations[0], {
             current: () => true, invite(text) { invitations.push(text); }, compare(code) { codes[side] = code; },
+            retrying(reason) { retrying(side, reason); },
             async paired(peer) { saved[side] = peer; }, complete() {},
             failed(reason) {
                 failures.push(reason);
@@ -282,7 +306,7 @@ async function pairingTrial() {
     }
     const [issuer, standby, scanner] = wire.endpoints;
     return {
-        wire, issuer, standby, scanner, requestRelay, failures, bothFailed: bothFailed.promise,
+        wire, issuer, standby, scanner, requestRelay, retrying, failures, bothFailed: bothFailed.promise,
         async advance(ms: number, openings = 1) {
             const count = wire.endpoints.length + openings;
             const ready = Promise.withResolvers<void>();
@@ -325,6 +349,7 @@ test('allowing relay on both sides never requests TURN when discovery is silent'
     using trial = await pairingTrial();
     const retry = await trial.advance(12_000);
     expect(retry.mode).toBe('bundled');
+    expect(trial.retrying.mock.calls).toEqual([[1, undefined]]);
     jest.advanceTimersByTime(45_000);
     expect(trial.failures).toEqual(['timeout']);
     expect(trial.issuer.closed).toBe(false);
@@ -334,21 +359,125 @@ test('allowing relay on both sides never requests TURN when discovery is silent'
     expect(trial.wire.endpoints.every(endpoint => endpoint.closed)).toBe(true);
 });
 
+test('a direct pairing just before the deadline cancels both relay timers', async () => {
+    using trial = await pairingTrial();
+    trial.issuer.events.negotiating!();
+    trial.scanner.events.negotiating!();
+    jest.advanceTimersByTime(3_999);
+    await trial.approve();
+    expect(trial.requestRelay).not.toHaveBeenCalled();
+    expect(trial.retrying).not.toHaveBeenCalled();
+});
+
+test('an answerer gets four seconds after a slow local answer before switching to TURN', async () => {
+    using trial = await pairingTrial();
+    const answer = Promise.withResolvers<void>();
+    trial.issuer.events.negotiating!(answer.promise);
+    jest.advanceTimersByTime(5_000);
+    expect(trial.issuer.closed).toBe(false);
+    answer.resolve();
+    await answer.promise;
+    trial.scanner.events.negotiating!();
+    jest.advanceTimersByTime(3_999);
+    expect(trial.requestRelay).not.toHaveBeenCalled();
+    await trial.advance(1, 2);
+    expect(trial.requestRelay).toHaveBeenCalledTimes(2);
+    await trial.approve();
+});
+
+test('a stalled bundled answer cannot postpone fallback indefinitely or reset the deadline', async () => {
+    using trial = await pairingTrial();
+    await trial.advance(12_000);
+    const answer = Promise.withResolvers<void>();
+    trial.standby.events.negotiating!(answer.promise);
+    jest.advanceTimersByTime(18_999);
+    expect(trial.requestRelay).not.toHaveBeenCalled();
+    answer.resolve();
+    await answer.promise;
+    await trial.advance(1);
+    expect(trial.requestRelay).toHaveBeenCalledTimes(1);
+});
+
+test('cancelling while gathering a local answer discards late completion and the guard', async () => {
+    const trial = await pairingTrial();
+    const answer = Promise.withResolvers<void>();
+    trial.issuer.events.negotiating!(answer.promise);
+    trial[Symbol.dispose]();
+    answer.resolve();
+    await answer.promise;
+    jest.advanceTimersByTime(60_000);
+    expect(trial.requestRelay).not.toHaveBeenCalled();
+    expect(trial.retrying).not.toHaveBeenCalled();
+    expect(trial.failures).toEqual([]);
+});
+
+test('a late answer after explicit peer failure cannot replace the relay deadline', async () => {
+    using trial = await pairingTrial();
+    const answer = Promise.withResolvers<void>();
+    trial.scanner.events.negotiating!(answer.promise);
+    trial.scanner.events.unreachable!('peer');
+    expect(trial.requestRelay).toHaveBeenCalledTimes(1);
+    const relay = await trial.advance(0);
+    answer.resolve();
+    await answer.promise;
+    const retry = await trial.advance(45_000);
+    expect(relay.closed).toBe(true);
+    expect(retry.mode).toBe('bundled');
+    expect(trial.requestRelay).toHaveBeenCalledTimes(1);
+});
+
+test.each(['issuer', 'scanner'] as const)('a direct-only %s keeps its own policy when the other side allows TURN', async side => {
+    using trial = await pairingTrial(side);
+    trial.issuer.events.negotiating!();
+    trial.scanner.events.negotiating!();
+    const relayed = await trial.advance(4_000);
+    expect(relayed.address.turn).toBeDefined();
+    expect(trial[side].closed).toBe(false);
+    expect(trial.requestRelay).toHaveBeenCalledTimes(1);
+    expect(trial.retrying.mock.calls).toEqual([[side === 'issuer' ? 1 : 0, 'relay']]);
+    expect(trial.failures).toEqual([]);
+});
+
+test('different fallback permissions still allow a direct connection and normal confirmation', async () => {
+    using trial = await pairingTrial('issuer');
+    trial.issuer.events.negotiating!();
+    trial.scanner.events.negotiating!();
+    await trial.approve();
+    expect(trial.requestRelay).not.toHaveBeenCalled();
+});
+
+test('an explicit peer failure switches immediately while the other side retains four seconds', async () => {
+    using trial = await pairingTrial();
+    const { issuer, scanner, requestRelay, retrying } = trial;
+    issuer.events.negotiating!();
+    scanner.events.negotiating!();
+    issuer.events.unreachable!('peer');
+    expect(requestRelay).toHaveBeenCalledTimes(1);
+    expect(retrying.mock.calls).toEqual([[0, 'relay']]);
+    await trial.advance(3_999);
+    scanner.events.negotiating!();
+    expect(requestRelay).toHaveBeenCalledTimes(1);
+    await trial.advance(1);
+    expect(requestRelay).toHaveBeenCalledTimes(2);
+    expect(retrying.mock.calls).toEqual([[0, 'relay'], [1, 'relay']]);
+    await trial.approve();
+});
+
 test.each(['scanner', 'issuer'])('pairing recovers when only the %s initially switches to TURN', async side => {
     using trial = await pairingTrial();
     const { issuer, standby, scanner, advance, failures } = trial;
     (side === 'scanner' ? scanner : issuer).events.negotiating!();
-    const lone = await advance(10_000);
+    const lone = await advance(pairingDirectMs);
     expect(lone.address.turn).toBeDefined();
     expect(trial.requestRelay).toHaveBeenCalledTimes(1);
     // The scanner either exhausts its lone TURN attempt or hears no reply to its original offer.
-    const retry = await advance(side === 'scanner' ? 45_000 : 2_000);
+    const retry = await advance(side === 'scanner' ? 45_000 : 12_000 - pairingDirectMs);
     expect(retry.mode).toBe('bundled');
     expect(retry.address.room).toBe(standby.address.room);
     jest.advanceTimersByTime(10_000);
     standby.events.negotiating!();
     retry.events.negotiating!();
-    await advance(10_000, 2);
+    await advance(pairingDirectMs, 2);
     // The first issuer deadline must not close an already negotiating replacement.
     if (side === 'issuer') jest.advanceTimersByTime(23_000);
     expect(failures).toEqual([]);
@@ -360,11 +489,11 @@ test('a second failed pairing relay ends the retry without a third room or an im
     using trial = await pairingTrial();
     const { scanner, standby, advance } = trial;
     scanner.events.negotiating!();
-    await advance(10_000);
+    await advance(pairingDirectMs);
     const retry = await advance(45_000);
     standby.events.negotiating!();
     retry.events.negotiating!();
-    await advance(10_000, 2);
+    await advance(pairingDirectMs, 2);
     jest.advanceTimersByTime(45_000);
     trial.expectStopped(7, 3);
 });
@@ -377,10 +506,10 @@ test.each(['refused grant', 'matched ICE timeout'])('pairing stops after a %s wi
     issuer.events.negotiating!();
     scanner.events.negotiating!();
     if (refused) {
-        jest.advanceTimersByTime(10_000);
+        jest.advanceTimersByTime(pairingDirectMs);
         await trial.bothFailed;
     } else {
-        await trial.advance(10_000, 2);
+        await trial.advance(pairingDirectMs, 2);
         for (const side of wire.endpoints.slice(3)) {
             expect(side.address.turn).toBeDefined();
             side.events.negotiating!();

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHeadlessTransport } from '@keewebx/p2p/headless';
-import type { Network, PairTransport } from '@keewebx/p2p/transport';
+import { pairingMode, type Network, type PairTransport } from '@keewebx/p2p/transport';
 import { untilStopped } from './cli';
 import { connectivityCheck } from './connectivity';
 import { nodeDiagnostics, type Diagnostic } from './diagnostics';
@@ -11,7 +11,7 @@ import { requireSeparateDirectories } from './files';
 import { kdbxBackups, type KdbxBackup } from './kdbx-backups';
 import { nodeConfig } from './node-config';
 import { issueInvitation, pairingNetwork } from './pair-device';
-import { pairTerminal, PairTerminalError } from './pair-terminal';
+import { pairingHints, pairTerminal, PairTerminalError } from './pair-terminal';
 import { openProfile } from './profile';
 import { NodeRelay } from './relay';
 import { RemovedFromNetwork, serveNetwork } from './serve-network';
@@ -121,6 +121,7 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
             diagnostic('pairing.started');
             const terminal = pairTerminal(paths.invitationFile);
             console.log('Pair in Mesh within 10 minutes. Confirm only if both codes match.');
+            console.log(pairingHints[pairingMode(network)]);
             const result = await issueInvitation(transport, profile, terminal, signal, network, paths.name);
             const durationMs = performance.now() - started;
             if (result !== 'paired') {

@@ -208,6 +208,8 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
             events.closed(error);
         }
     }, mode, {
+        // Pairing is interactive. All subsequent sessions already pin a peer.
+        pairing: peer === undefined,
         current: guard,
         relaying: events.relaying,
         select(next) { route = next; }

@@ -17,8 +17,8 @@ function guardWrites(channel: RTCDataChannel, grant: TurnGrant) {
 
 // Trystero merges multiple ICE options and may have outstanding offers that
 // aren't visible in room.getPeers(). Own the constructor and peers per room.
-export function createRoomIce(network: Network, signal: AbortSignal, notify?: () => void,
-    RTCPeerConnection = globalThis.RTCPeerConnection, offers?: RoomOffers) {
+export function createRoomIce(network: Network, signal: AbortSignal, notify?: (localAnswer?: Promise<void>) => void,
+    RTCPeerConnection = globalThis.RTCPeerConnection, offers?: RoomOffers, bundled = false) {
     check(typeof RTCPeerConnection === 'function', 'WebRTC unavailable');
     const { turn } = network;
     const relayOnly = turn?.kind === 'keewebx';
@@ -49,6 +49,7 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: ()
 
     let reported = false;
     class RoomPeer extends RTCPeerConnection {
+        private answerReady?: () => void;
         constructor(config: RTCConfiguration = {}) {
             verify(config);
             super(config);
@@ -75,7 +76,8 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: ()
             if (notify) this.addEventListener('signalingstatechange', () => {
                 if (!reported && this.remoteDescription) {
                     reported = true;
-                    notify();
+                    notify(this.remoteDescription.type === 'offer'
+                        ? new Promise<void>(resolve => { this.answerReady = resolve; }) : undefined);
                 }
             }, { signal });
         }
@@ -95,6 +97,23 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: ()
         override async setRemoteDescription(description: RTCSessionDescriptionInit) {
             if (offers?.retired(description)) throw Error('retired room offer');
             await super.setRemoteDescription(description);
+        }
+        override async setLocalDescription(description?: RTCLocalSessionDescriptionInit) {
+            // Werift can signal stable before it finishes gathering inside this call.
+            const applied = await super.setLocalDescription(description);
+            if (this.answerReady && this.localDescription?.type === 'answer') {
+                const ready = this.answerReady;
+                this.answerReady = undefined;
+                // With trickling disabled Trystero also waits for candidates after this call.
+                const gathered = () => {
+                    if (this.iceGatheringState !== 'complete') return;
+                    this.removeEventListener('icegatheringstatechange', gathered);
+                    ready();
+                };
+                if (!bundled || this.iceGatheringState === 'complete') ready();
+                else this.addEventListener('icegatheringstatechange', gathered, { signal });
+            }
+            return applied;
         }
         override setConfiguration(config: RTCConfiguration = {}) {
             verify(config);

@@ -27,7 +27,7 @@ function browser(transport: PairTransport, identity: Identity, options: Partial<
     const installed = mock(() => {});
     const events = {
         current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string) => {}),
-        paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
+        verifying: mock(() => {}), paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
     };
     const saveRequest = mock(async (request: JoinRequest, current: () => boolean) => {
         expect(current()).toBe(true);
@@ -80,11 +80,15 @@ test('pairing logs distinguish a TURN grant from a connected channel and never c
             side.events.unreachable!('peer');
         }
         await ready.promise;
+        expect(inviting.verifying).not.toHaveBeenCalled();
+        expect(joining.verifying).not.toHaveBeenCalled();
         expect(pairingEvents().slice(4)).toEqual([
             'pair.negotiating', 'pair.turn_requested', 'pair.negotiating', 'pair.turn_requested',
             'pair.turn_ready', 'pair.turn_ready'
         ]);
         await wire.handshake();
+        expect(inviting.verifying).toHaveBeenCalledTimes(1);
+        expect(joining.verifying).toHaveBeenCalledTimes(1);
         expect(pairingEvents().slice(-4)).toEqual(['pair.turn_connected', 'pair.turn_connected', 'pair.compare', 'pair.compare']);
         const output = connectionLog.summary();
         for (const value of [text, inviting.compare.mock.calls[0][0], 'synthetic-', 'example.org', owner.publicKey]) {
@@ -115,6 +119,8 @@ test('member and applicant stage the same request and report it only after mutua
         await joining.start(text);
         await wire.handshake();
         expect(member.compare.mock.calls[0][0]).toBe(joining.compare.mock.calls[0][0]);
+        expect(member.verifying).toHaveBeenCalledTimes(1);
+        expect(joining.verifying).toHaveBeenCalledTimes(1);
         expect(member.saveRequest).not.toHaveBeenCalled();
         expect(joining.saveRequest).not.toHaveBeenCalled();
         await issuer.accept!();

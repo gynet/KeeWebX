@@ -31,7 +31,7 @@ import { Members, ThisDevice } from './members';
 import { HeadlessInfo } from './headless-info';
 import { OwnershipNotice } from './ownership-ui';
 import { JoinRequests, joinRequestView } from './join-requests';
-import { MeshTabs } from './mesh-tabs';
+import { MeshTabs, type MeshTab } from './mesh-tabs';
 import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
 import { selfName } from './device-name';
 import { deviceName, DeviceReceipt, VaultDeviceRows, useStorageTargets, useVaultReport } from './vault-status';
@@ -270,6 +270,15 @@ function DeviceListHelp({ retry }: { retry(): void }) {
 
 export function MeshSettings({ model, onManageLocalFile, versionLabel, target }: SyncSettingsProps) {
     const [setupBusy, setSetupBusy] = useState(false);
+    const [tab, setTab] = useState<MeshTab>(target ? 'vaults' : 'devices');
+    const connectionHeading = useRef<HTMLHeadingElement>(null);
+    function showConnectionSettings() {
+        setTab('settings');
+        requestAnimationFrame(() => {
+            connectionHeading.current?.focus({ preventScroll: true });
+            connectionHeading.current?.scrollIntoView({ block: 'center' });
+        });
+    }
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
     const { canManageDevices, lastAdded, added, removed, list, failed, loading, retry, network: membership,
@@ -352,7 +361,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
                 <small role="status">{t('Save your changes in Settings before adding a device.')}</small>}
             {enabled && !draft && (sync.deviceSetupActive || canSetup) &&
                 <DeviceSetup model={model} role={owner ? 'owner' : membership?.role === 'member' ? 'member' : 'detached'}
-                    onCreate={() => sync.createNetwork()}
+                    onCreate={() => sync.createNetwork()} onSettings={showConnectionSettings}
                     onBusy={setSetupBusy} onStart={() => setShowSuccess(false)}
                     onAdded={device => { added(device); setShowSuccess(true); }} />}
         </Card>
@@ -396,7 +405,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
     </>;
     const settings = <>
         {enabled && canManageDevices && <ThisDevice model={model} />}
-        <h3 class="mesh-section-title">{t('Connection settings')}</h3>
+        <h3 ref={connectionHeading} tabIndex={-1} class="mesh-section-title">{t('Connection settings')}</h3>
         <Card class="device-sync__connections">
             {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
             <details key="network" class="device-sync__network" onToggle={e => setNetworkOpen(e.currentTarget.open)}>
@@ -454,7 +463,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
         {canManageDevices && !leaving && <OwnershipNotice ownership={sync.peerSessions.ownership} list={list}
             pending={pendingOwnership} />}
         {!(draft && networkOpen) && settingsError}
-        <MeshTabs setupBusy={setupBusy} initialTab={target ? 'vaults' : 'devices'}
+        <MeshTabs setupBusy={setupBusy} selected={tab} onSelect={setTab}
             devices={<div class="mesh-overview">{directory}</div>}
             vaults={vaults} settings={settings} />
     </div>;

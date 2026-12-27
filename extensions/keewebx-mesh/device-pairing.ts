@@ -9,6 +9,7 @@ import { pairingRecord, type ConfirmReplacement, type PairingFailure, type Pairi
 import type { Device } from './store';
 
 export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'compare' | 'negotiating' | 'retrying'> {
+    verifying?(): void;
     confirmReplacement?: ConfirmReplacement;
     awaitingForeground?(): void;
     failed(reason?: PairingFailure): void;
@@ -72,7 +73,12 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
             const common = {
                 current: () => active() && (!document.hidden || focus.canWait),
                 invite: events.invite, negotiating: events.negotiating, retrying: events.retrying,
-                progress(stage: PairStage) { trace.record(`pair.${stage}`); },
+                progress(stage: PairStage) {
+                    trace.record(`pair.${stage}`);
+                    if (stage === 'direct_connected' || stage === 'custom_connected' || stage === 'turn_connected') {
+                        events.verifying?.();
+                    }
+                },
                 compare(code: string) {
                     trace.record('pair.compare');
                     if (invitation !== undefined) focus.showCode();

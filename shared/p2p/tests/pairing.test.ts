@@ -670,6 +670,23 @@ test('a bundled TURN offer can finish gathering before the scanner starts its on
     }
 });
 
+test('direct-only pairing can still complete late within the full ICE window', async () => {
+    using clock = deadlineClock();
+    const { wire, jobs, retries, codes, saved, failures } = await pendingPairing();
+    try {
+        wire.endpoints[0].events.negotiating!();
+        wire.endpoints[2].events.negotiating!();
+        clock.advance(24_999);
+        expect(retries).toEqual([]);
+        await wire.handshake();
+        expect(codes[0]).toHaveLength(10);
+        expect(codes[1]).toBe(codes[0]);
+        clock.advance(4_000);
+        expect(failures).toEqual([]);
+        expect(saved).toEqual([]);
+    } finally { jobs.forEach(job => job.stop()); }
+});
+
 test('late discovery allows time for ICE and a silent retry retains the direct connection diagnosis', async () => {
     using clock = deadlineClock();
     const { wire, jobs, retries, reasons } = await pendingPairing();

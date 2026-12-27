@@ -3,12 +3,16 @@ import {
 } from './transport';
 
 const directMs = 10_000;
+export const pairingDirectMs = 4_000;
+// Bound the wait for a local answer by Trystero's bundled ICE gathering budget.
+const answerMs = 15_000;
 const relayMs = 45_000;
 
 /** The local TURN room opened, but no remote description arrived in it. */
 export class UnansweredRelay extends ChannelInterrupted {}
 
 interface Attempt {
+    readonly pairing: boolean;
     current(): void;
     relaying?(): void;
     select(route: Route): void;
@@ -85,7 +89,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             ownerTransfer: events.ownerTransfer,
             offlineVaults: events.offlineVaults,
             offlineRole: events.offlineRole,
-            negotiating() {
+            negotiating(localAnswer) {
                 if (!current() || connected) return;
                 if (relayed) {
                     relayMatched = true;
@@ -93,7 +97,18 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 }
                 if (matched) return;
                 matched = true;
-                timer = setTimeout(fallback, directMs);
+                if (attempt.pairing && localAnswer) {
+                    // The offerer cannot start its direct window until we send the answer.
+                    let waiting = true;
+                    function startDirect() {
+                        if (!waiting || !current() || connected) return;
+                        waiting = false;
+                        clearTimeout(timer);
+                        timer = setTimeout(fallback, pairingDirectMs);
+                    }
+                    timer = setTimeout(startDirect, answerMs);
+                    void localAnswer.then(startDirect, startDirect);
+                } else timer = setTimeout(fallback, attempt.pairing ? pairingDirectMs : directMs);
                 events.negotiating?.();
             },
             unreachable(reason) {

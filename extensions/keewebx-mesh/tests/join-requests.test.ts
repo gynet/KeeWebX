@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { nonce } from '@keewebx/crypto';
+import { createTurnGrant, type Network } from '@keewebx/p2p/transport';
+import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import type { AppModel } from 'models/app-model';
 import type { DevicePairingEvents } from '../device-pairing';
 import { maxRequestsPerMember, type JoinEntry } from '../join-request';
@@ -18,12 +20,13 @@ const accept = mock(() => {});
 const stop = mock(() => {});
 const added = mock((_device: Device) => {});
 const create = mock(async () => {});
+const settings = mock(() => {});
 let events: DevicePairingEvents;
 const setup = mock(async (_text: string | undefined, callbacks: DevicePairingEvents) => {
     events = callbacks;
     return { accept, stop };
 });
-const sync = { config: {}, startDeviceSetup: setup };
+const sync = { config: { network: { relays: [], stun: [] } as Network }, startDeviceSetup: setup };
 mock.module('../runtime', () => ({ runtime: () => sync }));
 mock.module('comp/app/session-access', () => ({ getSessionAccess: () => ({ subscribeInvalidation: () => () => {} }) }));
 mock.module('../vault-status', () => ({ deviceName: (device: Device) => device.name || 'Unknown device' }));
@@ -40,7 +43,8 @@ const originals = ['window', 'document', 'matchMedia'].map(key =>
     [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
 beforeEach(() => {
     root = container();
-    for (const action of [...Object.values(controls), setup, added, create, accept, stop]) action.mockClear();
+    sync.config.network = { relays: [], stun: [] };
+    for (const action of [...Object.values(controls), setup, added, create, accept, stop, settings]) action.mockClear();
     Object.assign(globalThis, {
         window: new EventTarget(), document: new EventTarget(), matchMedia: () => ({ matches: false })
     });
@@ -194,7 +198,7 @@ test('an applicant cannot start another setup before canceling, dismissing a ref
 
 function showSetup(role: 'owner' | 'member' | 'detached') {
     return act(() => render(h(DeviceSetup, {
-        role, model: {} as AppModel, onStart() {}, onAdded: added, onCreate: create
+        role, model: {} as AppModel, onStart() {}, onAdded: added, onCreate: create, onSettings: settings
     }), root));
 }
 function memberCode() {
@@ -203,9 +207,78 @@ function memberCode() {
     return JSON.stringify(['kwxm1', nonce(), '04' + 'a'.repeat(128), expiry, invite]);
 }
 
+test('a direct-only invite offers help four seconds after negotiation without stopping a slow connection', async () => {
+    using clock = deadlineClock();
+    await showSetup('owner');
+    expect(root.textContent).toContain('Direct only · TURN off');
+    await click('Invite device');
+    await act(() => clock.advance(20_000));
+    expect(root.textContent).not.toContain('Still trying');
+    await act(() => events.negotiating?.());
+    await act(() => clock.advance(3_999));
+    expect(root.textContent).toContain('Connecting directly');
+    await act(() => clock.advance(1));
+    expect(root.textContent).toContain('Still trying a direct connection');
+    expect(root.textContent).toContain('enable TURN on both devices');
+    expect(stop).not.toHaveBeenCalled();
+    await act(() => events.verifying?.());
+    await act(() => clock.advance(4_000));
+    expect(root.textContent).toContain('Preparing the comparison code');
+    expect(root.textContent).not.toContain('Still trying');
+    await act(() => events.compare('1234567890'));
+    expect(root.textContent).toContain('12345 67890');
+    expect(root.textContent).not.toContain('TURN');
+});
+
+test('checking settings cancels only this invitation and ignores its late progress', async () => {
+    using clock = deadlineClock();
+    await showSetup('member');
+    await click('Invite device');
+    const previous = events;
+    await act(() => previous.negotiating?.());
+    await click('Cancel and check settings');
+    expect(settings).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await click('Invite device');
+    await act(() => {
+        previous.retrying?.('relay');
+        previous.compare('1234567890');
+        clock.advance(4_000);
+    });
+    expect(root.textContent).not.toContain('Still trying');
+    expect(root.textContent).not.toContain('Trying KeeWebX Relay');
+    expect(root.textContent).not.toContain('12345');
+    expect(events.current()).toBe(true);
+});
+
+test('failed hosted fallback prompts both devices to check their relay preferences', async () => {
+    sync.config.network.requestRelay = async () => { throw Error('unexpected request'); };
+    await showSetup('owner');
+    await click('Invite device');
+    await act(() => events.failed('peer'));
+    expect(root.textContent).toContain('Check that both devices allow KeeWebX Relay');
+    expect(root.textContent).not.toContain('could not connect directly');
+});
+
+test('a custom grant takes precedence and the UI never requests a hosted relay', async () => {
+    const requestRelay = mock(async (): Promise<never> => { throw Error('unexpected request'); });
+    const turn = createTurnGrant({ kind: 'self-hosted', url: 'turn:turn.example.org:3478?transport=udp',
+        username: String(Math.floor(Date.now() / 1000) + 180), credential: btoa('synthetic-test-value') });
+    try {
+        Object.assign(sync.config.network, { requestRelay, turn });
+        await showSetup('owner');
+        await click('Invite device');
+        expect(root.textContent).toContain('Custom TURN');
+        expect(root.textContent).toContain('same TURN type and URL');
+        expect(root.textContent).not.toContain('example.org');
+        expect(root.textContent).not.toContain('KeeWebX Relay');
+        expect(requestRelay).not.toHaveBeenCalled();
+    } finally { turn.revoke(); }
+});
+
 test('members can only invite another browser and confirming the code cannot add a device', async () => {
     await showSetup('member');
-    expect(buttons()).toHaveLength(1);
+    expect(buttons()).toEqual(['Connection settings', 'Invite deviceShow QR code']);
     expect(root.textContent).toContain('The network owner must approve new devices.');
     expect(root.getElementsByTagName('input')).toHaveLength(0);
     await click('Invite device');
@@ -226,6 +299,8 @@ test('members can only invite another browser and confirming the code cannot add
 });
 
 test('a detached browser accepts a member invitation file without reporting membership', async () => {
+    const requestRelay = mock(async (): Promise<never> => { throw Error('unexpected request'); });
+    sync.config.network.requestRelay = requestRelay;
     await showSetup('detached');
     expect(root.textContent).toContain('Create network');
     expect(root.textContent).toContain('Join existing network');
@@ -234,6 +309,16 @@ test('a detached browser accepts a member invitation file without reporting memb
     Object.assign(picker, { files: [new File([code], 'invite.kwx-pair')] });
     await act(async () => { picker.dispatchEvent(new Event('change')); await Promise.resolve(); });
     expect(setup.mock.calls[0][0]).toBe(code);
+    expect(root.textContent).toContain('KeeWebX Relay (TURN) allowed');
+    await act(() => events.retrying?.());
+    expect(root.textContent).toContain('Retrying the connection');
+    expect(root.textContent).not.toContain('Trying KeeWebX Relay');
+    await act(() => events.negotiating?.());
+    expect(root.textContent).toContain('Connecting directly');
+    await act(() => events.retrying?.('relay'));
+    expect(root.textContent).toContain('Trying KeeWebX Relay');
+    expect(root.textContent).toContain('Allow KeeWebX Relay on the other device too.');
+    expect(requestRelay).not.toHaveBeenCalled();
     await act(() => events.compare('1234567890'));
     expect(root.textContent).toContain('within 24 hours');
     await act(() => events.requested?.());

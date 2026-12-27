@@ -155,7 +155,9 @@ test('start reuses the existing profile across restarts and exits cleanly on SIG
     try { await writer.putIfAbsent(record, () => {}); }
     finally { writer.close(); }
     writeFileSync(join(home, '.keewebx-headless.json'), JSON.stringify({ invitationFile: 'new.kwx-pair' }), { mode: 0o600 });
-    expect(run('start')).toMatchObject({ status: 0, opened: 1, closed: 1 });
+    const restart = run('start');
+    expect(restart).toMatchObject({ status: 0, opened: 1, closed: 1 });
+    expect(restart.output).not.toContain('Direct first.');
     expect(existsSync(join(home, 'new.kwx-pair'))).toBe(false);
     const reopened = await openProfile(profile);
     expect(reopened.local.publicKey === original.local.publicKey).toBe(true);
@@ -172,6 +174,8 @@ test('first start resolves the profile, store and invitation relative to the sel
     const result = run('start', '--config', 'config/node.json');
     expect(result.opened).toBeGreaterThan(0);
     expect(result.closed).toBe(result.opened);
+    expect(result.output).toContain('Direct first. For KeeWebX Relay (TURN) fallback, allow it in the browser too.');
+    expect(result.output).not.toContain('Direct connection failed.');
     expect(statSync(join(folder, 'invitation.kwx-pair')).size).toBeGreaterThan(0);
     const entries = diagnostics(join(folder, 'device'));
     expect(entries).toContainEqual(expect.objectContaining({ event: 'pairing.started' }));
@@ -179,6 +183,18 @@ test('first start resolves the profile, store and invitation relative to the sel
     expect(storeStatus(join(folder, 'history')).revisions).toBe(0);
     expect((await (await openProfile(join(folder, 'device'))).devices()).length).toBe(0);
     expect(existsSync(profile) || existsSync(store)).toBe(false);
+});
+
+test('opting out of TURN shows direct only and preserves the invitation file notification', () => {
+    const invitationFile = 'private-invite.kwx-pair';
+    writeFileSync(join(home, '.keewebx-headless.json'), JSON.stringify({ invitationFile, relay: false }));
+    const { output } = run('start');
+    const lines = output.split('\n');
+    expect(lines).toContain('Direct only (TURN off).');
+    expect(lines).toContain('Invitation saved. Open it on the other device.');
+    expect(output).not.toContain('KeeWebX Relay');
+    expect(output).not.toContain(invitationFile);
+    expect(output).not.toContain(readFileSync(join(home, invitationFile), 'utf8'));
 });
 
 test('unpair removes only paired records and is safe to repeat', async () => {

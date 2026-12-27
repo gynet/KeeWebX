@@ -127,6 +127,37 @@ test.describe('installed Mesh navigation', () => {
         await button(page, 'Create network').tap();
     });
 
+    test('connection settings opens before or during an invitation without pausing sync', async ({ page }) => {
+        const setup = page.locator('.device-sync__setup');
+        const mode = setup.getByText('Direct only · TURN off', { exact: true });
+        const invite = setup.getByRole('button', { name: /^Invite device/ });
+        const heading = page.getByRole('heading', { name: 'Connection settings', exact: true });
+        async function checkSettings() {
+            await expect(tab(page, 'Settings')).toHaveAttribute('aria-selected', 'true');
+            await expect(heading).toBeFocused();
+            await expect(heading).toBeInViewport();
+            await checkSyncToggle(page, true);
+        }
+
+        await expect(mode).toBeVisible();
+        await button(page, 'Connection settings').tap();
+        await checkSettings();
+        await tab(page, 'Devices').tap();
+        await invite.tap();
+        await expect(setup.getByRole('img', { name: 'Private invitation code' })).toBeVisible();
+        await expect(mode).toBeVisible();
+        await button(page, 'Cancel and check settings').tap();
+        await checkSettings();
+        // The Devices tab stays mounted, so check that cancellation removed the QR.
+        await expect(setup.locator('img')).toHaveCount(0);
+        await tab(page, 'Devices').tap();
+        await expect(mode).toBeVisible();
+        await invite.tap();
+        expect((await readInvitation(page)).role).toBe('browser');
+        await button(page, 'Cancel').tap();
+        await checkSyncToggle(page, true);
+    });
+
     test('a slow QR encoder never blocks Cancel, a fresh invite or navigation', async ({ page, context }) => {
         await page.setViewportSize({ width: 320, height: 568 });
         const invite = page.getByRole('button', { name: /^Invite device/ });

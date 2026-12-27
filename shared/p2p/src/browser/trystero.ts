@@ -86,15 +86,16 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             stopDiscovery?.();
             stopDiscovery = undefined;
         }
-        const ice = createRoomIce(route, abort.signal, () => {
+        const trickleIce = !mode && !route.turn;
+        const ice = createRoomIce(route, abort.signal, localAnswer => {
             discovered();
             if (!events.negotiating) return;
             enqueue(async () => {
                 negotiating = true;
                 clearTimeout(relayCheck);
-                if (!target && !abort.signal.aborted) events.negotiating?.();
+                if (!target && !abort.signal.aborted) events.negotiating?.(localAnswer);
             });
-        }, implementation, history);
+        }, implementation, history, !trickleIce);
         const { turn, rtcPolyfill, rtcConfig } = ice;
         const requireLocalRelay = turn?.kind === 'keewebx';
         // Only these two policies select one unambiguous path for all guarded sends.
@@ -104,7 +105,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             password: route.secret,
             // Keep the relay candidate with its offer or answer. Sending it
             // separately can leave one browser waiting for the only usable route.
-            trickleIce: !mode && !turn,
+            trickleIce,
             passive: mode === 'passive',
             rtcPolyfill,
             // The native CLI reports discovery failures through its diagnostics.

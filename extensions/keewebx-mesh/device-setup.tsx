@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { pairingMode } from '@keewebx/p2p/transport';
 import { download } from './download';
 import { InvitationImage } from './invitation-image';
+import { PairingConnection, type PairingPhase } from './pairing-connection';
 import { parseDeviceInvitation } from './member-invitation';
 import { invitationFileAccept } from 'app/database-file-accept';
 import { readCamera } from './camera';
@@ -14,7 +16,7 @@ import type { PairingFailure, Replacement } from './pairing-record';
 import { Icon } from 'ui-kit/mark';
 import type { Device } from './store';
 
-function pairingError(reason?: PairingFailure, turnAllowed = false) {
+function pairingError(reason?: PairingFailure, mode: ReturnType<typeof pairingMode> = 'direct') {
     if (reason === 'create-first') return t('Create a network before adding Headless.');
     if (reason === 'expired') return t('This invitation is outside its 10-minute window. Check both device clocks and create a new code.');
     if (reason === 'relay') return t('Could not reach any discovery relay. Check your connection and the relay addresses on both devices, then create a new invitation.');
@@ -26,8 +28,9 @@ function pairingError(reason?: PairingFailure, turnAllowed = false) {
     if (reason === 'save-failed') return t('Could not save this device. Check browser storage and the device list before trying again.');
     if (reason === 'unconfirmed') return t('This device was saved here, but confirmation was interrupted. Check the other device before trying again.');
     if (reason === 'interrupted') return t('The connection closed before setup finished. Check the other device and try a new invitation.');
-    if (turnAllowed && reason === 'timeout') return t('No device answered. Check that both devices use a common discovery relay and the same TURN type and URL.');
-    if (turnAllowed && reason === 'peer') return t('Device found, but the connection failed. Check the temporary TURN credentials and network settings on both devices.');
+    if (mode === 'custom' && reason === 'timeout') return t('No device answered. Check that both devices use a common discovery relay and the same TURN type and URL.');
+    if (mode === 'custom' && reason === 'peer') return t('Device found, but the connection failed. Check the temporary TURN credentials and network settings on both devices.');
+    if (mode === 'fallback' && reason === 'peer') return t('Device found, but the connection failed. Check that both devices allow KeeWebX Relay and try again.');
     if (reason === 'peer') return t('The devices found each other but could not connect directly. Try the same Wi-Fi network or open Advanced settings on both devices.');
     if (reason === 'timeout') return t('The invitation timed out. Keep both pages visible, check that both devices use a common relay and try a new invitation.');
     return t('Could not add this device. Check your connection settings and try a new invitation.');
@@ -50,10 +53,11 @@ interface Props {
     onCreate(): Promise<void>;
     onAdded(device: Device): void;
     onStart(): void;
+    onSettings(): void;
     onBusy?(busy: boolean): void;
 }
 
-export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }: Props) {
+export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy, onSettings }: Props) {
     const sync = runtime(model);
     const member = role === 'member';
     const owner = role === 'owner';
@@ -67,9 +71,7 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
         return () => onBusy(false);
     }, [busy, onBusy]);
     const [creating, setCreating] = useState(false);
-    const [phase, setPhase] = useState<'discovery' | 'retry' | 'direct'>('discovery');
-    const progress = phase === 'direct' ? t(sync.turn ? 'Device found. Connecting…' : 'Device found. Connecting directly…') :
-        phase === 'retry' ? t('Retrying the connection… Keep both pages visible.') : '';
+    const [phase, setPhase] = useState<PairingPhase>('discovery');
     const [accepted, setAccepted] = useState(false);
     const [needsApproval, setNeedsApproval] = useState(false);
     const [replacement, setReplacement] = useState<Replacement>();
@@ -146,7 +148,7 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
         const failed = (reason?: PairingFailure) => {
             if (!current()) return;
             cancel();
-            setError(pairingError(reason, !!sync.turn));
+            setError(pairingError(reason, pairingMode(sync.config.network)));
         };
         let text: string | undefined;
         let request = member;
@@ -187,8 +189,9 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
             const result = await sync.startDeviceSetup(text, {
                 current, failed,
                 invite(text) { if (current()) setInvite(text); },
-                retrying() { if (current()) setPhase('retry'); },
+                retrying(reason) { if (current()) setPhase(reason === 'relay' ? 'relay' : 'retry'); },
                 negotiating() { if (current()) setPhase('direct'); },
+                verifying() { if (current()) setPhase('verifying'); },
                 compare(code) { if (current()) setCode(code); },
                 awaitingForeground() { if (current()) setAwaitingForeground(true); },
                 confirmReplacement(action) {
@@ -244,14 +247,23 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
                 }}>{t('Codes match. Connect')}</button>)}
         </>;
         if (invite) return <>
-            {progress && <p role="status">{progress}</p>}
-            <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
             <InvitationImage text={invite} alt={t('Private invitation code')} />
+            <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
             <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
         </>;
-        return <p role="status">{progress || t('Connecting to the other device…')}</p>;
+        return phase === 'discovery' && <p role="status">{t('Connecting to the other device…')}</p>;
     }
+    const connecting = !code && !replacement && !accepted;
     return <div class="device-sync__setup" data-awaiting-foreground={awaitingForeground || undefined}>
+        {busy && <div class="device-sync__actions">
+            <button type="button" class="pill" onClick={cancel}>{t('Cancel')}</button>
+            {connecting && <button type="button" class="link" onClick={() => {
+                cancel();
+                onSettings();
+            }}>{t('Cancel and check settings')}</button>}
+        </div>}
+        {connecting && <PairingConnection network={sync.config.network} phase={busy ? phase : undefined}
+            onSettings={onSettings} />}
         {!busy && <>
             <div class="device-sync__choices">
                 {canInvite ? <button type="button" class="pill pill--primary" onClick={() => void start()}>
@@ -285,7 +297,6 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy }:
                 {!member && <> {t('Adding a device does not share any vaults. Only accept invitations from devices you trust.')}</>}
             </small>
         </>}
-        {busy && <button type="button" class="pill" onClick={cancel}>{t('Cancel')}</button>}
         {!member && liveCamera &&
             <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />}
         {busy && activeStep()}

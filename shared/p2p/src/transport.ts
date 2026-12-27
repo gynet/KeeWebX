@@ -41,6 +41,11 @@ export interface Network {
     /** Optional per-session permission to request a relay after a failed direct negotiation. */
     requestRelay?(signal: AbortSignal): Promise<TurnGrant>;
 }
+/** The effective local policy, independent of any previous connection's path. */
+export function pairingMode(network: Network) {
+    return network.turn ? 'custom' : network.requestRelay ? 'fallback' : 'direct';
+}
+
 export interface Route extends Network {
     room: string;
     secret: string;
@@ -69,7 +74,8 @@ export interface ChannelEvents {
     /** An optional catalog protocol between a browser and a Headless member. */
     offlineVaults?: boolean;
     offlineRole?: 'browser' | 'headless';
-    negotiating?(): void;
+    /** A remote description arrived. Answerers can signal when their reply is ready to send. */
+    negotiating?(localAnswer?: Promise<void>): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     connected(localBinding: string, remoteBinding: string): Promise<void>;
     message(frame: unknown, payload?: Uint8Array): Promise<void>;

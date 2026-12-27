@@ -3,6 +3,8 @@ import { connect, normalizeDeviceName, Session } from './session';
 import { UnansweredRelay } from './relay-fallback';
 import { checkTurn, type DiscoveryMode, type Network, type PairTransport, type Route } from './transport';
 
+export { pairingDirectMs } from './relay-fallback';
+
 export interface PairMembership {
     readonly networkId?: string;
     readonly ownerKey?: string;
@@ -125,7 +127,8 @@ export interface PairEvents {
     /** Diagnostic events carry no invitation, code, address or peer identity. */
     progress?(stage: PairStage): void;
     negotiating?(): void;
-    retrying?(): void;
+    /** Only a failed direct attempt reports a relay switch. Ordinary discovery retries omit the reason. */
+    retrying?(reason?: 'relay'): void;
     failed(reason?: PairFailure): void;
 }
 
@@ -318,7 +321,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                 // discovery or direct timer must not tear down this invitation.
                 clearTimeout(watchdog);
                 relaying = true;
-                events.retrying?.();
+                events.retrying?.('relay');
             },
             unreachable(reason) {
                 if (attempt === listener) {

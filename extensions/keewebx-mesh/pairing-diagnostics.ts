@@ -1,4 +1,4 @@
-import type { Network } from '@keewebx/p2p/transport';
+import { pairingMode, type Network } from '@keewebx/p2p/transport';
 import { connectionLog, type PairLogEvent } from './connection-log';
 
 // One lifetime per invitation. Existing member sessions may use the same
@@ -10,7 +10,8 @@ export function pairingDiagnostics(source: Network, log = connectionLog) {
         if (!ended) log.record(event, { durationMs: performance.now() - started });
     }
     const { requestRelay } = source;
-    const network: Network = !requestRelay || source.turn ? source : {
+    const mode = pairingMode(source);
+    const network: Network = !requestRelay || mode !== 'fallback' ? source : {
         ...source,
         async requestRelay(signal) {
             record('pair.turn_requested');
@@ -30,7 +31,7 @@ export function pairingDiagnostics(source: Network, log = connectionLog) {
         network, record,
         begin(issuing: boolean) {
             record(issuing ? 'pair.inviting' : 'pair.joining');
-            record(source.turn ? 'pair.custom_turn' : requestRelay ? 'pair.fallback_allowed' : 'pair.direct_only');
+            record(mode === 'custom' ? 'pair.custom_turn' : mode === 'fallback' ? 'pair.fallback_allowed' : 'pair.direct_only');
         },
         end(event: PairLogEvent) {
             record(event);
