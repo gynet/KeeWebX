@@ -1,0 +1,87 @@
+name: KeeWebX Storage Platforms
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  storage:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/storage-exchange.yml
+    with:
+      tier: platforms
+
+  offline:
+    name: Offline app / shard ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/storage-tools
+      - run: bunx playwright install --with-deps chromium firefox
+      - run: bun run build
+      - name: Exercise the regular client with independent browser profiles
+        env:
+          KEEWEBX_E2E_MIXED_BROWSERS: '1'
+        run: >-
+          bunx playwright test -c e2e/offline/storage.config.ts --forbid-only
+          --retries=0 --shard=${{ matrix.shard }}/4
+
+  members:
+    uses: ./.github/workflows/keewebx-mesh.yml
+
+  records:
+    name: Revision history, merge and local catalog checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/storage-tools
+      - run: bun run check:boundaries
+      - run: bun run --filter @keewebx/db build
+      - run: |
+          bun test shared/mesh/tests/catalog-index.test.ts shared/sync/tests/revision-history.test.ts extensions/keewebx-mesh/tests/revision-resume.test.ts
+          (cd core/vault && bun test tests/vault-merge-fields.test.ts)
+          (cd core/ui && bun test tests/recent-removal.test.ts)
+      - name: Type-check the editor and vault
+        working-directory: core/ui
+        run: |
+          node_modules/.bin/tsc --noEmit
+          node_modules/.bin/tsc --noEmit -p ../vault
+          node_modules/.bin/tsc --noEmit -p ../../extensions
+
+  simulator:
+    name: iOS Simulator / Safari local copies
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/storage-tools
+      - run: bun run build
+      - name: Run the local storage scenario in Safari
+        env:
+          IOS_SCENARIO: storage
+          MODEL: iPhone 16
+          IOS: latest
+        run: bash e2e/ios/run.sh
+
+  native:
+    uses: ./.github/workflows/headless-node.yml

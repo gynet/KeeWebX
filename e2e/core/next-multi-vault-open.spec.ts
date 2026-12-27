@@ -4,8 +4,8 @@ import { withEmptyMasterPasswordConsent } from '../empty-master-password';
 import { test, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const payload = (buffer: Buffer, name: string) => ({ buffer, name: `${name}.kdbx`, mimeType: 'application/octet-stream' });
 const picker = (page: Page) => page.getByRole('dialog', { name: 'Open another vault', exact: true });
@@ -172,6 +172,21 @@ for (const kind of ['local', 'WebDAV'] as const) test(`${kind}: cancel, wrong ke
         if (remote) expect(remote.requests).toContain('GET');
         expect(errors).toEqual([]);
     } finally { await remote?.close(); }
+});
+
+test('a matching filename alone never blocks an unrelated vault or replaces the current draft', async ({ page }) => {
+    const a = await fixture('A'), b = await fixture('B');
+    await openA(page, a);
+    await openPicker(page);
+    await page.locator('#open-file-input').setInputFiles(payload(b.buffer, a.name));
+    await passwordOpen(page, b.password);
+    await assertDraft(page);
+    await expect(row(page, 'A')).toHaveCount(1);
+    await expect(row(page, 'B')).toHaveCount(1);
+    await settings(page);
+    for (const name of ['A', 'A (2)']) {
+        await expect(page.getByRole('form', { name: `Database settings: ${name}`, exact: true })).toBeVisible();
+    }
 });
 
 test('320px: create another vault preserves the current editor and produces two independent databases', async ({ page }) => {
