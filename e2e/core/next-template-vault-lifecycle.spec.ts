@@ -2,8 +2,8 @@ import { activateVaultUtility } from './vault-utilities';
 import { test, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 import { browse } from './presentation-lifecycle-fixture';
 
 const password = 'Disposable template vault master';
@@ -44,8 +44,13 @@ async function openBoth(page: Page, remote?: string) {
 async function scope(page: Page, name: string) {
     const select = page.getByRole('combobox', { name: 'Vault filter', exact: true });
     const label = `${name}.kdbx (vault ${name === 'A' ? 1 : 2})`;
-    if (await select.isVisible()) await select.selectOption({ label });
-    else { await browse(page); await page.getByRole('navigation', { name: 'Vault', exact: true }).getByRole('button', { name: label, exact: true }).click(); }
+    if (await select.isVisible()) {
+        await select.selectOption({ label });
+        return;
+    }
+    await browse(page);
+    await page.getByRole('region', { name: 'Open vaults', exact: true }).getByRole('button')
+        .filter({ has: page.getByText(`${name}.kdbx`, { exact: true }) }).click();
 }
 async function decrypt(bytes: Buffer) {
     return kdbx.Kdbx.load(new Uint8Array(bytes).buffer, new kdbx.Credentials(kdbx.ProtectedValue.fromString(password)));
@@ -112,7 +117,7 @@ async function dav(bytes: Buffer) {
     const server = createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
         res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, HEAD, PUT, MOVE');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match, If');
         res.setHeader('Access-Control-Expose-Headers', 'Last-Modified, ETag');
         if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
         const path = new URL(req.url!, 'http://localhost').pathname;
@@ -123,7 +128,7 @@ async function dav(bytes: Buffer) {
         }
         const file = files.get(path); if (!file) { res.writeHead(404).end(); return; }
         if (req.method === 'MOVE') { write(new URL(String(req.headers.destination), 'http://localhost').pathname, file.bytes); files.delete(path); res.writeHead(204).end(); return; }
-        res.setHeader('Last-Modified', file.revision); res.setHeader('ETag', `"${file.revision}"`);
+        res.setHeader('Last-Modified', file.revision); res.setHeader('ETag', `"${encodeURIComponent(file.revision)}"`);
         res.writeHead(200).end(req.method === 'GET' ? file.bytes : undefined);
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

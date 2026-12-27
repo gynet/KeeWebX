@@ -1,11 +1,11 @@
 import { activateEntryAction } from '../entry-actions';
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, openStartAutoSave } from './vault-utilities';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 // Follow next-groups-lifecycle / next-export: disposable encrypted input,
 // visible UI mutations, actual downloads and independent runner-side decoding.
@@ -154,10 +154,9 @@ function fidelity(db: kdbx.Kdbx, source: Fixture, parent = source.ids.target) {
 }
 async function classicSyncSetting(page: Page, value: '0' | '1') {
     await page.clock.install();
-    await page.goto('/index.html?ui=classic');
-    await page.locator('#open__icon-more').click();
-    await page.locator('#open__icon-settings').click();
-    await page.locator('#settings__general-auto-save-interval').selectOption(value);
+    await page.goto('/next.html');
+    const autoSave = await openStartAutoSave(page);
+    await autoSave.selectOption(value);
     await page.clock.runFor(100);
 }
 
@@ -225,8 +224,8 @@ test.describe('New chosen-group entry restore', () => {
         });
     });
 
-    test('missing original and trashed original use an explicit root fallback; duplicate paths use exact UUID', async ({ page }) => {
-        for (const missing of [true, false]) {
+    for (const missing of [true, false]) {
+        test(`${missing ? 'missing' : 'trashed'} original uses an explicit root fallback and exact destination UUID`, async ({ page }) => {
             const source = await duplicateFixture(); const db = await decrypt(source.data);
             const entry = entries(db).find(e => e.uuid.id === source.ids.entry)!;
             if (missing) entry.previousParentGroup = undefined;
@@ -241,8 +240,8 @@ test.describe('New chosen-group entry restore', () => {
             await dialog(page).getByRole('button', { name: 'Restore', exact: true }).click();
             fidelity((await download(page)).db, source, missing ? source.ids.root : target.id);
             await activateVaultUtility(page, 'Lock'); await expect(page.locator('#password')).toBeVisible({ timeout });
-        }
-    });
+        });
+    }
 
     test('restore cancel and rejected discard preserve Notes; accepted discard never saves the draft', async ({ page }) => {
         const source = await fixture(); await open(page, source); await row(page).click();
