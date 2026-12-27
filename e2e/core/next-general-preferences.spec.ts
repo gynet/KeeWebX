@@ -3,8 +3,8 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { writeFile } from 'node:fs/promises';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'settings parity password';
 const title = 'Settings record';
@@ -45,7 +45,7 @@ async function peer() {
     const server = createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
         res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, HEAD, PUT, MOVE, DELETE');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match, If');
         res.setHeader('Access-Control-Expose-Headers', 'Last-Modified, ETag');
         res.setHeader('Cache-Control', 'no-store');
         if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
@@ -62,7 +62,7 @@ async function peer() {
         if (!file) { res.writeHead(404).end(); return; }
         if (req.method === 'GET' || req.method === 'HEAD') {
             res.setHeader('Last-Modified', new Date(file.revision).toUTCString());
-            res.setHeader('ETag', `"${file.revision}"`);
+            res.setHeader('ETag', `"${encodeURIComponent(file.revision)}"`);
             res.writeHead(200).end(req.method === 'GET' ? file.bytes : undefined);
         } else if (req.method === 'MOVE') {
             replace(file.bytes, new URL(String(req.headers.destination), 'http://localhost').pathname);
@@ -212,11 +212,15 @@ test.describe('New general preferences', () => {
         await editNotes(page, 'Draft saved explicitly', false);
         await settings(page); dav.reject(true);
         await preferences(page).getByRole('button', { name: 'Save now', exact: true }).click();
-        await expect(status(page)).toContainText('could not synchronize', { timeout });
+        const alert = page.getByRole('alert', { name: 'Could not sync with WebDAV', exact: true });
+        await expect(alert).toContainText('saved in this browser as an encrypted copy', { timeout });
+        await expect(alert).toContainText(dav.url);
+        await expect(alert).toContainText('Download KDBX');
         expect(text(entries(await decrypt(dav.bytes()))[0], 'Notes')).toBe(notes);
         dav.reject(false);
         await preferences(page).getByRole('button', { name: 'Retry save', exact: true }).click();
         await expect(status(page)).toContainText('synchronized.', { timeout });
+        await expect(alert).toHaveCount(0);
         const saved = entries(await decrypt(dav.bytes())).find(e => e.uuid.id === dav.source.id)!;
         expect(text(saved, 'Notes')).toBe('Draft saved explicitly');
         expect(saved.fields.get('Notes')).toBeInstanceOf(kdbx.ProtectedValue);
