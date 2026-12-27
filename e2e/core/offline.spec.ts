@@ -3,10 +3,13 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { AddressInfo } from 'net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
+import { activateVaultUtility } from './vault-utilities';
 
 const DIST = path.resolve(process.env.KEEWEBX_OFFLINE_DIST || path.join(__dirname, '../../dist'));
+const CLASSIC_DIST = process.env.KEEWEBX_CLASSIC_UPGRADE_DIST;
+let classicBuild = false;
 const TYPES: Record<string, string> = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
     '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.xml': 'application/xml'
@@ -41,16 +44,18 @@ test.beforeAll(async () => {
             res.writeHead(302, { location: prefix + '/app?demo=1' }).end(); return;
         }
         if (relative === '/landing') {
-            res.writeHead(200, { 'content-type': 'text/html' }).end(`<a href="${prefix}/demo">Try demo</a>`); return;
+            res.writeHead(200, { 'content-type': 'text/html' }).end(`<a href="${prefix}/app">Open app</a> <a href="${prefix}/demo">Try demo</a>`); return;
         }
         if (failUpdate && relative === '/js/next.js') { res.writeHead(503).end(); return; }
-        const target = relative === '/app' || relative === '/' ? '/index.html' : relative;
-        const file = path.resolve(DIST, '.' + target);
-        if (!file.startsWith(DIST + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+        const target = relative === '/app' || relative === '/' || classicBuild && relative === '/old-app.html'
+            ? '/index.html' : relative;
+        const directory = classicBuild && CLASSIC_DIST ? path.resolve(CLASSIC_DIST) : DIST;
+        const file = path.resolve(directory, '.' + target);
+        if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
             res.writeHead(404).end(); return;
         }
         let body: Buffer | string = fs.readFileSync(file);
-        if (relative === '/service-worker.js') {
+        if (relative === '/service-worker.js' && !classicBuild) {
             const source = body.toString();
             const stamp = source.match(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/)?.[0];
             if (!stamp) { res.writeHead(500).end('Worker build identity missing'); return; }
@@ -64,7 +69,7 @@ test.beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(Number(process.env.KEEWEBX_OFFLINE_PORT || 0), '127.0.0.1', resolve));
     origin = `http://localhost:${(server.address() as AddressInfo).port}`;
 });
-test.beforeEach(() => { blocked = false; failUpdate = false; workerRevision = 0; });
+test.beforeEach(() => { classicBuild = false; blocked = false; failUpdate = false; workerRevision = 0; });
 test.afterEach(() => { blocked = false; failUpdate = false; });
 test.afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
 
@@ -82,8 +87,8 @@ async function unlock(page: Page, classic = false) {
     await expect(page.locator(classic ? '.list__item' : '.entry-row').filter({ hasText: title })).toBeVisible({ timeout: 20000 });
 }
 
-async function openFile(page: Page, classic = false) {
-    const file = { name: 'offline.kdbx', mimeType: 'application/octet-stream', buffer: vault };
+async function openFile(page: Page, classic = false, buffer = vault) {
+    const file = { name: 'offline.kdbx', mimeType: 'application/octet-stream', buffer };
     if (classic) {
         // Intercept before opening the native picker, including in headless Firefox.
         const chooser = page.waitForEvent('filechooser');
@@ -194,75 +199,158 @@ for (const prefix of ['', '/nested']) {
     });
 }
 
-test('Classic opens and unlocks its demo with the app origin blocked', async ({ page, context }) => {
+test('a Classic release upgrades in place and reopens its encrypted browser copy offline', async ({ page, context }) => {
+    test.skip(!CLASSIC_DIST, 'Set KEEWEBX_CLASSIC_UPGRADE_DIST to the extracted Classic release archive.');
+    classicBuild = true;
+    await page.addInitScript(() => {
+        if (location.protocol !== 'http:') return;
+        const settings = JSON.parse(localStorage.getItem('appSettings') || '{}');
+        localStorage.setItem('appSettings', JSON.stringify({ ...settings, ui: 'classic', theme: 'sd', autoSwitchTheme: true }));
+    });
     await page.goto(origin + '/classic.html');
     await shell(page, '/classic.html');
+    await page.reload();
+    await openFile(page, true);
+    await expect.poll(() => encryptedRecords(page)).toHaveLength(1);
+    const encrypted = await encryptedRecords(page);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('appSettings') || '{}').theme)).toBe('sd');
+
+    classicBuild = false;
+    workerRevision++;
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(registration => registration!.update()));
+    await expect.poll(() => page.evaluate(async () => (await caches.keys())
+        .some(name => name.startsWith('keewebx-shell-classic-')))).toBe(false);
+    await page.close();
+    const upgraded = await context.newPage();
+    await upgraded.emulateMedia({ colorScheme: 'dark' });
+    await upgraded.goto(origin + '/classic.html');
+    await expect(upgraded.locator('#password')).toBeVisible();
+    await expect(upgraded.locator('html')).toHaveAttribute('data-kx-palette', 'sd');
+    await upgraded.emulateMedia({ colorScheme: 'light' });
+    await expect(upgraded.locator('html')).toHaveAttribute('data-kx-palette', 'sl');
+    expect(await encryptedRecords(upgraded)).toEqual(encrypted);
+    const cacheNames = await upgraded.evaluate(() => caches.keys());
+    expect(cacheNames.filter(name => name.startsWith('keewebx-shell-'))).toHaveLength(1);
     await denyOrigin();
     await context.setOffline(true);
-    const response = await page.reload();
-    expect(response?.fromServiceWorker()).toBe(true);
-    await page.click('#open__icon-demo');
-    await expect(page.locator('.list__item').first()).toBeVisible({ timeout: 20000 });
+    await upgraded.reload();
+    await unlock(upgraded);
 });
 
-for (const classic of [false, true]) {
-    test(`${classic ? 'Classic' : 'New'} update retains encrypted data and unlocks offline`, async ({ page, context }) => {
-        const entryPoint = classic ? '/classic.html' : '/next.html';
-        await page.goto(origin + entryPoint);
-        await shell(page, entryPoint);
-        await page.reload();
-        await openFile(page, classic);
-        await expect.poll(() => encryptedRecords(page)).toHaveLength(1);
-        let before = await encryptedRecords(page);
-        expect(before).toHaveLength(1);
-        await page.evaluate(() => { (window as unknown as { beforeUpdate: boolean }).beforeUpdate = true; });
-        if (!classic) {
-            await page.locator('.entry-row').filter({ hasText: title }).click();
-            await page.getByRole('button', { name: 'Edit', exact: true }).click();
-            await page.locator('.entry-editor').getByLabel('Notes', { exact: true }).fill('Unsaved update draft');
-        }
-        workerRevision++;
-        await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r!.update()));
-        await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r?.waiting?.state))).toBe('installed');
-        expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBe(true);
-        if (classic) {
-            await expect(page.locator('.footer__update-icon')).toBeVisible();
-            await page.click('#footer__btn-settings');
-            await page.click('.settings__general-restart-btn');
-        } else {
-            await expect(page.locator('#apply-app-update')).toHaveCount(0);
-            await expect(page.getByRole('complementary', { name: 'App update', exact: true })).toHaveCount(0);
-            await expect(page.locator('.entry-editor').getByLabel('Notes', { exact: true })).toHaveValue('Unsaved update draft');
-            await page.locator('.entry-editor').getByRole('button', { name: 'Save', exact: true }).click();
-            await page.getByRole('button', { name: 'Lock', exact: true }).click();
-            await expect(page.locator('#apply-app-update')).toBeEnabled();
-            await unlock(page);
-            await expect(page.getByRole('complementary', { name: 'App update', exact: true })).toHaveCount(0);
-            expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBe(true);
-            await page.getByRole('button', { name: 'Lock', exact: true }).click();
-            await expect(page.locator('#apply-app-update')).toBeEnabled();
-            const saved = await encryptedRecords(page);
-            expect(saved).not.toEqual(before);
-            before = saved;
-            await page.click('#apply-app-update');
-        }
-        await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '1');
-        expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBeUndefined();
-        expect(await encryptedRecords(page)).toEqual(before);
-        await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r!.waiting))).toBe(false);
-        const names = await page.evaluate(() => caches.keys());
-        expect(names.filter(name => name.startsWith('keewebx-shell-'))).toHaveLength(1);
-        await denyOrigin();
-        await context.setOffline(true);
-        await page.reload();
-        if (classic) await page.locator('.open__last-item').filter({ hasText: 'offline' }).click();
-        await unlock(page, classic);
-        if (!classic) {
-            await page.locator('.entry-row').filter({ hasText: title }).click();
-            await expect(page.locator('.entry-notes')).toContainText('Unsaved update draft');
-        }
+test('the archived Classic release opens a KDBX exported by the current app', async ({ page, browser }) => {
+    test.skip(!CLASSIC_DIST, 'Set KEEWEBX_CLASSIC_UPGRADE_DIST to the extracted Classic release archive.');
+    const exportedUsername = 'portable-export-user';
+    await page.goto(origin + '/next.html');
+    await openFile(page);
+    await page.locator('.entry-row').filter({ hasText: title }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = page.locator('.entry-editor');
+    await editor.getByLabel('Username', { exact: true }).fill(exportedUsername);
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await activateVaultUtility(page, 'Settings');
+    await page.getByRole('tab', { name: 'Database', exact: true }).click();
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download KDBX', exact: true }).click();
+    const download = await pending;
+    const bytes = await fs.promises.readFile(await download.path());
+    await page.close();
+
+    classicBuild = true;
+    const fresh = await browser.newContext();
+    try {
+        const archived = await fresh.newPage();
+        await archived.goto(origin + '/classic.html');
+        await openFile(archived, true, bytes);
+        await archived.locator('.list__item').filter({ hasText: title }).click();
+        const username = archived.locator('.details__field-value').and(archived.getByText(exportedUsername, { exact: true }));
+        await expect(username).toBeVisible();
+    } finally { await fresh.close(); }
+});
+
+test('the default app and demo recover while a Classic vault is still open', async ({ page, context }) => {
+    test.skip(!CLASSIC_DIST, 'Set KEEWEBX_CLASSIC_UPGRADE_DIST to the extracted Classic release archive.');
+    classicBuild = true;
+    await page.goto(origin + '/old-app.html');
+    await shell(page, '/old-app.html');
+    await page.goto(origin + '/app');
+    await shell(page, '/app');
+    await openFile(page, true);
+    await expect.poll(() => encryptedRecords(page)).toHaveLength(1);
+    const encrypted = await encryptedRecords(page);
+
+    classicBuild = false;
+    workerRevision++;
+    const update = page.evaluate(async () => {
+        const registration = (await navigator.serviceWorker.getRegistration())!;
+        const changed = new Promise<boolean>(resolve => registration.addEventListener('updatefound', () => {
+            const worker = registration.installing!;
+            worker.addEventListener('statechange', () => {
+                if (worker.state === 'activated' || worker.state === 'redundant') resolve(worker.state === 'activated');
+            });
+        }, { once: true }));
+        await registration.update();
+        return changed;
     });
-}
+    expect(await update).toBe(true);
+    await expect(page.locator('.list__item').filter({ hasText: title })).toBeVisible();
+    expect(await encryptedRecords(page)).toEqual(encrypted);
+
+    for (const [link, selector] of [['Open app', '#password'], ['Try demo', '.entry-row']] as const) {
+        const visitor = await context.newPage();
+        await visitor.goto(origin + '/landing');
+        await visitor.getByRole('link', { name: link }).click();
+        await expect(visitor.locator(selector).first()).toBeVisible();
+        await expect(visitor.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '1');
+        await expect(visitor.locator('script[src$="js/app.js"]')).toHaveCount(0);
+        await visitor.close();
+    }
+});
+
+test('an app update retains encrypted data and unlocks offline', async ({ page, context }) => {
+    const entryPoint = '/next.html';
+    await page.goto(origin + entryPoint);
+    await shell(page, entryPoint);
+    await page.reload();
+    await openFile(page);
+    await expect.poll(() => encryptedRecords(page)).toHaveLength(1);
+    let before = await encryptedRecords(page);
+    expect(before).toHaveLength(1);
+    await page.evaluate(() => { (window as unknown as { beforeUpdate: boolean }).beforeUpdate = true; });
+    await page.locator('.entry-row').filter({ hasText: title }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.locator('.entry-editor').getByLabel('Notes', { exact: true }).fill('Unsaved update draft');
+    workerRevision++;
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r!.update()));
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r?.waiting?.state))).toBe('installed');
+    expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBe(true);
+    await expect(page.locator('#apply-app-update')).toHaveCount(0);
+    await expect(page.getByRole('complementary', { name: 'App update', exact: true })).toHaveCount(0);
+    await expect(page.locator('.entry-editor').getByLabel('Notes', { exact: true })).toHaveValue('Unsaved update draft');
+    await page.locator('.entry-editor').getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(page.locator('#apply-app-update')).toBeEnabled();
+    await unlock(page);
+    await expect(page.getByRole('complementary', { name: 'App update', exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBe(true);
+    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(page.locator('#apply-app-update')).toBeEnabled();
+    const saved = await encryptedRecords(page);
+    expect(saved).not.toEqual(before);
+    before = saved;
+    await page.click('#apply-app-update');
+    await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '1');
+    expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBeUndefined();
+    expect(await encryptedRecords(page)).toEqual(before);
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r!.waiting))).toBe(false);
+    const names = await page.evaluate(() => caches.keys());
+    expect(names.filter(name => name.startsWith('keewebx-shell-'))).toHaveLength(1);
+    await denyOrigin();
+    await context.setOffline(true);
+    await page.reload();
+    await unlock(page);
+    await page.locator('.entry-row').filter({ hasText: title }).click();
+    await expect(page.locator('.entry-notes')).toContainText('Unsaved update draft');
+});
 
 test('a failed New asset update keeps the old offline shell and encrypted vault', async ({ page, context }) => {
     await page.goto(origin + '/next.html');
