@@ -1,0 +1,118 @@
+import { check, encode, hash, Identity, isDigest, nonce, verify } from '@keewebx/crypto';
+import { Channel, ChannelEvents, DiscoveryMode, PairTransport, Route, maxBytes } from './transport';
+
+export interface Session {
+    send(fields: string[], bytes?: ArrayBuffer, beforeDispatch?: () => Promise<void>): Promise<void>;
+    close(): Promise<void>;
+}
+
+/** Only the handshake runs before both endpoints have proved possession of their keys.
+ * Pairing sessions exchange confirmations only. Data sessions pin a previously approved key.
+ */
+export function connect(transport: PairTransport, route: Route, me: Identity, scope: string, peer: string | undefined,
+    events: {
+        check(): void;
+        negotiating?: ChannelEvents['negotiating'];
+        unreachable?: ChannelEvents['unreachable'];
+        connected?(): void;
+        beforeHandshake?(): Promise<void>;
+        ready(key: string, code: string): Promise<void>;
+        message(fields: string[], bytes?: ArrayBuffer): Promise<void>;
+        closed(error?: unknown): void;
+    }, mode?: DiscoveryMode): Session {
+    const challenge = nonce();
+    let channel: Channel;
+    let local = '', remote = '', other = '', transcript = '';
+    let sent = 0, received = 0, established = false, closed = false;
+    const guard = () => { check(!closed, 'closed'); events.check(); };
+    // A tab can lose its membership while negotiating ICE or signing
+    // the proof. Check again at the transport's actual dispatch boundary.
+    const policy = events.beforeHandshake;
+    const authorizeHandshake = policy && (async () => {
+        guard();
+        await policy();
+        guard();
+    });
+    async function handshake(frame: string[]) {
+        if (authorizeHandshake) await authorizeHandshake();
+        guard();
+        await channel.send(frame, undefined, authorizeHandshake);
+    }
+    channel = transport.open(route, {
+        negotiating: events.negotiating && (() => {
+            if (!closed && !local) events.negotiating?.();
+        }),
+        unreachable: events.unreachable && (reason => {
+            if (!closed && !local) events.unreachable?.(reason);
+        }),
+        async connected(a, b) {
+            guard();
+            check(!local && isDigest(a) && isDigest(b) && a !== b, 'channel binding');
+            local = a;
+            remote = b;
+            events.connected?.();
+            await handshake(['hello', me.publicKey, challenge]);
+        },
+        async message(frame, payload) {
+            guard();
+            check(Array.isArray(frame) && frame.length <= 10 &&
+                frame.every(x => typeof x === 'string' && x.length <= 160), 'frame');
+            const [kind, value, tag, ...fields] = frame;
+            if (!other) {
+                check(!payload && local && kind === 'hello' && frame.length === 3 && isDigest(tag) &&
+                    value.length === 130 && value !== me.publicKey && (!peer || value === peer), 'peer');
+                other = value;
+                const endpoints = [[me.publicKey, challenge, local], [other, tag, remote]]
+                    .sort(([a], [b]) => a < b ? -1 : 1);
+                transcript = await hash(encode('channel', peer ? 'sync' : 'pair', route.room, scope, endpoints).buffer);
+                const proof = await me.sign(encode('proof', transcript, me.publicKey));
+                guard();
+                return handshake(['proof', proof]);
+            }
+            if (!established) {
+                check(!payload && kind === 'proof' && frame.length === 2, 'proof');
+                await verify(other, encode('proof', transcript, other), value);
+                guard();
+                established = true;
+                return events.ready(other, transcript.slice(0, 10).toUpperCase());
+            }
+            check(kind === 'data' && value === String(received + 1) && fields.length, 'sequence');
+            check(!payload || (payload instanceof Uint8Array && payload.length && payload.length <= maxBytes), 'size');
+            const bytes = payload?.slice().buffer;
+            const digest = bytes ? await hash(bytes) : '';
+            await verify(other, encode('message', transcript, other, value, fields, digest), tag);
+            guard();
+            received++;
+            await events.message(fields, bytes);
+        },
+        closed(error) {
+            if (closed) return;
+            closed = true;
+            events.closed(error);
+        }
+    }, mode);
+    let queue = Promise.resolve();
+    return {
+        send(fields, bytes, beforeDispatch) {
+            queue = queue.then(async () => {
+                guard();
+                check(established && (!bytes || bytes.byteLength <= maxBytes), 'not ready');
+                const seq = String(++sent);
+                const digest = bytes ? await hash(bytes) : '';
+                const tag = await me.sign(encode('message', transcript, me.publicKey, seq, fields, digest));
+                guard();
+                const authorize = beforeDispatch && (async () => {
+                    await beforeDispatch();
+                    guard();
+                });
+                if (authorize) {
+                    await authorize();
+                    guard();
+                }
+                await channel.send(['data', seq, tag, ...fields], bytes ? new Uint8Array(bytes) : undefined, authorize);
+            });
+            return queue;
+        },
+        close() { closed = true; return channel.close(); }
+    };
+}

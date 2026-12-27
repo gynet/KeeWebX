@@ -4,7 +4,7 @@ import path from 'node:path';
 const password = 'settings edge password';
 const vaultName = 'Settings edge';
 const aesFixture = path.resolve(__dirname,
-    '../../modules/db/resources/external/test_db_kdbx4_with_password_aes.kdbx');
+    '../../core/db/resources/external/test_db_kdbx4_with_password_aes.kdbx');
 
 async function setArgon2(form: Locator, kdf: 'Argon2d' | 'Argon2id', iterations: string,
     memory: string, parallelism: string) {
@@ -253,9 +253,8 @@ test.describe('Next database settings edge cases', () => {
             await expect(form.getByLabel('Memory, KiB', { exact: true })).toHaveValue(invalid ? '8' : '8192');
             await expect(form.getByLabel('Parallelism', { exact: true })).toHaveValue('2');
             if (invalid) await form.getByLabel('Memory, KiB', { exact: true }).fill('8192');
-            // Wait for any save already running when automatic sync was paused.
-            // This case tests retained drafts; active-writer rejection has its own coverage.
-            await expect(page.locator('#sync-state')).toHaveText('Up to date', { timeout: 30_000 });
+            // A completed background save must leave the settings draft marked unsaved.
+            await expect(page.locator('#sync-state')).toHaveText('Unsaved draft', { timeout: 30_000 });
             const save = form.getByRole('button', { name: 'Save database settings', exact: true });
             if (browserName === 'firefox') {
                 // Headless Firefox can lose pointer activation after native confirmation.
