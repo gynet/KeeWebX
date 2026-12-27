@@ -1,10 +1,10 @@
-import { activateVaultUtility } from './vault-utilities';
+import { activateVaultUtility, openStartAutoSave } from './vault-utilities';
 import { test, expect, type Page, type Download } from '@playwright/test';
 import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const originalPassword = 'Disposable original credentials';
 const changedPassword = 'Disposable changed credentials';
@@ -20,14 +20,11 @@ const settings = (page: Page) => page.getByRole('form', { name: /^Database setti
 // Use the supported shared settings UI: automatic timers must not move the reset baseline
 // while the test independently decrypts snapshots. Explicit Save remains exercised below.
 async function disableAutomaticSave(page: Page) {
-    await page.goto('/index.html?ui=classic');
-    if (!(await page.locator('#open__icon-settings').isVisible())) await page.locator('#open__icon-more').click();
-    await page.locator('#open__icon-settings').click();
-    await page.locator('#settings__general-auto-save-interval').selectOption('0');
+    await page.goto('/next.html');
+    const autoSave = await openStartAutoSave(page);
+    await autoSave.selectOption('0');
     await page.reload();
-    if (!(await page.locator('#open__icon-settings').isVisible())) await page.locator('#open__icon-more').click();
-    await page.locator('#open__icon-settings').click();
-    await expect(page.locator('#settings__general-auto-save-interval')).toHaveValue('0');
+    await expect(await openStartAutoSave(page)).toHaveValue('0');
 }
 
 async function fixture() {
@@ -242,7 +239,7 @@ test.describe('Database credential changes preserve encrypted access', () => {
         const server = createServer(async (request, response) => {
             response.setHeader('Access-Control-Allow-Origin', request.headers.origin || '*');
             response.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, HEAD, PUT, MOVE, DELETE');
-            response.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match');
+            response.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match, If');
             response.setHeader('Access-Control-Expose-Headers', 'Last-Modified, ETag');
             response.setHeader('Cache-Control', 'no-store');
             if (request.method === 'OPTIONS') { response.writeHead(204).end(); return; }

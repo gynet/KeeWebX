@@ -1,8 +1,8 @@
 import { revealDatabaseAction } from '../database-actions';
 import { activateEntryAction } from '../entry-actions';
 import { test, expect, type Page } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 import { activateVaultUtility } from './vault-utilities';
 
 const password = 'disposable search password';
@@ -62,6 +62,8 @@ async function open(page: Page, data = source, name = 'Search fixture.kdbx') {
 }
 async function showOptions(page: Page) {
     if (!await options(page).getAttribute('open').then(value => value !== null)) await options(page).locator('summary').first().click();
+    const fields = options(page).locator('.search-options__fields:not([open]) > summary');
+    if (await fields.count()) await fields.click();
 }
 async function key(page: Page, command: string) { await page.keyboard.press(`Control+${command}`); }
 async function unfocus(page: Page) { await page.locator('body').click({ position: { x: 1, y: 1 } }); }
@@ -152,7 +154,8 @@ for (const width of [1280, 320]) {
             await showOptions(page);
             await options(page).getByRole('combobox', { name: 'Search vault', exact: true }).selectOption({ label: 'Search fixture' });
             await options(page).getByRole('combobox', { name: 'Search tag', exact: true }).selectOption('research');
-            await options(page).getByRole('combobox', { name: 'Search color', exact: true }).selectOption('red');
+            const colorFilter = options(page).getByRole('combobox', { name: width <= 760 ? 'Filter by color' : 'Search color', exact: true });
+            await colorFilter.selectOption('red');
             const group = options(page).getByRole('combobox', { name: 'Search group', exact: true });
             await group.selectOption({ label: 'Search fixture / Search fixture / Work' });
             await titles(page, ['Alpha blue sky']); await search(page).fill('Alpha'); await titles(page, ['Alpha blue sky']);
@@ -162,14 +165,14 @@ for (const width of [1280, 320]) {
             await options(page).getByRole('button', { name: 'Reset search and filters', exact: true }).click();
             await titles(page, ['Alpha blue sky', 'Beta sky blue', 'Other vault item', 'Shield']);
             await options(page).getByRole('combobox', { name: 'Search vault', exact: true }).selectOption({ label: 'Second search' });
-            await options(page).getByRole('combobox', { name: 'Search color', exact: true }).selectOption('red');
+            await colorFilter.selectOption('red');
             await unfocus(page); await page.keyboard.press('Alt+n');
             await editor(page).getByLabel('Title', { exact: true }).fill('Created in second');
             await key(page, 's'); await expect(editor(page)).toHaveCount(0);
             await expect(page.locator('.detail__where')).toHaveText('Second search');
             await find(page, 'Created in second'); await options(page).getByRole('combobox', { name: 'Search vault', exact: true }).selectOption({ label: 'Search fixture' }); await titles(page, []);
             await options(page).getByRole('combobox', { name: 'Search vault', exact: true }).selectOption({ label: 'Second search' });
-            await options(page).getByRole('combobox', { name: 'Search color', exact: true }).selectOption('red'); await titles(page, ['Created in second']);
+            await colorFilter.selectOption('red'); await titles(page, ['Created in second']);
         });
         test('keyboard search/list/navigation and modal commands use live visible focus', async ({ page }) => {
             await open(page); await unfocus(page); await page.keyboard.type('Al');
@@ -295,7 +298,7 @@ test('failed local save retains applied edits and succeeds after storage becomes
     await key(page, 's'); await expect(page.locator('.command-status')).toContainText('Could not save', { timeout });
     await expect(page.locator('#entry-title')).toHaveText('Retained after save error');
     await page.evaluate(() => window.dispatchEvent(new Event('restore-test-storage')));
-    await key(page, 's'); await expect(page.locator('.command-status')).toContainText('Saved.', { timeout });
+    await key(page, 's'); await expect(page.locator('.command-status')).toContainText('Saved in browser', { timeout });
     await key(page, 'l'); await expect(page.locator('.vault')).toHaveCount(0, { timeout });
     await page.reload();
     await page.locator('.vault-row[data-vault="Search fixture"]').click();
@@ -336,7 +339,7 @@ test('short 320px screen keeps search controls and filtered results reachable', 
     await search(page).fill('passwordneedle'); await titles(page, ['Alpha blue sky']);
     await rows(page).click(); await expect(page.locator('#entry-title')).toBeVisible();
     await find(page, 'research');
-    await options(page).getByRole('combobox', { name: 'Search color', exact: true }).selectOption('red');
+    await options(page).getByRole('combobox', { name: 'Filter by color', exact: true }).selectOption('red');
     await titles(page, ['Alpha blue sky']); await rows(page).click();
     await expect(page.locator('#entry-title')).toHaveText('Alpha blue sky');
     await find(page, ''); await options(page).getByRole('button', { name: 'Reset search and filters', exact: true }).click();

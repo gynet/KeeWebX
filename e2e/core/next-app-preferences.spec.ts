@@ -3,8 +3,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'Disposable preferences master';
 const strong = 'Synthet!cLongSecretForChecks42';
@@ -97,7 +97,9 @@ for (const width of [1280, 390]) {
         await back(page); await expect(page.locator('.entry-row')).toHaveCount(2);
         await expect(page.locator('.entry-row .tile').first()).toHaveCSS('width', '54px');
         await expect(page.locator('[data-entry="Strong record"] .tile img')).toHaveCSS('filter', 'grayscale(1)');
-        await expect(page.locator('.entry-row__title').first()).toHaveCSS('font-size', '17.36px');
+        // WebKit may serialize the computed size as 17.360001px.
+        const titleSize = await page.locator('.entry-row__title').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+        expect(titleSize).toBeCloseTo(17.36, 2);
         await browse(page); await expect(page.locator('.tags')).toHaveClass(/tags--dots/);
         await settings(page); await reload(page); await settings(page);
         await expect(page.getByLabel('Include entries from subgroups', { exact: true })).not.toBeChecked();
@@ -182,6 +184,7 @@ test('provider and save preferences persist; disabled WebDAV disappears after re
     await page.getByRole('tab', { name: 'Saving and content', exact: true }).click();
     await page.getByLabel('Verify saves', { exact: true }).uncheck();
     await page.getByLabel('Do not retain provider sessions', { exact: true }).check();
+    await page.getByRole('button', { name: 'WebDAV settings', exact: true }).click();
     await page.locator('#provider-setting-webdav-webdavSaveMethod').selectOption('put');
     await page.locator('#provider-setting-webdav-webdavStatReload').check();
     await page.locator('#provider-webdav').uncheck();
@@ -189,9 +192,11 @@ test('provider and save preferences persist; disabled WebDAV disappears after re
     await page.getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('tab', { name: 'Saving and content', exact: true }).click();
     await expect(page.getByLabel('Verify saves', { exact: true })).not.toBeChecked();
     await expect(page.getByLabel('Do not retain provider sessions', { exact: true })).toBeChecked();
+    await page.getByRole('button', { name: 'WebDAV settings', exact: true }).click();
     await page.locator('#provider-webdav').check();
     await expect(page.locator('#provider-setting-webdav-webdavSaveMethod')).toHaveValue('put');
     await expect(page.locator('#provider-setting-webdav-webdavStatReload')).toBeChecked();
+    await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
     await page.getByLabel('Verify saves', { exact: true }).check();
     await back(page); await expect(page.locator('#open-webdav')).toBeVisible();
     expect(await stored(page, 'saveVerify')).toBeUndefined(); // enabled is the persisted default
@@ -204,6 +209,7 @@ test('host restrictions hide entry points and reject file drops and startup link
     await page.goto('/next.html');
     for (const id of ['open-file', 'create-vault', 'open-demo', 'open-webdav']) await expect(page.locator(`#${id}`)).toBeHidden();
     await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Extensions', exact: true })).toHaveCount(0);
     await expect(page.locator('#open-file-input')).toHaveCount(0);
     const source = await fixture();
     const transfer = await page.evaluateHandle(({ name, bytes, type }) => {
@@ -301,7 +307,7 @@ test('WebDAV save-method and stat-reload controls change real provider requests'
     const server = createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,PUT,MOVE,DELETE,OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization,Cache-Control,Content-Type,If-Match,If-None-Match,Destination,Overwrite');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization,Cache-Control,Content-Type,If-Match,If-None-Match,Destination,Overwrite,If');
         res.setHeader('Access-Control-Expose-Headers', 'Last-Modified,ETag');
         if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
         requests.push(req.method!);
@@ -323,8 +329,10 @@ test('WebDAV save-method and stat-reload controls change real provider requests'
         await page.locator('#webdav-url').fill(`http://127.0.0.1:${(server.address() as AddressInfo).port}/preferences.kdbx`);
         await page.locator('#webdav-next').click(); await unlock(page);
         await settings(page, 'Saving and content'); await page.locator('#setting-auto-save').selectOption('0');
+        await page.getByRole('button', { name: 'WebDAV settings', exact: true }).click();
         await page.locator('#provider-setting-webdav-webdavSaveMethod').selectOption('put');
         await page.locator('#provider-setting-webdav-webdavStatReload').check();
+        await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
         await back(page); await selectEntry(page, 'Strong record'); await page.getByRole('button', { name: 'Edit', exact: true }).click();
         await page.locator('.entry-editor').getByLabel('Title', { exact: true }).fill('Saved directly');
         await page.locator('.entry-editor').getByRole('button', { name: 'Save', exact: true }).click();
@@ -333,8 +341,10 @@ test('WebDAV save-method and stat-reload controls change real provider requests'
         expect(requests).toContain('PUT'); expect(requests).toContain('GET'); expect(requests).not.toContain('MOVE'); expect(requests).not.toContain('HEAD');
         const reopened = await kdbx.Kdbx.load(new Uint8Array(bytes).buffer, new kdbx.Credentials(kdbx.ProtectedValue.fromString(password)));
         expect([...reopened.groups[0].allEntries()].some(entry => entry.fields.get('Title') === 'Saved directly')).toBe(true);
+        await page.getByRole('button', { name: 'WebDAV settings', exact: true }).click();
         await page.locator('#provider-setting-webdav-webdavSaveMethod').selectOption('default');
-        await page.locator('#provider-setting-webdav-webdavStatReload').uncheck(); await back(page);
+        await page.locator('#provider-setting-webdav-webdavStatReload').uncheck();
+        await page.getByRole('button', { name: 'Back to Settings', exact: true }).click(); await back(page);
         await page.getByRole('button', { name: 'Edit', exact: true }).click();
         await page.locator('.entry-editor').getByLabel('Title', { exact: true }).fill('Saved with move');
         await page.locator('.entry-editor').getByRole('button', { name: 'Save', exact: true }).click();
