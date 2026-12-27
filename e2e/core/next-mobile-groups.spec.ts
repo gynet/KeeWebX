@@ -1,6 +1,7 @@
 import { activateVaultUtility } from './vault-utilities';
 import { test, expect, type Locator } from '@playwright/test';
 import { openGroups, password, kdbx } from './mobile-group-fixture';
+import { tapVisibleCenter } from './touch-target';
 
 test.use({ hasTouch: true });
 const exact = (name: string) => ({ name, exact: true });
@@ -10,6 +11,16 @@ async function targetSize(target: Locator) {
     expect(Math.round(box!.height * 1000) / 1000).toBeGreaterThanOrEqual(44);
     expect(Math.round(box!.width * 1000) / 1000).toBeGreaterThanOrEqual(44);
 }
+test('tablet group actions are visible and tappable without hovering', async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1024 });
+    await openGroups(page);
+    const manage = page.getByRole('button', exact('Manage Projects'));
+    await expect(manage).toHaveCSS('opacity', '1');
+    await targetSize(manage);
+    await tapVisibleCenter(manage);
+    await expect(page.getByRole('group', exact('Group actions: Projects'))).toBeVisible();
+});
+
 for (const width of [320, 390]) {
     test(`phone groups drill down, scroll and return focus at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 740 }); await openGroups(page);

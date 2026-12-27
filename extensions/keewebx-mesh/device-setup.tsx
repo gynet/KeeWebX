@@ -47,6 +47,25 @@ function inviteError(error: unknown) {
     return t('Could not open the photo. Try a JPEG, PNG or the invitation file.');
 }
 
+function Comparison({ code, needsApproval, accepted, onConfirm }: {
+    code: string; needsApproval: boolean; accepted: boolean; onConfirm?: () => void;
+}) {
+    const panel = useRef<HTMLDivElement>(null);
+    // The QR or camera may have been scrolled in either direction. Reveal the
+    // new step once, without stealing focus or moving it on status updates.
+    useLayoutEffect(() => {
+        panel.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }, [code]);
+    return <div class="device-sync__comparison" ref={panel}>
+        <p>{onConfirm ? t('Check that both devices show the same code.') :
+            t('If the codes match, confirm on the other device.')}</p>
+        <strong class="device-sync__code" role="status">{code.slice(0, 5)} {code.slice(5)}</strong>
+        {needsApproval && <small class="muted">{t('The network owner must approve this request within 24 hours.')}</small>}
+        {onConfirm && (accepted ? <p role="status">{needsApproval ? t('Submitting request…') : t('Adding device…')}</p> :
+            <button type="button" class="pill pill--primary" onClick={onConfirm}>{t('Codes match. Connect')}</button>)}
+    </div>;
+}
+
 interface Props {
     model: AppModel;
     role: 'owner' | 'member' | 'detached';
@@ -236,16 +255,11 @@ export function DeviceSetup({ model, role, onCreate, onAdded, onStart, onBusy, o
         if (accepted && !invite) return <p role="status">{t('Adding device…')}</p>;
         if (scanning) return <p role="status">{t('Fit the entire code in the frame. Scanning stays on this device.')}</p>;
         if (reading) return <p role="status">{t('Reading invitation…')}</p>;
-        if (code) return <>
-            <p>{invite ? t('Check that both devices show the same code.') :
-                t('If the codes match, confirm on the other device.')}</p>
-            <strong class="device-sync__code" role="status">{code.slice(0, 5)} {code.slice(5)}</strong>
-            {needsApproval && <small class="muted">{t('The network owner must approve this request within 24 hours.')}</small>}
-            {invite && (accepted ? <p role="status">{needsApproval ? t('Submitting request…') : t('Adding device…')}</p> :
-                <button type="button" class="pill pill--tinted" onClick={() => {
-                    setAccepted(true); void job.current?.accept?.();
-                }}>{t('Codes match. Connect')}</button>)}
-        </>;
+        if (code) return <Comparison code={code} needsApproval={needsApproval} accepted={accepted}
+            onConfirm={invite ? () => {
+                setAccepted(true);
+                void job.current?.accept?.();
+            } : undefined} />;
         if (invite) return <>
             <InvitationImage text={invite} alt={t('Private invitation code')} />
             <p>{t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>

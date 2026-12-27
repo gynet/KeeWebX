@@ -15,6 +15,7 @@ import { startLoopbackTurn, observeTestPaths, expectTestPath } from './loopback-
 import { relay } from './loopback-relay';
 import { startLoopbackStun } from './loopback-stun';
 import { mockLinkPicker } from './local-file-picker';
+import { tapVisibleCenter, visibleCenter } from './touch-target';
 
 declare global {
     interface Window { syncIceCounts: number[] }
@@ -1815,7 +1816,10 @@ test('renaming a shared vault updates both the pending offer and the saved recip
         await confirmed();
         await openMeshFromExtensions(recipient);
         await selectMeshTab(recipient, 'Vaults');
-        await expect(recipient.locator('.device-sync__vault h3')).toHaveText('Atlas');
+        await expect(recipient.locator('.device-sync__vault h3')).toHaveAccessibleName('Atlas');
+        const details = recipient.locator('.device-sync__vault h3 button');
+        await expect(details.getByText(/^Atlas/)).toBeVisible();
+        await expect(details).toHaveAccessibleDescription(/^Original owner · /);
         await expect(recipient.locator('.vault-offer')).toHaveCount(0);
         await backFromSyncPanel(recipient);
         await activateVaultUtility(recipient, 'Lock');
@@ -2141,6 +2145,61 @@ const cleanupTest = test.extend<{ localStun: string }>({
         finally { stun.close(); }
     }
 });
+
+for (const installed of [true, false]) for (const action of ['confirm from top', 'confirm from bottom', 'back from bottom']) {
+    test(`${installed ? 'installed phone' : 'phone tab'} can tap after scrolling the invitation: ${action}`,
+        { tag: '@mesh-issuer' }, async ({ browser, browserName, baseURL }) => {
+        const confirm = action !== 'back from bottom';
+        const server = relay();
+        const stun = await startLoopbackStun();
+        const issuer = await browser.newContext({ baseURL, serviceWorkers: 'block', hasTouch: true,
+            isMobile: browserName !== 'firefox', viewport: { width: 390, height: 844 } });
+        const scanner = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+        try {
+            if (installed) await issuer.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+            const [phone, other] = await Promise.all([issuer, scanner].map(async (context, i) => {
+                await server.install(context);
+                const page = await context.newPage();
+                await page.goto('/next.html');
+                await configure(page, i ? 'Laptop' : 'Phone', true, stun.url);
+                await selectMeshTab(page, 'Devices');
+                return page;
+            }));
+            expect(await phone.locator('html').evaluate(el => el.hasAttribute('data-standalone'))).toBe(installed);
+            await createNetwork(phone);
+            await button(phone, 'Invite device Show QR code').tap();
+            const buffer = await phone.locator('.device-sync img').screenshot();
+            await phone.setViewportSize({ width: 375, height: 430 });
+            await button(phone, 'Download invitation').scrollIntoViewIfNeeded();
+            if (action === 'confirm from top') await phone.getByLabel('Enable device sync').scrollIntoViewIfNeeded();
+            await invitationInput(other).setInputFiles({ name: 'invite.png', mimeType: 'image/png', buffer });
+            const code = phone.locator('.device-sync__code');
+            await expect(code).toBeVisible({ timeout: 20000 });
+            await expect(other.locator('.device-sync__code')).toHaveText((await code.innerText()).trim());
+            // A locator click would scroll or retry for us, masking a displaced tap target.
+            const accept = button(phone, 'Codes match. Connect');
+            const back = button(phone, 'Back');
+            await expect(phone.getByLabel('Enable device sync')).toBeDisabled();
+            await visibleCenter(code);
+            await visibleCenter(confirm ? back : accept);
+            await tapVisibleCenter(confirm ? accept : back);
+            if (confirm) {
+                await expect(phone.locator('.device-sync__peer')).toHaveCount(1, { timeout: 15000 });
+                await expect(other.locator('.device-sync__peer')).toHaveCount(1);
+            } else {
+                await button(phone, 'Set up Mesh').tap();
+                await expect(phone.locator('.device-sync__peer, .device-sync__code, .device-sync img')).toHaveCount(0);
+                await expect(button(phone, 'Invite device Show QR code')).toBeEnabled();
+            }
+            await expect(phone.getByLabel('Enable device sync')).toBeEnabled();
+            await expect(phone.getByLabel('Enable device sync')).toBeChecked();
+            expect(await phone.evaluate(() => [scrollX, scrollY, document.getElementById('root')!.scrollTop])).toEqual([0, 0, 0]);
+        } finally {
+            stun.close();
+            await Promise.all([issuer.close(), scanner.close()]);
+        }
+    });
+}
 
 cleanupTest('locked apps can decline and retry network ownership without losing local device names',
     { tag: '@mesh-ownership' }, async ({ browser, baseURL, localStun }) => {

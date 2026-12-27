@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppSettingsModel } from 'models/app-settings-model';
 import { Icon } from 'ui-kit/mark';
-import { PageHeader, SelectControl } from 'ui-kit/components';
+import { SettingsPage, SelectControl } from 'ui-kit/components';
 import { SegmentedTabs } from 'ui-kit/segmented-tabs';
 import { t } from './i18n';
 import { ThemeSelect, AppearanceExtensionThemes } from '@keewebx/themes';
@@ -46,7 +46,7 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
     initialSection?: SettingsSection; credentialVaultId?: string; onCloseVault?(file: FileModel): void;
 }) {
     const [section, setSection] = useState<SettingsSection>(initialSection);
-    const content = useRef<HTMLElement>(null);
+    const content = useRef<HTMLDivElement>(null);
     const select = (next: SettingsSection) => {
         setSection(next);
         content.current?.scrollTo({ top: 0 });
@@ -83,15 +83,12 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
                     <span class="nav-row__label">{t('Back to vault')}</span>
                 </button>
             </nav>
-            <main class="settings" ref={content}>
-                <div class="settings__inner">
-                    <PageHeader title={t('Settings')} backLabel={t('Back to vault')} mobileBack onBack={onBack}>
-                        <SegmentedTabs<SettingsSection> class="settings__tabs" prefix="settings" label={t('Settings categories')}
-                            options={SECTIONS.map(([id, label]) => ({ id, label: t(label) }))}
-                            active={section} onSelect={select} />
-                    </PageHeader>
-                    {/* Keep editors mounted across tabs so unsaved drafts and lock guards stay intact. */}
-                    <section id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" hidden={section !== 'appearance'}>
+            <SettingsPage scrollRef={content} title={t('Settings')} backLabel={t('Back to vault')} mobileBack onBack={onBack}
+                tabs={<SegmentedTabs<SettingsSection> class="settings__tabs" prefix="settings" label={t('Settings categories')}
+                    options={SECTIONS.map(([id, label]) => ({ id, label: t(label) }))}
+                    active={section} onSelect={select} />}>
+                {/* Keep editors mounted across tabs so unsaved drafts and lock guards stay intact. */}
+                <section id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" hidden={section !== 'appearance'}>
                     <h2 class="group-title">{t('Appearance')}</h2>
                     <section class="cardlist">
                         <ThemeSelect />
@@ -104,8 +101,8 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
                     <PreferencesHelp />
                     <DiagnosticsHelp />
                     <StandaloneReload model={model} />
-                    </section>
-                    <section id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" hidden={section !== 'security'}>
+                </section>
+                <section id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" hidden={section !== 'security'}>
                     <h2 class="group-title">{t('Security')}</h2>
                     <section class="cardlist">
                         <IdlePreference />
@@ -136,25 +133,24 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
                             <span>{t('Set up or manage passkey unlock')} · {file.name}</span><Icon name="key" size={18} />
                         </button>)}
                     </section>
-                    </section>
-                    <section id="settings-panel-saving" role="tabpanel" aria-labelledby="settings-tab-saving" hidden={section !== 'saving'}>
-                        <GeneralPreferences model={model} />
-                        <StoragePreferences model={model} />
-                        <SaveVerificationPreference />
-                        <ProviderPreferences model={model} />
-                        <div class="cardlist">
-                            <ExtensionShortcuts section="saving" onOpen={onExtensions} />
-                        </div>
-                        <RegisteredStorageSettings model={model} />
-                    </section>
-                    <section id="settings-panel-database" role="tabpanel" aria-labelledby="settings-tab-database" hidden={section !== 'database'}>
+                </section>
+                <section id="settings-panel-saving" role="tabpanel" aria-labelledby="settings-tab-saving" hidden={section !== 'saving'}>
+                    <GeneralPreferences model={model} />
+                    <StoragePreferences model={model} />
+                    <SaveVerificationPreference />
+                    <ProviderPreferences model={model} />
+                    <div class="cardlist">
+                        <ExtensionShortcuts section="saving" onOpen={onExtensions} />
+                    </div>
+                    <RegisteredStorageSettings model={model} />
+                </section>
+                <section id="settings-panel-database" role="tabpanel" aria-labelledby="settings-tab-database" hidden={section !== 'database'}>
                     <h2 class="group-title">{t('Database settings')}</h2>
                     <ImportVault model={model} />
                     {model.files.map((file) => <DatabaseSettingsEditor key={file.id} model={model} file={file} onClose={() => onCloseVault?.(file)}
                         onCancel={() => { discardPendingDrafts('database', file.id); if (model.files.length === 1) onBack(); }} />)}
-                    </section>
-                </div>
-            </main>
+                </section>
+            </SettingsPage>
         </div>
     );
 }

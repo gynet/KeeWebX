@@ -97,6 +97,23 @@ async function runDemo() {
     await driver.navigate().refresh();
     await activate(await driver.wait(until.elementLocated(pairing), 10000));
     assert.equal(await (await visible('.device-sync__toggle input')).isSelected(), true);
+
+    // Verify Safari's hit target before activate() can scroll the button into view.
+    const settings = By.xpath("//*[@role='tab' and normalize-space(.)='Settings']");
+    await activate(await driver.wait(until.elementLocated(settings), 10000));
+    await activate(await visible('.device-sync__network > summary'));
+    await visible('.device-sync__network[open] textarea');
+    const back = await visible('main.settings header button[aria-label="Back"]');
+    await driver.executeScript('arguments[0].scrollTop = arguments[0].scrollHeight', await visible('.settings__scroll'));
+    assert.equal(await driver.executeScript(function (button) {
+        const pane = button.closest('main').querySelector('.settings__scroll');
+        const rect = button.getBoundingClientRect();
+        return button.closest('header').getBoundingClientRect().bottom <= pane.getBoundingClientRect().top &&
+            button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }, back), true, 'Back must remain above the scrolling Mesh controls');
+    await activate(back);
+    await activate(await driver.wait(until.elementLocated(pairing), 10000));
+    assert.equal(await (await visible('.device-sync__toggle input')).isSelected(), true);
 }
 
 let driver, failed = false;

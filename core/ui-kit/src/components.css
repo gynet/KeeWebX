@@ -259,15 +259,10 @@
 .kx-action-row:hover:not(:disabled), .kx-action-row[aria-pressed=true] { background: var(--kx-sel); }
 .kx-action-row[aria-pressed=true] { box-shadow: inset 3px 0 var(--kx-acc); }
 
-/* PageHeader, including the back button used when a desktop sidebar collapses. */
+/* The header takes its natural height, including safe area, tabs and wrapped titles. */
 .settings__header {
-    position: sticky;
-    top: 0;
-    z-index: 2;
     padding-block: max(var(--kx-gutter), env(safe-area-inset-top)) var(--kx-space-3);
     background: var(--kx-bar, var(--kx-side));
-    -webkit-backdrop-filter: var(--kx-bar-frost, none);
-    backdrop-filter: var(--kx-bar-frost, none);
 }
 .settings__titlebar {
     display: flex;

@@ -16,17 +16,15 @@ body { font-size: var(--kx-font-base); }
 #root {
     height: 100%;
 }
-/* The installed shell stays fixed. Only the active pane can scroll. */
+/* Use one in-flow viewport. A fixed body adds a separate scrolling layer
+   when WebKit changes the visible viewport during camera or keyboard use. */
+html[data-standalone] { height: 100dvh; }
 html[data-standalone],
 html[data-standalone] body,
 html[data-standalone] #root {
     overflow: hidden;
     overscroll-behavior: none;
     touch-action: pan-x pan-y;
-}
-html[data-standalone] body {
-    position: fixed;
-    inset: 0;
 }
 /* The mobile start page normally uses the document as its scrollport. */
 html[data-standalone] .app-workspace__body:has(> .start),

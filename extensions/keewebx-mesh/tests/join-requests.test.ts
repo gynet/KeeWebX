@@ -21,6 +21,7 @@ const stop = mock(() => {});
 const added = mock((_device: Device) => {});
 const create = mock(async () => {});
 const settings = mock(() => {});
+const reveal = mock((_options?: ScrollIntoViewOptions) => {});
 let events: DevicePairingEvents;
 const setup = mock(async (_text: string | undefined, callbacks: DevicePairingEvents) => {
     events = callbacks;
@@ -42,7 +43,8 @@ let root: Element;
 const originals = ['window', 'document', 'matchMedia'].map(key =>
     [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
 beforeEach(() => {
-    root = container();
+    reveal.mockClear();
+    root = container(reveal);
     sync.config.network = { relays: [], stun: [] };
     for (const action of [...Object.values(controls), setup, added, create, accept, stop, settings]) action.mockClear();
     Object.assign(globalThis, {
@@ -285,12 +287,15 @@ test('members can only invite another browser and confirming the code cannot add
     expect(setup.mock.calls[0][0]).toBeUndefined();
     await act(() => events.invite(memberCode()));
     expect(root.getElementsByTagName('img')).toHaveLength(1);
+    expect(reveal).not.toHaveBeenCalled();
     await act(() => events.compare('1234567890'));
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest', behavior: 'instant' });
     expect(root.textContent).toContain('12345 67890');
     expect(root.textContent).toContain('within 24 hours');
     await click('Codes match. Connect');
     expect(accept).toHaveBeenCalledTimes(1);
     expect(root.textContent).toContain('Submitting request…');
+    expect(reveal).toHaveBeenCalledTimes(1);
     await act(() => events.requested?.());
     expect(stop).toHaveBeenCalledTimes(1);
     await act(() => events.paired(inviter));

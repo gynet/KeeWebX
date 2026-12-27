@@ -5,6 +5,7 @@ import type { DeviceNetwork } from '../../shared/mesh/src';
 import { parseInvitation } from '../../shared/p2p/src/pairing';
 import { decodeInvitation } from '../../shared/p2p/src/qr';
 import { relay } from './loopback-relay';
+import { tapVisibleCenter } from './touch-target';
 import { goOnline, openSettings, openSyncPanel, simulateOffline } from './queue-editor';
 import { configuredDevices } from './queue-target';
 import { revisionFixture } from './revision-fixture';
@@ -176,14 +177,15 @@ test.describe('installed Mesh navigation', () => {
             await expect.poll(() => requested).toBe(true);
             await expect(page.locator('.mesh-qr-pending')).toBeVisible();
             await expect(cancel).toBeInViewport({ ratio: 1 });
-            await cancel.tap();
+            await tapVisibleCenter(cancel);
             await expect(invite).toBeEnabled();
+            await expect(page.getByLabel('Enable device sync')).toBeEnabled();
             await expect(tab(page, 'Settings')).toBeEnabled();
         } finally { release(); }
         await invite.tap();
         expect((await readInvitation(page)).role).toBe('browser');
         await expect(cancel).toBeInViewport({ ratio: 1 });
-        await cancel.tap();
+        await tapVisibleCenter(cancel);
         await tab(page, 'Settings').tap();
         await checkSyncToggle(page, true);
     });
@@ -196,13 +198,16 @@ test.describe('installed Mesh navigation', () => {
         const startInvite = async () => {
             await invite.tap();
             await expect(mesh.getByRole('img', { name: 'Private invitation code' })).toBeVisible();
-            await mesh.evaluate(el => { el.scrollTop = 36; });
-            await expect(mesh).toHaveJSProperty('scrollTop', 36);
+            await expect(toggle).toBeDisabled();
+            const pane = mesh.locator('.settings__scroll');
+            await pane.evaluate(el => { el.scrollTop = 36; });
+            await expect(pane).toHaveJSProperty('scrollTop', 36);
+            const header = (await mesh.locator('header').first().boundingBox())!;
+            expect((await pane.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height);
         };
 
         await startInvite();
-        // WebKit can retarget a tap in the sticky header's bottom padding
-        // to a clickable label in the scrolling content beneath it.
+        // Header padding must never reach a control in the scrolling pane.
         const box = (await back.boundingBox())!;
         await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height + 5);
         // Either staying in Mesh or snapping to Back is fine. Check the saved
@@ -211,9 +216,10 @@ test.describe('installed Mesh navigation', () => {
         await openMesh(page, 'Set up Mesh');
         await expect(toggle).toBeChecked();
         await startInvite();
-        await back.tap();
+        await tapVisibleCenter(back);
         await expect(button(page, 'Set up Mesh')).toBeVisible();
         await openMesh(page, 'Set up Mesh');
+        await expect(toggle).toBeEnabled();
         await expect(toggle).toBeChecked();
         // Also cover engines that never snap a tap outside the button.
         // Only the switch itself may pause sync on this device.
@@ -736,7 +742,8 @@ for (const width of [320, 1280]) {
         await expect(tasks).toBeVisible();
         const details = tasks.getByRole('button', { name: 'Vault details', exact: true });
         await expect(details).toHaveAttribute('aria-expanded', 'false');
-        await details.click();
+        await expect(details).toHaveAccessibleDescription('Not shared');
+        await details.getByText(/^Tasks/).click();
         await expect(details).toHaveAttribute('aria-expanded', 'true');
         await tab(page, 'Settings').click();
         await checkSyncToggle(page, true);

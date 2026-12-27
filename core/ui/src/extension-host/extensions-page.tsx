@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { PageHeader } from 'ui-kit/components';
+import { SettingsPage } from 'ui-kit/components';
 import type { AppModel } from 'models/app-model';
 import { t } from '../i18n';
 import type { BrowserConnectionControl, ExtensionSessionsApi } from '@keewebx/connect';
@@ -28,12 +28,9 @@ function Workspace({ name, back, onBack, children }: {
     const title = useRef<HTMLHeadingElement>(null);
     useLayoutEffect(() => { title.current?.focus({ preventScroll: true }); }, []);
     return <div class="vault vault--settings extension-workspace">
-        <main class="settings" aria-labelledby={heading}>
-            <div class="settings__inner">
-                <PageHeader title={t(name)} titleRef={title} titleId={heading} backLabel={back} onBack={onBack} />
-                {children}
-            </div>
-        </main>
+        <SettingsPage title={t(name)} titleRef={title} titleId={heading} backLabel={back} onBack={onBack}>
+            {children}
+        </SettingsPage>
     </div>;
 }
 
@@ -53,14 +50,11 @@ export function ExtensionsPage({ model, route, syncTarget, fromSettings, session
     // A direct shortcut mounts only the selected page.
     return <>
         {!direct && <div class="vault vault--settings extensions-page" hidden={!!selection}>
-            <main class="settings" aria-labelledby="extensions-title">
-                <div class="settings__inner extensions-page__inner">
-                    <PageHeader title={t('Extensions')} titleRef={title} titleId="extensions-title"
-                        backLabel={back} onBack={onBack} />
-                    <ExtensionManager model={model} initialRoute={route} sessions={sessions} control={control}
-                        pageTitle={title} onOpenPage={(id, trigger) => setSelection({ id, trigger })} />
-                </div>
-            </main>
+            <SettingsPage title={t('Extensions')} titleRef={title} titleId="extensions-title"
+                backLabel={back} onBack={onBack}>
+                <ExtensionManager model={model} initialRoute={route} sessions={sessions} control={control}
+                    pageTitle={title} onOpenPage={(id, trigger) => setSelection({ id, trigger })} />
+            </SettingsPage>
         </div>}
         {page && <Workspace name={page.name} onBack={closePage}
             back={selection ? t('Back to extensions') : !fromSettings && !model.files.hasOpenFiles() ? t('Back') : back}>

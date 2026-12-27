@@ -2,7 +2,7 @@ import { XmlUtils } from 'kdbxweb';
 
 // Use the local XML DOM for node insertion and text, adding the events
 // needed to exercise Preact's real rendering and effect lifecycle.
-export function container() {
+export function container(scrollIntoView = (_options?: ScrollIntoViewOptions) => {}) {
     const doc = XmlUtils.parse('<root/>');
     const create = doc.createElementNS.bind(doc);
     const text = doc.createTextNode.bind(doc);
@@ -21,6 +21,7 @@ export function container() {
         if (tag === 'input') Object.assign(node, { checked: false });
         const events = new Map<string, EventListener>();
         return Object.assign(node, {
+            scrollIntoView,
             remove() { node.parentNode?.removeChild(node); },
             addEventListener: (key: string, handler: EventListener) => events.set(key, handler),
             removeEventListener: (key: string) => events.delete(key),

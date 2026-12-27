@@ -277,25 +277,22 @@
     padding: var(--mesh-inset);
 }
 .device-sync__vault h3 { font-size: var(--kx-font-md); }
-.mesh-overview__vault {
-    position: relative;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) var(--kx-hit);
-    align-items: center;
-    gap: var(--kx-space-3);
-    margin-inline-end: calc(-1 * var(--kx-space-3));
-}
-.mesh-overview__vault small { color: var(--kx-muted); }
-.mesh-overview__vault .mesh-vault-state[data-confirmed] { color: var(--kx-ok); }
 .device-sync button.mesh-vault-toggle {
     display: grid;
-    place-items: center;
-    color: var(--kx-muted);
-    width: var(--kx-hit);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--kx-space-3);
+    width: 100%;
     min-height: var(--kx-hit);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: start;
 }
-.mesh-vault-toggle::after { position: absolute; inset: 0; content: ''; }
-.mesh-vault-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.mesh-vault-toggle > svg { color: var(--kx-muted); }
+.mesh-vault-toggle small { display: block; color: var(--kx-muted); font-weight: normal; }
+.mesh-vault-toggle .mesh-vault-state[data-confirmed] { color: var(--kx-ok); }
+.mesh-vault-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
 .settings .device-sync .device-sync__vault .cardlist__row {
     padding: var(--kx-space-1) 0;
     min-height: var(--kx-hit);
@@ -458,7 +455,7 @@
 @media (hover: hover) {
     .device-sync__self-edit:hover, .device-sync button.device-sync__members-toggle:hover { background: var(--kx-soft); }
     .device-sync__connections summary:hover, .device-sync__help summary:hover,
-    .mesh-overview__vault:has(.mesh-vault-toggle:hover) h3 { color: var(--kx-acc); }
+    .mesh-vault-toggle:hover { color: var(--kx-acc); }
 }
 .device-sync__turn {
     min-width: 0;

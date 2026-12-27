@@ -26,6 +26,7 @@
 .phone-groups__actions > [role=group] > div:first-child > button:hover { background: var(--kx-hover); }
 .phone-groups__actions > [role=group] > p { font-size: var(--kx-font-xs); }
 .group-branch__manage { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; background: transparent; color: inherit; padding: 0; border: 0; border-radius: var(--kx-radius-sm); opacity: 0; cursor: pointer; }
+.group-branch__row:not(:hover, :focus-within) .group-branch__manage { pointer-events: none; }
 .group-branch__row:hover .group-branch__manage, .group-branch__row:focus-within .group-branch__manage { opacity: 1; }
 .group-branch__manage:hover { background: var(--kx-hover); }
 @media (min-width: 761px) {
@@ -44,6 +45,9 @@
     .group-branch__row .nav-row__label { white-space: normal; overflow-wrap: anywhere; }
     .group-branch__children { margin-left: 10px; }
     .group-branch__children .group-branch__children .group-branch__children { margin-left: 0; }
-    .group-branch__manage { opacity: 1; flex: 0 0 var(--kx-hit); width: var(--kx-hit); height: var(--kx-hit); background: transparent; color: inherit; padding: 0; border: 0; }
+}
+@media (any-pointer: coarse), (hover: none), (max-width: 760px) {
+    .group-branch__manage { opacity: 1; flex: 0 0 var(--kx-hit); width: var(--kx-hit); height: var(--kx-hit); }
+    .group-branch__row:not(:hover, :focus-within) .group-branch__manage { pointer-events: auto; }
 }
 .phone-groups__actions > [role=group] > div:first-child > .pill--danger { color: var(--kx-error); border-top: 1px solid var(--kx-line); }

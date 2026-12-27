@@ -1,19 +1,25 @@
-.vault--settings { height: 100dvh; }
+.vault--settings { height: 100%; }
 .vault--settings[hidden], .settings [role="tabpanel"][hidden] { display: none; }
 .settings {
     container-type: inline-size;
     min-width: 0;
     min-height: 0;
     flex-grow: 1;
-    overflow: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     background: var(--kx-pane, var(--kx-side));
-    padding-inline: max(var(--kx-gutter), env(safe-area-inset-left)) max(var(--kx-gutter), env(safe-area-inset-right));
-    padding-bottom: max(var(--kx-space-8), env(safe-area-inset-bottom));
-    scroll-padding-block: 190px var(--kx-space-6);
-    overscroll-behavior: contain;
 }
-.settings__inner {
-    max-width: 680px;
+.settings__scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: var(--kx-space-2) var(--kx-space-6);
+    padding-bottom: max(var(--kx-space-8), env(safe-area-inset-bottom));
+}
+.settings__header, .settings__inner {
+    width: 100%;
+    max-width: var(--settings-width, 680px);
+    padding-inline: max(var(--kx-gutter), env(safe-area-inset-left)) max(var(--kx-gutter), env(safe-area-inset-right));
     margin-inline: auto;
 }
 .settings__tabs { margin-top: var(--kx-space-3); }
@@ -65,7 +71,6 @@
 .settings .pill { min-width: 0; max-width: 100%; }
 .settings summary { min-height: var(--kx-hit); }
 .settings .database-settings dd { margin-inline-start: var(--kx-space-4); }
-.settings .database-passkey { scroll-margin-top: 190px; }
 
 @container (max-width: 560px) {
     .settings__header .settings__tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

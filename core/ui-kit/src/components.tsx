@@ -50,25 +50,33 @@ export function IconTile({ name, size = 20, class: extra, children }: IconTilePr
     </span>;
 }
 
-export function PageHeader({ title, titleId, titleRef, backLabel, onBack, mobileBack, children }: {
+/** Back and navigation never share a hit area with the scrolling controls. */
+export function SettingsPage({ title, titleId, titleRef, backLabel, onBack, mobileBack, tabs, scrollRef, children }: {
     title: string;
     titleId?: string;
     titleRef?: Ref<HTMLHeadingElement>;
     backLabel: string;
     onBack(): void;
     mobileBack?: boolean;
+    tabs?: ComponentChildren;
+    scrollRef?: Ref<HTMLDivElement>;
     children?: ComponentChildren;
 }) {
-    return <header class="settings__header">
-        <div class="settings__titlebar">
-            <button type="button" class={mobileBack ? 'round settings__phone-back' : 'round'}
-                aria-label={backLabel} title={backLabel} onClick={onBack}>
-                <Icon name="back" size={19} />
-            </button>
-            <h1 class="settings__title" id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{title}</h1>
+    return <main class="settings" aria-labelledby={titleId}>
+        <header class="settings__header">
+            <div class="settings__titlebar">
+                <button type="button" class={mobileBack ? 'round settings__phone-back' : 'round'}
+                    aria-label={backLabel} title={backLabel} onClick={onBack}>
+                    <Icon name="back" size={19} />
+                </button>
+                <h1 class="settings__title" id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{title}</h1>
+            </div>
+            {tabs}
+        </header>
+        <div class="settings__scroll" ref={scrollRef}>
+            <div class="settings__inner">{children}</div>
         </div>
-        {children}
-    </header>;
+    </main>;
 }
 
 type ActionRowProps = Omit<JSX.IntrinsicElements['button'], 'type' | 'class'> & {

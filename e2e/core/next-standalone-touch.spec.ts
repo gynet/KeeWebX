@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { groupFixture, password } from './mobile-group-fixture';
 import { selectMeshTab } from './vault-utilities';
+import { tapVisibleCenter } from './touch-target';
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 420 }, serviceWorkers: 'block' });
 
@@ -158,5 +159,8 @@ test('Mesh fields remain large enough to focus in portrait and landscape', async
     await expectStationaryDocument(page);
     await page.setViewportSize({ width: 844, height: 390 });
     await checkField(field);
+    await expectStationaryDocument(page);
+    await tapVisibleCenter(page.getByRole('button', { name: 'Back', exact: true }));
+    await expect(page.locator('#open-demo')).toBeVisible();
     await expectStationaryDocument(page);
 });

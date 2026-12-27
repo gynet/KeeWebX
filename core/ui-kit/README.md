@@ -10,7 +10,7 @@ The Default theme uses the operating system appearance until someone chooses a p
 
 ## Components
 
-Import `Card`, `ActionRow`, `IconTile`, `PageHeader` and `SelectControl` from `ui-kit/components`. The app loads the shared styles once. Pass translated text, callbacks and state from the feature.
+Import `Card`, `ActionRow`, `IconTile`, `SettingsPage` and `SelectControl` from `ui-kit/components`. The app loads the shared styles once. Pass translated text, callbacks and state from the feature.
 
 ```tsx
 <Card>
@@ -19,6 +19,8 @@ Import `Card`, `ActionRow`, `IconTile`, `PageHeader` and `SelectControl` from `u
 ```
 
 - Give icon-only buttons an accessible name. Decorative tiles and glyphs are hidden from assistive technology.
+- Make the native button or label fill the visible action. Keep decorative layers out of hit testing and avoid invisible overlays and coordinate offsets.
+- Use `SettingsPage` for settings and extension screens. Its header and optional tabs occupy a separate row. Use `scrollRef` for the content pane and let the browser reveal controls with `scrollIntoView`.
 - Wrap `SelectControl` in a label or associate it with one by ID. It renders a native single-select picker. Keep the option values and handlers in the calling feature.
 - For tabs, use `SegmentedTabs` from `ui-kit/segmented-tabs`. Provide one enabled active tab and a unique prefix. Link each panel to its tab using `{prefix}-panel-{id}` and `{prefix}-tab-{id}`. The caller decides which panels remain mounted.
 - Use `.pill`, `.round`, `.input` and `.kx-switch` for the corresponding native controls. Preserve keyboard access, reduced motion and forced colors.
@@ -29,5 +31,7 @@ Import `Card`, `ActionRow`, `IconTile`, `PageHeader` and `SelectControl` from `u
 The vault registry defines persisted IDs. Keep their order stable. Map the name in `icon-map.ts` and add a reusable outline path or a static regular-weight SVG import to `icon-assets.ts`. The picker uses `EntryIcon`. Sidebar rows use `NavigationIcon`. A supplied custom image takes precedence. Keep display names independent of icon selection.
 
 ## Verification
+
+For touch navigation, use `tapVisibleCenter` in `e2e/core/touch-target.ts` after scrolling or resizing. Check the resulting action and any setting that must stay unchanged. A locator click can scroll a clipped button into view before activating it. Run the `@mesh-issuer` cases in ordinary and installed modes. On an iPhone also test Back and confirmation separately after scrolling the QR view in a home-screen launch.
 
 Run `bun test ./scripts/tests` and `bun run build`. The Playwright suites in `e2e/core/next-design-system.spec.ts`, `next-theme.spec.ts` and `next-group-appearance.spec.ts` check responsive surfaces, alternate palettes and the actual rendered SVGs. Inspect a narrow phone and a desktop in both light and dark mode when changing layout.

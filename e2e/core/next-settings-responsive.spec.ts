@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
 import { activateVaultUtility } from './vault-utilities';
+import { tapVisibleCenter, visibleCenter } from './touch-target';
 
 const demo = resolve(__dirname, '../../core/vault/resources/Demo.kdbx');
 const sections = ['appearance', 'security', 'saving', 'database'];
@@ -43,9 +44,9 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932], [
                 await expect(tab).toHaveAttribute('aria-selected', 'true');
                 await expect(page.getByRole('tabpanel')).toHaveCount(1);
                 await fits(page);
-                await page.locator('.settings').evaluate(main => main.scrollTop = main.scrollHeight);
+                await page.locator('.settings__scroll').evaluate(main => main.scrollTop = main.scrollHeight);
                 await expect(page.locator('.settings__title')).toBeInViewport({ ratio: 1 });
-                for (const other of sections) await expect(page.locator(`#settings-tab-${other}`)).toBeInViewport({ ratio: 1 });
+                for (const other of sections) await visibleCenter(page.locator(`#settings-tab-${other}`));
             }
             await page.locator('#settings-tab-appearance').click();
             const checkbox = page.locator('#setting-colorfulIcons');
@@ -117,10 +118,10 @@ test.describe('Settings long content and rotation', () => {
         await page.setViewportSize({ width: 320, height: 568 });
         await page.locator('#settings-tab-appearance').tap();
         await page.locator('#setting-fontSize').selectOption('0');
-        await page.locator('.settings').evaluate(main => main.scrollTop = main.scrollHeight);
+        await page.locator('.settings__scroll').evaluate(main => main.scrollTop = main.scrollHeight);
         const back = page.getByRole('button', { name: 'Back to vault', exact: true });
         await expect(back).toBeInViewport({ ratio: 1 });
-        await back.tap();
+        await tapVisibleCenter(back);
         await expect(page.locator('.settings')).toHaveCount(0);
         await expect(page.locator('.entry-row').first()).toBeVisible();
     });

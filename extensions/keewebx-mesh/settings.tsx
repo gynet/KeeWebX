@@ -1,6 +1,6 @@
 import { vaultDisplayName } from 'app/vault-location';
 import { download } from './download';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks';
 import { DeviceSetup } from './device-setup';
 import { NetworkDiagnostics } from './network-diagnostics';
 import { ConflictHistory } from './conflict-history';
@@ -72,6 +72,7 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
     const [section, setSection] = useState(initialSection);
     const expanded = section !== undefined;
     const heading = useRef<HTMLHeadingElement>(null);
+    const subtitleId = useId();
     const history = useRef<HTMLElement>(null);
     const focusPending = useRef(!!initialSection);
     const sync = runtime(model);
@@ -153,16 +154,18 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
             report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');
     return <section class="kx-card device-sync__vault" aria-label={label}
         data-share={report.direction ? report.received ? 'in' : 'out' : undefined}>
-        <div class="mesh-overview__vault">
-            <IconTile name="database" size={20} />
-            <div>
-                <h3 ref={heading} tabIndex={-1}>{label}</h3>
-                {subtitle && <small class={report.received ? 'vault-owner' : 'mesh-vault-state'}
-                    data-confirmed={(!mixed && backupConfirmed) || undefined}>{subtitle}</small>}
-            </div>
-            <button class="link mesh-vault-toggle" type="button" aria-label={t('Vault details')} aria-expanded={expanded}
-                onClick={() => setSection(expanded ? undefined : 'sharing')}><Icon name="chevron" /></button>
-        </div>
+        <h3 ref={heading} tabIndex={-1} aria-label={label}>
+            <button class="mesh-vault-toggle" type="button" aria-label={t('Vault details')} aria-expanded={expanded}
+                aria-describedby={subtitle ? subtitleId : undefined}
+                onClick={() => setSection(expanded ? undefined : 'sharing')}>
+                <IconTile name="database" size={20} />
+                <span>{label}
+                    {subtitle && <small id={subtitleId} class={report.received ? 'vault-owner' : 'mesh-vault-state'}
+                        data-confirmed={(!mixed && backupConfirmed) || undefined}>{subtitle}</small>}
+                </span>
+                <Icon name="chevron" />
+            </button>
+        </h3>
         {sync.config.enabled && sharing && <VaultSharing expanded={expanded} model={model} file={file} listings={listings}
             list={list} sharing={sharing} offline={offline} />}
         {expanded && <>
@@ -381,8 +384,9 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
     const catalogs = enabled && canManageDevices && openVault && list.map(device =>
         <DeviceCatalog key={device.key} model={model} device={device} receive={openVault} publish={publish} />);
     const toggle = <div class="device-sync__network-header">
+        {/* Cancelling setup and permanently pausing sync are separate actions. */}
         <Switch class="device-sync__toggle" name={t('Enable device sync')} checked={enabled}
-            disabled={!enabled && !allowed(model)} onChange={on => {
+            disabled={setupBusy || (!enabled && !allowed(model))} onChange={on => {
                 configure(on);
                 return sync.config.enabled;
             }} />
