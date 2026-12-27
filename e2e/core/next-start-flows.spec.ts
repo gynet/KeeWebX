@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 test.use({ serviceWorkers: 'block' });
 const password = 'disposable startup password';
 let data: Buffer;
@@ -190,5 +190,6 @@ test('malformed config cannot enable its own cache fallback or persist partial r
     await page.goto('/next.html?config=/malformed-config.json');
     await expect(page.getByRole('heading', { name: 'Unable to open the vault', exact: true })).toBeVisible();
     expect(await page.evaluate(() => JSON.parse(localStorage.appSettings || '{}').cacheConfigSettings)).not.toBe(true);
-    await page.goto('/next.html'); await expect(page.locator('#open-file')).toBeVisible();
+    await page.goto('/next.html');
+    await expect(page.locator('#open-file')).toBeVisible();
 });

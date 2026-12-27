@@ -1,8 +1,9 @@
+import { openStartAutoSave } from './vault-utilities';
 import { test as base, expect, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as kdbxweb from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbxweb from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'sync safety';
 const targetTitle = 'Original entry';
@@ -42,7 +43,7 @@ async function startDav() {
     const server = createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
         res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, HEAD, PUT, MOVE, DELETE');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Cache-Control, Content-Type, Destination, Overwrite, If-Match, If-None-Match, If');
         res.setHeader('Access-Control-Expose-Headers', 'Last-Modified, ETag');
         res.setHeader('Cache-Control', 'no-store');
         if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
@@ -60,7 +61,7 @@ async function startDav() {
         if (!file) { res.writeHead(404).end(); return; }
         if (req.method === 'GET' || req.method === 'HEAD') {
             res.setHeader('Last-Modified', file.modified);
-            res.setHeader('ETag', `"${file.modified}"`);
+            res.setHeader('ETag', `"${encodeURIComponent(file.modified)}"`);
             res.writeHead(200).end(req.method === 'GET' ? file.data : undefined);
         } else if (req.method === 'MOVE') {
             const destination = new URL(String(req.headers.destination), 'http://localhost').pathname;
@@ -136,10 +137,9 @@ async function settings(page: Page) {
 
 async function enablePeriodicSync(page: Page) {
     await page.clock.install();
-    await page.goto('/index.html?ui=classic');
-    await page.locator('#open__icon-more').click();
-    await page.locator('#open__icon-settings').click();
-    await page.locator('#settings__general-auto-save-interval').selectOption('1');
+    await page.goto('/next.html');
+    const autoSave = await openStartAutoSave(page);
+    await autoSave.selectOption('1');
     // Give the normal settings persistence timer a turn before navigation.
     await page.clock.runFor(100);
 }
@@ -250,7 +250,8 @@ test.describe('Sync and draft data safety', () => {
             await page.clock.fastForward(61_000);
             // This marker confirms the changed encrypted revision reached the live model.
             await expect(page.locator('.entry-row[data-entry="Remote revision received"]')).toHaveCount(1, { timeout });
-            await synced(page);
+            // Sync finished, but the local draft has never been committed.
+            await expect(page.locator('#sync-state')).toHaveText('Unsaved draft', { timeout });
             const beforeRejectedSave = Buffer.from(dav.remote());
             await expect(editor).toBeVisible();
             const save = editor.getByRole('button', { name: isSettings ? 'Save database settings' : 'Save', exact: true });
