@@ -1,7 +1,7 @@
 import { activateVaultUtility } from './vault-utilities';
 import { test, expect, type Page } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'Disposable appearance master';
 const secret = 'Preserve!ThisSyntheticSecret789';
@@ -102,6 +102,9 @@ for (const width of [1280, 390, 320]) {
             await expect(page.locator('#sync-state')).toHaveText('Up to date', { timeout });
             await expect(page.locator('.detail').getByRole('img', { name: `${color[0].toUpperCase()}${color.slice(1)} flag`, exact: true })).toBeVisible();
             if (width < 760) await page.getByRole('button', { name: 'Back', exact: true }).click();
+            if (width < 760 && await page.locator('.search-options:not([open])').count()) {
+                await page.locator('.search-options > summary').click();
+            }
             await page.getByRole('combobox', { name: 'Filter by color', exact: true }).selectOption(color);
             await expect(page.locator('.entry-row')).toHaveCount(1);
             await page.getByRole('combobox', { name: 'Filter by color', exact: true }).selectOption(color === 'red' ? 'blue' : 'red');

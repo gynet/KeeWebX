@@ -115,7 +115,7 @@ Tests are organized by component and run via Playwright (`bun run test:e2e`).
 
 ---
 
-## Extension (`e2e/extension/`)
+## Extension (`e2e/client-extension/`)
 
 Requires loading the built extension in a Chromium browser context.
 
@@ -157,7 +157,7 @@ Requires loading the built extension in a Chromium browser context.
 
 ---
 
-## Cross-Component Integration (`e2e/integration/`)
+## Cross-Component Integration
 
 Requires both core web app and extension loaded together.
 
@@ -193,16 +193,16 @@ bun run test:e2e
 bunx playwright test e2e/core/
 
 # Extension only (requires built extension)
-bunx playwright test e2e/extension/
+bunx playwright test e2e/client-extension/
 
 # Integration only
-bunx playwright test e2e/integration/
+bunx playwright test -c e2e/client-extension/new-interface.playwright.config.ts
 
 # Interactive UI mode
 bunx playwright test --ui
 
 # Specific file
-bunx playwright test e2e/core/search.spec.ts
+bunx playwright test e2e/core/next-search-keyboard.spec.ts
 ```
 
 ## Blocking Dependencies
