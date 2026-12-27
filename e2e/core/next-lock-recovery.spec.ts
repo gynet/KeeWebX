@@ -1,7 +1,7 @@
 import { activateVaultUtility } from './vault-utilities';
 import { test, expect, type Page, type Locator, type Download } from '@playwright/test';
-import * as kdbx from '../../modules/db/lib';
-import { argon2 } from '../../modules/db/test/test-support/argon2';
+import * as kdbx from '../../core/db/lib';
+import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'disposable recovery password';
 const originalTitle = 'Recovery original entry';
@@ -231,7 +231,8 @@ test.describe('New suspended-session recovery', () => {
                 await expect(restored.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue(draftNotes);
                 await gate.release();
                 await gate.completed();
-                await expect(page.locator('#sync-state')).toHaveText('Up to date', { timeout });
+                // An earlier save cannot include the draft typed while it was running.
+                await expect(page.locator('#sync-state')).toHaveText(alreadySaving ? 'Unsaved draft' : 'Up to date', { timeout });
                 await page.clock.runFor(1000);
                 await expect(page.locator('#password')).toHaveCount(0);
                 await expect(restored).toBeVisible();
