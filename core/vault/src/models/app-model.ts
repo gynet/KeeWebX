@@ -1389,13 +1389,7 @@ class AppModel {
         ) {
             path = storageProvider.getPathForName(file.name);
         }
-        const optionsForLogging: SyncOptions = { ...syncOptions };
-        if (optionsForLogging.opts && optionsForLogging.opts.password) {
-            optionsForLogging.opts = { ...optionsForLogging.opts };
-            optionsForLogging.opts.password = '***';
-        }
-        if (storageName === 'webdav') logger.info('Sync started', storageName);
-        else logger.info('Sync started', storageName, path, optionsForLogging);
+        logger.info('Sync started', storageName, { saveAs: !!syncOptions.saveAs });
         const existingFileInfo = file.created ? this.fileInfos.get(file.id) : this.getFileInfo(file);
         const localFileChange = syncOptions.localFileChange;
         if (localFileChange && (existingFileInfo?.id !== file.id || !this.settings.canSaveTo ||
