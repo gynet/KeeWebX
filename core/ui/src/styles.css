@@ -321,7 +321,7 @@ button {
     border-radius: 0;
     border-bottom: 1px solid var(--kx-line);
 }
-.side__vault:has(+ .side__content > .side__extensions) { margin-bottom: var(--kx-space-1); }
+.side__vault:has(+ .side__sections .side__extensions) { margin-bottom: var(--kx-space-1); }
 .mobile-toolbar #open-mesh { color: var(--kx-acc); }
 
 .list {

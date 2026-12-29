@@ -1,32 +1,43 @@
 import { useRef } from 'preact/hooks';
 
-/** Accessible splitter; layout and persistence remain the caller's responsibility. */
-export function PanelResizer({ label, value, min, max, onChange, onReset }: {
+/** Accessible splitter. The owner controls layout and persistence. */
+export function PanelResizer({ label, value, min, max, edge = 'right', controls, onChange, onReset }: {
     label: string; value: number; min: number; max: number;
+    edge?: 'right' | 'top'; controls?: string;
     onChange: (value: number) => void; onReset: () => void;
 }) {
-    const drag = useRef<{ x: number; value: number } | null>(null);
+    const drag = useRef<{ id: number; start: number; value: number } | null>(null);
+    const horizontal = edge === 'top';
+    // Moving the top edge up increases the height of the pane below it.
+    const position = (event: PointerEvent) => horizontal ? -event.clientY : event.clientX;
+    const finish = (event: PointerEvent) => {
+        if (drag.current?.id === event.pointerId) drag.current = null;
+    };
     const change = (next: number) => onChange(Math.round(Math.max(min, Math.min(max, next))));
-    return <div class="panel-resizer" role="separator" tabIndex={0} aria-label={label}
-        aria-orientation="vertical" aria-valuenow={value} aria-valuemin={min} aria-valuemax={max}
+    return <div class="panel-resizer" role="separator" tabIndex={0} aria-label={label} aria-controls={controls}
+        aria-orientation={horizontal ? 'horizontal' : 'vertical'} aria-valuenow={value} aria-valuemin={min} aria-valuemax={max}
         onDblClick={onReset}
         onPointerDown={(event) => {
-            if (event.button !== 0) return;
+            if (event.button !== 0 || !event.isPrimary) return;
             event.preventDefault();
-            event.currentTarget.focus();
-            drag.current = { x: event.clientX, value };
+            event.currentTarget.focus({ preventScroll: true });
             event.currentTarget.setPointerCapture(event.pointerId);
+            drag.current = { id: event.pointerId, start: position(event), value };
         }}
         onPointerMove={(event) => {
-            if (drag.current) change(drag.current.value + event.clientX - drag.current.x);
+            const gesture = drag.current;
+            if (gesture?.id === event.pointerId) change(gesture.value + position(event) - gesture.start);
         }}
-        onPointerUp={() => { drag.current = null; }}
-        onPointerCancel={() => { drag.current = null; }}
-        onLostPointerCapture={() => { drag.current = null; }}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+        onLostPointerCapture={finish}
         onKeyDown={(event) => {
-            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-                event.preventDefault();
-                change(event.key === 'Home' ? min : event.key === 'End' ? max : value + (event.key === 'ArrowLeft' ? -10 : 10));
-            }
+            if (event.key === 'Home') change(min);
+            else if (event.key === 'End') change(max);
+            else if (event.key === (horizontal ? 'ArrowUp' : 'ArrowRight')) change(value + 10);
+            else if (event.key === (horizontal ? 'ArrowDown' : 'ArrowLeft')) change(value - 10);
+            else if (event.key === 'Enter') onReset();
+            else return;
+            event.preventDefault();
         }} />;
 }

@@ -90,7 +90,7 @@ node dist/cli.js pack-official ../../extensions/languages/packs/es-ES.json --hos
 node dist/cli.js pack-official examples/official-language.json --host-version 0.4.16
 node dist/cli.js pack-official examples/official-theme.json --host-version 0.4.16
 node dist/cli.js sign-official /offline/official-key.pem release-1 1 \
-  official.language.it-it-1.0.0.kwx.json official.theme.tide-1.0.0.kwx.json \
+  official.language.it-it-1.0.1.kwx.json official.theme.tide-1.0.0.kwx.json \
   > official-public-keys.json
 ```
 
@@ -112,7 +112,7 @@ To withdraw a compromised release, include its SHA-256 digest in this and subseq
 
 ```sh
 node dist/cli.js sign-official /offline/official-key.pem release-2 2 \
-  official.language.it-it-1.0.0.kwx.json --withdraw "$TIDE_SHA256"
+  official.language.it-it-1.0.1.kwx.json --withdraw "$TIDE_SHA256"
 ```
 
 The SDK also exports `parseOfficialPack` for structural validation. For downloaded content, call `verifyOfficialCatalog` with the trusted keys and last verified checkpoint, then pass an entry from that catalog and the original package bytes to `verifyOfficialPack`.

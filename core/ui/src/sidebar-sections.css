@@ -1,0 +1,69 @@
+.side__sections {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.side__tags {
+    flex: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+    container: sidebar-tags / size;
+}
+.side__tag-divider + .side__tags .tag-cloud { margin-block-start: 0; border-block-start: 0; }
+/* Wrapped notices can fill the pane. Let users scroll past them. */
+.side__tag-divider + .side__tags .tag-cloud__tools:has(.tag-cloud__notice) { position: static; }
+@container sidebar-tags (height < 180px) or (width < 190px) {
+    .side__tags .tag-cloud--expanded .tag-cloud__tools { position: static; }
+}
+.side__tag-divider {
+    position: relative;
+    display: flex;
+    flex: none;
+    height: 24px;
+    align-items: stretch;
+}
+.side__tag-divider .panel-resizer {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    cursor: row-resize;
+    background: linear-gradient(var(--kx-divider), var(--kx-divider)) center / 100% 1px no-repeat;
+    box-shadow: none;
+    outline-offset: -2px;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+.side__tag-divider .panel-resizer::after {
+    content: '';
+    width: 36px;
+    height: 4px;
+    border-radius: var(--kx-radius-pill);
+    background: var(--kx-muted);
+}
+.side__tag-divider .panel-resizer:is(:hover, :focus-visible, :active)::after { background: var(--kx-acc); }
+.side__tag-divider button {
+    position: absolute;
+    inset-inline-end: 0;
+    display: grid;
+    place-items: center;
+    height: 100%;
+    aspect-ratio: 1;
+    padding: 0;
+    border: 0;
+    background: var(--kx-pane, var(--kx-side));
+    color: var(--kx-muted);
+    border-radius: var(--kx-radius-sm);
+}
+.side__tag-divider button:is(:hover, :focus-visible) { color: var(--kx-acc); }
+@media (pointer: coarse) {
+    .side__tag-divider { height: 36px; }
+}
+@media (forced-colors: active) {
+    .side__tag-divider .panel-resizer::after { background: ButtonText; }
+}
+@media (max-width: 760px) {
+    .side__sections { display: block; overflow: auto; overscroll-behavior: contain; }
+    .side__sections .side__content { overflow: visible; }
+    .side__tags { display: contents; }
+}

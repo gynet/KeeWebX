@@ -16,7 +16,7 @@ test('offline CLI stages only valid official packs and can sign an independent u
         }
         const language = run('pack-official', resolve(import.meta.dir, '../examples/official-language.json'), '--host-version', '0.4.16');
         const theme = run('pack-official', resolve(import.meta.dir, '../examples/official-theme.json'));
-        expect(language).toBe('official.language.it-it-1.0.0.kwx.json');
+        expect(language).toBe('official.language.it-it-1.0.1.kwx.json');
         expect(theme).toBe('official.theme.tide-1.0.0.kwx.json');
 
         const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });

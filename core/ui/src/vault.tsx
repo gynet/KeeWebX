@@ -52,6 +52,7 @@ import { GroupIcon } from './group-appearance';
 import { TrashGroups } from './group-lifecycle';
 import { TagActions } from './tag-actions';
 import { TagCloud } from './tag-cloud';
+import { SidebarSections } from './sidebar-sections';
 import { indexTags } from './tag-index';
 import { TagPinStore, tagPinScope } from 'comp/settings/tag-pins';
 import type { GroupActionResult } from './group-actions';
@@ -508,49 +509,49 @@ export function Vault(props: {
                     {allFiles.length === 1 && indicators.render(allFiles[0])}
                     {!mobile && <SidebarToggle collapsed={sidebar.collapsed} toggle={sidebar.toggle} controls="vault-sidebar-content" label={t('folders panel')} />}
                 </div>
-                <div id="vault-sidebar-content" class="side__content">
-                {!folded && extensions}
-                {allFiles.length === 1 &&
-                    <vaultStorage.local.Link key={allFiles[0].id} model={model} file={allFiles[0]} showDeviceStatus={syncEnabled} />}
-                {allFiles.length > 1 && <section class="open-vaults" aria-label={t('Open vaults')}>
-                    {allFiles.map(file => {
-                        const state = fileSyncState(file);
-                        const location = !file.demo && localVaultLocation(file.storage);
-                        const draft = hasPendingDrafts(file.id);
-                        const savedLocation = state === 'saved' && !draft && location;
-                        return <div class="open-vaults__item" key={file.id} data-vault-id={file.id}>
-                            <button type="button" class="open-vaults__select" aria-pressed={scopeId === file.id} onClick={() => switchVault(file.id)}>
-                                <Icon name={vaultLocationIcon(file.storage)} size={18} />
-                                <span class="open-vaults__label">{shortLabel(file)}</span>
-                                {indicators.render(file)}
-                                {location && !(browserCopy(file) && state === 'saved') && <span class="side__vault-location">{location}</span>}
-                                <span role="status" class={savedLocation ? 'sr-only' : 'sync--' + state}>{draft ? t('Unsaved draft') : state === 'pending' ? t('Unsaved changes') :
-                                    state === 'saved' && browserCopy(file) ? t('Saved in browser') : t(SYNC_LABELS[state])}</span>
-                            </button>
-                            <EntryActions compact label={t('Database actions for {}', vaultLabel(file))} title={t('Database actions for {}', vaultLabel(file))}>
-                                <button type="button" aria-disabled={saving.includes(file.id)} onClick={() => void saveFile(file)} aria-label={t('Save {}', vaultLabel(file))}>{t('Save database')}</button>
-                                <button type="button" onClick={() => { closeNavigation(); props.onCloseVault?.(file); }} aria-label={t('Close {}', vaultLabel(file))}>{t('Close database')}</button>
-                            </EntryActions>
-                            {scopeId === file.id && <vaultStorage.local.Link model={model} file={file} showDeviceStatus={syncEnabled} />}
-                        </div>;
-                    })}
-                </section>}
-                <NavRow icon="grid" label={t('All items')} on={!Object.values(filter).some(Boolean)} onClick={() => changeFilter({})} />
-                <NavRow icon="trash" label={t('Trash')} on={!!filter.trash} onClick={() => changeFilter({ trash: true })} />
-                <div class="side__section-header">
-                    <h2 class="side__heading">{t('Groups')}</h2>
-                    <button type="button" aria-label={t('Manage groups')} onClick={() => openGroupManager()}>
-                        {t('Manage')}
-                    </button>
-                </div>
-                {grouped.map(({ file, groups }) => <section key={file.id} aria-label={t('Groups in {}', vaultLabel(file))}>
-                    {files.length > 1 && <h3 class="side__heading">{shortLabel(file)}</h3>}
-                    {groups.map(g => <GroupBranch key={g.id} group={g} selected={filter.group} onSelect={id => changeFilter({ group: id })}
-                            expandedGroups={expandedGroups} onToggle={toggleGroup} onManage={openGroupManager} />)}
-                </section>)}
-                {tags.length > 0 && <TagCloud key={pinScope} tags={tags} active={filter.tag} pinStore={tagPins}
-                    dots={AppSettingsModel.tagStyle === 'dot'} onSelect={tag => changeFilter(tag ? { tag } : {})} />}
-                </div>
+                <SidebarSections mobile={mobile} tags={tags.length > 0 && <TagCloud key={pinScope}
+                    tags={tags} active={filter.tag} pinStore={tagPins} dots={AppSettingsModel.tagStyle === 'dot'}
+                    onSelect={tag => changeFilter(tag ? { tag } : {})} />}>
+                    {!folded && extensions}
+                    {allFiles.length === 1 &&
+                        <vaultStorage.local.Link key={allFiles[0].id} model={model} file={allFiles[0]} showDeviceStatus={syncEnabled} />}
+                    {allFiles.length > 1 && <section class="open-vaults" aria-label={t('Open vaults')}>
+                        {allFiles.map(file => {
+                            const state = fileSyncState(file);
+                            const location = !file.demo && localVaultLocation(file.storage);
+                            const draft = hasPendingDrafts(file.id);
+                            const savedLocation = state === 'saved' && !draft && location;
+                            return <div class="open-vaults__item" key={file.id} data-vault-id={file.id}>
+                                <button type="button" class="open-vaults__select" aria-pressed={scopeId === file.id} onClick={() => switchVault(file.id)}>
+                                    <Icon name={vaultLocationIcon(file.storage)} size={18} />
+                                    <span class="open-vaults__label">{shortLabel(file)}</span>
+                                    {indicators.render(file)}
+                                    {location && !(browserCopy(file) && state === 'saved') && <span class="side__vault-location">{location}</span>}
+                                    <span role="status" class={savedLocation ? 'sr-only' : 'sync--' + state}>{draft ? t('Unsaved draft') : state === 'pending' ? t('Unsaved changes') :
+                                        state === 'saved' && browserCopy(file) ? t('Saved in browser') : t(SYNC_LABELS[state])}</span>
+                                </button>
+                                <EntryActions compact label={t('Database actions for {}', vaultLabel(file))} title={t('Database actions for {}', vaultLabel(file))}>
+                                    <button type="button" aria-disabled={saving.includes(file.id)} onClick={() => void saveFile(file)} aria-label={t('Save {}', vaultLabel(file))}>{t('Save database')}</button>
+                                    <button type="button" onClick={() => { closeNavigation(); props.onCloseVault?.(file); }} aria-label={t('Close {}', vaultLabel(file))}>{t('Close database')}</button>
+                                </EntryActions>
+                                {scopeId === file.id && <vaultStorage.local.Link model={model} file={file} showDeviceStatus={syncEnabled} />}
+                            </div>;
+                        })}
+                    </section>}
+                    <NavRow icon="grid" label={t('All items')} on={!Object.values(filter).some(Boolean)} onClick={() => changeFilter({})} />
+                    <NavRow icon="trash" label={t('Trash')} on={!!filter.trash} onClick={() => changeFilter({ trash: true })} />
+                    <div class="side__section-header">
+                        <h2 class="side__heading">{t('Groups')}</h2>
+                        <button type="button" aria-label={t('Manage groups')} onClick={() => openGroupManager()}>
+                            {t('Manage')}
+                        </button>
+                    </div>
+                    {grouped.map(({ file, groups }) => <section key={file.id} aria-label={t('Groups in {}', vaultLabel(file))}>
+                        {files.length > 1 && <h3 class="side__heading">{shortLabel(file)}</h3>}
+                        {groups.map(g => <GroupBranch key={g.id} group={g} selected={filter.group} onSelect={id => changeFilter({ group: id })}
+                                expandedGroups={expandedGroups} onToggle={toggleGroup} onManage={openGroupManager} />)}
+                    </section>)}
+                </SidebarSections>
                 {!mobile && <div class="sidebar-rail">
                     {folded && extensions}
                     <button type="button" class="round" aria-label={t('All items')} title={t('All items')} onClick={() => changeFilter({})}><NavigationIcon name="grid" /></button>

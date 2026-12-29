@@ -18,7 +18,7 @@
     .sidebar-folded > .side > .side__vault { padding-inline: 0; justify-content: center; }
     .sidebar-folded > .side > .side__vault > svg,
     .sidebar-folded > .side > .side__vault > .side__vault-text,
-    .sidebar-folded > .side > .side__content,
+    .sidebar-folded > .side > .side__sections,
     .sidebar-folded > .start__side > .start-sidebar-content,
     .sidebar-folded > .side + .panel-resizer,
     .sidebar-folded > .start__side + .panel-resizer { display: none; }

@@ -15,6 +15,8 @@ try {
     for (const sequence of [1, 2, 3]) {
         const packs = ['language', 'theme'].map(kind => {
             const sample = JSON.parse(readFileSync('core/extension-sdk/examples/official-' + kind + '.json', 'utf8'));
+            // The rollback test starts on 1.0.0 even when the sample translation is updated.
+            if (kind === 'language') sample.version = '1.0.0';
             if (sequence >= 2) {
                 sample.version = '1.1.0';
                 if (kind === 'language') {

@@ -1,11 +1,13 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { officialCatalogLimit, signedOfficialBytes } from 'extension-contract/official';
 import { sha256Hex } from 'extension-contract/signed-directory';
-import language from '../../extension-sdk/examples/official-language.json';
+import languageExample from '../../extension-sdk/examples/official-language.json';
 import theme from '../../extension-sdk/examples/official-theme.json';
 import { OfficialRegistry } from '../src/extension-host/official-registry';
 import type { OfficialStore, SavedRegistry } from '../src/extension-host/official-store';
 
+// Keep the simulated upgrade path independent of the published translation version.
+const language = { ...languageExample, version: '1.0.0' };
 const encoder = new TextEncoder();
 const original = { fetch, location: globalThis.location };
 const registries: OfficialRegistry[] = [];
