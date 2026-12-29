@@ -18,6 +18,17 @@ On `file://`, the app reads its assets directly from the extracted directory. It
 
 Browser storage is not a backup. Keep an encrypted KDBX copy outside the browser before clearing site data or moving to a different origin. Remote storage and browser extensions require separate configuration.
 
+### Verifying a tagged release
+
+For releases built from a tag push, verify the archive's GitHub artifact attestation before extracting it:
+
+```sh
+gh attestation verify keewebx-new-vX.Y.Z.zip --repo gynet/keewebx
+```
+
+The release workflows also attest the extension packages and standalone userscript. Use the downloaded filename in the same command. Manually dispatched rebuilds do not publish new attestations.
+
+
 ## KeeWebX Mesh on restricted networks
 
 **Beta only.** Mesh is part of the 0.5 Beta. The official KeeWebX Relay is disabled on self-hosted sites, localhost, and downloaded copies. The web app uses your own TURN server or provider for relay traffic. Direct connections need no TURN server.
