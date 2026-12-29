@@ -248,11 +248,11 @@ test('wire timeout retains the proven port without a fresh hello or a repeated f
     f.advance(30000); await flush(); expect(f.sent).toHaveLength(count); expect(f.helperOpens()).toBe(1);
 });
 
-test.each(['cancel', 'timeout', 'invalid RPC signature'])('legacy ready alone cannot preserve a failed hello (%s)', async failure => {
+test('unsigned readiness fails before the first hello', async () => {
     const f = await fixture('legacy');
-    if (failure === 'invalid RPC signature') f.deliver({ ...f.envelope(), signature: 'invalid' });
-    if (failure === 'cancel') f.rpc.dispose(); else f.advance(8000);
-    expect(await f.outcome).toBeInstanceOf(Error); f.rpc.dispose();
+    expect(await f.outcome).toBeInstanceOf(Error);
+    expect(f.sent).toHaveLength(0);
+    f.rpc.dispose();
     expect(f.port.closed).toBe(true); expect(f.timers.size).toBe(0);
 });
 

@@ -25,11 +25,11 @@ afterEach(() => {
     }
 });
 
-async function fixture(failInitial = false, wireReceipt = false, authenticatedReady = false) {
+async function fixture(failInitial = false, wireReceipt = false, advertiseProof = false) {
     const endpoint = new URL('https://keewebx.app/app?retry=' + crypto.randomUUID()), keys = sign.keyPair();
     const route = { host: crypto.randomUUID(), owner: crypto.randomUUID(), endpoint: endpoint.href,
         publicKey: Buffer.from(keys.publicKey).toString('base64'), messagePort: 1,
-        ...(wireReceipt ? { wireReceipt: 1 } : {}), ...(authenticatedReady ? { readyProof: 1 } : {}) };
+        ...(wireReceipt ? { wireReceipt: 1 } : {}), ...(advertiseProof ? { readyProof: 1 } : {}) };
     replace('addEventListener', () => {}); replace('removeEventListener', () => {});
     replace('location', { href: 'https://login.example.org/login', origin: 'https://login.example.org' });
     replace('window', { open: () => ({ close() {} }) });
@@ -68,7 +68,7 @@ async function fixture(failInitial = false, wireReceipt = false, authenticatedRe
     link = rpc.direct;
     const outer = { marker: 'keewebx-connect-port-v1', connectionId: link.id, appBoot: route.host,
         endpoint: endpoint.href, siteOrigin: location.origin };
-    port!.onmessage!({ data: { ...outer, kind: 'ready', ...(authenticatedReady ? { proof: signPortReady(outer, keys.secretKey) } : {}) } });
+    port!.onmessage!({ data: { ...outer, kind: 'ready', proof: signPortReady(outer, keys.secretKey) } });
     await flush();
     return {
         endpoint, sent, frames, timers, outcome, port: port!, fail() { failSend = true; },
@@ -100,7 +100,7 @@ async function fixture(failInitial = false, wireReceipt = false, authenticatedRe
 
 test.each(['reply', 'error reply', 'cancel', 'reset', 'timeout', 'send error', 'initial error', 'navigation', 'generation']
     .flatMap(scenario => [false, true].map(proof => [scenario, proof] as const)))
-('direct hello retries stop on %s (ready proof=%s) without changing the signed request or deadline', async (scenario, proof) => {
+('direct hello retries stop on %s (proof advertised=%s) without changing the signed request or deadline', async (scenario, proof) => {
     const f = await fixture(scenario === 'initial error', false, proof);
     if (scenario !== 'initial error') {
         expect(f.sent).toHaveLength(1);
@@ -113,11 +113,9 @@ test.each(['reply', 'error reply', 'cancel', 'reset', 'timeout', 'send error', '
         else if (scenario === 'reset') link.reset();
         else if (scenario === 'timeout') {
             f.tick(7250);
-            if (proof) {
-                await flush();
-                expect(new Set(f.sent.map(value => value.packet.id)).size).toBe(2);
-                f.tick(8000);
-            }
+            await flush();
+            expect(new Set(f.sent.map(value => value.packet.id)).size).toBe(2);
+            f.tick(8000);
         }
         else {
             if (scenario === 'send error') f.fail();
@@ -142,7 +140,7 @@ test.each(['reply', 'error reply', 'cancel', 'reset', 'timeout', 'send error', '
         if (!requests.has(request.packet.id)) requests.set(request.packet.id, request);
         expect(request).toEqual(requests.get(request.packet.id));
     }
-    expect(requests.size).toBe(scenario === 'initial error' ? 0 : scenario === 'timeout' && proof ? 2 : 1);
+    expect(requests.size).toBe(scenario === 'initial error' ? 0 : scenario === 'timeout' ? 2 : 1);
     const count = f.sent.length;
     f.tick(10000);
     expect(f.sent).toHaveLength(count);

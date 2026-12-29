@@ -196,10 +196,11 @@ test.each(['missing', 'forged', 'wrong connection', 'wrong site'])('a required r
     expect(error.message).toContain('signature could not be verified');
     expect(port.closed).toBe(true);
 });
-test('an older receiver still waits for its signed RPC handshake before closing the helper', async () => {
+test('a receiver without proof metadata still has to sign readiness', async () => {
     link.configure({ ...route, readyProof: undefined });
-    const connected = link.connect(); port.onmessage!({ data: ready() });
-    await connected;
-    expect(helperClosed).toBe(false);
-    link.confirm(); expect(helperClosed).toBe(true);
+    const connected = link.connect();
+    port.onmessage!({ data: ready() });
+    await expect(connected).rejects.toThrow('signature could not be verified');
+    expect(port.closed).toBe(true);
+    expect(link.authenticatedReady).toBe(false);
 });

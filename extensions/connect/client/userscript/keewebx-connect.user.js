@@ -3364,18 +3364,17 @@ SOFTWARE.
         }
         if (data.kind === "ready" && !this.ready) {
           const authenticated = verifyPortReady(data, data.proof, this.route.publicKey);
-          if (!authenticated && (this.route?.readyProof === 1 || data.proof !== undefined)) {
+          if (!authenticated) {
             recordPortEvent("port-rejected", data, "bad-signature");
             this.reset("The App port signature could not be verified. Reconnect to your original App.");
             return;
           }
-          recordPortEvent("port-ready", data, authenticated ? "matched" : "legacy");
+          recordPortEvent("port-ready", data, "matched");
           this.ready = true;
-          this.verifiedReady = authenticated;
+          this.verifiedReady = true;
           this.lastSeen = Date.now();
           clearTimeout(this.timer);
-          if (authenticated)
-            this.confirm();
+          this.confirm();
           this.resolve?.();
           this.resolve = this.reject = undefined;
         } else if (data.kind === "reply" && this.ready) {
