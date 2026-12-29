@@ -80,7 +80,18 @@ jobs:
       - name: Build the Web app
         env:
           KEEWEBX_NEW_EXTENSION: '1'
-        run: env -u GITHUB_SHA GIT_SHA="$SOURCE_SHA" bun run build
+        run: |
+          set -euo pipefail
+          if [[ -f "docs/releases/$VERSION/catalog.json" ]]; then
+            bun run --filter @keewebx/sdk build
+            KEEWEBX_OFFICIAL_PACK_KEYS=$(node scripts/stage-release-packs.mjs "$RUNNER_TEMP/official-packs")
+            export KEEWEBX_OFFICIAL_PACK_KEYS
+          fi
+          env -u GITHUB_SHA GIT_SHA="$SOURCE_SHA" bun run build
+          if [[ -f "docs/releases/$VERSION/catalog.json" ]]; then
+            test ! -e dist/official-packs
+            mv "$RUNNER_TEMP/official-packs" dist/
+          fi
       - name: Check Beta KDBX compatibility with the pinned schema cache
         if: needs.plan.outputs.beta == 'true'
         uses: ./.github/actions/check-kdbx
