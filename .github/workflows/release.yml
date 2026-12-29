@@ -1,229 +1,140 @@
 name: KeeWebX Release
-run-name: KeeWebX / ${{ inputs.release_tag || (inputs.publish_beta && 'Publish Beta') || (github.ref_type == 'tag' && github.ref_name) || 'Build and verify' }}
-
+run-name: Verify Apple Silicon and finish KeeWebX 0.5.1 Beta 1
 on:
-  push:
-    tags: ['v*', '!v*-extension']
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: Existing vX.Y.Z stable tag to rebuild and publish (leave blank for a new build)
-        type: string
-        required: false
       publish_beta:
-        description: Publish the branch's Beta version as a GitHub prerelease
+        description: Publish the verified GitHub prerelease
         type: boolean
         default: false
 
 permissions:
   contents: read
 
+env:
+  SOURCE_SHA: 363ff8108ee6a74c4bb6e69775cb80bd9432e50e
+  VERSION: v0.5.1-beta.1
+  UPSTREAM: '52609259595'
+
 jobs:
-  plan:
-    name: Resolve version and source
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      source: ${{ steps.plan.outputs.source }}
-      web: ${{ steps.plan.outputs.web }}
-      title: ${{ steps.plan.outputs.title }}
-      beta: ${{ steps.plan.outputs.beta }}
-      publish: ${{ steps.plan.outputs.publish }}
+  native:
+    name: Verify and package Headless on Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - id: plan
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          PUBLISH_BETA: ${{ inputs.publish_beta }}
-        run: node scripts/release.mjs plan
-
-  headless:
-    name: ${{ needs.plan.outputs.title }}
-    needs: plan
-    if: needs.plan.outputs.beta == 'true'
-    uses: ./.github/workflows/headless-node.yml
-    with:
-      include_pairing: true
-
-  web:
-    name: ${{ needs.plan.outputs.title }} / Web
-    needs: plan
-    runs-on: ubuntu-24.04
-    env:
-      SOURCE_SHA: ${{ needs.plan.outputs.source }}
-      VERSION: ${{ needs.plan.outputs.version }}
-      BASE: ${{ needs.plan.outputs.web }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.plan.outputs.source }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - uses: oven-sh/setup-bun@v2.2.0
-        with:
-          bun-version: '1.3.11'
-      - run: bun install --frozen-lockfile
-      - name: Verify build inputs
+      - name: Verify the pinned source and Apple Silicon runner
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          bun test scripts/tests/build-entries.test.ts
-          if [[ -f scripts/tests/release.test.ts ]]; then bun test scripts/tests/release.test.ts; fi
-      - name: Build the Web app
-        env:
-          KEEWEBX_NEW_EXTENSION: '1'
+          test "$(uname -m)" = arm64
+      - uses: ./.github/actions/storage-tools
+      - name: Check the SQLite runtime and TypeScript
+        run: |
+          bun -e 'import { Database } from "bun:sqlite"; const db = new Database(":memory:"); console.log(process.platform, process.arch, db.query("SELECT sqlite_version(), octet_length(42)").get())'
+          core/ui/node_modules/.bin/tsc -p companions/headless/tsconfig.json
+      - name: Exercise local persistence and interrupted writes
+        working-directory: companions/headless
+        run: bun test --timeout 30000 ./tests
+      - name: Verify an independent copy after a process restart
+        working-directory: companions/headless
+        shell: bash
         run: |
           set -euo pipefail
-          if [[ -f "docs/releases/$VERSION/catalog.json" ]]; then
-            bun run --filter @keewebx/sdk build
-            KEEWEBX_OFFICIAL_PACK_KEYS=$(node scripts/stage-release-packs.mjs "$RUNNER_TEMP/official-packs")
-            export KEEWEBX_OFFICIAL_PACK_KEYS
-          fi
-          env -u GITHUB_SHA GIT_SHA="$SOURCE_SHA" bun run build
-          if [[ -f "docs/releases/$VERSION/catalog.json" ]]; then
-            test ! -e dist/official-packs
-            mv "$RUNNER_TEMP/official-packs" dist/
-          fi
-      - name: Check Beta KDBX compatibility with the pinned schema cache
-        if: needs.plan.outputs.beta == 'true'
-        uses: ./.github/actions/check-kdbx
-      - name: Check KDBX compatibility for stable tags
-        if: needs.plan.outputs.beta != 'true'
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          bun run build:cli
+          bun build tests/volume.ts --target=bun --outfile=dist/volume.js
+          parent=$(mktemp -d "$RUNNER_TEMP/volume.XXXXXXXX")
+          parent=$(cd "$parent" && pwd -P)
+          bun --no-install dist/volume.js prepare "$parent"
+          trials=("$parent"/keewebx-volume-*)
+          test "${#trials[@]}" -eq 1
+          bun --no-install dist/volume.js verify "${trials[0]}"
+          bun --no-install dist/cli.js check "${trials[0]}/backups/copy"
+      - name: Restore KDBX records, history and branches in a new process
+        working-directory: companions/headless
+        shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$RELEASE_TAG" ]] && git merge-base --is-ancestor HEAD refs/tags/v0.4.18; then
-            echo '::notice::This release predates KDBX compatibility checks.'
-            exit 0
-          fi
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends keepassxc libxml2-utils
-          if [[ "$RELEASE_TAG" == v0.4.19 ]]; then
-            bun run check:keepassxc
-          else
-            bun run check:kdbx
-          fi
-      - name: Verify the Web build and package it
+          bun run build:volume
+          parent=$(mktemp -d "$RUNNER_TEMP/volume-kdbx.XXXXXXXX")
+          trial=$(bun --no-install dist/volume-kdbx.js prepare "$parent")
+          bun --no-install dist/volume-kdbx.js verify "$trial"
+          echo "KDBX_TRIAL=$trial" >> "$GITHUB_ENV"
+      - name: Build the standalone CLI and replay a KDBX delivery without Bun on PATH
+        working-directory: companions/headless
+        shell: bash
         run: |
           set -euo pipefail
-          for file in index.html classic.html classic/index.html next.html js/next.js css/next.css \
-              manifest-new.json manifest.json service-worker.js LICENSE THIRD-PARTY-LICENSES.md \
-              browserconfig.xml icons/favicon-32x32.png icons/apple-touch-icon.png icons/safari-pinned-tab.svg; do
-            test -s "dist/$file"
-          done
-          test ! -e dist/js/app.js
-          grep -Fq "$SOURCE_SHA" dist/js/next.js
-          node scripts/package-web.mjs "$VERSION" artifacts
-      - name: Verify and open both extracted Web archives
-        run: |
-          set -euo pipefail
-          bunx playwright install --with-deps chromium
-          KW_LOCAL_HTML_BROWSERS=chromium node scripts/smoke-local-html-network.mjs
-          mkdir -p unpacked/zip unpacked/tar
-          (cd artifacts && sha256sum -c "$BASE.zip.sha256" "$BASE.tar.gz.sha256")
-          unzip -tq "artifacts/$BASE.zip"
-          unzip -q "artifacts/$BASE.zip" -d unpacked/zip
-          tar -xzf "artifacts/$BASE.tar.gz" -C unpacked/tar
-          diff -qr "unpacked/zip/$BASE" "unpacked/tar/$BASE"
-          for format in zip tar; do
-            node scripts/smoke-standalone-artifact.mjs "unpacked/$format/$BASE"
-          done
-      - uses: actions/upload-artifact@v7
+          bun run build:native
+          node --experimental-strip-types tests/native-inbox.mjs "$PWD/dist/keewebx-headless" "$KDBX_TRIAL"
+      - name: Package and verify the standalone CLI and checksum
+        id: package
+        working-directory: companions/headless
+        run: bun run package:native
+      - name: Upload the tested native archive
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ needs.plan.outputs.web }}
+          name: ${{ steps.package.outputs.package_name }}
           path: |
-            artifacts/*.zip
-            artifacts/*.tar.gz
-            artifacts/*.sha256
-          compression-level: 0
+            companions/headless/dist/${{ steps.package.outputs.package_name }}.tar.gz
+            companions/headless/dist/${{ steps.package.outputs.package_name }}.tar.gz.sha256
           if-no-files-found: error
-          retention-days: 30
+          compression-level: 0
+          retention-days: 14
 
   release:
-    name: ${{ needs.plan.outputs.title }} / Verify packages and release
-    needs: [plan, web, headless]
-    if: >-
-      !cancelled() && needs.web.result == 'success' &&
-      (needs.headless.result == 'success' || needs.plan.outputs.beta == 'false')
+    needs: native
+    name: Verify all packages and publish the GitHub prerelease
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-      SOURCE_SHA: ${{ needs.plan.outputs.source }}
-      TITLE: ${{ needs.plan.outputs.title }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ env.SOURCE_SHA }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: keewebx-*
-          path: packages
-          merge-multiple: true
-      - name: Check every expected download and checksum
-        run: |
-          set -euo pipefail
-          echo "## $TITLE" >> "$GITHUB_STEP_SUMMARY"
-          node scripts/release.mjs verify packages "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Publish a Beta without changing the latest stable release
-        if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.beta == 'true'
+      - name: Check the tested source and original build jobs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$SOURCE_SHA" = "$GITHUB_SHA"
-          test -s "docs/releases/$VERSION.md"
-          gh release create "$VERSION" --target "$SOURCE_SHA" --title "$TITLE" \
-            --notes-file "docs/releases/$VERSION.md" --prerelease --latest=false packages/*
-      - name: Compose stable release notes
-        if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.beta == 'false'
-        env:
-          BASE: ${{ needs.plan.outputs.web }}
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "v$(jq -r .version package.json)" = "$VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM" --jq .head_sha)" = "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM/attempts/1/jobs" | jq -e '
+            [.jobs[] | select(.conclusion=="success") | .id] as $ok |
+            ([162795003277,162795103712,162795104047,162795104120,162795104125,162795104210] - $ok) == []'
+      - name: Download the four verified packages from the same source
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.UPSTREAM }}
+          artifact-ids: '18182221833,18181757386,18181582163,18180878655'
+          path: packages
+          merge-multiple: true
+      - name: Add the tested Apple Silicon package
+        uses: actions/download-artifact@v8
+        with:
+          name: keewebx-headless-v0.5.1-beta.1-macos-arm64
+          path: packages
+      - name: Check all six archives, checksums and source revisions
         run: |
           set -euo pipefail
-          test "$(git rev-parse "refs/tags/$VERSION^{commit}")" = "$SOURCE_SHA"
-          previous=$(git tag --merged "$SOURCE_SHA" --list 'v*' --sort=-v:refname |
-            awk -v current="$VERSION" '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && $0 != current && !found {print; found=1}')
-          {
-            echo "## [Live demo](https://keewebx.app/demo)"
-            echo
-            if [[ -s "docs/releases/$VERSION.md" ]]; then
-              cat "docs/releases/$VERSION.md"
-            elif [[ -s "docs/release-${VERSION#v}.md" ]]; then
-              cat "docs/release-${VERSION#v}.md"
-            else
-              echo "## What's new"
-              git log "${previous:+$previous..}$SOURCE_SHA" --no-merges --format='%s' |
-                awk 'NF && !seen[$0]++ {print "- " $0}'
-            fi
-            echo
-            echo "## Self-host"
-            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION"
-            echo "Download the [ZIP]($url/$BASE.zip) or [TAR.GZ]($url/$BASE.tar.gz)."
-            echo "Verify its SHA-256 checksum and extract the full folder. See DEPLOY.md for setup."
-            echo
-            echo "The original interface is in the [Classic archive]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v0.4.12)."
-            if [[ -n "$previous" ]]; then
-              echo "[Full changelog]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$VERSION)"
-            fi
-          } > release-body.md
-      - name: Attach packages to the stable tag
-        if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.beta == 'false'
-        uses: softprops/action-gh-release@v3
-        with:
-          name: ${{ needs.plan.outputs.title }}
-          tag_name: ${{ needs.plan.outputs.version }}
-          files: packages/*
-          body_path: release-body.md
-          fail_on_unmatched_files: true
+          node scripts/release.mjs verify packages "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in packages/keewebx-headless-*.tar.gz; do
+            tar -xOzf "$f" "$(basename "$f" .tar.gz)/BUILD.txt" | grep -Fx "https://github.com/gynet/KeeWebX/tree/$SOURCE_SHA"
+          done
+          unzip -p "packages/keewebx-web-$VERSION.zip" "keewebx-web-$VERSION/js/next.js" | grep -F "$SOURCE_SHA" >/dev/null
+      - name: Publish only the reviewed Beta
+        if: inputs.publish_beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s "docs/releases/$VERSION.md"
+          gh release create "$VERSION" --target "$SOURCE_SHA" --title "KeeWebX 0.5.1 Beta 1" \
+            --notes-file "docs/releases/$VERSION.md" --prerelease --latest=false packages/*
