@@ -122,9 +122,9 @@ function UnavailableRelay({ name }: { name: string }) {
     return <div class="device-sync__turn-options">
         <label class="device-sync__turn-unavailable">
             <input type="radio" name={name} value="hosted" autoComplete="off" disabled checked={false}
-                aria-label={t('KeeWebX Relay (TURN)')} aria-describedby={description} />
-            <span>{t('KeeWebX Relay (TURN)')}
-                <small id={description}>{t('Only on the official KeeWebX Beta site. Use Custom TURN for your own server.')}</small>
+                aria-label={t('KeeWebX Relay (Beta)')} aria-describedby={description} />
+            <span>{t('KeeWebX Relay (Beta)')}
+                <small id={description}>{t('Only on the official KeeWebX sites (stable and Beta) and their installed web apps. Use Custom TURN for your own server.')}</small>
             </span>
         </label>
     </div>;

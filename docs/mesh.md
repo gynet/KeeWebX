@@ -53,6 +53,8 @@ For a shared vault, **Via … · Last backup** offers the latest available backu
 
 ## When devices cannot connect
 
-Mesh uses discovery services to bring devices together. The devices try a direct WebRTC connection first. On a restricted network, check **Connection settings** on both sides. Both must allow relay fallback for TURN to help. A relay forwards encrypted traffic. It does not keep a vault backup. The optional official relay is available in the Web Beta. [Self-hosted and local builds can use their own TURN server](self-host.md#keewebx-mesh-on-restricted-networks).
+Mesh uses discovery services to help devices find each other. If they find each other but cannot connect directly, check **Mesh → Settings → Connection settings** on both devices. **Direct only** is the default.
+
+On the official [stable](https://keewebx.app/app) and [Beta](https://beta.keewebx.app/app) sites or their installed web apps (PWAs), allow **KeeWebX Relay (Beta)** on both devices to try TURN when a direct connection fails. The relay forwards encrypted traffic without storing your vault. For downloaded copies, localhost or self-hosted sites, use a direct connection or [configure your own TURN server](self-host.md#keewebx-mesh-on-restricted-networks).
 
 If the screen says the network owner must approve, open **Mesh → Devices** on the owner's device. Changing relay settings will not grant permission.

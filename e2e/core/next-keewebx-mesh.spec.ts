@@ -543,10 +543,10 @@ for (const touch of [false, true]) {
                 tag.content = address;
                 document.head.append(tag);
             }, suggestion);
-            const hosted = group.getByRole('radio', { name: 'KeeWebX Relay (TURN)', exact: true });
+            const hosted = group.getByRole('radio', { name: 'KeeWebX Relay (Beta)', exact: true });
             await expect(hosted).toBeVisible();
             await expect(hosted).toBeDisabled();
-            await expect(hosted).toHaveAccessibleDescription(/official KeeWebX Beta site.*Custom TURN/);
+            await expect(hosted).toHaveAccessibleDescription(/official KeeWebX sites .*stable and Beta.*installed web apps.*Custom TURN/);
             await custom.check();
             await expect(hosted).not.toBeChecked();
             await expect(custom).toBeChecked();

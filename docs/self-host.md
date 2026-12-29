@@ -20,7 +20,7 @@ Browser storage is not a backup. Keep an encrypted KDBX copy outside the browser
 
 ## KeeWebX Mesh on restricted networks
 
-**Mesh (Beta)** is an optional built-in extension in KeeWebX 0.5 and later. The official KeeWebX Relay is disabled on self-hosted sites, localhost, and downloaded copies. The web app uses your own TURN server or provider for relay traffic. Direct connections need no TURN server.
+**Mesh (Beta)** is an optional built-in extension in KeeWebX 0.5 and later. Self-hosted sites, localhost and downloaded copies use direct connections by default. For relay traffic, use your own TURN server or provider. **KeeWebX Relay (Beta)** is an option only for the official stable and Beta sites and web apps installed from them.
 
 Leave **Direct only** selected if your devices can connect. If they cannot find each other, check that both devices can reach a common discovery relay. TURN helps when devices can find each other but the network blocks a direct WebRTC connection.
 

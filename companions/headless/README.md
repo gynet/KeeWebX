@@ -184,10 +184,11 @@ with the node's local `profile/diagnostics.jsonl`. The browser retains up to
 `relay` is the position in the local discovery list. `peerSlot` is a local
 counter. Compare times and events across devices, not these counters.
 
-For fallback, go to **Mesh** on [KeeWebX Beta](https://beta.keewebx.app/app)
-and allow **KeeWebX Relay (TURN)** when a direct connection fails.
-Headless allows this by default. The browser must opt in. The standalone
-web download supports direct connections with Headless.
+For fallback, open **Mesh → Settings** on [KeeWebX](https://keewebx.app/app)
+or [KeeWebX Beta](https://beta.keewebx.app/app), or in the web app installed
+from either site. Allow **KeeWebX Relay (TURN)** when a direct connection fails.
+Headless allows this by default. The browser must opt in. Downloaded and
+self-hosted web apps connect directly to Headless.
 
 Both sides try a direct connection first. A failed direct negotiation with
 a discovered peer can trigger a request for temporary relay access. Access

@@ -115,7 +115,9 @@ Run [Headless Beta 16](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta
 
 ### Connections and relays
 
-Mesh uses discovery services to help devices find each other. Devices try a direct connection first. If that fails, an optional TURN relay can forward encrypted traffic. The relay does not store your vault. **KeeWebX Relay (Beta)** is available to browsers on the official [Beta site](https://beta.keewebx.app/app). For the stable app, a self-hosted site, localhost, or a downloaded copy, [configure your own TURN server](docs/self-host.md#keewebx-mesh-on-restricted-networks) if needed.
+Mesh uses discovery services to help devices find each other. By default, devices connect directly. If a direct connection fails, a TURN relay can forward encrypted traffic without storing your vault.
+
+On the official [stable](https://keewebx.app/app) and [Beta](https://beta.keewebx.app/app) sites, including web apps installed from either site (PWAs), you can opt in to **KeeWebX Relay (Beta)** under **Mesh → Settings**. Both devices must allow it. Downloaded copies, self-hosted sites and localhost support direct connections or [your own TURN server](docs/self-host.md#keewebx-mesh-on-restricted-networks).
 
 ## Run KeeWebX offline or self-host it
 
