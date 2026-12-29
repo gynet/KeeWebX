@@ -98,6 +98,13 @@ describe('install', () => {
         expect(fetched.every((f) => f.cache === 'reload')).toBe(true);
     });
 
+    it('rejects an integrity failure before keeping the new build cache', async () => {
+        const { caches, deps } = setup();
+        deps.integrity = { 'js/next.js': 'sha384-incorrect' };
+        await expect(install(deps, 'unverified')).rejects.toThrow('Shell integrity check failed for js/next.js');
+        expect(await caches.keys()).not.toContain(cacheName('unverified', SCOPE));
+    });
+
     it('refreshes Classic pages while dropping their retired assets', async () => {
         const { caches, deps, fetched } = setup(url => new URL(url).pathname.endsWith('/js/app.js')
             ? new Response('removed', { status: 404 }) : new Response(`net:${url}`));

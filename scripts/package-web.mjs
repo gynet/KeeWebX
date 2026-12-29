@@ -24,6 +24,12 @@ for (const ext of ['zip', 'tar.gz']) {
 }
 mkdirSync(stage, { recursive: true });
 cpSync(dist, stage, { recursive: true });
+// Bind the offline worker to the exact assets in this archive.
+const worker = path.join(stage, 'service-worker.js');
+const integrity = Object.fromEntries(['js/next.js', 'css/next.css'].map(asset => [
+    asset, 'sha384-' + createHash('sha384').update(readFileSync(path.join(stage, asset))).digest('base64')
+]));
+writeFileSync(worker, 'const __KEEWEBX_SHELL_INTEGRITY__ = ' + JSON.stringify(integrity) + ';\n' + readFileSync(worker, 'utf8'));
 cpSync('docs/self-host.md', path.join(stage, 'DEPLOY.md'));
 writeFileSync(path.join(stage, 'WEB-PACKAGE.json'), JSON.stringify({
     schemaVersion: 1, interface: 'new', entry: 'index.html', deprecated: false,
