@@ -20,3 +20,6 @@ export function serializeExtension(pack: ThemePack, hostVersion?: string): strin
 
 export { languagePackSchemaVersion, parseLanguagePack } from '../../extension-contract/src/language-pack.js';
 export type { LanguagePack } from '../../extension-contract/src/language-pack.js';
+
+export { parseOfficialPack, verifyOfficialCatalog, verifyOfficialPack } from '../../extension-contract/src/official.js';
+export type { OfficialEntry, OfficialPack, VerifiedCatalog } from '../../extension-contract/src/official.js';

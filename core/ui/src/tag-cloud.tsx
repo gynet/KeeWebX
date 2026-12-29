@@ -68,7 +68,7 @@ export function TagCloud({ tags, active, dots, pinStore, onSelect }: TagCloudPro
         else close();
     }}>
         <div class="tag-cloud__tools">
-            <div class="tag-cloud__header">
+            <div class="side__section-header">
                 <h2 class="side__heading">{editing ? t('Pin tags') : t('Tags')}
                     <span aria-hidden="true">{editing ? pins.length + '/' + compactTagLimit : tags.length}</span>
                 </h2>

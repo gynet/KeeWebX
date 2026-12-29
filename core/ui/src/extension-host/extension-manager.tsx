@@ -2,12 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from 'ui-kit/mark';
 import { CoreExtensionSettings, InstalledCoreExtensions, type CoreExtensionId, type ExtensionRoute } from './installed-core';
 import { bundledPanels, localFilePanelId, useExtensionLibrary, type LibraryItem, type PanelContext } from './bundled-panels';
+import { useOfficialPanels, type ExtensionView } from './official-panels';
 import { t } from '../i18n';
 import { BackupHistory, BackupHistoryEntry } from '@keewebx/backup-history';
 import './extension-manager.css';
 
-type View = 'installed' | 'browse';
-type Selection = { kind: 'core'; id: CoreExtensionId } | { kind: 'library'; item: LibraryItem } | { kind: 'backup' };
+type Selection = { kind: 'core'; id: CoreExtensionId } | { kind: 'official'; id: string }
+    | { kind: 'library'; item: LibraryItem } | { kind: 'backup' };
 
 interface ManagerProps extends Pick<PanelContext, 'model' | 'sessions' | 'control'> {
     initialRoute: ExtensionRoute;
@@ -16,7 +17,7 @@ interface ManagerProps extends Pick<PanelContext, 'model' | 'sessions' | 'contro
 }
 
 export function ExtensionManager({ model, initialRoute, sessions, control, pageTitle, onOpenPage }: ManagerProps) {
-    const [view, setView] = useState<View>(initialRoute === 'browse' ? 'browse' : 'installed');
+    const [view, setView] = useState<ExtensionView>(initialRoute === 'browse' ? 'browse' : 'installed');
     const [selection, setSelection] = useState<Selection | undefined>(() =>
         initialRoute === 'installed' || initialRoute === 'browse' ? undefined : { kind: 'core', id: initialRoute });
     const [error, setError] = useState('');
@@ -32,7 +33,7 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
         return () => { importGeneration.current++; };
     }, []);
 
-    const selectView = (next: View) => {
+    const selectView = (next: ExtensionView) => {
         importGeneration.current++;
         setView(next);
         setSelection(undefined);
@@ -51,9 +52,14 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
         setError('');
         requestAnimationFrame(() => {
             const target = returnTo.current;
-            (target?.isConnected ? target : view === 'browse' ? browseButton.current : installedButton.current)?.focus();
+            const fallback = view === 'browse' ? browseButton : installedButton;
+            (target?.isConnected ? target : fallback.current)?.focus();
         });
     };
+    const official = useOfficialPanels({
+        view, selected: selection?.kind === 'official' ? selection.id : undefined,
+        open: (id, trigger) => showDetail({ kind: 'official', id }, trigger), back
+    });
     const library = useExtensionLibrary({
         selected: selection?.kind === 'library' ? selection.item : undefined,
         open: (item, trigger) => showDetail({ kind: 'library', item }, trigger),
@@ -72,15 +78,22 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
     });
     const coreId = selection?.kind === 'core' ? selection.id : undefined;
     const archiveOpen = selection?.kind === 'backup';
-    const headingId = coreId ? 'core-extension-heading' : archiveOpen ? 'backup-history-heading' : library.detail?.headingId;
+    const headingId = coreId ? 'core-extension-heading' : archiveOpen ? 'backup-history-heading'
+        : official.detail?.headingId ?? library.detail?.headingId;
 
     return <div class="extensions" data-view={view} data-detail-open={headingId ? 'true' : undefined}>
         <div class="extensions__top">
             <nav class="extension-segments kx-segments" aria-label={t('Extension views')}>
                 <button ref={installedButton} type="button" aria-pressed={view === 'installed'}
-                    onClick={() => selectView('installed')}>{t('Installed')}</button>
+                    aria-label={t('Installed')} aria-describedby={official.count ? 'extension-update-description' : undefined}
+                    onClick={() => selectView('installed')}>
+                    {t('Installed')}
+                    {official.count > 0 && <span id="extension-update-description" class="extension-update-count">
+                        <span class="sr-only">{t('Available updates')} </span><span id="extension-update-count">{official.count}</span>
+                    </span>}
+                </button>
                 <button ref={browseButton} type="button" aria-pressed={view === 'browse'}
-                    onClick={() => selectView('browse')}>{t('Browse')}</button>
+                    onClick={() => selectView('browse')}>{t('Marketplace')}</button>
             </nav>
             {library.controls}
         </div>
@@ -88,18 +101,19 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
         {error && <p class="extension-error" role="alert">{error}</p>}
         <div class="extensions__layout">
             <div class="extensions__list">
-                {view === 'installed' ? <>
+                {official.first && official.list}
+                {view === 'installed' &&
                     <InstalledCoreExtensions model={model} selected={coreId}
                         onSelect={(id, trigger) => {
                             if (bundledPanels.page(id)) onOpenPage(id, trigger);
                             else showDetail({ kind: 'core', id }, trigger);
-                        }} />
-                    {library.installed}
-                </> : <>
+                        }} />}
+                {!official.first && official.list}
+                {view === 'installed' && library.installed}
+                {view === 'browse' && <>
                     {library.browse}
                     <BackupHistoryEntry model={model} selected={archiveOpen}
                         onOpen={trigger => showDetail({ kind: 'backup' }, trigger)} />
-                    <p class="extensions__empty muted">{t('No additional extensions available.')}</p>
                 </>}
             </div>
             {headingId && <section class="kx-card extensions__detail" ref={detail} aria-labelledby={headingId} tabIndex={-1}>
@@ -112,6 +126,7 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
                         selectView('browse');
                         requestAnimationFrame(() => browseButton.current?.focus());
                     }} />}
+                {official.detail?.content}
                 {library.detail?.content}
                 {archiveOpen && <BackupHistory model={model} heading={archiveHeading} />}
             </section>}

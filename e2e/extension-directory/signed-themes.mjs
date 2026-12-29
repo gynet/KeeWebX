@@ -146,7 +146,7 @@ try {
             await page.locator('#open-demo').click();
             await expect(page.locator('.entry-row').first()).toBeVisible();
             await openExtensions();
-            await button('Browse').click();
+            await button('Marketplace').click();
             expect(requestLog).toEqual([]);
 
             // A local pack with the same manifest ID has its own install identity.
@@ -157,7 +157,7 @@ try {
             await button('Install theme').click();
             await expect(button('Apply theme')).toBeVisible();
             if (await button('Back to extensions').isVisible()) await button('Back to extensions').click();
-            await button('Browse').click();
+            await button('Marketplace').click();
             await button('Browse community themes').click();
             const entryRow = page.getByRole('button', { name: /^Tide\s*Example Studio$/ });
             await expect(entryRow).toBeVisible();
@@ -168,7 +168,7 @@ try {
             await expect(page.getByText('Verified directory', { exact: true })).toBeVisible();
             await button('Install and apply').click();
             await button('Back to extensions').click();
-            await button('Browse').click();
+            await button('Marketplace').click();
             await button('Browse community themes').click();
             await page.getByRole('button', { name: /^Quartz\s*Quartz Studio$/ }).click();
             await button('Install theme').click();
@@ -179,7 +179,7 @@ try {
             const installed = page.getByRole('region', { name: 'Community themes', exact: true });
             await expect(installed.getByRole('button')).toHaveCount(3);
             await context.setOffline(false);
-            await button('Browse').click();
+            await button('Marketplace').click();
             active = rolledBack.directory;
             await button('Browse community themes').click();
             await expect(page.getByRole('alert')).toContainText('A newer theme directory was already verified.');
@@ -190,7 +190,7 @@ try {
             await button('Update and apply').click();
             await expect(page.getByRole('heading', { name: 'Tide refreshed' })).toBeVisible();
             if (await button('Back to extensions').isVisible()) await button('Back to extensions').click();
-            await button('Browse').click();
+            await button('Marketplace').click();
             active = withdrawn.directory;
             await button('Browse community themes').click();
             await expect(page.getByText('No matching community themes')).toBeVisible();

@@ -95,13 +95,19 @@ for (const width of [320, 390, 430]) {
         // Keyboard users must remain inside the drawer and return to its trigger.
         const localFileLink = navigation.getByRole('checkbox', { name: 'Link to local file', exact: true });
         const allItems = navigation.getByRole('button', { name: 'All items', exact: true });
-        const first = await localFileLink.isVisible() ? localFileLink : allItems;
+        const first = navigation.getByRole('button', { name: 'Extensions', exact: true });
         await first.focus();
         await expect(first).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await expect(toolbar.getByRole('button', { name: 'Database actions', exact: true })).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(first).toBeFocused();
+        await page.keyboard.press('Tab');
+        if (await localFileLink.isVisible() && await localFileLink.isEnabled()) {
+            await expect(localFileLink).toBeFocused();
+            await page.keyboard.press('Tab');
+        }
+        await expect(allItems).toBeFocused();
         await page.keyboard.press('Escape');
         await expectClosed();
 

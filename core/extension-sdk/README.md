@@ -1,8 +1,8 @@
 # KeeWebX Extension SDK
 
-Create data-only theme packs with JavaScript and Node.js 20 or later. In a KeeWebX build with theme import enabled, open **Extensions → Browse** to try the resulting `.kwx.json` file.
+Create data-only theme packs with JavaScript and Node.js 20 or later. In a KeeWebX build with theme import enabled, open **Extensions → Marketplace** to try the resulting `.kwx.json` file.
 
-For translations, use `parseLanguagePack(jsonText)` to validate a [bundled language pack](../../extensions/languages). The theme CLI and theme importer handle theme packages only.
+For translations, use `parseLanguagePack(jsonText)` to validate a [bundled language pack](../../extensions/languages). The local theme importer accepts only themes. Official maintainers can also [package signed downloads](#publish-official-language-and-theme-packs) for the marketplace.
 
 The preview SDK is available from a KeeWebX source checkout. Build and pack it with Bun and npm.
 
@@ -57,7 +57,7 @@ Treat the author field in a local file as a label. Theme files cannot request pe
 
 `--host-version` checks compatibility when you run `check`, `preview`, or `pack`. The option is independent of the SDK version. `pack` accepts repeated builds of identical bytes and rejects changed content at the same output path. Bump the pack version to produce a new artifact. The app also rejects downgrades and content changes at the same version precedence.
 
-On a host below a saved theme’s minimum version, KeeWebX uses the built-in palette and retains the installed package. A compatible host can use it again. Built-in extensions version with the app. The separately packaged browser clients retain their release versions.
+On a host below a saved theme’s minimum version, KeeWebX uses the built-in palette and retains the installed package. A compatible host can use it again. Built-in extensions version with the app. Official marketplace packs have their own release versions. The separately packaged browser clients retain their release versions.
 
 ## Serve a signed theme directory
 
@@ -76,3 +76,42 @@ npx --no-install kwx stage-directory catalog.json trusted-keys.json packages/ ex
 ```
 
 The command verifies the catalog and the bytes and manifests of its active packages. Build the app with `KEEWEBX_THEME_DIRECTORY_KEYS` set to the public key JSON printed by the command. Serve the staged `extensions/` directory on the app’s HTTPS origin. KeeWebX contacts it when someone chooses **Browse community themes**.
+
+## Publish official language and theme packs
+
+The official marketplace accepts reviewed translations and single light/dark theme pairs. Its signing key is separate from the community directory key. Only the official public keys pinned in the app build can authorize these downloads. Signing and staging run offline. The host denies permissions by default. Every official manifest must explicitly declare `"permissions": []` and receives no access to vaults or network APIs.
+
+### Prepare a release
+
+Build the SDK first. Run these commands in `core/extension-sdk` on the signing machine with a dedicated P-256 PEM private key kept outside the checkout and release directories. The examples are test fixtures. The Italian example intentionally leaves most messages in English.
+
+```sh
+node dist/cli.js pack-official examples/official-language.json --host-version 0.4.16
+node dist/cli.js pack-official examples/official-theme.json --host-version 0.4.16
+node dist/cli.js sign-official /offline/official-key.pem release-1 1 \
+  official.language.it-it-1.0.0.kwx.json official.theme.tide-1.0.0.kwx.json \
+  > official-public-keys.json
+```
+
+Use [the language manifest](examples/official-language.json) or [the theme manifest](examples/official-theme.json) as a template. Both formats require schema and API version 1, an empty `permissions` array, a stable semantic `version`, a display `name` and a single line of release `notes` up to 512 characters. Set `minHostVersion` if needed. Keep the ID stable across releases.
+
+- A language uses `official.language.<slug>` and a validated `LanguagePack` in `data`. Match the name and use a canonical locale such as `it-IT`. Review translations of sensitive prompts and preserve all substitutions.
+- A theme uses `official.theme.<slug>` and a `ThemePack` in `data`. Keep the inner package’s own ID, match the name, version and minimum host version, and supply one `theme.pair`.
+- Both commands read strict JSON. Extra fields, duplicate keys, executable contributions and permissions fail validation. `pack-official` copies the reviewed bytes to a versioned filename and refuses to replace a different file.
+
+### Stage and renew the catalog
+
+`sign-official` takes a key path, a new output directory, a positive sequence number and the full set of current package paths. It signs a 30-day catalog, verifies the signature and active packages, then writes `catalog.json` and `packages/<sha256>.kwx.json`. Standard output contains only the key ID to base64url SPKI public key mapping. The signing input is the UTF-8 prefix `KeeWebX official pack catalog v1\n` followed by the exact payload bytes.
+
+Build KeeWebX with `KEEWEBX_OFFICIAL_PACK_KEYS` set to the contents of `official-public-keys.json`. Serve the contents of `release-1/` under `/official-packs/` on the app’s HTTPS origin. Publish package files before switching `/official-packs/catalog.json`. Keep the private key offline.
+
+For each update, change the package version and release notes, run `pack-official` again and sign a new catalog. Increment the sequence for **every** signing, including renewal before expiry. Keep unchanged packages in the input list. Existing clients reject earlier sequences and a different payload at the same sequence. A pack release signed by an already trusted key needs no app rebuild.
+
+To withdraw a compromised release, include its SHA-256 digest in this and subsequent catalogs. Repeat `--withdraw` for each digest. For example, to keep Italian and withdraw Tide, run the following with `TIDE_SHA256` set to the digest in the old Tide filename.
+
+```sh
+node dist/cli.js sign-official /offline/official-key.pem release-2 2 \
+  official.language.it-it-1.0.0.kwx.json --withdraw "$TIDE_SHA256"
+```
+
+The SDK also exports `parseOfficialPack` for structural validation. For downloaded content, call `verifyOfficialCatalog` with the trusted keys and last verified checkpoint, then pass an entry from that catalog and the original package bytes to `verifyOfficialPack`.

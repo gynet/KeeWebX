@@ -3,8 +3,8 @@ import { compactTagLimit } from '../../core/ui/src/tag-index';
 
 test.use({ serviceWorkers: 'block' });
 
-async function openTags(page: Page, width: number) {
-    await page.setViewportSize({ width, height: width < 760 ? 720 : 900 });
+async function openTags(page: Page, width: number, height = width < 760 ? 720 : 900) {
+    await page.setViewportSize({ width, height });
     await page.goto('/next.html?demo=1');
     await expect(page.locator('.entry-row').first()).toBeVisible();
     if (width < 760) await page.getByRole('button', { name: 'Browse vault', exact: true }).click();
@@ -13,9 +13,16 @@ async function openTags(page: Page, width: number) {
 
 for (const width of [320, 1280]) {
     test(`tag search keeps a rare selection available after collapsing at ${width}px`, async ({ page }) => {
-        const tags = await openTags(page, width);
+        const tags = await openTags(page, width, 720);
+        const heading = page.getByRole('heading', { name: 'Groups', exact: true });
+        const groups = page.locator('#vault-sidebar-content .side__section-header').filter({ has: heading });
+        await expect(heading).toBeVisible();
+        await expect(groups.getByRole('button', { name: 'Manage groups', exact: true })).toHaveText('Manage');
         const chips = tags.locator('button.tag');
         await expect(chips).toHaveCount(compactTagLimit);
+        // The six demo tags fit above the desktop toolbar. A narrow drawer may need to scroll.
+        if (width === 320) await chips.last().scrollIntoViewIfNeeded();
+        await expect(chips.last()).toBeInViewport({ ratio: 1 });
         const popular = await tags.locator('.tag-cloud__name').allTextContents();
         const all = tags.getByRole('button', { name: 'All tags', exact: true });
         await all.click();

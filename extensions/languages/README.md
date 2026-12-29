@@ -9,11 +9,22 @@ You can switch while offline or while editing an entry. Switching updates the
 interface and the document language. It leaves the contents of your vault and
 unsaved draft in their original language.
 
-Every official language has one JSON file in `packs/`. The English pack has
+## Install an official language
+
+Where available, open **Extensions → Marketplace**, choose a language and
+select **Install**, then **Use language**. Enabled packs appear in both selectors
+and work offline. Under **Extensions → Installed**, you can review updates or
+turn off **Automatic updates** for a pack.
+
+If you selected a language explicitly, disabling or uninstalling it restores English.
+**Browser language** continues to follow the browser’s preferences among the
+remaining languages. Missing messages always use the English source text.
+
+## Add a bundled language
+
+Every bundled language has one JSON file in `packs/`. The English pack has
 an empty `messages` object because the lookup keys already contain the English
 text. This keeps a single copy of the source text in the app.
-
-## Add a language
 
 1. Copy [packs/es-ES.json](packs/es-ES.json) to a new file under `packs/`, such
    as `it-IT.json`. Set `locale` to the matching language tag and `name` to the
@@ -46,9 +57,10 @@ compare all catalogs and check their registration.
 
 Language packs contain text for sensitive prompts, including unlock and sharing
 decisions. Reviewers should verify the meaning of those prompts in addition to
-running the automated checks. KeeWebX bundles reviewed packs with the app
-and updates them together. The selector reads local data and needs no download.
-The theme importer accepts only themes. There is no runtime language upload or
-executable translation plugin.
+running the automated checks. Bundled languages update with KeeWebX.
+The [SDK publishing guide](../../core/extension-sdk/README.md#publish-official-language-and-theme-packs)
+explains how maintainers release additional languages through a signed catalog.
+A download cannot replace a bundled locale. The host accepts translation data
+with no permissions. Local theme import accepts only themes.
 
 The separately installed Connect browser client keeps its own message catalogs.

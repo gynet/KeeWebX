@@ -15,12 +15,30 @@ const historyPreviewUntil = historyPreview ? Date.parse(historyPreview) : null;
 if (historyPreview && !Number.isFinite(historyPreviewUntil)) {
     throw new Error('KEEWEBX_BACKUP_HISTORY_PREVIEW_UNTIL must be a timestamp with a timezone');
 }
-const themeDirectoryKeys = JSON.parse(process.env.KEEWEBX_THEME_DIRECTORY_KEYS || '{}');
-if (!themeDirectoryKeys || Array.isArray(themeDirectoryKeys) || typeof themeDirectoryKeys !== 'object' ||
-    Object.entries(themeDirectoryKeys).some(([id, key]) => !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
-        typeof key !== 'string' || key.length > 250 || !/^[a-zA-Z0-9_-]+$/.test(key))) {
-    throw new Error('KEEWEBX_THEME_DIRECTORY_KEYS must contain public P-256 keys in base64url SPKI form');
+/** Validate the exact public encoding before inlining anything into the app.
+ * @param {unknown} value */
+function isPublicRoot(value) {
+    if (typeof value !== 'string' || value.length > 250 || !/^[a-zA-Z0-9_-]+$/.test(value)) return false;
+    try {
+        const key = require('node:crypto').createPublicKey({
+            key: Buffer.from(value, 'base64url'), type: 'spki', format: 'der'
+        });
+        return key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1' &&
+            key.export({ type: 'spki', format: 'der' }).toString('base64url') === value;
+    } catch { return false; }
 }
+/** @param {string} setting */
+function trustRoots(setting) {
+    const keys = JSON.parse(process.env[setting] || '{}');
+    if (!keys || Array.isArray(keys) || typeof keys !== 'object' ||
+        Object.entries(keys).some(([id, key]) => !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
+            !isPublicRoot(key))) {
+        throw new Error(setting + ' must contain public P-256 keys in base64url SPKI form');
+    }
+    return keys;
+}
+const themeDirectoryKeys = trustRoots('KEEWEBX_THEME_DIRECTORY_KEYS');
+const officialPackKeys = trustRoots('KEEWEBX_OFFICIAL_PACK_KEYS');
 const browserConnections = process.env.KEEWEBX_NEW_EXTENSION !== '0';
 const offlineEnabled = !process.env.KEEWEBX_STORAGE_NAMESPACE;
 const bridgeDir = path.resolve(rootDir, '../../extensions/connect/bridge');
@@ -143,6 +161,7 @@ module.exports = (env, argv) => {
                 __KW_BACKUP_HISTORY_PREVIEW_UNTIL__: JSON.stringify(historyPreviewUntil),
                 __KW_THEME_PACK_IMPORT__: process.env.KEEWEBX_THEME_PACK_IMPORT === '1',
                 __KW_THEME_DIRECTORY_KEYS__: JSON.stringify(themeDirectoryKeys),
+                __KW_OFFICIAL_PACK_KEYS__: JSON.stringify(officialPackKeys),
                 __KEEWEBX_CONNECT_INSTALLER_VERSION__: JSON.stringify(connectInstallerVersion),
                 __KEEWEBX_HOSTED_APP_UPDATES__: process.env.KEEWEBX_HOSTED_APP_UPDATES === '1',
                 __KEEWEBX_TEST_APP_UPDATES__: process.env.KEEWEBX_TEST_APP_UPDATES === '1',

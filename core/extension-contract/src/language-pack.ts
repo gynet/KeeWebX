@@ -22,7 +22,13 @@ function placeholders(text: string): string {
     return (text.match(tokens) ?? []).join('');
 }
 
-/** Validate source files before bundling. This is not a runtime plugin loader. */
+export function languageLocale(locale: unknown): asserts locale is string {
+    if (typeof locale !== 'string' || !/^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2}|-\d{3})?$/.test(locale)) {
+        throw new ExtensionDataError('schema', 'Use a language tag such as es-ES.');
+    }
+}
+
+/** Validate a data-only translation dictionary. */
 export function parseLanguagePack(text: string): LanguagePack {
     const fields = objectFields(parseExtensionJson(text, languagePackLimit),
         ['schemaVersion', 'apiVersion', 'locale', 'name', 'messages']);
@@ -30,9 +36,7 @@ export function parseLanguagePack(text: string): LanguagePack {
         throw new ExtensionDataError('version', 'Unsupported language pack version.');
     }
     const { locale, name, messages } = fields;
-    if (typeof locale !== 'string' || !/^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2}|-\d{3})?$/.test(locale)) {
-        throw new ExtensionDataError('schema', 'Use a language tag such as es-ES.');
-    }
+    languageLocale(locale);
     if (typeof name !== 'string' || !name || name !== name.trim() || name.length > 64 || controls.test(name) || /[\t\n]/.test(name)) {
         throw new ExtensionDataError('schema', 'Invalid language name.');
     }

@@ -5,13 +5,15 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { extensionApiVersion, sdkVersion, serializeExtension, themePackSchemaVersion } from './index';
-import { directoryEntry, signDirectory, stageDirectory } from './directory-tools';
+import { directoryEntry, readOfficial, signDirectory, signOfficial, stageDirectory } from './directory-tools';
 import { validateThemePack, type ThemeColors, type ThemePack } from '../../extension-contract/src/theme-pack';
 
 const usage = 'kwx --version | kwx init author.theme\n' +
     'kwx <check|preview|pack> [extension.mjs] [--host-version <version>]\n' +
     'kwx directory-entry <theme.kwx.json> <publisher> | kwx sign-directory <index.json> <key.pem> <catalog.json>\n' +
-    'kwx stage-directory <catalog.json> <trusted-keys.json> <packages-dir> <output-dir>';
+    'kwx stage-directory <catalog.json> <trusted-keys.json> <packages-dir> <output-dir>\n' +
+    'kwx pack-official <manifest.json> [--host-version <version>]\n' +
+    'kwx sign-official <key.pem> <output-dir> <sequence> [packs...] [--withdraw <sha256>]';
 const exampleDark: ThemeColors = {
     bg: '#10212B', text: '#F1F8FA', muted: '#B3C6CE', accent: '#76DBCB', accentText: '#0D2524', error: '#FF9494'
 };
@@ -56,7 +58,7 @@ function preview(pack: ThemePack): string {
         '</p>' + previews.join('') + '</main></html>\n';
 }
 
-async function writePack(filename: string, contents: string) {
+async function writePack(filename: string, contents: string | Uint8Array) {
     const directory = await mkdtemp('.kwx-pack-');
     const temporary = join(directory, 'extension.kwx.json');
     try {
@@ -88,6 +90,16 @@ async function main(args: string[]) {
         console.log(sdkVersion);
         return;
     }
+    if (command === 'sign-official') {
+        const { positionals, values } = parseArgs({
+            args: args.slice(1), options: { withdraw: { type: 'string', multiple: true } }, allowPositionals: true
+        });
+        const [keyPath, output, sequence, ...paths] = positionals;
+        if (positionals.length < 3 || !/^[1-9]\d*$/.test(sequence)) throw new Error(usage);
+        const keys = await signOfficial(keyPath, output, Number(sequence), paths, values.withdraw);
+        console.log(JSON.stringify(keys));
+        return;
+    }
     if (command === 'directory-entry' && args.length === 3) {
         console.log(JSON.stringify(await directoryEntry(input, args[2]), null, 2));
         return;
@@ -108,11 +120,19 @@ async function main(args: string[]) {
         console.log('Created extension.mjs');
         return;
     }
-    if (!['check', 'preview', 'pack'].includes(command)) throw new Error(usage);
+    if (!['check', 'preview', 'pack', 'pack-official'].includes(command)) throw new Error(usage);
     const { positionals, values } = parseArgs({
         args: args.slice(1), options: { 'host-version': { type: 'string' } }, allowPositionals: true
     });
     if (positionals.length > 1) throw new Error(usage);
+    if (command === 'pack-official') {
+        if (!positionals.length) throw new Error(usage);
+        const { data, pack } = await readOfficial(positionals[0], values['host-version']);
+        const filename = pack.id + '-' + pack.version + '.kwx.json';
+        await writePack(filename, data);
+        console.log(filename);
+        return;
+    }
     const source = await import(pathToFileURL(resolve(positionals[0] ?? 'extension.mjs')).href);
     const pack = validateThemePack(source.default, values['host-version']);
     if (command === 'check') {

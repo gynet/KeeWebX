@@ -81,13 +81,17 @@ for (const mobile of [false, true]) test.describe(mobile ? 'Settings tabs at 320
         if (mobile) {
             await expect(launcher).toBeHidden();
             await page.getByRole('button', { name: 'Browse vault', exact: true }).tap();
-            const drawer = page.locator('#vault-navigation');
-            await expect(drawer.getByRole('button', { name: 'Extensions', exact: true })).toBeInViewport();
-            await expect(drawer.locator(':scope > :last-child')).toHaveAttribute('id', 'open-extensions');
-        } else {
-            await expect(launcher.locator('.nav-row__label')).toBeVisible();
-            expect(await launcher.evaluate(button => button.nextElementSibling?.classList.contains('side__foot'))).toBe(true);
+        }
+        const content = page.locator('#vault-sidebar-content');
+        await expect(page.locator('#open-extensions')).toHaveCount(1);
+        await expect(content.locator('#open-extensions')).toBeInViewport({ ratio: 1 });
+        await expect(launcher.locator('.nav-row__label')).toBeVisible();
+        const allItems = content.getByRole('button', { name: 'All items', exact: true });
+        expect((await launcher.boundingBox())!.y).toBeLessThan((await allItems.boundingBox())!.y);
+        if (!mobile) {
             await page.getByRole('button', { name: 'Collapse folders panel', exact: true }).click();
+            await expect(page.locator('#open-extensions')).toHaveCount(1);
+            await expect(page.locator('.sidebar-rail #open-extensions')).toBeInViewport({ ratio: 1 });
             await expect(launcher.locator('.nav-row__label')).toBeHidden();
             await expect(launcher.locator('svg')).toBeVisible();
         }

@@ -1,8 +1,8 @@
 # Bundled extension panels
 
-The installed list, settings shortcuts and panel detail view read one registry.
-A panel ships with the app. The [public SDK](../../extension-sdk/README.md)
-supports theme authoring and validation of bundled language packs.
+The installed list, settings shortcuts and panel detail view share a registry
+of built-in panels. These panels ship with the app. Optional official packs
+supply data to Languages and Themes through a [separate registry](../src/extension-host/official-registry.ts).
 
 ## What the host provides
 
@@ -11,7 +11,7 @@ supports theme authoring and validation of bundled language packs.
 | [PanelContribution](../src/extension-host/panel-contribution.ts) | A stable ID, display metadata, a settings component and an optional shortcut. The app owns focus, Back and navigation. |
 | [RemoteStorage and LinkedStorage](../src/extension-host/storage-contribution.ts) | Providers supply connection forms, file access checks, error presentation and write-back. The app combines a remote connection with the vault credentials only when it calls the vault API. |
 | [SyncContribution](../src/extension-host/sync-contribution.ts) | The app starts a single runtime. The Mesh extension supplies per-vault status, conflicts, sharing and device discovery. Before unlock, the host checks only whether a stored sync record exists. |
-| [Language catalog](../src/extension-host/bundled-languages.ts) | The host binds reviewed [language packs](../../../extensions/languages) before the first render. Appearance and the Languages panel use the same preference. |
+| [Language catalog](../src/extension-host/bundled-languages.ts) | The host binds bundled [language packs](../../../extensions/languages) before the first render, then adds verified, enabled downloads. Both selectors share one preference. |
 | [Workspace runtime](../src/extension-host/workspace-runtime.tsx) | The app mounts Connect prompts and theme subscriptions once. Connect manages its sessions. The app can cancel pending prompts at lock. |
 | [LibraryHost and LibraryViews](../src/extension-host/library-contribution.ts) | The host places controls, lists and details and ignores stale previews. The theme extension handles parsing, signature checks, previews and removal. |
 
@@ -36,14 +36,29 @@ encodes one QR image off the main thread. A browser may suspend the whole page. 
 The [service worker](single-app.md#platform-and-upgrade-boundaries) caches
 the app and stages updates. It never runs Mesh in the background.
 
-The app and all built-in extensions ship together. Keep each feature's saved
-settings across upgrades, including a disabled switch. A package version in
-the list is informational. The separately installed Connect browser client,
-userscript and Headless process each have their own release.
+Built-in extensions, including Mesh, update with the app. Preserve their
+settings across upgrades, including disabled switches. The Connect browser
+client, userscript and Headless process each have their own release.
 
-Opening **Extensions → Browse** is a user action. Directory lookup, file
-preview and installation require explicit steps. An app upgrade must never
-silently replace an imported theme. The public SDK has no automatic updater.
+**Extensions → Marketplace** lists optional official language and theme packs
+when the build includes trusted keys and runs on HTTPS or localhost. The
+[host](../src/extension-host/official-runtime.ts) automatically updates enabled
+packs by default. Disable a pack to stop using it, or turn off **Automatic updates**
+to keep using the installed version.
+
+**Extensions → Installed** shows available updates. **Check for updates**
+refreshes the signed catalog. **Update** installs a compatible release.
+**Roll back** restores the previous verified copy and turns off automatic
+updates for that pack.
+
+Catalog expiry blocks new installations and updates. Verified installed
+copies still work offline. If the active version is damaged or withdrawn,
+the host tries the previous verified copy. With no usable copy it drops the
+pack and falls back to an available language or the previous local or built-in palette. See the
+[SDK publishing guide](../../extension-sdk/README.md#publish-official-language-and-theme-packs).
+
+Community directory lookup, local file preview and installation require
+explicit steps. App and official pack updates leave imported themes alone.
 
 Run `bun run check:boundaries` after changing a binding. A screen must not
 import provider UI directly. Add a typed capability to the host and test the
