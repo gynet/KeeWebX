@@ -32,6 +32,8 @@ for (const width of [1280, 390, 320]) test(`New default and essential actions at
     await activateDatabaseAction(page, /^Save /);
     await page.keyboard.press('Escape');
     await expect(page.locator('#sync-state')).toHaveText('Up to date');
+    // Desktop reveals the group action on hover. Narrow screens expose it directly.
+    if (width >= 761) await nav.getByRole('button', { name: 'Work', exact: true }).hover();
     await nav.getByRole('button', { name: 'Manage Work', exact: true }).click();
     const groups = page.getByRole('dialog', { name: 'Groups', exact: true });
     await groups.getByRole('button', { name: 'Rename group', exact: true }).click();
