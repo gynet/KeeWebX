@@ -108,11 +108,18 @@ for branch selection, interrupted sharing and later saves.
 
 ## Concurrent editing
 
-Each group uses a separate runner per editor. One editor saves the common
-baseline. All participants check that their commit and baseline agree before
-editing the same entry offline. Each writes a different title, then imports
-all other branches. The first restart checks that each participant still
-has its own primary file and all concurrent branches.
+Each editor runs on a separate machine. After building, each group of three
+or four editors waits for all its runners to reach the same step in the
+current Actions attempt. This wait has its own
+15-minute limit and stops early if a group member fails during setup.
+Playwright and the five-minute message deadlines start only after the group
+is ready.
+
+One editor saves the common baseline. All participants check that their
+commit and baseline agree before editing the same entry offline. Each
+writes a different title, then imports all other branches. The first
+restart checks that each participant still has its own primary file and
+all concurrent branches.
 
 Editor zero reviews and merges one branch at a time. The last editor
 receives the second merge before its parent. It must keep its own file
@@ -127,8 +134,9 @@ history. These groups exchange immutable snapshots without acknowledging
 pending uploads. The two-editor tests exercise delivery and receipts.
 
 The runners exchange one-day artifacts named by run, attempt, group size,
-editor and stage. A group requires simultaneous runners. Rerun the whole
-workflow if a peer fails so that everyone uses the same attempt.
+editor and stage. If the entire group failed, use **Re-run failed jobs**
+to keep successful groups out of the retry. Rerunning a single editor
+cannot reuse messages from an earlier attempt.
 
 ## Optional cloud transport
 

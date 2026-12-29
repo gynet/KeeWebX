@@ -136,6 +136,11 @@ jobs:
           cp e2e/exchange/upload.mjs "$RUNNER_TEMP/sdk/"
       - if: matrix.browser != ''
         run: bun run build:e2e:pair
+      - name: Wait for editor runners
+        if: matrix.size
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun --no-install e2e/exchange/wait-for-editors.ts
       - name: Run the remote half of the storage test
         env:
           GH_TOKEN: ${{ github.token }}
@@ -153,7 +158,8 @@ jobs:
     env:
       EXCHANGE_SIZE: ${{ matrix.size }}
       EXCHANGE_INDEX: ${{ matrix.index }}
-    timeout-minutes: 22
+    # Preserve the original 22 minutes for setup and testing after up to 15 minutes of runner skew.
+    timeout-minutes: 37
     strategy:
       fail-fast: false
       matrix:
