@@ -337,6 +337,25 @@ test('a stalled discovery socket can recover without restarting an established R
     }
 });
 
+test('new discovery rooms keep the healthy relay and its original number when another is throttled', async () => {
+    const relays = ['wss://limited.example', 'wss://working.example'];
+    const [limited, working] = relays.map(url => Object.assign(new EventTarget(), { url: url + '/', readyState: 1 }));
+    sockets = { limited, working };
+    const room = trystero.open({ ...address, relays }, events);
+    try {
+        expect(latest.config.relayConfig.urls).toEqual(relays);
+        limited.dispatchEvent(new MessageEvent('message', { data: '["CLOSED","test","rate-limited: wait"]' }));
+    } finally { await room.close(); }
+    const report = mock<DiscoveryReporter>(() => {});
+    const off = onBrowserDiscovery(report);
+    const retry = trystero.open({ ...address, room: nonce(), relays }, events);
+    try {
+        expect(latest.config.relayConfig.urls).toEqual([relays[1]]);
+        working.dispatchEvent(new MessageEvent('message', { data: '["OK","test",true,""]' }));
+        expect(report).toHaveBeenCalledWith('accepted', 2);
+    } finally { off(); await retry.close(); sockets = {}; }
+});
+
 test('browser discovery reports only relay ordinals on the default adapter and stops on unsubscribe', async () => {
     const socket = sockets.current = Object.assign(new EventTarget(), { url: 'wss://example.org/', readyState: 1 });
     const receive = (data: string) => socket.dispatchEvent(new MessageEvent('message', { data }));

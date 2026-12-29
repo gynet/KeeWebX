@@ -225,7 +225,7 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                                 {lastSeen ? <LastSeen at={lastSeen} /> : null}
                             </span>
                             <small data-presence={status} title={statusLabel(status)}>
-                                {status === 'online' ? t('Online') : t('Offline')}
+                                {statusLabel(status)}
                             </small>
                             <button type="button" class="link mesh-more" aria-label={t('Device options for {}', name)}
                                 aria-expanded={open} onClick={() => expand(open ? undefined : device.key)}>

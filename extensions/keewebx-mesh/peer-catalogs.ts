@@ -93,7 +93,9 @@ export class PeerCatalogs {
         for (const link of this.roster.links()) void link.channel.rename(name).catch(() => {});
     }
 
-    status(key: string): SessionPresence { return this.roster.status(key); }
+    status(key: string, detailed = false): SessionPresence {
+        return detailed ? this.roster.activity(key) : this.roster.status(key);
+    }
     lastSeen(device: Device) { return this.sightings.get(device); }
     onLastSeen(listener: () => void) { return this.sightings.subscribe(listener); }
     version(device: Device) { return this.versions.get(device); }

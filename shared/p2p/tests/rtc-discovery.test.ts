@@ -21,9 +21,9 @@ function relay(address = url, state = 1) {
 
 function fixture(...initial: ReturnType<typeof relay>[]) {
     const sockets = Object.fromEntries(initial.map(socket => [socket.url, socket]));
-    const { watch, policy } = createDiscoveryWatch(() => sockets as unknown as Record<string, WebSocket>);
+    const { watch, policy, health, available } = createDiscoveryWatch(() => sockets as unknown as Record<string, WebSocket>);
     const report = mock<DiscoveryReporter>(() => {});
-    return { sockets, watch, policy, report };
+    return { sockets, watch, policy, report, health, available };
 }
 
 test('one timer observes shared URLs, protects active relays and releases the last waiter', () => {
@@ -243,10 +243,11 @@ test('an opening socket waits and a rate-limited service keeps its budget across
     const restart = watch([url, other]);
     expect(policy.cooldownMs(['wss://relay.example'])).toBe(60_000);
     sockets[url].receive('["OK","id",false,"rate-limited: example"]');
-    expect(policy.cooldownMs([url, other])).toBe(120_000);
+    expect(policy.cooldownMs([url])).toBe(120_000);
+    expect(policy.cooldownMs([url, other])).toBe(0);
     expect(policy.cooldownMs([other])).toBe(0);
-    expect(policy.reserveEarlyRefresh([url, other])).toBe(false);
-    expect(policy.reserveEarlyRefresh([other])).toBe(true);
+    expect(policy.reserveEarlyRefresh([url, other])).toBe(true);
+    expect(policy.reserveEarlyRefresh([other])).toBe(false);
     advance(90);
     expect(policy.reserveEarlyRefresh([url])).toBe(false);
     restart();
@@ -351,5 +352,36 @@ test('a new socket on a rate-limited service keeps the cooldown even on reuse', 
     advance(120);
     expect(next.close).not.toHaveBeenCalled();
     reuse();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+test('a refused or limited relay does not block a usable relay or change its diagnostic number', () => {
+    const first = relay(), second = relay(other);
+    const { watch, health, available, report, policy } = fixture(first, second);
+    const configured = [url, other];
+    const stop = watch(configured);
+    first.receive('["OK","id",false,"blocked"]');
+    expect(health(url)).toBe('rejected');
+    expect(health(other)).toBe('connected');
+    expect(available(configured)).toEqual([other]);
+    first.receive('["OK","id",true,""]');
+    expect(available(configured)).toEqual(configured);
+    first.receive('["CLOSED","id","rate-limited: example"]');
+    expect(health(url)).toBe('rate_limited');
+    const stopNew = watch(available(configured), report, configured);
+    second.receive('["OK","id",true,""]');
+    expect(report).toHaveBeenCalledWith('accepted', 2);
+    expect(first.close).not.toHaveBeenCalled();
+    expect(second.close).not.toHaveBeenCalled();
+    advance(5);
+    second.receive('["OK","id",false,"blocked"]');
+    expect(policy.cooldownMs(configured)).toBe(55_000);
+    expect(available(configured)).toEqual(configured);
+    advance(55);
+    expect(available(configured)).toEqual([url]);
+    advance(5);
+    expect(available(configured)).toEqual(configured);
+    stopNew(); stop();
+    expect(health(url)).toBe('idle');
     expect(jest.getTimerCount()).toBe(0);
 });

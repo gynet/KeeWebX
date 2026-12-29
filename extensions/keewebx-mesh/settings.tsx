@@ -311,22 +311,24 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
     const grant = sync.turn;
     const stopTurn = () => sync.directOnly();
     const [networkOpen, setNetworkOpen] = useState(false);
-    const [draft, setDraft] = useState<ReturnType<typeof serviceFields>>();
+    const [draft, setDraft] = useState<ReturnType<typeof serviceFields> & { preset?: boolean }>();
     const fields = draft ?? serviceFields(network);
     useEffect(() => sync.subscribe(() => repaint(n => n + 1)), [sync]);
     const [saved, setSaved] = useState(false);
     const suggestedRelay = enabled && canManageDevices && !draft && !grant && !setupBusy && !sync.deviceSetupActive &&
         suggestedDiscoveryRelay(network);
-    function editServices(next: ReturnType<typeof serviceFields>) {
+    function editServices(next: ReturnType<typeof serviceFields>, preset = false) {
         const current = serviceFields(network);
-        setDraft(next.relays === current.relays && next.stun === current.stun ? undefined : next);
+        setDraft(next.relays === current.relays && next.stun === current.stun &&
+            !(preset && sync.config.discoverySource === 'custom') ? undefined : { ...next, preset });
         setSaved(false);
         setError(false);
     }
     // Enabling applies the visible draft. Pausing must work even with invalid addresses.
     function configure(on: boolean, changes = on ? draft : undefined) {
         try {
-            sync.configure(on, changes ? parseServices(changes) : network);
+            sync.configure(on, changes ? parseServices(changes) : network,
+                changes ? (changes.preset ? 'default' : 'custom') : undefined);
             if (changes) setDraft(undefined);
             setSaved(!!changes);
             setError(false);
@@ -438,12 +440,12 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
                     }}>
                         {t('Save connection settings')}
                     </button>
-                    <button type="button" class="link" onClick={() => editServices(serviceFields(defaultNetwork()))}>
+                    <button type="button" class="link" onClick={() => editServices(serviceFields(defaultNetwork()), true)}>
                         {t('Restore defaults')}
                     </button>
                 </div>
             </details>
-            <NetworkDiagnostics turnAllowed={!!grant} />
+            <NetworkDiagnostics turnAllowed={!!grant} relays={network.relays} />
         </Card>
         {leave}
         <HeadlessInfo />

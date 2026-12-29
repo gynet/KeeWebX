@@ -1825,3 +1825,22 @@ test('a saved rename replaces only its pinned offer on both browser and Headless
         }
     } finally { detach(); }
 });
+
+test('legacy discovery upgrades persist once and editing back to two relays survives pause and reload', () => {
+    const old = { relays: ['wss://relay.damus.io', 'wss://nos.lol'], stun: ['stun:stun.l.google.com:19302'] };
+    let data = JSON.stringify({ enabled: false, network: old });
+    const writes: string[] = [];
+    storage.getItem.mockImplementation(() => data);
+    storage.setItem.mockImplementation((...args: string[]) => { writes.push(data = args[1]); });
+    const sync = profile();
+    expect(sync.config.enabled).toBe(false);
+    expect(sync.config.network.relays).toEqual([...old.relays, 'wss://relay.primal.net']);
+    sync.reloadPreferences();
+    expect(writes).toHaveLength(1);
+    sync.configure(true, old, 'custom');
+    sync.configure(false, sync.config.network);
+    sync.reloadPreferences();
+    expect(sync.config.network).toEqual(old);
+    expect(JSON.parse(data).discoverySource).toBe('custom');
+    expect(sync.config.enabled).toBe(false);
+});

@@ -411,6 +411,36 @@ test('paired browsers keep exchanging heartbeats outside Mesh without sharing a 
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
+test('old browser discovery upgrades once and a deliberate removal survives reload', async ({ page }) => {
+    const old = ['wss://relay.damus.io', 'wss://nos.lol'];
+    const stun = ['stun:stun.l.google.com:19302'];
+    const server = relay();
+    await server.install(page.context());
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto('/next.html');
+    await page.evaluate(network => {
+        localStorage.setItem('deviceSync.v1', JSON.stringify({ enabled: false, network }));
+    }, { relays: old, stun });
+    async function settings() {
+        await page.reload();
+        await button(page, 'Set up Mesh').click();
+        await selectMeshTab(page, 'Settings');
+        await page.getByText('Advanced settings', { exact: true }).click();
+        await expect(page.getByLabel('Enable device sync')).not.toBeChecked();
+        await expect(page.getByLabel('STUN servers (stun:)')).toHaveValue(stun[0]);
+        return page.getByLabel('Device discovery relays (wss://)');
+    }
+    const relays = await settings();
+    await expect(relays).toHaveValue([...old, 'wss://relay.primal.net'].join('\n'));
+    await page.getByText('Network diagnostics', { exact: true }).click();
+    await expect(page.locator('[data-relay-state="idle"]')).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await relays.fill(old.join('\n'));
+    await button(page, 'Save connection settings').click();
+    await expect(await settings()).toHaveValue(old.join('\n'));
+    expect(server.addresses.size).toBe(0);
+});
+
 test('enabling uses the displayed services and changing them releases the old relay', async ({ browser, baseURL }) => {
     const server = relay();
     const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
@@ -488,6 +518,9 @@ test('enabling uses the displayed services and changing them releases the old re
         await button(p, 'Invite device Show QR code').click();
         await expect.poll(() => [...server.clients.keys()].map(ws => ws.url()).sort())
             .toEqual(initial[0].split('\n').map(url => new URL(url).href).sort());
+        await expect(toggle).toBeDisabled();
+        await button(p, 'Cancel').click();
+        await expect(toggle).toBeEnabled();
         await toggle.uncheck();
         await expect.poll(() => server.clients.size).toBe(0);
     } finally { await context.close(); }

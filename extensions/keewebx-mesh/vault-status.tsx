@@ -318,13 +318,15 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
 
 export function nodePresence(model: AppModel, key: string): Presence {
     const sync = runtime(model);
-    return presence(sync.config.enabled, navigator.onLine === false, sync.peerSessions.status(key));
+    return presence(sync.config.enabled, navigator.onLine === false, sync.peerSessions.status(key, true));
 }
 
 export function statusLabel(status: Presence) {
     switch (status) {
         case 'online': return t('Online');
+        case 'discovering': return t('Discovering…');
         case 'connecting': return t('Connecting…');
+        case 'failed': return t('Connection failed');
         case 'offline': return t('This browser is offline');
         case 'paused': return t('Sync paused');
         case 'disconnected': return t('Not connected');

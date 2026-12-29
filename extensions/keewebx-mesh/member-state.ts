@@ -4,7 +4,7 @@ export const browserKinds = ['desktop', 'mobile'] as const;
 type BrowserKind = typeof browserKinds[number];
 export type MemberKind = BrowserKind | 'headless';
 export type MemberLabel = { kind: BrowserKind | undefined } | { name: string };
-export type SessionPresence = 'online' | 'connecting' | 'disconnected';
+export type SessionPresence = 'online' | 'connecting' | 'disconnected' | 'discovering' | 'failed';
 export type Presence = SessionPresence | 'paused' | 'offline';
 
 export const memberNameLimit = 50;

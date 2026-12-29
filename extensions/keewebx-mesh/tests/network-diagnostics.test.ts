@@ -23,6 +23,7 @@ mock.module('../connection-log', () => ({
     connectionLog: { summary: () => text, clear: () => publish(''), subscribe: subscribe(logs) }
 }));
 mock.module('@keewebx/p2p/browser', () => ({
+    discoveryRelayHealth: (url: string) => url.includes('slow') ? 'rate_limited' : 'rejected',
     rtcDiagnostics: {
         snapshot: () => ({ route, discovery: 'online', webrtc: true, local: 'host', remote: 'host' }),
         subscribe: subscribe(paths)
@@ -59,7 +60,7 @@ beforeEach(async () => {
         if (tag === 'textarea') Object.assign(el, { value: '', readOnly: false, focus() {}, select });
         return el;
     };
-    await act(() => render(h(NetworkDiagnostics, { turnAllowed: true }), root));
+    await act(() => render(h(NetworkDiagnostics, { turnAllowed: true, relays: ['wss://slow.test/private', 'wss://other.test'] }), root));
 });
 afterEach(async () => {
     await act(() => render(null, root));
@@ -76,6 +77,11 @@ test('opening discovery alone never reports a device path and collapsed diagnost
     expect(root.getElementsByTagName('dt')[1].textContent).toBe('Discovery service');
     expect(root.getElementsByTagName('dd')[1].textContent).toBe('Connected');
     expect(root.textContent).toContain('No active connection');
+    expect(root.textContent).toContain('Discovery relay');
+    expect(root.textContent).not.toContain('slow.test');
+    expect(root.textContent).not.toContain('/private');
+    expect(root.textContent).toContain('Rate limited');
+    expect(root.textContent).toContain('Rejected');
     expect(root.textContent).toContain('check Connection path and the Devices tab');
     await act(() => { route = 'direct'; paths.forEach(listener => listener()); });
     expect(root.textContent).toContain('Connected directly');

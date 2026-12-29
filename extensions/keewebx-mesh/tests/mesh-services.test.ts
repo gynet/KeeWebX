@@ -1,28 +1,29 @@
 import { test, expect } from 'bun:test';
-import { defaultNetwork, parseServices, readPreferences, serviceFields, savedNetwork } from '../services';
+import { defaultNetwork, parseServices, serviceFields, savedNetwork } from '../services';
+import { readDiscoveryPreferences } from '../discovery-preferences';
 import { suggestedTurnUrl } from '../turn-suggestion';
 import { defaultDiscoveryRelays, suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
 
 test('first start, storage denial and corrupt settings cannot enable public services', () => {
     const paused = { enabled: false, network: defaultNetwork() };
     for (const value of [null, '', 'null', '{', 'true', '{"enabled":true}', '{"enabled":true,"network":{"relays":[],"stun":[]}}']) {
-        expect(readPreferences(() => value)).toEqual(paused);
+        expect(readDiscoveryPreferences(() => value)).toEqual(paused);
     }
-    expect(readPreferences(() => { throw Error('Storage denied'); })).toEqual(paused);
-    expect(readPreferences(() => JSON.stringify({ enabled: 'true', network: defaultNetwork() }))).toEqual(paused);
+    expect(readDiscoveryPreferences(() => { throw Error('Storage denied'); })).toEqual(paused);
+    expect(readDiscoveryPreferences(() => JSON.stringify({ enabled: 'true', network: defaultNetwork() }))).toEqual(paused);
 });
 
 test('client choices round trip without supplementing empty STUN or custom relay lists', () => {
     for (const network of [
         defaultNetwork(),
-        { relays: ['wss://relay.damus.io', 'wss://nos.lol'], stun: ['stun:stun.l.google.com:19302'] },
+        { relays: ['wss://relay.damus.io', 'wss://nos.lol'], stun: ['stun:custom.test:3478'] },
         { relays: ['wss://custom.test/subpath'], stun: [] },
         { relays: ['wss://one.test', 'wss://two.test'], stun: ['stun:lan.test:3478'] }
     ]) {
         expect(parseServices(serviceFields(network))).toEqual(network);
         for (const enabled of [false, true]) {
             const saved = { enabled, network };
-            expect(readPreferences(() => JSON.stringify(saved))).toEqual(saved);
+            expect(readDiscoveryPreferences(() => JSON.stringify(saved))).toEqual(saved);
         }
     }
     expect(parseServices({ relays: '  wss://one.test\r\n\twss://two.test ', stun: '  \n' }))
@@ -45,9 +46,9 @@ test('reject a whole invalid service list and keep the preset independent of edi
 test('stored network settings cannot authorize TURN or include credentials', () => {
     const network = defaultNetwork();
     const stored = { enabled: true, network: { ...network, turn: { kind: 'self-hosted', url: 'turn:example.test' } } };
-    expect(readPreferences(() => JSON.stringify(stored))).toEqual({ enabled: false, network });
+    expect(readDiscoveryPreferences(() => JSON.stringify(stored))).toEqual({ enabled: false, network });
     const extra = { ...network, username: 'temporary', credential: 'do not persist' };
-    expect(readPreferences(() => JSON.stringify({ enabled: true, network: extra }))).toEqual({ enabled: true, network });
+    expect(readDiscoveryPreferences(() => JSON.stringify({ enabled: true, network: extra }))).toEqual({ enabled: true, network });
     expect(savedNetwork(extra)).toEqual(network);
 });
 
@@ -59,7 +60,7 @@ test('discovery and STUN reject ambiguous numeric hosts on input and preference 
         ]) {
             expect(() => parseServices(fields)).toThrow();
             const network = { relays: [fields.relays], stun: fields.stun ? [fields.stun] : [] };
-            expect(readPreferences(() => JSON.stringify({ enabled: true, network })).enabled).toBe(false);
+            expect(readDiscoveryPreferences(() => JSON.stringify({ enabled: true, network })).enabled).toBe(false);
         }
     }
     const input = { relays: 'wss://192.0.2.4:443/relay\nwss://[::1]/test', stun: 'stun:127.0.0.1:3478' };
@@ -70,7 +71,7 @@ test('the two-service preset gets a suggestion without rewriting browser prefere
     expect(defaultNetwork().relays).toEqual(defaultDiscoveryRelays());
     const old = { relays: ['wss://relay.damus.io', 'wss://nos.lol'], stun: [] };
     const previous = JSON.stringify({ enabled: true, network: old });
-    const { network } = readPreferences(() => previous);
+    const { network } = readDiscoveryPreferences(() => previous);
     const suggestion = suggestedDiscoveryRelay(network);
     expect(suggestion).toBe('wss://relay.primal.net');
     expect(network).toEqual(old);
@@ -87,6 +88,33 @@ test('a static host can suggest one TURN address, without credentials or service
         expect(suggestedTurnUrl(invalid)).toBe('');
     }
     const network = defaultNetwork();
-    expect(readPreferences(() => JSON.stringify({ enabled: true, allowKeeWebXRelay: true, network })))
+    expect(readDiscoveryPreferences(() => JSON.stringify({ enabled: true, allowKeeWebXRelay: true, network })))
         .toEqual({ enabled: true, network });
+});
+
+test('only the exact unmarked old preset upgrades once and retains STUN and sync consent', () => {
+    const relays = ['wss://relay.damus.io', 'wss://nos.lol'];
+    const stun = ['stun:stun.l.google.com:19302'];
+    for (const enabled of [true, false]) {
+        let saved = JSON.stringify({ enabled, network: { relays, stun } });
+        const writes: string[] = [];
+        const load = () => readDiscoveryPreferences(() => saved, value => { writes.push(value); saved = value; });
+        const next = { enabled, discoverySource: 'default', network: { relays: defaultDiscoveryRelays(), stun } };
+        expect(load()).toEqual(next);
+        expect(JSON.parse(saved)).toEqual(next);
+        expect(load()).toEqual(next);
+        expect(writes).toHaveLength(1);
+    }
+    for (const entry of [
+        { discoverySource: 'custom', network: { relays, stun } },
+        { network: { relays: [...relays].reverse(), stun } },
+        { network: { relays, stun: [] } },
+        { network: { relays: [...relays, 'wss://local.example'], stun } }
+    ]) {
+        const writes: string[] = [];
+        expect(readDiscoveryPreferences(() => JSON.stringify(entry), value => writes.push(value)).network).toEqual(entry.network);
+        expect(writes).toHaveLength(0);
+    }
+    const record = JSON.stringify({ enabled: true, network: { relays, stun } });
+    expect(readDiscoveryPreferences(() => record, () => { throw Error('quota'); }).network.relays).toEqual(defaultDiscoveryRelays());
 });

@@ -1,6 +1,7 @@
 import type { DiscoveryPolicy } from '../transport';
 
 type Reply = 'subscribed' | 'accepted' | 'rejected' | 'rate_limited';
+export type RelayHealth = 'idle' | 'connecting' | 'connected' | 'closed' | 'silent' | 'rejected' | 'rate_limited';
 type DiscoveryEvent = Reply | 'refresh' | 'silent' | 'opened' | 'closed';
 export type DiscoveryReporter = (event: DiscoveryEvent, relay: number) => void;
 
@@ -33,7 +34,7 @@ function reply(data: unknown): Reply | undefined {
 // reporting window, even when it opens immediately after the old one closes.
 type Reports = WeakMap<WebSocket, Map<DiscoveryEvent, number>>;
 
-function watchRelay(reports: Reports, limited: (now: number) => void, reserveRefresh: (now: number) => boolean) {
+function watchRelay(reports: Reports, response: (result: Reply, now: number) => void, reserveRefresh: (now: number) => boolean) {
     const rooms = new Map<{ report?: DiscoveryReporter }, number>();
     let socket: WebSocket | undefined;
     let lastMessage = 0;
@@ -70,8 +71,8 @@ function watchRelay(reports: Reports, limited: (now: number) => void, reserveRef
         silent = false;
         const result = reply(event.data);
         if (!result) return;
+        response(result, lastMessage);
         if (result === 'rate_limited') {
-            limited(lastMessage);
             const alreadyLimited = lastMessage < limitedUntil;
             limitedUntil = lastMessage + relayCooldown;
             if (alreadyLimited) return;
@@ -103,6 +104,12 @@ function watchRelay(reports: Reports, limited: (now: number) => void, reserveRef
     }
     return {
         rooms, observe,
+        get health(): RelayHealth {
+            if (!socket) return 'closed';
+            if (socket.readyState === 0) return 'connecting';
+            if (socket.readyState !== 1) return 'closed';
+            return silent ? 'silent' : 'connected';
+        },
         get open() { return socket?.readyState === 1; },
         get replyDue() { return replyDue; },
         // A network handoff can leave a pooled socket marked OPEN even
@@ -148,6 +155,7 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
     // Room teardown can destroy the last socket. Retain only short-lived
     // per-service deadlines so replacing a room cannot reset them.
     const limits = new Map<string, { until: number; delay: number; expires: number }>();
+    const rejected = new Map<string, number>();
     const early = new Map<string, number>();
     const refresh = new Map<string, number>();
     function reserveRefresh(url: string, now: number) {
@@ -165,15 +173,42 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
         limits.set(url, { until: now + delay, delay, expires: now + relayCooldown });
         early.set(url, now + relayCooldown);
     }
+    function response(url: string, result: Reply, now: number) {
+        if (result === 'rate_limited') limited(url, now);
+        if (result === 'rejected') {
+            for (const [key, until] of rejected) if (until <= now) rejected.delete(key);
+            rejected.set(url, now + earlyRefreshInterval);
+        } else if (result === 'accepted') {
+            rejected.delete(url);
+        }
+    }
+    function health(address: string): RelayHealth {
+        const key = new URL(address).href;
+        const now = Date.now();
+        if ((limits.get(key)?.until ?? 0) > now) return 'rate_limited';
+        if ((rejected.get(key) ?? 0) > now) return 'rejected';
+        return relays.get(key)?.health ?? 'idle';
+    }
+    function delay(address: string, now: number) {
+        const key = new URL(address).href;
+        return Math.max(limits.get(key)?.until ?? 0, rejected.get(key) ?? 0) - now;
+    }
+    // Filter new rooms only. Do not tear down existing subscriptions, or
+    // leave a room without a listener if every service is backing off.
+    function available(urls: string[]) {
+        const now = Date.now();
+        const ready = urls.filter(url => delay(url, now) <= 0);
+        return ready.length ? ready : urls;
+    }
     const policy: DiscoveryPolicy = {
         cooldownMs(urls) {
             const now = Date.now();
-            return Math.max(0, ...urls.map(url => (limits.get(new URL(url).href)?.until ?? 0) - now));
+            return urls.length ? Math.max(0, Math.min(...urls.map(url => delay(url, now)))) : 0;
         },
         reserveEarlyRefresh(urls) {
             if (globalThis.navigator?.onLine === false || (typeof document !== 'undefined' && document.hidden)) return false;
             const now = Date.now();
-            const keys = urls.map(url => new URL(url).href);
+            const keys = urls.filter(url => delay(url, now) <= 0).map(url => new URL(url).href);
             for (const [key, until] of early) if (until <= now) early.delete(key);
             if (keys.some(key => early.has(key))) return false;
             // A subscription for one room refreshes the vendor's shared batch.
@@ -220,15 +255,15 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
             if (check) relay.check(now, active);
         }
     }
-    function watch(urls: readonly string[], report?: DiscoveryReporter) {
+    function watch(urls: readonly string[], report?: DiscoveryReporter, configured = urls) {
         const room = { report };
-        for (const [index, url] of urls.entries()) {
+        for (const url of urls) {
             let relay = relays.get(url);
             if (!relay) {
-                relay = watchRelay(reports, now => limited(url, now), now => reserveRefresh(url, now));
+                relay = watchRelay(reports, (result, now) => response(url, result, now), now => reserveRefresh(url, now));
                 relays.set(url, relay);
             }
-            if (!relay.rooms.has(room)) relay.rooms.set(room, index + 1);
+            if (!relay.rooms.has(room)) relay.rooms.set(room, configured.indexOf(url) + 1);
         }
         const now = Date.now();
         if (scheduled === Infinity) lastTick = now;
@@ -245,5 +280,5 @@ export function createDiscoveryWatch(read: () => Record<string, WebSocket>) {
             schedule();
         };
     }
-    return { watch, policy };
+    return { watch, policy, health, available };
 }

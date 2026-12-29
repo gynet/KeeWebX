@@ -7,7 +7,8 @@ import { createRoomIce } from './rtc-config';
 import { createOfferHistory } from './rtc-offers';
 import { observeRoute } from './rtc-route';
 
-const { watch: watchDiscovery, policy: discoveryPolicy } = createDiscoveryWatch(() => getRelaySockets());
+const { watch: watchDiscovery, policy: discoveryPolicy, available, health } = createDiscoveryWatch(() => getRelaySockets());
+export { health as discoveryRelayHealth };
 export type { DiscoveryReporter } from './rtc-discovery';
 
 function browserReports<Args extends unknown[]>() {
@@ -100,6 +101,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const requireLocalRelay = turn?.kind === 'keewebx';
         // Only these two policies select one unambiguous path for all guarded sends.
         let reportPath = requireLocalRelay ? onRelay : !turn ? onDirect : undefined;
+        const services = available(route.relays);
         const join = () => joinRoom({
             appId: 'keewebx-pair-v1',
             password: route.secret,
@@ -110,7 +112,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             rtcPolyfill,
             // The native CLI reports discovery failures through its diagnostics.
             // Do not print vendor warnings containing raw relay messages there.
-            relayConfig: { urls: route.relays, warnOnRelayFailure: !implementation },
+            relayConfig: { urls: services, warnOnRelayFailure: !implementation },
             rtcConfig
         }, route.room);
         let room: ReturnType<typeof join>;
@@ -122,8 +124,8 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             throw error;
         }
         const action = room.makeAction('sync');
-        const relays = route.relays.map(url => new URL(url).href);
-        stopDiscovery = watchDiscovery(relays, onDiscovery);
+        const relays = services.map(url => new URL(url).href);
+        stopDiscovery = watchDiscovery(relays, onDiscovery, route.relays.map(url => new URL(url).href));
         abort.signal.addEventListener('abort', discovered, { once: true });
         const online = () => Object.values(getRelaySockets()).some(socket =>
             socket.readyState === 1 && relays.includes(socket.url));

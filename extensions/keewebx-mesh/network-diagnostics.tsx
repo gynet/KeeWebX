@@ -94,7 +94,30 @@ function ConnectionLog() {
     </div>;
 }
 
-function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
+type DiagnosticProps = { turnAllowed: boolean; relays: readonly string[] };
+
+function RelayDetails({ relays }: Pick<DiagnosticProps, 'relays'>) {
+    const { discoveryRelayHealth } = require('@keewebx/p2p/browser');
+    const [, refresh] = useState(0);
+    useEffect(() => {
+        // Read the existing sockets only while the diagnostics are visible.
+        // No new discovery requests or relay addresses in exported logs.
+        const timer = setInterval(() => refresh(value => value + 1), 2000);
+        return () => clearInterval(timer);
+    }, []);
+    const labels = {
+        idle: t('Idle'), connecting: t('Connecting…'), connected: t('Connected'), closed: t('Not connected'),
+        silent: t('No response'), rejected: t('Rejected'), rate_limited: t('Rate limited')
+    };
+    return <>
+        {relays.map((url, index) => {
+            const state = discoveryRelayHealth(url);
+            return <><dt>{t('Discovery relay {}', String(index + 1))}</dt><dd data-relay-state={state}>{labels[state]}</dd></>;
+        })}
+    </>;
+}
+
+function ConnectionDetails({ turnAllowed, relays }: DiagnosticProps) {
     const { status, path } = useConnectionStatus();
     const discovery = {
         idle: t('Idle'), connecting: t('Connecting…'), online: t('Connected'), offline: t('Unreachable')
@@ -117,6 +140,7 @@ function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
                 <dt>{t('Local ICE candidate')}</dt><dd>{status.local === 'unknown' ? t('Unknown') : status.local}</dd>
                 <dt>{t('Remote ICE candidate')}</dt><dd>{status.remote === 'unknown' ? t('Unknown') : status.remote}</dd>
             </>}
+            <RelayDetails relays={relays} />
         </dl>
         {status.discovery === 'online' && <small class="muted">
             {t('For device status, check Connection path and the Devices tab.')}
@@ -126,10 +150,10 @@ function ConnectionDetails({ turnAllowed }: { turnAllowed: boolean }) {
     </>;
 }
 
-export function NetworkDiagnostics({ turnAllowed }: { turnAllowed: boolean }) {
+export function NetworkDiagnostics(props: DiagnosticProps) {
     const [open, setOpen] = useState(false);
     return <details class="device-sync__network-report" onToggle={e => setOpen(e.currentTarget.open)}>
         <summary><Icon name="server" size={20} />{t('Network diagnostics')}<Icon name="chevron" /></summary>
-        {open && <ConnectionDetails turnAllowed={turnAllowed} />}
+        {open && <ConnectionDetails {...props} />}
     </details>;
 }

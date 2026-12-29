@@ -35,7 +35,8 @@ import { beginLeave, finishLeave, createDeviceNetwork, createMeshWithBackup, dev
 import type { networkSession } from './network/host';
 import { observeOutbox } from './revisions/resume';
 import type { ConnectionState } from './progress';
-import { readPreferences, savedNetwork } from './services';
+import { savedNetwork } from './services';
+import { discoverySource, type DiscoverySource, readDiscoveryPreferences } from './discovery-preferences';
 import { RemovalDelivery, type GrantCheck, type Disconnected } from './removals';
 import { scope, enablePeer, seedBase, sourceDevice, syncGrant, trackImportedPeer } from './enrollment';
 
@@ -64,7 +65,7 @@ interface Link {
     checkAfter?: number;
 }
 type VaultChange = 'add' | 'withdrawAll' | { withdraw: readonly string[]; offers?: boolean } | { review: Peer };
-const preferences = () => readPreferences(() => localStorage.getItem(preference));
+const preferences = () => readDiscoveryPreferences(() => localStorage.getItem(preference), value => localStorage.setItem(preference, value));
 
 class Runtime {
     private current = preferences();
@@ -236,20 +237,22 @@ class Runtime {
         grant.signal.addEventListener('abort', () => {
             if (this.turn === grant) this.directOnly();
         }, { once: true });
-        this.replaceConfig({ enabled: true, network: { ...network, turn: grant } });
+        this.replaceConfig({ ...this.config, network: { ...network, turn: grant } });
         this.refresh();
     }
     private forgetTurn() {
-        const { enabled, network: { relays, stun } } = this.config;
-        if (this.turn) this.replaceConfig({ enabled, network: { relays, stun } });
+        const { relays, stun } = this.config.network;
+        if (this.turn) this.replaceConfig({ ...this.config, network: { relays, stun } });
     }
     directOnly() {
         this.forgetTurn();
         this.refresh();
     }
-    configure(enabled: boolean, network: Network) {
+    configure(enabled: boolean, network: Network, source?: DiscoverySource) {
         check(!enabled || allowed(this.model), 'disabled by policy');
-        const next = { enabled, network: savedNetwork(network) };
+        const next = { enabled, network: savedNetwork(network),
+            discoverySource: source ?? (network === this.config.network ? this.config.discoverySource : undefined)
+                ?? discoverySource(network) };
         try {
             localStorage.setItem(preference, JSON.stringify(next));
             this.pauseNotSaved = false;

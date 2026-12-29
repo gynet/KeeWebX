@@ -278,3 +278,24 @@ test('a dropped live session gets one quick reconnect and repeated flaps preserv
     expect(sessions).toHaveLength(4);
     expect(other.stop).not.toHaveBeenCalled();
 });
+
+test('discovery is distinct from a failed handshake and never proves presence', async () => {
+    const { roster, sessions, tick } = fixture();
+    await tick();
+    const [a, b] = sessions;
+    expect(roster.activity(first.key)).toBe('discovering');
+    expect(roster.status(first.key)).toBe('disconnected');
+    a.events.negotiating();
+    expect(roster.activity(first.key)).toBe('connecting');
+    a.events.failed();
+    expect(roster.activity(first.key)).toBe('failed');
+    b.events.idle();
+    b.events.failed();
+    expect(roster.activity(second.key)).toBe('disconnected');
+    await tick(10_000);
+    expect(roster.activity(first.key)).toBe('discovering');
+    a.events.ready();
+    expect(roster.activity(first.key)).toBe('discovering');
+    sessions.find((s, i) => i > 1 && s.member.key === first.key)!.events.ready();
+    expect(roster.activity(first.key)).toBe('online');
+});

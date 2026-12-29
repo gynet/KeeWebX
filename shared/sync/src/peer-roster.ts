@@ -49,6 +49,7 @@ interface Entry<Member, Link> {
     recovery: DiscoveryRecovery;
     failures: number;
     retryAt: number;
+    connectionFailed?: boolean;
     retryDelay: ReturnType<typeof createPeerRetry>;
     lastWakeRestart?: number;
     attempt?: Attempt<Link>;
@@ -89,6 +90,16 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         const attempt = this.entries.get(key)?.attempt;
         if (attempt?.seen !== undefined && this.now() - attempt.seen < this.staleAfter) return 'online';
         return attempt?.negotiating ? 'connecting' : 'disconnected';
+    }
+
+    /** A display hint only. A silent discovery room cannot prove a device is offline. */
+    activity(key: string) {
+        const status = this.status(key);
+        const entry = this.entries.get(key);
+        if (status !== 'disconnected' || !entry) return status;
+        if (entry.attempt?.seen === undefined && !this.holds.has(key) &&
+            (entry.attempt || entry.retryAt <= this.now())) return 'discovering';
+        return entry.connectionFailed ? 'failed' : status;
     }
 
     wake(networkChanged = false, focusOnly = false) {
@@ -227,6 +238,10 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         const { key } = entry.member;
         const attempt: Attempt<Link> = { openedAt: this.now() };
         entry.attempt = attempt;
+        entry.connectionFailed = false;
+        // Initial discovery and wake already announce a roster change.
+        if (entry.retryAt) this.options.changed();
+        entry.retryAt = 0;
         const current = () => entry.attempt === attempt && allowed();
         let idle = false;
         const failed = () => {
@@ -235,6 +250,7 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             // subscriptions short, even if the other device was away for days.
             const reason = idle ? 'idle' : attempt.seen !== undefined ? 'disconnected' : 'failure';
             const retry = entry.retryDelay(reason, idle ? 1 : ++entry.failures, this.now());
+            entry.connectionFailed = reason === 'failure';
             entry.retryAt = this.now() + retry;
             this.stop(entry);
             this.options.retry?.(entry.peerSlot, retry);
