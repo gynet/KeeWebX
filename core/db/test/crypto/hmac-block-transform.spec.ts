@@ -31,7 +31,9 @@ describe('HmacBlockTransform', () => {
             extra.set(new Uint8Array(enc));
             const damaged = enc.slice(0);
             new Uint8Array(damaged)[damaged.byteLength - 36] ^= 1;
-            for (const bad of [enc.slice(0, -36), enc.slice(0, -1), extra.buffer, damaged]) {
+            const damagedEnd = enc.slice(0);
+            new Uint8Array(damagedEnd)[damagedEnd.byteLength - 5] ^= 1;
+            for (const bad of [damagedEnd, enc.slice(0, -36), enc.slice(0, -1), extra.buffer, damaged]) {
                 await expect(HmacBlockTransform.decrypt(bad, key)).rejects.toMatchObject({
                     code: Consts.ErrorCodes.FileCorrupt
                 });
