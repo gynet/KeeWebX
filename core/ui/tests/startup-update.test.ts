@@ -60,6 +60,16 @@ test('a waiting version is activated and reloaded before a vault may start', asy
     f.activate(); expect(f.reloads()).toBe(1);
 });
 
+test('a secondary document promoted after activation refreshes before creating a stale vault model', async () => {
+    const f = fixture();
+    f.activate();
+    const options = { ...f.options, documentController: f.old as unknown as ServiceWorker };
+    expect(await checkStartupUpdate(options)).toBe('reloading');
+    expect(f.updates()).toBe(0); expect(f.reloads()).toBe(1);
+    expect(await checkStartupUpdate({ ...options, documentController: f.options.container.controller })).toBe('continue');
+    expect(f.updates()).toBe(1); expect(f.reloads()).toBe(1);
+});
+
 test('every online controlled startup checks the network when no update is pending', async () => {
     const f = fixture(); expect(await checkStartupUpdate(f.options)).toBe('continue');
     expect(f.updates()).toBe(1); expect(f.reloads()).toBe(0);

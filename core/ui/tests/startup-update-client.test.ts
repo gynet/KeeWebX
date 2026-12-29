@@ -15,7 +15,7 @@ let cancel: (() => void) | undefined;
 afterEach(() => {
     cancel?.(); cancel = undefined;
     jest.clearAllTimers(); jest.useRealTimers(); jest.restoreAllMocks();
-    ServiceWorkerClient.registration = null; ServiceWorkerClient.initialized = false;
+    ServiceWorkerClient.registration = null; ServiceWorkerClient.initialized = false; ServiceWorkerClient.documentController = null;
     updateModel.updateStatus = null;
     for (const [key, descriptor] of originals) {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -137,6 +137,31 @@ test('background or offline sessions defer checks until visible and online', asy
     Object.assign(navigator, { onLine: true });
     f.window.dispatchEvent(new Event('online'));
     expect(f.updates()).toBe(1);
+});
+
+test('an actual offline transition allows one immediate check on reconnect', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    ServiceWorkerClient.init(); await settle();
+    f.window.dispatchEvent(new Event('offline'));
+    f.window.dispatchEvent(new Event('online')); await settle();
+    f.window.dispatchEvent(new Event('online'));
+    f.window.dispatchEvent(new Event('focus'));
+    expect(f.updates()).toBe(1);
+    expect(f.reloads()).toBe(0);
+});
+
+test('late activation preserves a guarded reload option without interrupting a vault', async () => {
+    const f = fixture();
+    ServiceWorkerClient.init(f.old as unknown as ServiceWorker); await settle();
+    f.activate();
+    expect(updateModel.updateStatus).toBe('ready');
+    expect(f.reloads()).toBe(0);
+    cancel = ServiceWorkerClient.applyUpdate(() => false);
+    expect(f.reloads()).toBe(0);
+    f.apply();
+    expect(f.reloads()).toBe(1);
+    expect(f.waiting.posts).toEqual([]);
 });
 
 test('a stalled check, a failed network and a pending install cannot cause a retry storm', async () => {

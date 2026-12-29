@@ -6,7 +6,8 @@ import { ActionRow, Card, IconTile, Switch } from 'ui-kit/components';
 import { Icon } from 'ui-kit/mark';
 import { t } from '../i18n';
 import { PromptDialog } from '../prompt-dialog';
-import type { InstalledPack, OfficialRegistryState } from './official-registry';
+import { errorMessage } from './official-errors';
+import type { InstalledPack } from './official-registry';
 import { useOfficialPacks } from './official-runtime';
 
 export type ExtensionView = 'installed' | 'browse';
@@ -16,18 +17,6 @@ interface Host {
     selected?: string;
     open(id: string, trigger: HTMLButtonElement): void;
     back(): void;
-}
-
-function errorMessage(error: NonNullable<OfficialRegistryState['error']>) {
-    switch (error) {
-        case 'network': return t('Could not reach the official marketplace. Check your connection and try again.');
-        case 'storage': return t('Could not access pack storage in this browser.');
-        case 'expired': return t('The catalog has expired. Check for updates to refresh it.');
-        case 'withdrawn': return t('This pack was withdrawn from the official marketplace.');
-        case 'incompatible': return t('Requires an app update');
-        case 'conflict': return t('Could not make this change. Check for updates and try again.');
-        default: return t('KeeWebX could not verify the catalog or pack.');
-    }
 }
 
 function item(entry?: OfficialEntry, installed?: InstalledPack) {

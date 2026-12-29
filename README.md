@@ -42,7 +42,7 @@ Keep an independent backup of your `.kdbx` file. Clearing site data can remove t
 - Open, drop, or create a vault in browser storage. In Chrome or Edge, check **Link to local file** and select the KDBX you opened. For a new vault, choose **Settings → Database → Download KDBX** first, then link that download. Future saves update the selected file.
 - Edit entries, protected and multiline fields, groups, tags, expiry dates, icons and templates. Restore entry history, manage attachments, and choose from themes including the original color palettes.
 - Choose English, Deutsch, Français or Español (España) in **Settings → Appearance → Language**. These [languages](extensions/languages) come with the app.
-- Where available, open **Extensions → Marketplace** to install an official language or theme pack. Choose **Use language** or **Apply theme**. Installed packs work offline.
+- English is built in. In **Settings → Appearance → Language**, select a language marked **Install** to download and use it. **Extensions → Marketplace** also offers signed language and theme packs where available. Installed packs work offline.
 - Search selected fields, protected values and history with explicit options. Use keyboard shortcuts, sorting, color filters and mobile navigation.
 - Generate passwords, manage OTP credentials, review password warnings, and import or export supported formats.
 - Save to WebDAV, see per-vault synchronization state, recover from offline or failed saves, and explicitly save or discard when closing a vault.

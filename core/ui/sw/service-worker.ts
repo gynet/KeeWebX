@@ -3,6 +3,7 @@ import { isAppUpdateOrigin } from '../../vault/src/comp/browser/app-update-origi
 
 declare const self: ServiceWorkerGlobalScope;
 declare const __KEEWEBX_BUILD_SHA_SHORT__: string;
+declare const __KEEWEBX_SHELL_INTEGRITY__: Readonly<Record<string, string>>;
 
 // Each build gets its own cache; the old one is removed once the new
 // worker takes over.
@@ -14,7 +15,8 @@ function deps(): ShellDeps {
     return {
         caches: self.caches,
         fetch: (input, init) => self.fetch(input, init),
-        scope: self.registration.scope
+        scope: self.registration.scope,
+        integrity: isAppUpdateOrigin(self.location.origin) ? __KEEWEBX_SHELL_INTEGRITY__ : undefined
     };
 }
 
@@ -40,7 +42,7 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('message', (event) => {
     const data = event.data as { type?: string; url?: unknown } | null;
     if (data?.type === 'skip-waiting' && isAppUpdateOrigin(self.location.origin)) {
-        void self.skipWaiting();
+        event.waitUntil(self.skipWaiting());
     } else if (data?.type === 'cache-page' && typeof data.url === 'string') {
         event.waitUntil(cachePage(deps(), VERSION, data.url));
     }

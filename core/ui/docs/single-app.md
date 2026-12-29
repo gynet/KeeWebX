@@ -56,13 +56,19 @@ at this point, even offline. A controlled page checks the network when online.
 The first visit can continue during the initial offline precache. A 2.5-second
 budget bounds the startup check. A late response cannot reload a running app.
 
-While visible and online, the app checks hourly. Returning to the foreground
-or reconnecting can also trigger a check after 15 minutes. These checks only
-download an update. It waits for the next safe startup or for the user to
-choose **Reload to update** on the idle welcome screen. Opening a vault,
-entering credentials, visiting Mesh, or starting recovery hides that action.
-Leaving the welcome screen or starting a new interaction cancels a pending
-manual reload.
+While visible and online, the app checks hourly and on return to the foreground
+after 15 minutes. A transition through offline permits a fresh check when
+the connection returns. The hosted worker checks JS and CSS against the build's
+integrity hashes before accepting an update. A stale bundle served with HTTP 200
+or an incomplete download leaves the existing offline shell usable.
+
+A downloaded update waits for the next safe startup. A suspended PWA returning
+to an untouched welcome screen can apply an already installed update. Entering
+credentials, opening a file picker, editing a vault, visiting Mesh and recovery
+are excluded. **Reload to update** remains available on the idle welcome screen
+even when the controller changed after the startup timeout. Leaving the welcome
+screen or starting a new interaction cancels a pending reload. A secondary tab
+checks for a changed controller before taking over as primary.
 
 Local HTML and self-hosted releases use manual upgrades. A self-hosted service
 worker can cache assets from that deployment for offline use.

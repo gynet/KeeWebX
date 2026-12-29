@@ -82,6 +82,7 @@ test.describe('Settings long content and rotation', () => {
         await openSettings(page, true);
         await page.locator('#setting-fontSize').selectOption('2');
         await page.locator('#setting-locale').selectOption('de-DE');
+        await expect(page.locator('html')).toHaveAttribute('lang', 'de-DE');
         for (const id of sections) {
             await page.locator(`#settings-tab-${id}`).tap();
             await fits(page);

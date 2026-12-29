@@ -40,6 +40,11 @@ Built-in extensions, including Mesh, update with the app. Preserve their
 settings across upgrades, including disabled switches. The Connect browser
 client, userscript and Headless process each have their own release.
 
+The built-in Languages panel provides English and the language selector.
+**Settings → Appearance → Language** can install and apply a signed language in
+one step. Both selectors share the same pack registry and browser preference.
+See [Languages](../../../extensions/languages) for migration and offline use.
+
 **Extensions → Marketplace** lists optional official language and theme packs
 when the build includes trusted keys and runs on HTTPS or localhost. The
 [host](../src/extension-host/official-runtime.ts) automatically updates enabled

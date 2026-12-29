@@ -2,6 +2,7 @@ import { canUseAppUpdates } from 'comp/browser/app-update-policy';
 
 export interface StartupUpdateOptions {
     container: ServiceWorkerContainer;
+    documentController?: ServiceWorker | null;
     scriptURL: string;
     reload(): void;
     canReload(): boolean;
@@ -79,6 +80,15 @@ export function checkStartupUpdate(options: StartupUpdateOptions): Promise<'cont
             if (!live()) return;
             if (!options.canReload()) { finish(); return; }
             options.onRegistration?.(registration);
+            // Another tab may have replaced our controller before this document
+            // acquired the vault lock. There is no longer a waiting worker.
+            if (options.documentController?.scriptURL === url.href && registration.scope === scope &&
+                container.controller?.scriptURL === url.href && container.controller === registration.active &&
+                container.controller !== options.documentController) {
+                activating = container.controller;
+                controlled();
+                return;
+            }
             const found = () => inspect();
             registration.addEventListener('updatefound', found);
             cleanups.push(() => registration?.removeEventListener('updatefound', found));

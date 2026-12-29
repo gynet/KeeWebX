@@ -97,10 +97,10 @@ for (const width of [1280, 320]) test.describe(`Spanish pack ${width}`, () => {
         await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
         await activateVaultUtility(page, 'Extensions', { start: true, touch: width === 320 });
         const languages = page.getByRole('button', { name: 'Languages', exact: true });
-        await expect(languages).toContainText('Español (España)');
         await languages.click();
         const selector = page.locator('#extension-locale');
         await expect(selector).toHaveValue('en-US');
+        await expect(selector.locator('option[value="es-ES"]')).toHaveText('Español (España) · Install');
         await selector.selectOption('es-ES');
         await expect(page.locator('html')).toHaveAttribute('lang', 'es-ES');
         await expect(page.getByRole('heading', { name: 'Idiomas', exact: true })).toBeVisible();
@@ -129,4 +129,28 @@ for (const width of [1280, 320]) test.describe(`Spanish pack ${width}`, () => {
         await expect(page.locator('html')).toHaveAttribute('lang', 'es-ES');
         await expect(preference).toHaveValue('');
     });
+});
+
+test.describe('Upgrading from bundled translations', () => {
+    test.use({ locale: 'es-MX' });
+    for (const [choice, expected] of [['de-DE', 'de-DE'], [null, 'es-ES']] as const) {
+        test('downloads only the former preference on upgrade and keeps it when pack downloads are blocked · ' + expected, async ({ page }) => {
+            await page.addInitScript(value => {
+                if (!localStorage.getItem('appSettings')) localStorage.setItem('appSettings', JSON.stringify({ locale: value }));
+            }, choice);
+            const downloads: string[] = [];
+            page.on('request', request => {
+                const url = new URL(request.url());
+                if (url.pathname.endsWith('.kwx.json')) downloads.push(url.pathname);
+            });
+            await page.goto('/next.html');
+            await expect(page.locator('html')).toHaveAttribute('lang', expected);
+            expect(downloads).toHaveLength(1);
+            await page.route('**/official-packs/**', route => route.abort());
+            await page.reload();
+            await expect(page.locator('html')).toHaveAttribute('lang', expected);
+            expect(await page.evaluate(() => JSON.parse(localStorage.getItem('appSettings')!).locale)).toEqual(choice);
+            expect(downloads).toHaveLength(1);
+        });
+    }
 });

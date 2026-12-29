@@ -1,10 +1,19 @@
-import { test, expect } from 'bun:test';
+import { test, expect, beforeAll, afterAll } from 'bun:test';
 import ts from 'typescript';
 import { readFileSync } from 'node:fs';
-import { resolveUiLocale, uiDictionaries, interpolate } from '../src/extension-host/bundled-languages';
+import { replaceInstalledLanguages, resolveUiLocale, uiDictionaries, interpolate } from '../src/extension-host/bundled-languages';
 import base from '../../vault/src/locales/base.json';
 import { keyboardShortcuts } from '../src/keyboard-shortcuts';
 import { palettes, palettePairs } from '../../../extensions/themes/palette-controller';
+
+beforeAll(() => {
+    expect(Object.keys(uiDictionaries)).toEqual(['en-US']);
+    expect(resolveUiLocale('es-ES')).toBe('en-US');
+    const packs = ['de-DE', 'es-ES', 'fr-FR'].map(locale =>
+        JSON.parse(readFileSync(import.meta.dir + '/../../../extensions/languages/packs/' + locale + '.json', 'utf8')).data);
+    replaceInstalledLanguages(packs);
+});
+afterAll(() => { replaceInstalledLanguages([]); });
 
 test('locale choice respects explicit settings, browser order and unsupported fallback', () => {
     expect(resolveUiLocale('en-US', ['de-DE'])).toBe('en-US');

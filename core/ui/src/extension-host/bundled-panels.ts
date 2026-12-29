@@ -4,7 +4,8 @@ import type { AppModel } from 'models/app-model';
 import { RuntimeInfo } from 'const/runtime-info';
 import { t } from '../i18n';
 import { connectPanel, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
-import { languagesPanel, LanguagePreference } from '@keewebx/languages';
+import { languagesPanel } from '@keewebx/languages';
+import { useLanguagePacks } from './language-packs';
 import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@keewebx/themes';
 import { webDavPanel } from '@keewebx/webdav';
@@ -39,7 +40,7 @@ export const bundledPanels = createPanelRegistry([
     }))] : []),
     bind(connectPanel, ({ model, sessions, control }) => ({ model, sessions, control })),
     bind(themesPanel, ({ onBrowse }) => ({ onBrowse })),
-    bind(languagesPanel, () => ({ id: 'extension-locale' }))
+    bind({ ...languagesPanel, getSettings: () => LanguagePreference }, () => ({ id: 'extension-locale' }))
 ]);
 
 export type CoreExtensionId = typeof bundledPanels.entries[number]['id'];
@@ -50,7 +51,9 @@ export function useExtensionLibrary(host: Parameters<typeof useThemeLibrary>[0])
     const { state } = useOfficialPacks();
     return useThemeLibrary(host, { active: !!state.themeId, clear: () => setOfficialTheme(null) });
 }
-export { LanguagePreference };
+export function LanguagePreference({ id }: { id?: string }) {
+    return h(languagesPanel.getSettings(), { id, packs: useLanguagePacks() });
+}
 export function AppearanceSettings({ onBrowse }: { onBrowse(trigger: HTMLButtonElement): void }) {
     const { state } = useOfficialPacks();
     const choices = state.installed.flatMap(({ enabled, pack }) =>

@@ -9,6 +9,8 @@ import { activateVaultUtility } from './vault-utilities';
 
 const DIST = path.resolve(process.env.KEEWEBX_OFFLINE_DIST || path.join(__dirname, '../../dist'));
 const CLASSIC_DIST = process.env.KEEWEBX_CLASSIC_UPGRADE_DIST;
+const PREVIOUS_DIST = process.env.KEEWEBX_PREVIOUS_DIST;
+let previousBuild = false;
 let classicBuild = false;
 const TYPES: Record<string, string> = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
@@ -21,6 +23,7 @@ let origin = '';
 let workerRevision = 0;
 let blocked = false;
 let failUpdate = false;
+let staleBundle = false;
 let vault: Buffer;
 
 // The server publishes a new worker/cache identity and marked HTML together.
@@ -49,18 +52,22 @@ test.beforeAll(async () => {
         if (failUpdate && relative === '/js/next.js') { res.writeHead(503).end(); return; }
         const target = relative === '/app' || relative === '/' || classicBuild && relative === '/old-app.html'
             ? '/index.html' : relative;
-        const directory = classicBuild && CLASSIC_DIST ? path.resolve(CLASSIC_DIST) : DIST;
+        const directory = previousBuild && PREVIOUS_DIST ? path.resolve(PREVIOUS_DIST) :
+            classicBuild && CLASSIC_DIST ? path.resolve(CLASSIC_DIST) : DIST;
         const file = path.resolve(directory, '.' + target);
         if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
             res.writeHead(404).end(); return;
         }
         let body: Buffer | string = fs.readFileSync(file);
-        if (relative === '/service-worker.js' && !classicBuild) {
+        if (staleBundle && relative === '/js/next.js') {
+            // The origin responds successfully with another rollout's script.
+            body = 'window.oldBundleWasLoaded = true;';
+        } else if (relative === '/service-worker.js' && !classicBuild && !previousBuild) {
             const source = body.toString();
             const stamp = source.match(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/)?.[0];
             if (!stamp) { res.writeHead(500).end('Worker build identity missing'); return; }
             body = source.replaceAll(stamp, `2030-01-01T00:00:${String(workerRevision).padStart(2, '0')}.000Z`);
-        } else if (file.endsWith('.html')) {
+        } else if (!previousBuild && file.endsWith('.html')) {
             body = body.toString().replace('</head>', `<meta name="offline-test-revision" content="${workerRevision}"></head>`);
         }
         res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
@@ -69,7 +76,7 @@ test.beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(Number(process.env.KEEWEBX_OFFLINE_PORT || 0), '127.0.0.1', resolve));
     origin = `http://localhost:${(server.address() as AddressInfo).port}`;
 });
-test.beforeEach(() => { classicBuild = false; blocked = false; failUpdate = false; workerRevision = 0; });
+test.beforeEach(() => { previousBuild = false; classicBuild = false; blocked = false; failUpdate = false; staleBundle = false; workerRevision = 0; });
 test.afterEach(() => { blocked = false; failUpdate = false; });
 test.afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
 
@@ -149,9 +156,13 @@ async function reloadOffline(page: Page, browserName: string) {
     expect(await page.evaluate(() => navigator.onLine)).toBe(browserName === 'webkit');
 }
 
-test('bundled language packs switch and persist while the origin is unreachable', async ({ page, browserName }) => {
+test('downloaded language packs switch and persist while the origin is unreachable', async ({ page, browserName }) => {
     await page.goto(origin + '/next.html');
     await shell(page);
+    await activateVaultUtility(page, 'Settings', { start: true });
+    await page.locator('#setting-locale').selectOption('es-ES');
+    await expect(page.getByRole('heading', { name: 'Ajustes', exact: true })).toBeVisible();
+    await page.locator('#setting-locale').selectOption('en-US');
     await reloadOffline(page, browserName);
     await activateVaultUtility(page, 'Settings', { start: true });
     await page.locator('#setting-locale').selectOption('es-ES');
@@ -206,11 +217,13 @@ for (const prefix of ['', '/nested']) {
             await expect(page.locator('#password')).toBeVisible();
             const encrypted = await encryptedRecords(page);
             expect(encrypted).toHaveLength(1);
-            // Close every tab and the browser process, retaining only its profile.
+            // Explicitly close the app first so session restore cannot claim
+            // the vault lock in a different tab during the cold launch.
+            await page.close();
             await context.close();
             await denyOrigin();
             context = await browser.browserType().launchPersistentContext(profile, { ...options, offline: true });
-            const cold = await context.newPage();
+            const cold = context.pages()[0] ?? await context.newPage();
             const response = await cold.goto(origin + prefix + '/next.html');
             expect(response?.fromServiceWorker()).toBe(true);
             await expect(cold.locator('.vault-row--on')).toHaveAttribute('data-vault', 'offline');
@@ -222,6 +235,55 @@ for (const prefix of ['', '/nested']) {
         } finally { await context.close(); blocked = false; }
     });
 }
+
+test('an existing release advances after a cold start without unregistering its worker', async ({ browser }, testInfo) => {
+    test.skip(!PREVIOUS_DIST, 'Set KEEWEBX_PREVIOUS_DIST to a previous extracted web release.');
+    test.slow(); // Two browser launches and two KDBX unlocks share the test budget.
+    previousBuild = true;
+    const profile = testInfo.outputPath('upgrade-profile');
+    const options = { ...testInfo.project.use.launchOptions, headless: true };
+    const launch = () => browser.browserType().launchPersistentContext(profile, options);
+    const build = (page: Page) => page.evaluate(() =>
+        (window as unknown as { __KEEWEBX_BUILD_TIME__: string }).__KEEWEBX_BUILD_TIME__);
+    let context = await launch();
+    try {
+        const page = await context.newPage();
+        await page.goto(origin + '/app');
+        await shell(page, '/app');
+        await page.reload();
+        await openFile(page);
+        await expect.poll(() => encryptedRecords(page)).toHaveLength(1);
+        const before = await encryptedRecords(page);
+        const oldBuild = await build(page);
+        expect(oldBuild).toBeTruthy();
+        previousBuild = false;
+        // The archived standalone client does not poll the local test origin.
+        // Trigger a native update check, leaving activation to the browser.
+        await page.evaluate(() => navigator.serviceWorker.ready.then(reg => reg.update()));
+        await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state),
+            { timeout: 15000 }).toBe('installed');
+        expect(await build(page)).toBe(oldBuild);
+        await expect(page.locator('.entry-row').first()).toBeVisible();
+        // Close the app explicitly. Chromium otherwise restores the open
+        // document on relaunch and the next tab is correctly a secondary.
+        await page.close();
+        await context.close();
+        context = await launch();
+        const next = context.pages()[0] ?? await context.newPage();
+        await next.goto(origin + '/app');
+        await expect(next.locator('#password')).toBeVisible();
+        const newBuild = await build(next);
+        expect(newBuild).toBeTruthy();
+        expect(newBuild).not.toBe(oldBuild);
+        expect(await encryptedRecords(next)).toEqual(before);
+        await denyOrigin();
+        await next.reload();
+        await expect(next.locator('#password')).toBeVisible();
+        expect(await build(next)).toBe(newBuild);
+        expect(await encryptedRecords(next)).toEqual(before);
+        await unlock(next);
+    } finally { await context.close(); }
+});
 
 test('a Classic release upgrades in place and reopens its encrypted browser copy offline', async ({ page, context }) => {
     test.skip(!CLASSIC_DIST, 'Set KEEWEBX_CLASSIC_UPGRADE_DIST to the extracted Classic release archive.');
@@ -402,6 +464,83 @@ test('an app update retains encrypted data and unlocks offline', async ({ page, 
     await expect(page.locator('.entry-notes')).toContainText('Unsaved update draft');
 });
 
+async function rejectedUpdate(page: Page) {
+    const state = await page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        const result = new Promise<ServiceWorkerState>(resolve => {
+            registration.addEventListener('updatefound', () => {
+                const worker = registration.installing!;
+                worker.addEventListener('statechange', () => {
+                    if (worker.state === 'redundant' || worker.state === 'installed') resolve(worker.state);
+                });
+            }, { once: true });
+        });
+        await registration.update();
+        return result;
+    });
+    expect(state).toBe('redundant');
+}
+
+test('a stale HTTP 200 bundle is rejected, then the same profile updates on reconnect and restarts offline', async ({ page, browserName }) => {
+    await page.goto(origin + '/app');
+    await shell(page, '/app');
+    await page.reload();
+    await openFile(page);
+    await expect.poll(() => encryptedRecords(page)).toHaveLength(1);
+    const before = await encryptedRecords(page);
+    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(page.locator('#password')).toBeVisible();
+    await page.evaluate(() => localStorage.setItem('test-upgrade-preference', 'preserved'));
+    const names = await page.evaluate(() => caches.keys());
+    workerRevision++;
+    staleBundle = true;
+    await rejectedUpdate(page);
+    expect(await page.evaluate(() => caches.keys())).toEqual(names);
+    await reloadOffline(page, browserName);
+    await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '0');
+    await expect(page.locator('#password')).toBeVisible();
+    expect(await encryptedRecords(page)).toEqual(before);
+    staleBundle = false;
+    blocked = false;
+    await page.context().setOffline(false);
+    // The active credential screen must remain intact as the retry completes.
+    if (browserName === 'webkit') await page.evaluate(() => navigator.serviceWorker.getRegistration().then(reg => reg!.update()));
+    await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state),
+        { timeout: 15000 }).toBe('installed');
+    await expect(page.locator('#password')).toBeVisible();
+    await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '0');
+    await page.reload();
+    await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '1');
+    await expect(page.locator('#password')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('test-upgrade-preference'))).toBe('preserved');
+    expect(await encryptedRecords(page)).toEqual(before);
+    await reloadOffline(page, browserName);
+    await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '1');
+    expect(await encryptedRecords(page)).toEqual(before);
+    await unlock(page);
+});
+
+test('a suspended PWA applies an installed update only on returning to an untouched welcome screen', async ({ page }) => {
+    await page.goto(origin + '/next.html');
+    await shell(page);
+    await page.reload();
+    await expect(page.locator('#open-demo')).toBeVisible();
+    workerRevision++;
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(reg => reg!.update()));
+    await expect(page.locator('#apply-app-update')).toBeEnabled();
+    // Simulate the iOS visibility transition. Worker install, activation and
+    // navigation are native browser operations in this disposable profile.
+    await page.evaluate(() => {
+        for (const hidden of [true, false]) {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }
+    });
+    await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '1');
+    await expect(page.locator('#open-demo')).toBeVisible();
+    await expect(page.locator('#apply-app-update')).toHaveCount(0);
+});
+
 test('a failed New asset update keeps the old offline shell and encrypted vault', async ({ page, browserName }) => {
     await page.goto(origin + '/next.html');
     await shell(page);
@@ -415,17 +554,7 @@ test('a failed New asset update keeps the old offline shell and encrypted vault'
     const names = await page.evaluate(() => caches.keys());
     failUpdate = true;
     workerRevision++;
-    const state = await page.evaluate(() => new Promise<string>(async resolve => {
-        const registration = (await navigator.serviceWorker.getRegistration())!;
-        registration.addEventListener('updatefound', () => {
-            const worker = registration.installing!;
-            worker.addEventListener('statechange', () => {
-                if (worker.state === 'redundant') resolve(worker.state);
-            });
-        }, { once: true });
-        await registration.update();
-    }));
-    expect(state).toBe('redundant');
+    await rejectedUpdate(page);
     expect(await page.evaluate(() => caches.keys())).toEqual(names);
     expect(await encryptedRecords(page)).toEqual(before);
     await reloadOffline(page, browserName);

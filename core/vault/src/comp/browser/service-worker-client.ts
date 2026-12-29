@@ -26,12 +26,14 @@ function supported(): boolean {
 const ServiceWorkerClient = {
     registration: null as ServiceWorkerRegistration | null,
     initialized: false,
+    documentController: null as ServiceWorker | null,
 
-    init(): void {
+    init(documentController?: ServiceWorker | null): void {
         if (!supported() || this.initialized) {
             return;
         }
         this.initialized = true;
+        this.documentController = documentController ?? null;
         const scriptURL = new URL('service-worker.js', document.baseURI).href;
         const scope = new URL('.', scriptURL).href;
         const matches = (candidate?: ServiceWorkerRegistration | null) =>
@@ -84,10 +86,22 @@ const ServiceWorkerClient = {
                 document.addEventListener('resume', check);
                 window.addEventListener('pageshow', check);
                 window.addEventListener('focus', check);
+                // A real transition through offline invalidates the online
+                // throttle. A burst of online/focus events still checks once.
+                window.addEventListener('offline', () => { lastCheck = -Infinity; });
                 window.addEventListener('online', check);
                 setInterval(check, UPDATE_CHECK_INTERVAL);
             })
             .catch((err: unknown) => { this.initialized = false; logger.warn('Registration failed', err); });
+    },
+
+    // Activation may finish after the startup deadline, or while another
+    // page owns the vault. Never lose the reload action in that case.
+    controllerChanged(scriptURL: string): boolean {
+        const current = navigator.serviceWorker.controller;
+        return this.documentController?.scriptURL === scriptURL && current?.scriptURL === scriptURL &&
+            current !== this.documentController && this.registration?.active === current &&
+            this.registration.scope === new URL('.', scriptURL).href;
     },
 
     updateReady(): void {
@@ -97,7 +111,7 @@ const ServiceWorkerClient = {
         const ready = this.registration?.scope === new URL('.', scriptURL).href && waiting?.scriptURL === scriptURL &&
             !!navigator.serviceWorker.controller && navigator.serviceWorker.controller !== waiting;
         UpdateModel.set({
-            updateStatus: ready ? 'ready' : null
+            updateStatus: ready || this.controllerChanged(scriptURL) ? 'ready' : null
         });
     },
 
@@ -108,6 +122,10 @@ const ServiceWorkerClient = {
         if (document.hidden || !canReload()) return () => {};
         const waiting = this.registration?.waiting;
         const scriptURL = new URL('service-worker.js', document.baseURI).href;
+        if (!waiting && this.controllerChanged(scriptURL)) {
+            location.reload();
+            return () => {};
+        }
         if (!waiting || waiting.scriptURL !== scriptURL || this.registration?.scope !== new URL('.', scriptURL).href) {
             this.updateReady();
             return () => {};

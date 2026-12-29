@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { UpdateModel } from 'models/update-model';
 import type { AppModel } from 'models/app-model';
 import { getSessionAccess } from 'comp/app/session-access';
@@ -14,7 +14,30 @@ export function idleWorkspace(model: AppModel) {
 export function UpdateNotice({ model }: { model: AppModel }) {
     const [ready, setReady] = useState(UpdateModel.updateStatus === 'ready');
     const cancelUpdate = useRef<(() => void) | undefined>(undefined);
-    useLayoutEffect(() => () => cancelUpdate.current?.(), [model]);
+    const apply = useCallback(() => {
+        const epoch = getSessionAccess(model).epoch;
+        cancelUpdate.current = ServiceWorkerClient.applyUpdate(() =>
+            !document.querySelector('dialog[open]') && getSessionAccess(model).isCurrent(epoch) && idleWorkspace(model));
+    }, [model]);
+    // A standalone PWA often resumes its existing document on reopen. Only
+    // a real return to an untouched welcome screen counts as a safe restart.
+    // A file picker can also hide the page, so disarm on any interaction.
+    useLayoutEffect(() => {
+        let hidden = document.hidden;
+        let touched = false;
+        const interact = () => { touched = true; };
+        const visibility = () => {
+            if (hidden && !document.hidden && !touched && UpdateModel.updateStatus === 'ready') apply();
+            hidden = document.hidden;
+        };
+        document.addEventListener('visibilitychange', visibility);
+        for (const event of ['pointerdown', 'keydown', 'click', 'drop']) window.addEventListener(event, interact, true);
+        return () => {
+            document.removeEventListener('visibilitychange', visibility);
+            for (const event of ['pointerdown', 'keydown', 'click', 'drop']) window.removeEventListener(event, interact, true);
+            cancelUpdate.current?.();
+        };
+    }, [apply]);
     useEffect(() => {
         const changed = () => setReady(UpdateModel.updateStatus === 'ready');
         UpdateModel.on('change:updateStatus', changed);
@@ -25,13 +48,7 @@ export function UpdateNotice({ model }: { model: AppModel }) {
     return <aside class="start__update" aria-label={t('App update')}>
         <span role="status">{t('An update is ready.')}</span>
         <button type="button" class="link" id="apply-app-update"
-            onClick={() => {
-                // The ready button disappears when the worker activates, often
-                // before controllerchange. Leaving this entire view cancels consent.
-                const epoch = getSessionAccess(model).epoch;
-                cancelUpdate.current = ServiceWorkerClient.applyUpdate(() =>
-                    !document.querySelector('dialog[open]') && getSessionAccess(model).isCurrent(epoch) && idleWorkspace(model));
-            }}>
+            onClick={apply}>
             {t('Reload to update')}
         </button>
     </aside>;

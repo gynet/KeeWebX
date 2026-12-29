@@ -41,8 +41,8 @@ async function fixture() {
         }
     };
     Object.assign(globalThis, { location: new URL('https://example.test/app'), fetch: server.fetch });
-    async function open() {
-        const registry = new OfficialRegistry({ roots, hostVersion: '0.5.0', bundledLocales: ['en-US', 'fr-FR'], store: disk });
+    async function open(languageToRestore?: () => string | undefined) {
+        const registry = new OfficialRegistry({ roots, hostVersion: '0.5.0', bundledLocales: ['en-US', 'fr-FR'], store: disk, languageToRestore });
         registries.push(registry);
         await registry.start();
         return registry;
@@ -409,4 +409,44 @@ test('automatic checks update all eligible packs from the same cached catalog an
     expect(restored.state.error).toBeUndefined();
     expect(restored.state.installed.map(item => item.pack.version)).toEqual(['2.0.0', '2.0.0']);
     expect(restored.state.themeId).toBe(theme.id);
+});
+
+test('restore a previously bundled language once, retry failed downloads and respect disabled packs', async () => {
+    const { open, serve, requests, server, files } = await fixture();
+    const legacy = { ...language, id: 'official.language.es-es', data: { ...language.data, locale: 'es-ES' } };
+    const [hash] = await serve(1, [legacy]);
+    let desired: string | undefined = 'es-ES';
+    const choice = () => desired;
+    server.intercept = url => url.pathname.endsWith('.kwx.json') ? new Response('damaged') : new Response(files.get(url.pathname));
+    const first = await open(choice);
+    await idle(first);
+    expect(first.state.error).toBe('verification');
+    expect(first.state.installed).toHaveLength(0);
+    server.intercept = undefined;
+    await first.refresh();
+    expect(first.state.installed.map(item => item.pack.id)).toEqual([legacy.id]);
+    expect(requests.filter(({ url }) => url.pathname.includes(hash))).toHaveLength(2);
+    await first.setEnabled(legacy.id, false);
+    first.dispose();
+    const again = await open(choice);
+    await idle(again);
+    expect(again.state.installed[0].enabled).toBe(false);
+    expect(requests.filter(({ url }) => url.pathname.includes(hash))).toHaveLength(2);
+    desired = undefined;
+    await again.uninstall(legacy.id);
+    await again.refresh();
+    await again.refreshIfStale();
+    expect(again.state.installed).toHaveLength(0);
+    expect(requests.filter(({ url }) => url.pathname.endsWith('catalog.json'))).toHaveLength(3);
+});
+
+test('migration honors browser order and never auto-installs a newly available language', async () => {
+    const { formerLanguage } = await import('../src/extension-host/language-migration');
+    const it = { pack: language, enabled: true } as unknown as import('../src/extension-host/official-registry').InstalledPack;
+    expect(formerLanguage(null, ['it-IT', 'es-MX'], [])).toBe('es-ES');
+    expect(formerLanguage(null, ['it-IT', 'es-MX'], [it])).toBeUndefined();
+    expect(formerLanguage(null, ['en-GB', 'de'], [])).toBeUndefined();
+    expect(formerLanguage('de', ['fr'], [])).toBe('de-DE');
+    expect(formerLanguage('it-IT', ['de'], [])).toBeUndefined();
+    expect(formerLanguage('fr-CA', ['de'], [])).toBe('fr-FR');
 });

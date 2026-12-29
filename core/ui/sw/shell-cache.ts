@@ -31,6 +31,7 @@ export interface ShellDeps {
     caches: CacheStorage;
     fetch: (input: RequestInfo, init?: RequestInit) => Promise<Response>;
     scope: string;
+    integrity?: Readonly<Record<string, string>>;
 }
 
 function scopePrefix(scope: string): string {
@@ -65,8 +66,14 @@ function assetUrls(scope: string): string[] {
     return SHELL_ASSETS.map((asset) => new URL(asset, scope).href);
 }
 
+function integrityFor(deps: ShellDeps, url: string): string | undefined {
+    const value = deps.integrity?.[url.slice(deps.scope.length)];
+    return typeof value === 'string' ? value : undefined;
+}
+
 async function fetchFresh(deps: ShellDeps, url: string): Promise<Response> {
-    return deps.fetch(new Request(url, { cache: 'reload' }));
+    const integrity = integrityFor(deps, url);
+    return deps.fetch(new Request(url, { cache: 'reload', integrity }));
 }
 
 // Navigation requests use manual redirects. A followed network response cannot
@@ -81,6 +88,10 @@ async function storeResponse(deps: ShellDeps, cache: Cache, key: string, respons
     }
     const finalUrl = new URL(response.url);
     finalUrl.hash = '';
+    // A cached page alias must never overwrite a verified script or stylesheet.
+    if (integrityFor(deps, stripQuery(finalUrl.href))) {
+        throw new Error('Redirected page points at a protected shell asset');
+    }
     const document = new Response(response.body, {
         status: response.status, statusText: response.statusText, headers: response.headers
     });
@@ -95,8 +106,11 @@ async function cachedResponse(deps: ShellDeps, version: string, request: Request
     const exact = new URL(request.url);
     exact.hash = '';
     const key = stripQuery(request.url);
-    const cached = await cache.match(exact.href) || await cache.match(key);
-    if (!cached) return deps.fetch(request);
+    const pinned = integrityFor(deps, key);
+    const cached = pinned
+        ? await cache.match(key)
+        : await cache.match(exact.href) || await cache.match(key);
+    if (!cached) return pinned ? fetchFresh(deps, key) : deps.fetch(request);
     if (!cached.redirected) return cached;
     // Repair entries left by workers that cached a followed redirect unchanged.
     try { return await storeResponse(deps, cache, key, cached); }
@@ -119,7 +133,7 @@ export async function install(deps: ShellDeps, version: string): Promise<boolean
             for (const request of await old.keys()) {
                 const url = stripQuery(request.url);
                 if (scoped && url === classicScript) replacesClassic = true;
-                if (inScope(url, deps.scope) && !assets.has(request.url) && !retired.has(url)) {
+                if (inScope(url, deps.scope) && !assets.has(url) && !retired.has(url)) {
                     pages.add(request.url);
                 }
             }
@@ -127,11 +141,20 @@ export async function install(deps: ShellDeps, version: string): Promise<boolean
     }
     const cache = await deps.caches.open(name);
     try {
-        for (const url of [...assets, ...pages]) {
+        // Fetch independent assets concurrently so the startup check is not
+        // serialized across sixteen round trips. Finish writes before cleanup.
+        const writes = await Promise.allSettled([...assets].map(async url => {
+            const response = await fetchFresh(deps, url);
+            if (!response.ok) throw new Error(`Precache failed for ${url}: ${response.status}`);
+            await storeResponse(deps, cache, url, response);
+        }));
+        for (const write of writes) if (write.status === 'rejected') throw write.reason;
+        // Aliases can share a redirect target. Refresh those in order.
+        for (const url of pages) {
             const response = await fetchFresh(deps, url);
             if (!response.ok) {
                 // A retired bookmark must not block installation of the new shell.
-                if (!assets.has(url) && (response.status === 404 || response.status === 410)) continue;
+                if (response.status === 404 || response.status === 410) continue;
                 throw new Error(`Precache failed for ${url}: ${response.status}`);
             }
             await storeResponse(deps, cache, url, response);

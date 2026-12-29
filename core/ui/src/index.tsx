@@ -353,6 +353,8 @@ function App({ model }: { model: AppModel }) {
 }
 
 const root = document.getElementById('root')!;
+// A secondary tab can keep this document while the primary activates an update.
+const documentController = canUseAppUpdates() ? navigator.serviceWorker.controller : null;
 let started: Promise<AppModel> | undefined;
 let checked: Promise<'continue' | 'reloading'> | undefined;
 const startup = new AbortController();
@@ -369,7 +371,7 @@ const showApp = () => {
             document.documentElement.dataset.appStartup = 'checking';
             render(<><PreferenceEffects /><AppInstanceNotice state="checking" message={t('Checking for updates…')}
                 onClose={() => {}} onReturn={() => {}} onRetry={() => {}} /></>, root);
-            checked = checkStartupUpdate({ container: navigator.serviceWorker,
+            checked = checkStartupUpdate({ container: navigator.serviceWorker, documentController,
                 scriptURL: new URL('service-worker.js', document.baseURI).href,
                 reload: () => location.reload(), canReload: () => !started && !document.hidden && (!instance || instance.primary),
                 onRegistration: registration => { ServiceWorkerClient.registration = registration; }, signal: startup.signal });
@@ -382,7 +384,7 @@ const showApp = () => {
         if (startup.signal.aborted || instance && !instance.primary) return;
         document.documentElement.dataset.appStartup = 'ready';
         render(<App model={model} />, root);
-        ServiceWorkerClient.init();
+        ServiceWorkerClient.init(documentController);
     }).catch(() => {
         if (startup.signal.aborted || instance && !instance.primary) return;
         render(

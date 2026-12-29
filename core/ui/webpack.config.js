@@ -28,8 +28,8 @@ function isPublicRoot(value) {
     } catch { return false; }
 }
 /** @param {string} setting */
-function trustRoots(setting) {
-    const keys = JSON.parse(process.env[setting] || '{}');
+function trustRoots(setting, fallback = '{}') {
+    const keys = JSON.parse(process.env[setting] ?? fallback);
     if (!keys || Array.isArray(keys) || typeof keys !== 'object' ||
         Object.entries(keys).some(([id, key]) => !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
             !isPublicRoot(key))) {
@@ -38,7 +38,24 @@ function trustRoots(setting) {
     return keys;
 }
 const themeDirectoryKeys = trustRoots('KEEWEBX_THEME_DIRECTORY_KEYS');
-const officialPackKeys = trustRoots('KEEWEBX_OFFICIAL_PACK_KEYS');
+// Standard builds can serve the same reviewed, signed files as the Web
+// archive. A hosted/custom build with explicit roots stages its own catalog.
+const releaseDir = path.resolve(rootDir, '../../docs/releases/v' + require('./package.json').version);
+const useSnapshot = process.env.KEEWEBX_OFFICIAL_PACK_KEYS === undefined &&
+    fs.existsSync(path.join(releaseDir, 'catalog.json'));
+const officialPackKeys = trustRoots('KEEWEBX_OFFICIAL_PACK_KEYS',
+    useSnapshot ? fs.readFileSync(path.join(releaseDir, 'trusted-keys.json'), 'utf8') : '{}');
+function downloadablePacks() {
+    if (!useSnapshot) return [];
+    const { releasePacks } = require('../../scripts/official-release-packs.cjs');
+    return [
+        { from: path.join(releaseDir, 'catalog.json'), to: 'official-packs/catalog.json' },
+        ...releasePacks().map(({ path: from, bytes }) => {
+            const hash = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+            return { from, to: 'official-packs/packages/' + hash + '.kwx.json' };
+        })
+    ];
+}
 const browserConnections = process.env.KEEWEBX_NEW_EXTENSION !== '0';
 const offlineEnabled = !process.env.KEEWEBX_STORAGE_NAMESPACE;
 const bridgeDir = path.resolve(rootDir, '../../extensions/connect/bridge');
@@ -169,6 +186,26 @@ module.exports = (env, argv) => {
                 __KEEWEBX_BUILD_SHA_SHORT__: JSON.stringify(gitSha.slice(0, 7)),
                 __KEEWEBX_BUILD_TIME__: JSON.stringify(buildTime)
             }),
+            // A successful HTTP response can still contain last release's bytes
+            // during a rollout. Pin executable shell assets after minimization.
+            { apply(compiler) {
+                if (!offlineEnabled || (process.env.KEEWEBX_HOSTED_APP_UPDATES !== '1' &&
+                    process.env.KEEWEBX_TEST_APP_UPDATES !== '1')) return;
+                compiler.hooks.thisCompilation.tap('ShellIntegrity', compilation => {
+                    compilation.hooks.processAssets.tap({ name: 'ShellIntegrity',
+                        stage: webpack.Compilation.PROCESS_ASSETS_STAGE_SUMMARIZE }, () => {
+                        const files = ['js/next.js', 'css/next.css'];
+                        if (process.env.KEEWEBX_DEVICE_SYNC !== '0') files.push('js/mesh-qr.js');
+                        const integrity = Object.fromEntries(files.map(file => {
+                            const bytes = compilation.getAsset(file)?.source.buffer();
+                            if (!bytes) throw new Error(`Missing offline asset: ${file}`);
+                            return [file, 'sha256-' + require('node:crypto').createHash('sha256').update(bytes).digest('base64')];
+                        }));
+                        compilation.updateAsset('service-worker.js', source => new webpack.sources.ConcatSource(
+                            `const __KEEWEBX_SHELL_INTEGRITY__=${JSON.stringify(integrity)};\n`, source));
+                    });
+                });
+            } },
             new MiniCssExtractPlugin({ filename: 'css/[name].css' }),
             ...['index.html', 'next.html', 'classic.html', 'classic/index.html'].map(filename => new HtmlWebpackPlugin({
                 template: path.join(rootDir, 'src/next.html'),
@@ -185,6 +222,7 @@ module.exports = (env, argv) => {
                 publicPath: ''
             })),
             new CopyWebpackPlugin({ patterns: [
+                ...downloadablePacks(),
                 { from: path.join(rootDir, 'assets/icons'), to: 'icons' },
                 { from: path.join(rootDir, 'assets/manifest/browserconfig.xml'), to: 'browserconfig.xml' },
                 ...(offlineEnabled ? [

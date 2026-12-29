@@ -2,7 +2,7 @@
 
 Create data-only theme packs with JavaScript and Node.js 20 or later. In a KeeWebX build with theme import enabled, open **Extensions → Marketplace** to try the resulting `.kwx.json` file.
 
-For translations, use `parseLanguagePack(jsonText)` to validate a [bundled language pack](../../extensions/languages). The local theme importer accepts only themes. Official maintainers can also [package signed downloads](#publish-official-language-and-theme-packs) for the marketplace.
+For translations, use `parseLanguagePack(jsonText)` to validate the nested translation data of a [language pack](../../extensions/languages). The local theme importer accepts only themes. Official maintainers can also [package signed downloads](#publish-official-language-and-theme-packs) for the marketplace.
 
 The preview SDK is available from a KeeWebX source checkout. Build and pack it with Bun and npm.
 
@@ -86,6 +86,7 @@ The official marketplace accepts reviewed translations and single light/dark the
 Build the SDK first. Run these commands in `core/extension-sdk` on the signing machine with a dedicated P-256 PEM private key kept outside the checkout and release directories. The examples are test fixtures. The Italian example intentionally leaves most messages in English.
 
 ```sh
+node dist/cli.js pack-official ../../extensions/languages/packs/es-ES.json --host-version 0.4.16
 node dist/cli.js pack-official examples/official-language.json --host-version 0.4.16
 node dist/cli.js pack-official examples/official-theme.json --host-version 0.4.16
 node dist/cli.js sign-official /offline/official-key.pem release-1 1 \

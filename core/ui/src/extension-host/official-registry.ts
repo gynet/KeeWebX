@@ -12,6 +12,8 @@ interface Options {
     hostVersion: string;
     bundledLocales: readonly string[];
     store?: OfficialStore;
+    /** Only a previously selected language that moved out of the app bundle. */
+    languageToRestore?: () => string | undefined;
 }
 
 export interface InstalledPack {
@@ -206,8 +208,16 @@ export class OfficialRegistry {
 
     private readonly online = () => this.checkAutomatically();
 
+    private missingLanguage() {
+        const locale = this.options.languageToRestore?.();
+        if (!locale || this.locales.has(locale) ||
+            this.data.installed.some(item => item.current.entry.locale === locale)) return;
+        return locale;
+    }
+
     private checkAutomatically() {
-        if (!this.disposed && this.state.ready && !this.state.busy && this.data.installed.some(automatic)) {
+        if (!this.disposed && this.state.configured && this.state.ready && !this.state.busy &&
+            (this.data.installed.some(automatic) || this.missingLanguage())) {
             this.lastCheck = Date.now();
             void this.run(signal => this.check(signal, true));
         }
@@ -343,6 +353,11 @@ export class OfficialRegistry {
         try { this.channel?.postMessage(revision); } catch { /* Readers also check on resume. */ }
     }
 
+    async refreshIfStale() {
+        if (!this.state.busy && (!this.lastCheck || Date.now() - this.lastCheck >= 5 * 60_000 ||
+            (this.data.catalog && this.data.catalog.expiresAt <= Date.now()))) await this.refresh();
+    }
+
     refresh() { return this.run(signal => this.check(signal, false)); }
 
     private async check(signal: AbortSignal, update: boolean) {
@@ -385,6 +400,14 @@ export class OfficialRegistry {
                 error = failure(reason);
                 if (error === 'conflict' || error === 'storage') throw reason;
             }
+        }
+        // A legacy preference is not consent to replace a disabled or removed
+        // pack. Re-read the choice after the network request, never change it.
+        const locale = this.missingLanguage();
+        const language = locale && catalog.entries.find(entry => entry.locale === locale);
+        if (language && !removed) {
+            if (this.data.revision !== revision) throw new RegistryError('conflict');
+            await this.downloadPack(language.id, signal);
         }
         if (error) throw new RegistryError(error);
     }

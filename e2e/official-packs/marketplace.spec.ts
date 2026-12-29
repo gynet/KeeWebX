@@ -133,7 +133,7 @@ for (const width of [1280, 320]) test('signed updates, opt-out, rollback and fal
     await page.reload();
     await activateVaultUtility(page, 'Settings', { start: true });
     await expect(page.locator('#setting-locale')).toHaveValue('en-US');
-    await expect(page.locator('option[value="it-IT"]')).toHaveCount(0);
+    await expect(page.locator('#setting-locale option[value="it-IT"]')).toHaveText('Italiano · Install');
     await expect(page.getByRole('combobox', { name: 'Vault workspace theme' })).toHaveCount(0);
 });
 
@@ -216,4 +216,120 @@ test('Tide updates automatically while Italian waits for a manual update', async
     await open('Tide');
     await expect(detail).toContainText('v1.1.0');
     await expect(check('Automatic updates')).toBeChecked();
+});
+
+test('Appearance validates a language before applying it, then keeps it offline', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    const { button, screenshot } = controls(page);
+    await page.goto(origin + '/next.html');
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await activateVaultUtility(page, 'Settings', { start: true });
+    const selector = page.locator('#setting-locale');
+    const option = selector.locator('option[value="it-IT"]');
+    await expect(option).toHaveText('Italiano · Install');
+    await expect(option).toHaveJSProperty('disabled', false);
+    await expect(selector).toHaveValue('en-US');
+    // Reopening Settings should reuse the recent verified catalog.
+    await button('Back to vault').click();
+    await activateVaultUtility(page, 'Settings', { start: true });
+    await expect(option).toHaveJSProperty('disabled', false);
+    expect(requests).toEqual(['/official-packs/catalog.json']);
+    damaged = true;
+    await selector.selectOption('it-IT');
+    await expect(page.getByRole('alert')).toContainText('could not verify');
+    await expect(selector).toHaveValue('en-US');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
+    damaged = false;
+    await selector.selectOption('it-IT');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+    await expect(option).toHaveText('Italiano');
+    await expect(selector).toHaveValue('it-IT');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await screenshot('settings-installed-italiano');
+    offline = true;
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+    await activateVaultUtility(page, 'Impostazioni', { start: true });
+    await selector.selectOption('en-US');
+    await selector.selectOption('it-IT');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+    expect(requests.filter(name => name.endsWith('.kwx.json'))).toHaveLength(2);
+});
+
+test('Languages downloads once and can re-enable the saved pack without network access', async ({ page }) => {
+    const { button, open, check, back } = controls(page);
+    await page.goto(origin + '/next.html');
+    await activateVaultUtility(page, 'Extensions', { start: true });
+    await button('Languages').click();
+    const selector = page.locator('#extension-locale');
+    const option = selector.locator('option[value="it-IT"]');
+    await expect(option).toHaveJSProperty('disabled', false);
+    await selector.selectOption('it-IT');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+    await selector.selectOption('en-US');
+    await back();
+    await open('Italiano');
+    await expect(check('Automatic updates')).toBeChecked();
+    await check('Enabled').click();
+    await expect(check('Enabled')).not.toBeChecked();
+    await back();
+    offline = true;
+    await button('Languages').click();
+    await expect(option).toHaveText('Italiano · Enable');
+    await selector.selectOption('it-IT');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+    await expect(selector).toHaveValue('it-IT');
+    expect(requests.filter(name => name.endsWith('.kwx.json'))).toHaveLength(1);
+});
+
+test('Appearance keeps the current language when the catalog is unreachable or incompatible', async ({ page }) => {
+    const { button } = controls(page);
+    await page.goto(origin + '/next.html');
+    await expect(button('Settings')).toBeVisible();
+    offline = true;
+    await activateVaultUtility(page, 'Settings', { start: true });
+    const selector = page.locator('#setting-locale');
+    await expect(page.getByRole('alert')).toContainText('could not reach', { ignoreCase: true });
+    await expect(selector).toBeEnabled();
+    await expect(selector).toHaveValue('en-US');
+    offline = false;
+    revision = 3;
+    await button('Check for updates').click();
+    const option = selector.locator('option[value="it-IT"]');
+    await expect(option).toHaveText('Italiano · Requires an app update');
+    await expect(option).toHaveJSProperty('disabled', true);
+    await expect(selector).toHaveValue('en-US');
+    expect(requests).toEqual(['/official-packs/catalog.json']);
+});
+
+test.describe('Browser language downloads', () => {
+    test.use({ locale: 'it-CH' });
+    test('selecting Browser language fetches a regional fallback without overriding a later disable', async ({ page }) => {
+        const { button, open, check, back } = controls(page);
+        await page.goto(origin + '/next.html');
+        await activateVaultUtility(page, 'Settings', { start: true });
+        const selector = page.locator('#setting-locale');
+        await expect(selector).toHaveValue('en-US');
+        await selector.selectOption('');
+        await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+        await expect(selector).toHaveValue('');
+        await page.reload();
+        await expect(page.locator('html')).toHaveAttribute('lang', 'it-IT');
+        await activateVaultUtility(page, 'Impostazioni', { start: true });
+        await expect(selector).toHaveValue('');
+        await selector.selectOption('en-US');
+        await button('Back to vault').click();
+        await activateVaultUtility(page, 'Extensions', { start: true });
+        await open('Italiano');
+        await check('Enabled').click();
+        await expect(check('Enabled')).not.toBeChecked();
+        await back();
+        await button('Languages').click();
+        const installed = page.locator('#extension-locale');
+        await installed.selectOption('');
+        await expect(installed).toHaveValue('');
+        await expect(installed.locator('option[value="it-IT"]')).toHaveText('Italiano · Enable');
+        await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
+        expect(requests.filter(name => name.endsWith('.kwx.json'))).toHaveLength(1);
+    });
 });

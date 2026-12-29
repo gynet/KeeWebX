@@ -1,10 +1,7 @@
 import type { LanguagePack } from 'extension-contract/language-pack';
 import english from './packs/en-US.json';
-import german from './packs/de-DE.json';
-import french from './packs/fr-FR.json';
-import spanish from './packs/es-ES.json';
 
-// Keep this entry point free of UI imports. The translator is needed before any panel mounts.
-// Validate the original JSON in the package tests, including duplicate keys lost on import.
+// Needed before panels and pack storage are ready. Other locales are signed
+// downloads and must never be pulled into the app by a JSON glob.
 type Language = Pick<LanguagePack, 'locale' | 'name' | 'messages'>;
-export const languages: readonly Language[] = [english, german, french, spanish];
+export const languages: readonly Language[] = [english];

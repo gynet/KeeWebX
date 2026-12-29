@@ -98,6 +98,29 @@ describe('install', () => {
         expect(fetched.every((f) => f.cache === 'reload')).toBe(true);
     });
 
+    it('does not replay an old query variant over the verified app script', async () => {
+        const { caches, deps, fetched } = setup();
+        deps.integrity = { 'js/next.js': 'sha256-example' };
+        const url = SCOPE + 'js/next.js?old';
+        const old = await caches.open(cacheName('v1', SCOPE));
+        await old.put(url, new Response('stale'));
+        await install(deps, 'v2');
+        expect(fetched.some(item => item.url === url)).toBe(false);
+        const current = await caches.open(cacheName('v2', SCOPE));
+        await current.put(url, new Response('stale'));
+        expect(await text(await handleFetch(deps, 'v2', req(url)))).toBe('net:' + SCOPE + 'js/next.js');
+    });
+
+    it('keeps page redirects from replacing an integrity-protected asset', async () => {
+        const { deps, caches } = setup(url => url === SCOPE + 'demo'
+            ? followedRedirect(SCOPE + 'js/next.js') : new Response('asset'));
+        deps.integrity = { 'js/next.js': 'sha256-example' };
+        const old = await caches.open(cacheName('v1', SCOPE));
+        await old.put(SCOPE + 'demo', new Response('old page'));
+        await expect(install(deps, 'v2')).rejects.toThrow('protected shell asset');
+        expect(await caches.keys()).toEqual([cacheName('v1', SCOPE)]);
+    });
+
     it('refreshes Classic pages while dropping their retired assets', async () => {
         const { caches, deps, fetched } = setup(url => new URL(url).pathname.endsWith('/js/app.js')
             ? new Response('removed', { status: 404 }) : new Response(`net:${url}`));
