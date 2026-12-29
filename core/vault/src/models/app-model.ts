@@ -1775,6 +1775,7 @@ class AppModel {
                     );
                 });
             };
+            let revisionRetries = 0;
             const saveToStorage = (data: ArrayBuffer): void => {
                 if (!continueOrFail()) return;
                 logger.info('Save data to storage');
@@ -1795,6 +1796,7 @@ class AppModel {
                         if (file.db !== dataDb) return complete('The database changed before saving completed.');
                         if (err && (err as StorageError).revConflict) {
                             if (linked) return finishLinkedConflict();
+                            if (storageName === 'webdav' && revisionRetries++ > 0) return complete(err, true);
                             logger.info('Save rev conflict, reloading from storage');
                             loadFromStorageAndMerge();
                         } else if (err) {

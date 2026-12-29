@@ -63,3 +63,8 @@ After updating the server, choose **Test again**. KeeWebX checks that it can rea
 Release checks open both extracted archive formats over localhost HTTP, nested hosting paths and `file://`. The checks cover app startup, compatibility addresses, the offline service worker and offline reloads.
 
 Source: https://github.com/gynet/keewebx
+
+
+### WebDAV revisions
+
+WebDAV synchronization uses conditional PUT or MOVE. For MOVE, allow the WebDAV If header as well. To update an existing vault, the server must return a strong `ETag` on HEAD (or GET with the reload option). On cross-origin deployments, expose `ETag` in `Access-Control-Expose-Headers` and allow `If-Match` and `If-None-Match` in `Access-Control-Allow-Headers`. KeeWebX keeps the remote copy intact when it cannot establish a strong revision.
