@@ -189,6 +189,13 @@ async function waitForGuard(vault: string) {
     return guard!;
 }
 
+// Each member opens its own session after the vault's grants have been saved.
+async function expectConnections(vault: string, count: number) {
+    const deadline = Date.now() + 2000;
+    while ((connections.get(vault)?.length ?? 0) < count && Date.now() < deadline) await Bun.sleep(5);
+    expect(connections.get(vault)).toHaveLength(count);
+}
+
 beforeEach(async () => {
     pendingDraft = undefined;
     readDevices.mockClear();
@@ -960,9 +967,8 @@ test('two vaults can independently start and stop sharing with the same members 
         await Promise.all(files.map(file => sync.allowCopies(file, installed, true)));
         for (const file of files) {
             const vault = await scope(file);
-            await waitForGuard(vault);
             expect(records.get(file.id)!.copyGrants).toHaveLength(2);
-            expect(connections.get(vault)).toHaveLength(2);
+            await expectConnections(vault, 2);
         }
         for (const room of catalogs) expect(room.refresh).toHaveBeenCalledTimes(2);
         await Promise.all(files.map(file => sync.allowCopies(file, installed, false)));
@@ -1291,10 +1297,8 @@ test('adding a second editor leaves the first editor and the storage queue conne
         const queue = await waitForObserver(0);
         const version = sync.receiptVersion(file);
         await sync.share(file, additional, true);
-        const deadline = Date.now() + 2000;
-        while (connections.get(vault)!.length < 2 && Date.now() < deadline) await Bun.sleep(5);
+        await expectConnections(vault, 2);
         original('send');
-        expect(connections.get(vault)).toHaveLength(2);
         expect(sync.status(file, additional)).toBe('waiting');
         expect(sync.receiptVersion(file)).not.toBe(version);
         expect(queue.signal.aborted).toBe(false);
