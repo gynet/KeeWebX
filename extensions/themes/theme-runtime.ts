@@ -55,8 +55,9 @@ export function communityThemeStyle(pair: ThemePair, mode: 'light' | 'dark') {
         .map(([name, color]) => [`--kx-${name}`, color])) };
 }
 
-export function useWorkspaceTheme() {
-    const pair = selectedTheme(useCommunityThemes(), RuntimeInfo.version);
+export function useWorkspaceTheme(official?: ThemePair) {
+    const community = useCommunityThemes();
+    const pair = official ?? selectedTheme(community, RuntimeInfo.version);
     const dark = useMediaMatch('(prefers-color-scheme: dark)');
     const forced = useMediaMatch('(forced-colors: active)');
     return pair && !forced ? communityThemeStyle(pair, dark ? 'dark' : 'light') : undefined;

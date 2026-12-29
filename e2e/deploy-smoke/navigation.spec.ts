@@ -58,7 +58,8 @@ test('an old Classic bookmark opens the current demo', async ({ page }) => {
 test('default Extensions keeps preview installs and backup creation out of view', async ({ page }) => {
     const catalogRequests: string[] = [];
     page.on('request', request => {
-        if (new URL(request.url()).pathname.startsWith('/extensions/')) catalogRequests.push(request.url());
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith('/extensions/') || path.startsWith('/official-packs/')) catalogRequests.push(path);
     });
     await page.setViewportSize({ width: 390, height: 740 });
     await page.goto('/index.html');
@@ -73,11 +74,16 @@ test('default Extensions keeps preview installs and backup creation out of view'
     )).toBeVisible();
     await expect(page.getByRole('button', { name: 'Browse themes', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to extensions', exact: true }).click();
-    await page.getByRole('button', { name: 'Browse', exact: true }).click();
-    await expect(page.getByText('No additional extensions available.', { exact: true })).toBeVisible();
+    expect(catalogRequests).toEqual([]);
+    const marketplace = page.getByRole('button', { name: 'Marketplace', exact: true });
+    await marketplace.click();
+    await expect(marketplace).toHaveAttribute('aria-pressed', 'true');
+    const views = page.getByRole('navigation', { name: 'Extension views', exact: true });
+    await expect(views.getByRole('button')).toHaveCount(2);
+    await expect(views.getByRole('button', { name: 'Installed', exact: true })).toBeVisible();
     await expect(page.getByLabel('Theme pack file', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Browse community themes', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Pro preview', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Backup history', exact: true })).toHaveCount(0);
-    expect(catalogRequests).toEqual([]);
+    expect(catalogRequests.filter(path => path !== '/official-packs/catalog.json')).toEqual([]);
 });

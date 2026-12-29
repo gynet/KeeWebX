@@ -47,7 +47,7 @@ function BrowseThemes({ host }: { host: Host }) {
     </>;
 }
 
-export function useThemeLibrary(host: Host): LibraryViews {
+export function useThemeLibrary(host: Host, official: { active: boolean; clear(): Promise<void> }): LibraryViews {
     const state = useCommunityThemes();
     const [removing, setRemoving] = useState<ThemePage>();
     const installed = installedThemes(state);
@@ -59,9 +59,9 @@ export function useThemeLibrary(host: Host): LibraryViews {
     const pack = incoming ? ('entry' in incoming ? incoming.pack : incoming) : current?.pack;
     // A signed directory and an imported file can legitimately use the same ID.
     const key = catalog ? directoryThemeKey(catalog.pack.id) : current?.key ?? pack?.id;
-    const handle = (action: () => void) => {
+    const handle = async (action: () => void | Promise<void>) => {
         try {
-            action();
+            await action();
             host.setError('');
         } catch (error) { host.setError(themeSettingsError(error)); }
     };
@@ -80,7 +80,7 @@ export function useThemeLibrary(host: Host): LibraryViews {
                     aria-pressed={current?.key === item.key}
                     onClick={event => host.open({ key: item.key }, event.currentTarget)}>
                     {item.withdrawn ? <small class="extension-label">{t('Withdrawn')}</small>
-                        : state.selection?.packId === item.key && !state.paused &&
+                        : state.selection?.packId === item.key && !official.active && !state.paused &&
                             isThemePackCompatible(item.pack, RuntimeInfo.version) && <small class="extension-label">{t('Applied')}</small>}
                 </ActionRow>)}
             </Card>
@@ -97,15 +97,19 @@ export function useThemeLibrary(host: Host): LibraryViews {
                 publisher={catalog?.entry.publisher ?? current?.entry?.publisher}
                 compatible={summary.compatible}
                 withdrawn={current?.withdrawn ?? (!!catalog && state.directory.withdrawn.includes(catalog.entry.sha256))}
-                defaultPair={pair} activePair={state.paused ? undefined : pair}
+                defaultPair={pair} activePair={state.paused || official.active ? undefined : pair}
                 paused={state.paused} incoming={!!incoming} installedVersion={summary.installedVersion}
                 onCancel={host.back}
-                onInstall={pairId => handle(() => {
+                onInstall={pairId => handle(async () => {
                     if (catalog) communityThemes.installDirectory(pack, catalog.entry, catalog.directory, pairId);
                     else communityThemes.install(pack, pairId);
+                    if (pairId) await official.clear();
                     host.installed({ key });
                 })}
-                onApply={pairId => handle(() => communityThemes.select({ packId: key, pairId }))}
+                onApply={pairId => handle(async () => {
+                    communityThemes.select({ packId: key, pairId });
+                    await official.clear();
+                })}
                 onDisable={() => handle(() => communityThemes.select(null))}
                 onRemove={() => setRemoving(selected)} />
             {removing && removing === selected && <PromptDialog title={t('Remove theme pack?')} icon="trash" confirmLabel={t('Remove')}

@@ -23,7 +23,7 @@ for (const width of [320, 1280]) test('offline theme preview, safe apply, pause,
     await picker.selectOption('sl');
     const pageRoot = page.locator('html');
     const workspace = page.locator('.community-workspace-theme');
-    const browse = page.getByRole('button', { name: 'Browse', exact: true });
+    const browse = page.getByRole('button', { name: 'Marketplace', exact: true });
     const backToVault = page.getByRole('button', { name: 'Back to vault', exact: true });
     const packInput = page.getByLabel('Theme pack file', { exact: true });
     const upload = (value: unknown) => packInput.setInputFiles({
@@ -122,7 +122,7 @@ test('small vault actions and Markdown links stay readable with a community them
     await page.goto('/next.html');
     await page.locator('#open-demo').click();
     await activateVaultUtility(page, 'Extensions');
-    await page.getByRole('button', { name: 'Browse', exact: true }).click();
+    await page.getByRole('button', { name: 'Marketplace', exact: true }).click();
     const pack = fixturePack();
     const [pair] = pack.contributes;
     const accent = { accent: '#438481', accentText: '#000000' };

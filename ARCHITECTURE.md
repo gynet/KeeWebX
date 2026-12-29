@@ -10,8 +10,8 @@ The browser app and the headless tool share TypeScript libraries. Only the brows
 | [core/vault](core/vault/src) | Vault sessions, [merge decisions](core/vault/src/comp/app/vault-merge.ts), [storage interface](core/vault/src/storage), [events](core/vault/src/framework/events.ts) and [extension registration](core/vault/src/extension-host) |
 | [core/ui](core/ui/src) | Browser app, unlock and editing flows, [extension host](core/ui/src/extension-host) and application build |
 | [core/ui-kit](core/ui-kit) | Components and styles shared by the app and browser client |
-| [core/extension-contract](core/extension-contract) | Manifest validation, version compatibility, theme and language schemas |
-| [core/extension-sdk](core/extension-sdk) | Theme authoring tools and validators for theme and language packs |
+| [core/extension-contract](core/extension-contract) | Signed catalog verification, manifest validation, version compatibility, theme and language schemas |
+| [core/extension-sdk](core/extension-sdk/README.md) | Theme authoring, pack validation and offline catalog signing |
 
 ## Shared libraries
 
@@ -27,7 +27,7 @@ Libraries work through explicit inputs and adapters. The shared sync engine hand
 
 ## Official extensions
 
-The app owns navigation, vault access, save decisions and permissions. Each extension exports its public entry points in its package manifest. The host binds them to [typed interfaces](core/ui/docs/extension-panels.md). A page consumes those bindings. Provider-specific forms, errors, workers and subscriptions live with the provider.
+The app owns navigation, vault access, save decisions and permissions. Each built-in extension ships with the app and exports its public entry points in its package manifest. The host binds them to [typed interfaces](core/ui/docs/extension-panels.md). A page consumes those bindings. Provider-specific forms, errors, workers and subscriptions live with the provider.
 
 - [Linked Local File](extensions/linked-local-file) owns file selection, access checks and writes to a linked file.
 - [WebDAV](extensions/webdav) owns remote file requests and connection screens. [Browser authentication](extensions/webdav/browser-auth) holds the optional sign-in policy.
@@ -49,7 +49,7 @@ It checks API version 1, the registered ID and all required callbacks. The app r
 `useLifecycle` while views observe `useEnabled` and render the supplied status, notice,
 conflict and pause components. Opening settings loads the panel on demand. The extension
 owns peer sessions and retries independently of that panel. This internal API accepts
-app and file models. The [public SDK](core/extension-sdk) validates data-only theme and language packs.
+app and file models.
 
 Mesh and Headless use the same [peer session](shared/sync/src/peer-session.ts).
 An offline peer stays in discovery. Once a peer responds, negotiation has a deadline.
@@ -58,6 +58,20 @@ and Headless every 15 seconds. Each probe allows 12 seconds for a reply. A foreg
 browser owns these channels while Mesh is enabled and the profile is accessible.
 Resuming a suspended page checks or reopens them. A successful probe establishes
 device presence only. Vault sync and backup confirmation each require their own evidence.
+
+### Optional language and theme packs
+
+The [official pack registry](core/ui/src/extension-host/official-registry.ts) downloads
+a signed catalog and packages from the app’s origin. The [pack contract](core/extension-contract/src/official.ts)
+checks the catalog against keys pinned in the build, then verifies the package digest,
+manifest and host compatibility. The official catalog and community theme directory
+use separate signing keys and signature contexts. An official pack supplies either
+translations or a pair of light and dark palettes. It has no executable code or permissions.
+
+The registry stores verified releases and their signed catalogs in IndexedDB for
+offline use. It tracks catalog sequence numbers and withdrawn digests across updates.
+The host can update a pack independently of the app and keep one previous version
+for rollback. See the [SDK publishing guide](core/extension-sdk/README.md#publish-official-language-and-theme-packs).
 
 ## Companion applications
 

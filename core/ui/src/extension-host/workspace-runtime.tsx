@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import type { AppModel } from 'models/app-model';
 import { NewProtocolUiHost, useCoreConnect } from '@keewebx/connect';
 import { useThemeStorageSync, useWorkspaceTheme } from '@keewebx/themes';
+import { usePackRuntime } from './official-runtime';
 import type { PanelContext } from './bundled-panels';
 
 /** Page-scoped services stay mounted when settings close. Each hook owns its cleanup. */
@@ -19,8 +20,9 @@ export interface WorkspaceRuntime {
 export function useWorkspaceRuntime(model: AppModel, showUnlockView: () => void): WorkspaceRuntime {
     const { prompts, enabled, sessions, control, requestsUnlock, cancelUnlock } = useCoreConnect(model, showUnlockView);
     useThemeStorageSync();
+    const officialTheme = usePackRuntime();
     return {
-        workspaceTheme: useWorkspaceTheme(),
+        workspaceTheme: useWorkspaceTheme(officialTheme),
         connect: {
             sessions, control, requestsUnlock, cancelUnlock,
             cancelPrompts: () => prompts.cancel(),

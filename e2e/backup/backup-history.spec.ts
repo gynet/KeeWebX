@@ -38,7 +38,7 @@ async function unlock(page: Page, bytes: Buffer = source, name = 'Archive fixtur
 
 async function openHistory(page: Page, start = false) {
     await activateVaultUtility(page, 'Extensions', { start });
-    await button(page, 'Browse').click();
+    await button(page, 'Marketplace').click();
     await button(page, 'Backup history').click();
     await expect(history(page)).toBeVisible();
 }
@@ -164,7 +164,7 @@ test('a build with the preview disabled still recovers snapshots on the same ori
     const retired = new URL('/retired/next.html', page.url()).href;
     await page.goto(retired);
     await activateVaultUtility(page, 'Extensions', { start: true });
-    await button(page, 'Browse').click();
+    await button(page, 'Marketplace').click();
     await expect(page.getByRole('region', { name: 'Backups', exact: true }).getByRole('button', {
         name: 'Backup history', exact: true
     })).toBeVisible();
@@ -214,7 +214,7 @@ test('a build with the preview disabled still recovers snapshots on the same ori
             await other.goto(url);
             const enumerate = await other.evaluate(() => typeof indexedDB.databases === 'function');
             await activateVaultUtility(other, 'Extensions', { start: true });
-            await button(other, 'Browse').click();
+            await button(other, 'Marketplace').click();
             await expect.poll(() => other.evaluate(() => (window as Window & { backupHistoryProbe?: object }).backupHistoryProbe))
                 .toEqual(enumerate ? { opened: false, result: 'enumerated' } : { opened: true, result: 'AbortError' });
             await expect(button(other, 'Backup history')).toHaveCount(0);
