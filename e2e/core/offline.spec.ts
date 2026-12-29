@@ -149,6 +149,21 @@ async function reloadOffline(page: Page, browserName: string) {
     expect(await page.evaluate(() => navigator.onLine)).toBe(browserName === 'webkit');
 }
 
+test('bundled language packs switch and persist while the origin is unreachable', async ({ page, browserName }) => {
+    await page.goto(origin + '/next.html');
+    await shell(page);
+    await reloadOffline(page, browserName);
+    await activateVaultUtility(page, 'Settings', { start: true });
+    await page.locator('#setting-locale').selectOption('es-ES');
+    await expect(page.getByRole('heading', { name: 'Ajustes', exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es-ES');
+    await expect(page.getByRole('button', { name: 'Probar la demo', exact: true })).toBeVisible();
+    await activateVaultUtility(page, 'Ajustes', { start: true });
+    await page.locator('#setting-locale').selectOption('en-US');
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+});
+
 for (const prefix of ['', '/nested']) test(`redirected demo cache survives repeated homepage navigation at ${prefix || '/'}`, async ({ page }) => {
     await page.goto(origin + prefix + '/next.html');
     await shell(page, prefix + '/next.html');

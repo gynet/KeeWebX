@@ -21,7 +21,7 @@ export function browsableProviders(): BrowsableProvider[] {
     return (Object.values(Storage) as BrowsableProvider[]).filter(provider => provider.name !== 'webdav' &&
         canOpenProvider(provider.name) && typeof provider.list === 'function');
 }
-const label = (value: string) => (Locale as Record<string, string>)[value] || t(value);
+const label = (value: string) => t((Locale as Record<string, string>)[value] || value);
 export function ProviderOpen({ model, provider, title, canOpen, select, cancel }: {
     model: AppModel; provider: BrowsableProvider; title: string; canOpen?(): boolean;
     select(item: ProviderItem): void; cancel(): void;

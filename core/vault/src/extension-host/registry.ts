@@ -1,4 +1,4 @@
-export const coreExtensionKinds = ['theme', 'connect', 'storage', 'authentication', 'sync'] as const;
+export const coreExtensionKinds = ['theme', 'language', 'connect', 'storage', 'authentication', 'sync'] as const;
 export type CoreExtensionKind = typeof coreExtensionKinds[number];
 
 export interface CoreExtension<Kind extends CoreExtensionKind = CoreExtensionKind> {

@@ -31,12 +31,12 @@ const DateFormat = {
         return weekdays;
     },
 
-    dtStr(dt: Date | number | null | undefined): string {
+    dtStr(dt: Date | number | null | undefined, locale?: string): string {
         if (typeof dt === 'number') {
             dt = new Date(dt);
         }
         return dt
-            ? new Intl.DateTimeFormat(DateFormat.locale, {
+            ? new Intl.DateTimeFormat(locale ?? DateFormat.locale, {
                   dateStyle: 'medium',
                   timeStyle: 'medium'
               }).format(dt)

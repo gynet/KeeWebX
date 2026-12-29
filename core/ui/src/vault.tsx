@@ -33,7 +33,7 @@ import { PanelResizer } from 'ui-kit/panel-resizer';
 import { useMediaQuery } from './viewport';
 import { usePanelLayout } from './panel-layout';
 import { SidebarToggle, useSidebarCollapse } from './sidebar-collapse';
-import { t } from './i18n';
+import { currentLocale, t } from './i18n';
 import { confirmDiscardDrafts, hasPendingDrafts, savePendingDrafts } from './pending-drafts';
 import { useVaultSyncEnabled, VaultDeviceStatus } from './extension-host/vault-sync';
 import type { SyncVaultTarget } from './extension-host/sync-contribution';
@@ -1004,9 +1004,9 @@ function EntryDetail({ model, entry, onBack, onEdit, onMoved, onCloned, onDelete
             <dl class="detail__foot entry-metadata">
                 <dt>{t('Database')}</dt><dd>{entry.fileName}</dd>
                 <dt>{t('Group')}</dt><dd>{groupPath(entry.group as GroupModel)}</dd>
-                <dt>{t('Created')}</dt><dd>{DateFormat.dtStr(entry.created)}</dd>
-                <dt>{t('Updated')}</dt><dd>{DateFormat.dtStr(entry.updated)}</dd>
-                <dt>{t('Expires')}</dt><dd>{entry.expires ? DateFormat.dtStr(entry.expires) : t('Never')}{entry.expired ? ` (${t('Expired')})` : ''}</dd>
+                <dt>{t('Created')}</dt><dd>{DateFormat.dtStr(entry.created, currentLocale())}</dd>
+                <dt>{t('Updated')}</dt><dd>{DateFormat.dtStr(entry.updated, currentLocale())}</dd>
+                <dt>{t('Expires')}</dt><dd>{entry.expires ? DateFormat.dtStr(entry.expires, currentLocale()) : t('Never')}{entry.expired ? ` (${t('Expired')})` : ''}</dd>
             </dl>
         </main>
     );

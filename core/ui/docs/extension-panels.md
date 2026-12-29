@@ -2,7 +2,7 @@
 
 The installed list, settings shortcuts and panel detail view read one registry.
 A panel ships with the app. The [public SDK](../../extension-sdk/README.md)
-continues to produce data-only theme packs.
+supports theme authoring and validation of bundled language packs.
 
 ## What the host provides
 
@@ -11,6 +11,7 @@ continues to produce data-only theme packs.
 | [PanelContribution](../src/extension-host/panel-contribution.ts) | A stable ID, display metadata, a settings component and an optional shortcut. The app owns focus, Back and navigation. |
 | [RemoteStorage and LinkedStorage](../src/extension-host/storage-contribution.ts) | Providers supply connection forms, file access checks, error presentation and write-back. The app combines a remote connection with the vault credentials only when it calls the vault API. |
 | [SyncContribution](../src/extension-host/sync-contribution.ts) | The app starts a single runtime. The Mesh extension supplies per-vault status, conflicts, sharing and device discovery. Before unlock, the host checks only whether a stored sync record exists. |
+| [Language catalog](../src/extension-host/bundled-languages.ts) | The host binds reviewed [language packs](../../../extensions/languages) before the first render. Appearance and the Languages panel use the same preference. |
 | [Workspace runtime](../src/extension-host/workspace-runtime.tsx) | The app mounts Connect prompts and theme subscriptions once. Connect manages its sessions. The app can cancel pending prompts at lock. |
 | [LibraryHost and LibraryViews](../src/extension-host/library-contribution.ts) | The host places controls, lists and details and ignores stale previews. The theme extension handles parsing, signature checks, previews and removal. |
 

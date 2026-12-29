@@ -2,6 +2,8 @@
 
 Create data-only theme packs with JavaScript and Node.js 20 or later. In a KeeWebX build with theme import enabled, open **Extensions → Browse** to try the resulting `.kwx.json` file.
 
+For translations, use `parseLanguagePack(jsonText)` to validate a [bundled language pack](../../extensions/languages). The theme CLI and theme importer handle theme packages only.
+
 The preview SDK is available from a KeeWebX source checkout. Build and pack it with Bun and npm.
 
 ```sh

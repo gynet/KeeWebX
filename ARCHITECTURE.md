@@ -10,8 +10,8 @@ The browser app and the headless tool share TypeScript libraries. Only the brows
 | [core/vault](core/vault/src) | Vault sessions, [merge decisions](core/vault/src/comp/app/vault-merge.ts), [storage interface](core/vault/src/storage), [events](core/vault/src/framework/events.ts) and [extension registration](core/vault/src/extension-host) |
 | [core/ui](core/ui/src) | Browser app, unlock and editing flows, [extension host](core/ui/src/extension-host) and application build |
 | [core/ui-kit](core/ui-kit) | Components and styles shared by the app and browser client |
-| [core/extension-contract](core/extension-contract) | Manifest validation, version compatibility and theme schemas |
-| [core/extension-sdk](core/extension-sdk) | Tools for authoring and validating theme packs |
+| [core/extension-contract](core/extension-contract) | Manifest validation, version compatibility, theme and language schemas |
+| [core/extension-sdk](core/extension-sdk) | Theme authoring tools and validators for theme and language packs |
 
 ## Shared libraries
 
@@ -32,6 +32,7 @@ The app owns navigation, vault access, save decisions and permissions. Each exte
 - [Linked Local File](extensions/linked-local-file) owns file selection, access checks and writes to a linked file.
 - [WebDAV](extensions/webdav) owns remote file requests and connection screens. [Browser authentication](extensions/webdav/browser-auth) holds the optional sign-in policy.
 - [Connect](extensions/connect) includes the [app server](extensions/connect/server), the [handoff page and worker](extensions/connect/bridge), the [browser extension and userscript](extensions/connect/client) and [diagnostic event definitions](extensions/connect/diagnostics).
+- [Languages](extensions/languages) supplies reviewed text catalogs and the language selector. The app resolves the locale and stores the preference.
 - [Themes](extensions/themes) owns built-in palettes, imported packs and theme selection.
 - [KeeWebX Mesh](extensions/keewebx-mesh) manages devices, network settings, per-vault sync, conflict review and browser persistence. [Backup history](extensions/keewebx-mesh/backup) has its own entry point so the host can enable it independently.
 
@@ -48,7 +49,7 @@ It checks API version 1, the registered ID and all required callbacks. The app r
 `useLifecycle` while views observe `useEnabled` and render the supplied status, notice,
 conflict and pause components. Opening settings loads the panel on demand. The extension
 owns peer sessions and retries independently of that panel. This internal API accepts
-app and file models. The [public SDK](core/extension-sdk) handles data-only theme packs.
+app and file models. The [public SDK](core/extension-sdk) validates data-only theme and language packs.
 
 Mesh and Headless use the same [peer session](shared/sync/src/peer-session.ts).
 An offline peer stays in discovery. Once a peer responds, negotiation has a deadline.

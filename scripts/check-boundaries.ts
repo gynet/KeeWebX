@@ -29,6 +29,7 @@ const packages = [
     { name: 'diagnostics', dir: 'extensions/connect/diagnostics' },
     { name: 'linked-local-file', dir: 'extensions/linked-local-file',
         entries: { '.': 'ui', './contract': 'contract', './storage': 'storage' } },
+    { name: 'languages', dir: 'extensions/languages', entries: { '.': 'ui', './catalog': 'ui' } },
     { name: 'themes', dir: 'extensions/themes', entries: { '.': 'ui' } },
     { name: 'webdav', dir: 'extensions/webdav',
         entries: { '.': 'ui', './address': 'contract', './errors': 'contract', './storage': 'storage' } },
@@ -66,6 +67,7 @@ const allowed: Record<Name, readonly Name[]> = {
     'browser-auth': ['vault'],
     'linked-local-file': ['ui', 'vault', 'db'],
     webdav: ['ui', 'vault', 'ui-kit', 'db'],
+    languages: ['ui', 'ui-kit', 'extension-contract'],
     themes: ['ui', 'vault', 'ui-kit', 'extension-contract']
 };
 

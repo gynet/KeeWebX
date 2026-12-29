@@ -2,6 +2,7 @@ import type { AppModel } from 'models/app-model';
 import { RuntimeInfo } from 'const/runtime-info';
 import { t } from '../i18n';
 import { connectPanel, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
+import { languagesPanel, LanguagePreference } from '@keewebx/languages';
 import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@keewebx/themes';
 import { webDavPanel } from '@keewebx/webdav';
@@ -35,7 +36,8 @@ export const bundledPanels = createPanelRegistry([
         model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
     }))] : []),
     bind(connectPanel, ({ model, sessions, control }) => ({ model, sessions, control })),
-    bind(themesPanel, ({ onBrowse }) => ({ onBrowse }))
+    bind(themesPanel, ({ onBrowse }) => ({ onBrowse })),
+    bind(languagesPanel, () => ({ id: 'extension-locale' }))
 ]);
 
 export type CoreExtensionId = typeof bundledPanels.entries[number]['id'];
@@ -43,5 +45,6 @@ export type CoreExtensionId = typeof bundledPanels.entries[number]['id'];
 // The directory owns navigation. Only its bundled provider knows how to read an item.
 export type LibraryItem = ThemePage;
 export const useExtensionLibrary = useThemeLibrary;
+export { LanguagePreference };
 export const AppearanceSettings = ThemeAppearance;
 export const localFilePanelId = linkedFilePanel.extension.id;

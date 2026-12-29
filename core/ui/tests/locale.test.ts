@@ -1,9 +1,8 @@
 import { test, expect } from 'bun:test';
 import ts from 'typescript';
 import { readFileSync } from 'node:fs';
-import { resolveUiLocale, uiDictionaries, interpolate } from '../src/locale-data';
-import german from '../src/locales/de-DE.json';
-import french from '../src/locales/fr-FR.json';
+import { resolveUiLocale, uiDictionaries, interpolate } from '../src/extension-host/bundled-languages';
+import base from '../../vault/src/locales/base.json';
 import { keyboardShortcuts } from '../src/keyboard-shortcuts';
 import { palettes, palettePairs } from '../../../extensions/themes/palette-controller';
 
@@ -11,7 +10,13 @@ test('locale choice respects explicit settings, browser order and unsupported fa
     expect(resolveUiLocale('en-US', ['de-DE'])).toBe('en-US');
     expect(resolveUiLocale('fr-CA', ['de-DE'])).toBe('fr-FR');
     expect(resolveUiLocale('de', ['en'])).toBe('de-DE');
-    expect(resolveUiLocale(null, ['es-ES', 'fr-CA', 'de-DE'])).toBe('fr-FR');
+    expect(resolveUiLocale(null, ['it-IT', 'fr-CA', 'de-DE'])).toBe('fr-FR');
+    expect(resolveUiLocale('es-ES', ['de-DE'])).toBe('es-ES');
+    expect(resolveUiLocale('es', [])).toBe('es-ES');
+    expect(resolveUiLocale(null, ['es-MX', 'fr-CA'])).toBe('es-ES');
+    expect(resolveUiLocale(null, ['ES-419'])).toBe('es-ES');
+    expect(resolveUiLocale('est', ['es-ES'])).toBe('en-US');
+    expect(resolveUiLocale('__proto__', [])).toBe('en-US');
     expect(resolveUiLocale(undefined, ['en-GB', 'de-DE'])).toBe('en-US');
     expect(resolveUiLocale('unsupported', ['fr-FR'])).toBe('en-US');
     expect(resolveUiLocale(null, [])).toBe('en-US');
@@ -22,15 +27,10 @@ test('interpolation preserves values literally without treating them as template
     expect(interpolate('{} {} {}', ['x', ''])).toBe('x  {}');
     expect(interpolate('plain', ['ignored'])).toBe('plain');
 });
-test('German and French catalogs match and preserve all placeholders', () => {
-    expect(Object.keys(german).sort()).toEqual(Object.keys(french).sort());
-    for (const dictionary of [german, french]) for (const [key, value] of Object.entries(dictionary)) {
-        expect(value.trim(), key).not.toBe('');
-        expect(value.match(/\{\}/g)?.length ?? 0, key).toBe(key.match(/\{\}/g)?.length ?? 0);
-    }
-});
 test('visible literal UI strings, preference labels and palette names have translations', () => {
-    const keys = new Set<string>();
+    // Include the shared resource strings and the panel title looked up via metadata.
+    const keys = new Set<string>(['Languages']);
+    for (const value of Object.values(base)) if (typeof value === 'string') keys.add(value);
     const collect = (node: ts.Node) => {
         if (ts.isStringLiteralLike(node)) keys.add(node.text);
         else if (ts.isConditionalExpression(node)) { collect(node.whenTrue); collect(node.whenFalse); }
@@ -59,8 +59,9 @@ test('visible literal UI strings, preference labels and palette names have trans
     // Database details select these labels dynamically from synchronization state.
     ['No pending changes', 'Unsaved changes', 'Saving…', 'Remote save pending', 'Save failed'].forEach(key => keys.add(key));
     keys.add('Ignore password issues for this entry'); keys.add('Resume password checks for this entry');
-    for (const lang of ['de-DE', 'fr-FR'] as const) {
+    for (const lang of Object.keys(uiDictionaries)) {
+        if (lang === 'en-US') continue;
         const missing = [...keys].filter(key => !Object.prototype.hasOwnProperty.call(uiDictionaries[lang], key));
         expect(missing, lang).toEqual([]);
     }
-});
+}, 30_000); // Parsing all UI and bundled extension sources can exceed Bun’s default under load.

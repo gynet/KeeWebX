@@ -41,6 +41,7 @@ Keep an independent backup of your `.kdbx` file. Clearing site data can remove t
 - Open local KDBX files, use password and key-file combinations, configure supported passkeys, and work with multiple vaults.
 - Open, drop, or create a vault in browser storage. In Chrome or Edge, check **Link to local file** and select the KDBX you opened. For a new vault, choose **Settings → Database → Download KDBX** first, then link that download. Future saves update the selected file.
 - Edit entries, protected and multiline fields, groups, tags, expiry dates, icons and templates. Restore entry history, manage attachments, and choose from themes including the original color palettes.
+- Choose English, Deutsch, Français or Español (España) in **Settings → Appearance → Language**. The [language packs](extensions/languages) work offline.
 - Search selected fields, protected values and history with explicit options. Use keyboard shortcuts, sorting, color filters and mobile navigation.
 - Generate passwords, manage OTP credentials, review password warnings, and import or export supported formats.
 - Save to WebDAV, see per-vault synchronization state, recover from offline or failed saves, and explicitly save or discard when closing a vault.
@@ -179,7 +180,7 @@ The build writes the app to `dist/`. Serve that directory or run `bun run dev` t
 | --- | --- |
 | [core](core) | Browser app, KDBX engine, vault management and extension host |
 | [shared](shared) | TypeScript libraries for cryptography, P2P connections, permissions, sync and backups |
-| [extensions](extensions) | Linked Local File, WebDAV, Connect, Themes and KeeWebX Mesh |
+| [extensions](extensions) | Linked Local File, WebDAV, Connect, Themes, Languages and KeeWebX Mesh |
 | [companions](companions) | KeeWebX Headless CLI and encrypted revision storage |
 
 See the [architecture guide](ARCHITECTURE.md) for package boundaries and tests.

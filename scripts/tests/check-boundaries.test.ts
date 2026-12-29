@@ -194,3 +194,14 @@ test('reject unowned packages and redirects to private entry points', () => {
         'Unregistered workspace extensions/browser-auth'
     ]);
 });
+
+test('only the UI host consumes language contributions and packs do not import the vault', () => {
+    expect(check({
+        'core/ui/src/extension-host/bundled-languages.ts': "import '@keewebx/languages/catalog'",
+        'core/ui/src/page.ts': "import '@keewebx/languages'",
+        'extensions/languages/catalog.ts': "import '../../core/vault/src/index'"
+    }).errors.sort()).toEqual([
+        'core/ui/src/page.ts:1: Bind extension UI in extension-host before using it in a page (@keewebx/languages)',
+        'extensions/languages/catalog.ts:1: languages must not import vault (../../core/vault/src/index)'
+    ]);
+});

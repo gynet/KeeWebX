@@ -1,6 +1,6 @@
 /** English call-site strings are stable translation keys. Vault values are never translated. */
 import { AppSettingsModel } from 'models/app-settings-model';
-import { resolveUiLocale, uiDictionaries, interpolate } from './locale-data';
+import { resolveUiLocale, uiDictionaries, interpolate } from './extension-host/bundled-languages';
 let overrides: Record<string, string> = {};
 export function setTranslations(map: Record<string, string>): void { overrides = map; }
 export function currentLocale() {

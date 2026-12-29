@@ -1,0 +1,4 @@
+/* Let the selector wrap before a regional name is clipped on a narrow screen. */
+@container (max-width: 560px) {
+    .settings .cardlist__row.language-preference > .kx-select { flex-basis: 13rem; }
+}

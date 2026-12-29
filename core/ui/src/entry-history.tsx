@@ -8,7 +8,7 @@ import { DateFormat } from 'comp/i18n/date-format';
 import { IdleTracker } from 'comp/browser/idle-tracker';
 import { getSessionAccess } from 'comp/app/session-access';
 import { VaultApi } from 'comp/app/vault-api';
-import { t } from './i18n';
+import { currentLocale, t } from './i18n';
 import { hasPendingDrafts } from './pending-drafts';
 import { VersionHeading } from './version-history';
 import './entry-history.css';
@@ -208,7 +208,7 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
         <div class="entry-history__body">
         {reason ? <p role="alert" class="error">{reason}</p> : confirmation ? <>
             <h3>{t(confirmation === 'restore' ? 'Restore this version?' : 'Delete this history version?')}</h3>
-            <p>{t('Revision {} — {}', String(index + 1), DateFormat.dtStr(record.updated))}</p>
+            <p>{t('Revision {} — {}', String(index + 1), DateFormat.dtStr(record.updated, currentLocale()))}</p>
             <p>{t(confirmation === 'restore'
                 ? 'This replaces the current entry. Its previous state will remain in history.'
                 : 'This permanently removes the selected history version. The current entry stays unchanged.')}</p>
@@ -226,7 +226,7 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
             <label class="vault-form__field">{t('Version')}
                 <select ref={select} class="input" value={index} onChange={(event) => choose(Number(event.currentTarget.value))}>
                     {records.map((item, position) => <option key={position} value={position}>
-                        {t('Revision {} — {}', String(position + 1), DateFormat.dtStr(item.updated))}
+                        {t('Revision {} — {}', String(position + 1), DateFormat.dtStr(item.updated, currentLocale()))}
                         {item === entry ? t(' (current applied state)') : ''}
                         {matchesSearch(item) ? t(' (search match)') : ''}
                     </option>)}
@@ -266,7 +266,7 @@ function HistoryDialog({ snapshot, hasDraft, trigger, onClose, onChanged, search
             </dl>}
             <p>{t('Tags: {}', record.tags.join(', ') || t('(none)'))}
                 {previous && JSON.stringify(record.tags) !== JSON.stringify(previous.tags) && ` — ${t('Changed')}`}</p>
-            <p>{t('Expires: {}', record.expires ? DateFormat.dtStr(record.expires) : t('Never'))}</p>
+            <p>{t('Expires: {}', record.expires ? DateFormat.dtStr(record.expires, currentLocale()) : t('Never'))}</p>
             <section aria-label={t('History attachments')}>
                 <h3>{t('Attachments')}</h3>
                 {!record.entry.binaries.size && <p>{t('No attachments in this version.')}</p>}

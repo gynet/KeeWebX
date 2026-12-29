@@ -673,7 +673,7 @@ test('the phone sidebar keeps Extensions accessible and distinguishes package ve
     const list = page.getByRole('region', { name: 'Built-in extensions', exact: true });
     const versions = new Map([
         ['WebDAV', 'webdav'], ['Linked local file', 'linked-local-file'], ['Mesh', 'keewebx-mesh'],
-        ['KeeWebX Connect', 'connect'], ['Themes', 'themes']
+        ['KeeWebX Connect', 'connect'], ['Themes', 'themes'], ['Languages', 'languages']
     ].map(([name, folder]) => {
         const manifest = resolve(__dirname, '../../extensions', folder, 'package.json');
         return [name, 'v' + JSON.parse(readFileSync(manifest, 'utf8')).version] as const;

@@ -74,6 +74,7 @@
         "@keewebx/backup-history": "workspace:*",
         "@keewebx/browser-auth": "workspace:*",
         "@keewebx/connect": "workspace:*",
+        "@keewebx/languages": "workspace:*",
         "@keewebx/linked-local-file": "workspace:*",
         "@keewebx/mesh-extension": "workspace:*",
         "@keewebx/themes": "workspace:*",
@@ -189,6 +190,15 @@
       "version": "0.1.0",
       "dependencies": {
         "@keewebx/backup": "workspace:*",
+        "@keewebx/ui-kit": "workspace:*",
+        "preact": "^11.3.0",
+      },
+    },
+    "extensions/languages": {
+      "name": "@keewebx/languages",
+      "version": "0.1.0",
+      "dependencies": {
+        "@keewebx/extension-contract": "workspace:*",
         "@keewebx/ui-kit": "workspace:*",
         "preact": "^11.3.0",
       },
@@ -380,6 +390,8 @@
     "@keewebx/extension-contract": ["@keewebx/extension-contract@workspace:core/extension-contract"],
 
     "@keewebx/headless": ["@keewebx/headless@workspace:companions/headless"],
+
+    "@keewebx/languages": ["@keewebx/languages@workspace:extensions/languages"],
 
     "@keewebx/linked-local-file": ["@keewebx/linked-local-file@workspace:extensions/linked-local-file"],
 

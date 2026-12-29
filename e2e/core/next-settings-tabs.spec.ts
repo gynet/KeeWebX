@@ -99,6 +99,7 @@ for (const mobile of [false, true]) test.describe(mobile ? 'Settings tabs at 320
         await expect(builtIn).toContainText('Default · Solarized · Blue · Brown · Terminal · High contrast');
         for (const [name, control] of [
             ['Themes', page.getByRole('list', { name: 'Themes', exact: true })],
+            ['Languages', page.locator('#extension-locale')],
             ['WebDAV', page.locator('#provider-webdav')],
             ['Linked local file', page.getByRole('region', { name: 'Linked local file', exact: true }).locator('p').first()],
             ['KeeWebX Connect', page.getByRole('checkbox', { name: 'Allow browser extension connections', exact: true })]

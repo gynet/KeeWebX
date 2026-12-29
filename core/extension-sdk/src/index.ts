@@ -17,3 +17,6 @@ export function themePair(pair: Omit<ThemePair, 'kind'>): ThemePair {
 export function serializeExtension(pack: ThemePack, hostVersion?: string): string {
     return JSON.stringify(validateThemePack(pack, hostVersion), null, 2) + '\n';
 }
+
+export { languagePackSchemaVersion, parseLanguagePack } from '../../extension-contract/src/language-pack.js';
+export type { LanguagePack } from '../../extension-contract/src/language-pack.js';

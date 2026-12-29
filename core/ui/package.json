@@ -14,6 +14,7 @@
     "@keewebx/backup-history": "workspace:*",
     "@keewebx/browser-auth": "workspace:*",
     "@keewebx/connect": "workspace:*",
+    "@keewebx/languages": "workspace:*",
     "@keewebx/linked-local-file": "workspace:*",
     "@keewebx/mesh-extension": "workspace:*",
     "@keewebx/themes": "workspace:*",

@@ -93,3 +93,10 @@ test('CI keeps required checks unconditional and reads only known browser flags'
         expect(jobs.typecheck.outputs?.[flag!]).toBe('${{ steps.scope.outputs.' + flag + ' }}');
     }
 });
+
+test('language catalogs exercise the extension and editor without unrelated companion builds', () => {
+    expect(testPlan(['extensions/languages/packs/es-ES.json'])).toEqual({
+        web: true, client: false, connect: true, core: true, tests: ['languages', 'ui', 'vault']
+    });
+    expect(testPlan(['extensions/languages/package.json']).tests).toEqual(['*']);
+});

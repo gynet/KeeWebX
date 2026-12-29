@@ -9,6 +9,7 @@ const root = resolve(import.meta.dir, '..');
 const workspaces = {
     'keewebx-mesh': ['mesh-extension', 'headless'],
     'linked-local-file': ['mesh-extension'],
+    languages: ['languages'],
     themes: ['themes'],
     webdav: ['webdav', 'browser-auth'],
     connect: ['connect', 'diagnostics', 'client-extension']
@@ -24,7 +25,8 @@ export function testPlan(files: string[]) {
             /^screenshots\/[a-z0-9-]+\.png$/.test(file)) continue;
         // Unknown extensions, package manifests, build settings and shared
         // libraries may affect consumers anywhere in the workspace.
-        if (!/\.(?:tsx?|css)$/.test(file) || /(?:^|\/)[^/]*\.config\.ts$/.test(file)) return full;
+        const languagePack = /^extensions\/languages\/packs\/[a-zA-Z0-9-]+\.json$/.test(file);
+        if ((!languagePack && !/\.(?:tsx?|css)$/.test(file)) || /(?:^|\/)[^/]*\.config\.ts$/.test(file)) return full;
         if (/^companions\/headless\/(?:src|tests)\//.test(file)) {
             headless = true;
             tests.add('headless');
