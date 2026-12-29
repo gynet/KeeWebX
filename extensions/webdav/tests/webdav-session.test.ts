@@ -1,3 +1,5 @@
+import * as kdbx from 'kdbxweb';
+import { describe } from 'bun:test';
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { authChallenge, authInvalid, authUnreachable } from '@keewebx/browser-auth';
 
@@ -73,4 +75,48 @@ test('a login page at the upload step cannot trigger a MOVE or a write retry', a
         new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html' } }));
     expect(String(await save())).toContain(authChallenge);
     expect(calls.map(c => c.method)).toEqual(['HEAD', 'PUT']);
+});
+
+describe('WebDAV credentials', () => {
+    const password = kdbx.ProtectedValue.fromString('vault password');
+    const otherPassword = kdbx.ProtectedValue.fromString('other vault password');
+    const keyFile = new Uint8Array(32).fill(2);
+    const opts = { user: 'admin', password: 'remote password' };
+
+    async function makeFile(secret: typeof password | null, key?: Uint8Array) {
+        const credentials = new kdbx.Credentials(secret, key?.slice());
+        await credentials.ready;
+        const db = kdbx.Kdbx.create(credentials, 'WebDAV test');
+        // Use a small real AES KDF so the fixture needs no Argon2 worker.
+        const params = db.header.kdfParameters!;
+        params.set('$UUID', kdbx.VarDictionary.ValueType.Bytes, kdbx.ByteUtils.base64ToBytes(kdbx.Consts.KdfId.Aes));
+        params.set('R', kdbx.VarDictionary.ValueType.UInt64, new kdbx.Int64(16));
+        return { uuid: 'test-vault', db };
+    }
+
+    test('unwraps transformed-key credentials before making a network request', async () => {
+        const file = await makeFile(password, keyFile);
+        const stored = await storage.fileOptsToStoreOpts(opts, file);
+        expect(stored.encpass).toStartWith('aesgcm-v2:');
+        expect(stored.encpassKdf).toBeTruthy();
+        expect(stored.password).toBeUndefined();
+        expect(await storage.prepareOpenOpts(stored, password, keyFile.slice())).toEqual(opts);
+        await expect(storage.prepareOpenOpts(stored, password)).rejects.toMatchObject({ code: 'InvalidKey' });
+        await expect(storage.prepareOpenOpts(stored, otherPassword, keyFile.slice())).rejects.toMatchObject({ code: 'InvalidKey' });
+        await expect(storage.prepareOpenOpts({ ...stored, encpassSalt: 'another-vault' }, password, keyFile.slice()))
+            .rejects.toMatchObject({ code: 'InvalidKey' });
+    });
+
+    test('a key-file-only vault also uses the KDBX KDF', async () => {
+        const file = await makeFile(null, keyFile);
+        const stored = await storage.fileOptsToStoreOpts(opts, file);
+        expect(stored.encpass).toStartWith('aesgcm-v2:');
+        expect(await storage.prepareOpenOpts(stored, null, keyFile.slice())).toEqual(opts);
+    });
+
+    test('does not persist a remote password when KDBX factors cannot protect it', async () => {
+        const file = await makeFile(password);
+        expect(await storage.fileOptsToStoreOpts(opts, { ...file, chalResp: true })).toEqual({ user: opts.user });
+        expect(await storage.fileOptsToStoreOpts(opts, { uuid: file.uuid })).toEqual({ user: opts.user });
+    });
 });
