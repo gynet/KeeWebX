@@ -15,7 +15,7 @@ Production dependencies bundled into the KeeWebX app and browser extension. Each
 | [hash-wasm](https://github.com/Daninet/hash-wasm) | 4.12.0 | MIT | vault | Copyright (c) 2020 Dani Biró |
 | [jsQR](https://github.com/cozmo/jsQR) | 1.4.0 | Apache-2.0 | shared/p2p | Cosmo Wolfe and contributors |
 | [jsqrcode](https://antelle@github.com/antelle/jsqrcode) | 0.1.3 | Apache-2.0 | ui | "Licensor" shall mean the copyright owner or entity authorized by |
-| [marked](git://github.com/markedjs/marked) | 2.1.3 | MIT | ui-kit | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/) |
+| [marked](git://github.com/markedjs/marked) | 18.2.1 | MIT | ui-kit | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/) |
 | [preact](https://github.com/preactjs/preact) | 11.3.0 | MIT | core/ui, core/ui-kit, extensions | Copyright (c) 2015-present Jason Miller |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 2.0.4 | MIT | shared/p2p | Copyright (c) 2009 Kazuhiko Arase |
 | [tiny-typed-emitter](https://github.com/binier/tiny-typed-emitter) | 2.1.0 | MIT | extension | Copyright (c) 2020 Zurab Benashvili (binier) <zura.bena@gmail.com> |
