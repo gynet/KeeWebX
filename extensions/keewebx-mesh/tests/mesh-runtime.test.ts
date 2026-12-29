@@ -48,6 +48,8 @@ const reviewHost = mock((_model: AppModel, _file: FileModel, peer: Peer, current
 const rooms = new Set<symbol>();
 type Hooks = Parameters<typeof openCatalog>[4];
 let streaming = false;
+let pendingLocalOffer = false;
+const cooldownMs = mock(() => 0);
 let holdOpen: Promise<void> | undefined;
 const catalogs: {
     key: string; hooks: Hooks; stop: ReturnType<typeof mock>; refresh: ReturnType<typeof mock>;
@@ -62,7 +64,8 @@ mock.module('../discovery', () => ({
         const withdraw = mock(async (_id: string) => {});
         catalogs.push({ key: peer.key, hooks, stop, refresh, probe, rename, withdraw });
         if (holdOpen) await holdOpen;
-        return streaming ? { stop, streaming, refresh, probe, rename, withdraw, canWithdraw: !!peer.roster } : { stop, probe, rename };
+        return streaming ? { stop, streaming, refresh, probe, rename, withdraw, canWithdraw: !!peer.roster } :
+            { stop, probe, rename, get pendingLocalOffer() { return pendingLocalOffer; } };
     }
 }));
 const pending: Removal[] = [];
@@ -122,6 +125,7 @@ mock.module('@keewebx/p2p/browser', () => ({
     onBrowserDiscovery: () => () => {},
     onBrowserRoute: () => () => {},
     trystero: {
+        discovery: { cooldownMs, reserveEarlyRefresh: () => false },
         open() {
             const room = Symbol();
             rooms.add(room);
@@ -197,6 +201,8 @@ async function expectConnections(vault: string, count: number) {
 }
 
 beforeEach(async () => {
+    pendingLocalOffer = false;
+    cooldownMs.mockReset();
     pendingDraft = undefined;
     readDevices.mockClear();
     installed = [device];
@@ -307,6 +313,43 @@ test('storage policy suspends and resumes discovery even when no vaults are open
         clock.advance(2000);
         expect(catalogs[0].hooks.current()).toBe(false);
         expect(catalogs[0].stop).toHaveBeenCalledTimes(1);
+    } finally { detach(); }
+});
+
+test('an authorized browser retries its own silent Headless room independently of both owners', async () => {
+    const pin = { networkId: nonce(), ownerKey: device.key, roster: true } as const;
+    const node: Device = { ...pin, key: nonce(), secret: nonce(), admission: nonce(), kind: 'headless', name: 'Mini' };
+    installed = [{ ...pin, ...device }, { ...pin, ...additional, admission: nonce() }, node];
+    const sync = profile([]);
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(3);
+        const [networkOwner, vaultOwner, silent] = catalogs;
+        clock.advance(8000);
+        cooldownMs.mockReturnValueOnce(60_000);
+        expect(sync.retryDevice(node.key)).toBe(false);
+        pendingLocalOffer = true;
+        expect(sync.retryDevice(node.key)).toBe(false);
+        expect(silent.stop).not.toHaveBeenCalled();
+        pendingLocalOffer = false;
+        expect(sync.retryDevice(node.key)).toBe(true);
+        expect(sync.retryDevice(node.key)).toBe(false);
+        await waitForCatalog(4);
+        expect(catalogs[3].key).toBe(node.key);
+        expect(silent.stop).toHaveBeenCalledTimes(1);
+        expect(networkOwner.stop).not.toHaveBeenCalled();
+        expect(vaultOwner.stop).not.toHaveBeenCalled();
+        catalogs[3].hooks.negotiating!();
+        clock.advance(16_000);
+        expect(sync.retryDevice(node.key)).toBe(false);
+        ready(catalogs[3].hooks);
+        expect(sync.retryDevice(node.key)).toBe(false);
+        expect(sync.peerSessions.status(node.key)).toBe('online');
+        expect(sync.peerSessions.status(networkOwner.key)).toBe('disconnected');
+        expect(sync.peerSessions.status(vaultOwner.key)).toBe('disconnected');
+        expect(catalogs[3].stop).not.toHaveBeenCalled();
+        expect(catalogs).toHaveLength(4);
     } finally { detach(); }
 });
 

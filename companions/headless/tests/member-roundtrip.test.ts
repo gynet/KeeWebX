@@ -70,9 +70,9 @@ async function fixture() {
     const { roster } = await publishRoster(admin, pin.networkId, 1, [member(node, 'headless'), ...browsers]);
     const sourceId = nonce(), name = 'Shared', original = await kdbx.save('Original');
     const head = await hash(original);
-    const grant = (recipient: Identity, id = nonce(), snapshot = head, shareEdits = true) => signOfflineGrant(owner, {
+    const grant = (recipient: Identity, id = nonce(), snapshot = head, shareEdits = true, vault = sourceId) => signOfflineGrant(owner, {
         networkId: pin.networkId, roster: roster.signature, node: node.publicKey,
-        recipient: recipient.publicKey, id, sourceId, name, head: snapshot
+        recipient: recipient.publicKey, id, sourceId: vault, name, head: snapshot
     }, shareEdits);
     const first = await grant(phone), second = await grant(tablet);
     const profile = mkdtempSync(join(realpathSync(tmpdir()), 'member-roundtrip-'));
@@ -87,8 +87,9 @@ async function fixture() {
         return {
             admit: () => service.admitted(roster, [adminPeer, ...browsers]),
             connect: (id: Identity) => connect(service, id, stop.signal),
-            backup: (bytes: ArrayBuffer) => service.backup(owner.publicKey, sourceId, bytes,
-                () => saveCatalogCopy(store, node, source, { id: sourceId, name }, bytes, current)),
+            session: (id: Identity) => service.session(id.publicKey, () => true),
+            backup: (bytes: ArrayBuffer, id = sourceId) => service.backup(owner.publicKey, id, bytes,
+                () => saveCatalogCopy(store, node, source, { id, name }, bytes, current)),
             [Symbol.dispose]() { stop.abort(); store.close(); }
         };
     }
@@ -308,6 +309,65 @@ test('a re-signed grant keeps the same head, and withdrawing only the author sto
     expect(await reader.tip(second)).toEqual({ grant: second });
     await expect(reader.read(second, edit.head)).rejects.toThrow('unavailable');
     expect(await reader.original(second)).toEqual(original);
+});
+
+test('only a subscribed editor sees its co-editors, including withdrawals without a new snapshot list', async () => {
+    using mesh = await fixture();
+    const { admin, owner, phone, tablet, first, second, sourceId } = mesh;
+    using node = mesh.start();
+    await node.admit();
+    async function open(peer: Identity) {
+        const session = node.session(peer);
+        const frames: { fields: string[]; bytes?: ArrayBuffer; signal?: AbortSignal }[] = [];
+        session.ready(async (fields, bytes, signal) => { frames.push({ fields, bytes, signal }); });
+        await session.message(['member-watch']); // ignored before negotiation
+        await session.message(['member-hello']);
+        await session.message(['member-watch', first.id]);
+        await session.message(['member-watch'], encodeOffline([]));
+        expect(frames.map(f => f.fields)).toEqual([['list'], ['member-ready']]);
+        frames.length = 0;
+        return { frames, watch: () => session.message(['member-watch']), close: session.closed };
+    }
+    const client = await open(phone), legacy = await open(tablet), unrelated = await open(admin);
+    await unrelated.watch();
+    await client.watch();
+    await client.watch();
+    const { frames } = client;
+    const header = ['member-peers', first.id, first.signature];
+    expect(frames.map(f => f.fields)).toEqual([header]);
+    expect(decodeOffline(frames[0].bytes)).toEqual([tablet.publicKey]);
+    const issuer = await node.connect(owner);
+    await issuer.access(sourceId, [first, await mesh.grant(tablet, second.id)]);
+    expect(frames).toHaveLength(1); // re-signing a peer leaves the directory unchanged
+    await issuer.access(sourceId, [first]);
+    expect(frames[0].signal?.aborted).toBe(true);
+    expect(frames[1].fields).toEqual(header);
+    expect(decodeOffline(frames[1].bytes)).toEqual([]);
+    // Identical encrypted bytes at a different source never join the two audiences.
+    const separate = nonce();
+    await node.backup(mesh.original, separate);
+    await issuer.access(separate, [await mesh.grant(tablet, nonce(), mesh.head, true, separate)]);
+    expect(frames).toHaveLength(2);
+    await issuer.access(separate, []);
+    await issuer.access(sourceId, [first, second]);
+    expect(frames[1].signal?.aborted).toBe(true);
+    expect(decodeOffline(frames[2].bytes)).toEqual([tablet.publicKey]);
+    const snapshot = await mesh.grant(tablet, second.id, mesh.head, false);
+    await issuer.legacy(sourceId, [first, snapshot]);
+    expect(frames[2].signal?.aborted).toBe(true);
+    expect(decodeOffline(frames[3].bytes)).toEqual([]);
+    expect(legacy.frames.every(f => f.fields[0] === 'list')).toBe(true);
+    await legacy.watch(); // a snapshot-only recipient cannot inspect the editors
+    expect(legacy.frames.every(f => f.fields[0] === 'list')).toBe(true);
+    await issuer.access(sourceId, [second]);
+    expect(frames[3].signal?.aborted).toBe(true);
+    expect(frames[4].fields).toEqual(['list']);
+    expect(decodeOffline(frames[4].bytes)).toEqual([]);
+    await issuer.access(sourceId, [first, second]);
+    expect(frames.slice(5).map(f => f.fields)).toEqual([['list'], header]);
+    expect(unrelated.frames).toEqual([]);
+    client.close();
+    expect(frames.at(-1)?.signal?.aborted).toBe(true);
 });
 
 test('Mesh ownership grants no access to another member’s upload or pending receipt', async () => {

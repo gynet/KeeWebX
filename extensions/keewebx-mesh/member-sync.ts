@@ -55,7 +55,7 @@ export async function openMemberSync(model: AppModel, file: FileModel, offer: Of
             clean(model, file) && vaultRoot(file) === root, 'member vault changed');
     }
 
-    let installing: Snapshot | undefined;
+    let installing: Snapshot | undefined, installedHead: string | undefined;
     const host = createVaultSyncHost(model, file, {
         ...vaultAccess(model, fileId, guard),
         async commit(expected, next, validate) {
@@ -168,7 +168,7 @@ export async function openMemberSync(model: AppModel, file: FileModel, offer: Of
         async function install(bytes: ArrayBuffer) {
             check(!installing, 'concurrent member merge');
             installing = tip;
-            try { await host.applySnapshot(local.head, bytes); }
+            try { installedHead = (await host.applySnapshot(local.head, bytes)).head; }
             finally { installing = undefined; }
         }
         if (local.head === common.head) {
@@ -196,6 +196,10 @@ export async function openMemberSync(model: AppModel, file: FileModel, offer: Of
         return 'applied';
     }
 
-    return { local: copy(local), base: copy(base), direct, validate: host.assertCurrent,
+    // A matching direct baseline alone is not proof this node held it.
+    // Once verified, persist that first match even for an untouched import.
+    const checkpointed = aligned?.head === local.head && aligned.direct === direct;
+    return { local: copy(local), base: copy(base), direct, checkpointed,
+        get installedHead() { return installedHead; }, validate: host.assertCurrent,
         remember: () => remember(local), merge };
 }

@@ -23,6 +23,7 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
     let devices: RosterPeer[] = [owner, ...(saved?.handoff?.members ?? [])];
     check(!devices.some(peer => peer.key === local.publicKey), 'invalid local peer');
     let roster: DeviceRoster | undefined;
+    let installedRoster = '';
 
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
@@ -86,10 +87,13 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
             const changed = nextOwner.key !== owner.key;
             // A late introduction can fill a missing binding even
             // when the public version has already been committed.
-            checkpoint.save({ version, signature, admission, handoff: {
-                owner: nextOwner, members: next.devices.filter(device =>
-                    device.key !== ownerKey && device.kind !== 'headless' && device.admission)
-            } });
+            const browsers = next.devices.filter(device =>
+                device.key !== ownerKey && device.kind !== 'headless' && device.admission);
+            checkpoint.save({ version, signature, admission, handoff: { owner: nextOwner, members: browsers } });
+            // A public roster can advance the cursor before the owner sends
+            // private introductions. Acknowledge only durable, exact bindings.
+            installedRoster = members.every(member => member.kind === 'headless' || browsers.some(device =>
+                device.key === member.key && device.admission === member.admission)) ? signature : '';
             roster = next.roster;
             devices = next.devices;
             owner = nextOwner;
@@ -115,7 +119,8 @@ export async function serveNetwork(options: PeerOptions & { directory: string })
                 if (active.aborted) return;
                 const message = roster && key !== owner.key ? JSON.stringify({ roster }) : undefined;
                 return canTransferOwnership ? JSON.stringify({
-                    ownership: 'sync', ownerKey: owner.key, version: roster?.version ?? saved?.version ?? 0, message
+                    ownership: 'sync', ownerKey: owner.key, version: roster?.version ?? saved?.version ?? 0, message,
+                    installedRoster: key === owner.key ? installedRoster : undefined
                 }) : message;
             },
             receive(message: string, canTransferOwnership: boolean) {

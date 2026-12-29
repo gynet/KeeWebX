@@ -58,6 +58,32 @@ test('the last second of recovery cannot truncate a new negotiation or delay its
     expect(jest.getTimerCount()).toBe(0);
 });
 
+test('a short discovery cap still honors relay cooldown, a pending answer and the full TURN window', () => {
+    const interrupted = mock(() => {});
+    const requestRelay = mock(async () => { throw Error('unexpected relay request'); });
+    const recovery = { silentAttempts: 3 };
+    const start = () => peerSession({ ...network, requestRelay }, { role: 'browser', recovery, maxDiscoveryMs: 90_000 }, interrupted);
+    const idle = start();
+    idle.watchDiscovery();
+    jest.advanceTimersByTime(89_999);
+    expect(idle.waitingForPeer).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    const retry = start();
+    const until = Date.now() + 120_000;
+    retry.watchDiscovery({ cooldownMs: () => Math.max(0, until - Date.now()), reserveEarlyRefresh: () => false },
+        { pendingLocalOffer: true });
+    jest.advanceTimersByTime(129_999);
+    expect(retry.waitingForPeer).toBe(true);
+    retry.negotiating();
+    jest.advanceTimersByTime(74_999);
+    expect(retry.listed()).toBe(true);
+    retry.stop();
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(requestRelay).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
 for (const relay of [false, true]) {
     test(`only a matched peer gets a single ${relay ? 75 : 45}s negotiation deadline`, () => {
         const requestRelay = mock(async () => { throw Error('unexpected relay request'); });

@@ -25,6 +25,7 @@ interface Observer {
 }
 interface CatalogLink extends PeerLink {
     device: Device;
+    readonly pendingConnections: boolean;
     channel: Channel;
     reads: Map<string, { file: FileModel; database: FileModel['db']; stamp: number }>;
     deferred?: Set<string>;
@@ -96,6 +97,11 @@ export class PeerCatalogs {
     status(key: string, detailed = false): SessionPresence {
         return detailed ? this.roster.activity(key) : this.roster.status(key);
     }
+    pendingConnections(device: Device) {
+        const link = this.roster.link(device.key);
+        return !!link?.pendingConnections && device.secret === link.device.secret &&
+            device.admission === link.device.admission && device.networkId === link.device.networkId;
+    }
     lastSeen(device: Device) { return this.sightings.get(device); }
     onLastSeen(listener: () => void) { return this.sightings.subscribe(listener); }
     version(device: Device) { return this.versions.get(device); }
@@ -114,6 +120,11 @@ export class PeerCatalogs {
     }
     relabel(key: string) { this.roster.invalidate(key); }
     restart(key: string) { this.roster.restart(key); }
+    retry(key: string) {
+        const channel = this.roster.link(key)?.channel;
+        if (channel?.pendingLocalOffer) return false;
+        return this.roster.retry(key);
+    }
     hold(key: string) { return this.roster.hold(key); }
 
     // Older peers have single-use listings. Only those peers need to stop
@@ -250,8 +261,10 @@ export class PeerCatalogs {
         const opened = performance.now();
         const elapsed = () => ({ peerSlot, durationMs: performance.now() - opened });
         connectionLog.record('discovery.started', { peerSlot });
+        if (device.kind === 'headless') connectionLog.record('peer.headless', { peerSlot });
         let link: CatalogLink | undefined;
         let listed = false;
+        let pendingConnections = false;
         let importTimeout: number | undefined;
         const queued = new Set<string>();
         const reads: CatalogLink['reads'] = new Map();
@@ -271,6 +284,11 @@ export class PeerCatalogs {
             offlineVaults: this.offlineVaults,
             vaultReports: this.vaultReports.session(device, current, this.offlineVaults),
             ownership: this.ownership, refreshRoster: () => this.refreshRoster(key),
+            pendingConnections: waiting => {
+                if (!current() || waiting === pendingConnections) return;
+                pendingConnections = waiting;
+                this.notify();
+            },
             current, rosterChanged: this.rosterChanged,
             negotiating() {
                 if (current()) connectionLog.record('discovery.negotiating', elapsed());
@@ -342,6 +360,7 @@ export class PeerCatalogs {
         });
         link = {
             device, channel, refresh, reads,
+            get pendingConnections() { return pendingConnections; },
             withdraw(id) {
                 reads.delete(id);
                 queued.delete(id);

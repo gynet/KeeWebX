@@ -35,6 +35,7 @@ function fixture(originalDevice = false) {
     permissions.mockReset().mockResolvedValue(access);
     state.mockReset().mockResolvedValue({ peers: [] });
     const local = { local: { head: saved, bytes: mine }, base: { head, bytes: original }, direct: head,
+        checkpointed: false, installedHead: undefined as string | undefined,
         validate: mock(), remember: mock(), merge: mock().mockResolvedValue('applied') };
     open.mockReset().mockResolvedValue(local);
     consume.mockReset().mockResolvedValue('applied');
@@ -48,13 +49,49 @@ function fixture(originalDevice = false) {
     const jobs = new MemberBackups(model, vaults as unknown as OfflineVaults, notify, changed);
     const tick = () => jobs.tick(file, () => true);
     const status = () => link.receipts.get(id)?.status;
-    return { channel, changed, jobs, tick, file, access, status, local };
+    return { channel, changed, jobs, tick, file, access, status, local, receipts: link.receipts };
 }
 
 async function until(condition: () => boolean) {
     for (let i = 0; i < 100 && !condition(); i++) await Bun.sleep(2);
     expect(condition()).toBe(true);
 }
+
+test('the first matching node snapshot is checkpointed once without a direct editor session', async () => {
+    const { tick, file, channel, local } = fixture();
+    local.local = local.base;
+    tick();
+    await until(() => local.remember.mock.calls.length === 1);
+    local.checkpointed = true;
+    file.db = {} as FileModel['db'];
+    tick();
+    await until(() => open.mock.calls.length === 2);
+    expect(local.remember).toHaveBeenCalledTimes(1);
+    expect(channel.put).not.toHaveBeenCalled();
+});
+
+test('only an exact member copy confirms immediately, and a lost receipt requires fresh validation', async () => {
+    const { tick, channel, changed, local, receipts } = fixture();
+    channel.tip.mockResolvedValue({ grant, author: other, edit: branch });
+    local.installedHead = saved;
+    tick();
+    await until(() => changed.mock.calls.length === 1);
+    expect(receipts.has(id)).toBe(false);
+    local.installedHead = branch.head;
+    setSystemTime(Date.now() + 16_000);
+    tick();
+    await until(() => changed.mock.calls.length === 2);
+    expect(receipts.get(id)).toEqual({ head: branch.head, status: 'stored' });
+    receipts.clear();
+    local.local = { head: branch.head, bytes: theirs };
+    local.checkpointed = true;
+    setSystemTime(Date.now() + 16_000);
+    tick();
+    await until(() => receipts.has(id));
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(channel.put).not.toHaveBeenCalled();
+    expect(receipts.get(id)).toEqual({ head: branch.head, status: 'stored' });
+});
 
 test('a durable receipt alone cannot advance a checkpoint after a competing write', async () => {
     const { channel, local, tick, status, changed } = fixture();

@@ -16,11 +16,11 @@ const networkId = nonce();
 const membership = { networkId, ownerKey: admin.publicKey, roster: true } as const;
 const owner: Device = { ...membership, key: author.publicKey, secret: nonce(), name: 'Desktop' };
 const recipient: Device = { ...membership, key: phone.publicKey, secret: nonce(), name: 'Phone' };
-const node: Device = { ...membership, key: server.publicKey, secret: nonce(), name: 'NAS', kind: 'headless' };
+const node: Device = { ...membership, key: server.publicKey, secret: nonce(), name: 'NAS', kind: 'headless', admission: nonce() };
 const roster = await issueDeviceRoster(admin, networkId, 3, [
     { key: owner.key, admission: nonce(), name: owner.name },
     { key: recipient.key, admission: nonce(), name: recipient.name },
-    { key: node.key, admission: nonce(), name: node.name, kind: 'headless' }
+    { key: node.key, admission: node.admission!, name: node.name, kind: 'headless' }
 ]);
 const updated = await issueDeviceRoster(admin, networkId, 4, roster.members);
 const root = nonce(), fileId = nonce();
@@ -526,4 +526,76 @@ test('a newly connected owner issues edit access with its first backup before an
     expect(authorized.edits).toBeTruthy();
     expect(authorized.recipient).toBe(recipient.key);
     channel.events.closed();
+});
+
+test('an owner disconnect retains only a display hint on the same authenticated node link', async () => {
+    const { VaultReports } = await import('../vault-reports');
+    const { vaults, connect } = fixture();
+    const link = connect();
+    await link.list();
+    const reports = new VaultReports(async () => [], () => {}, () => true);
+    function report() {
+        const channel = reports.session(owner, () => true, vaults)!;
+        channel.ready(async () => {});
+        channel.message(id, encodeOffline([owner.ownerKey, [[node.key, node.admission]]]));
+        channel.closed();
+    }
+    report();
+    expect(vaults.reportedNode(owner, id, node)).toBe(true);
+    expect(vaults.reportedNode(owner, nonce(), node)).toBe(false);
+    expect(vaults.reportedNode({ ...owner, secret: nonce() }, id, node)).toBe(false);
+    expect(vaults.reportedNode(owner, id, { ...node, admission: nonce() })).toBe(false);
+    expect(vaults.backups()).toEqual([]);
+    expect([...vaults.memberLinks(fileId, id)]).toEqual([]);
+    await link.list();
+    expect(vaults.reportedNode(owner, id, node)).toBe(false);
+    report();
+    connect();
+    expect(vaults.reportedNode(owner, id, node)).toBe(false);
+});
+
+test('editor hints only follow the listed node session and exact recipient grant', async () => {
+    const { vaults, events, list, receive, connect } = await reader();
+    const row = ['member-peers', id, grant.signature];
+    const keys = encodeOffline([admin.publicKey]);
+    await events.message(row, keys);
+    expect(vaults.backups()[0].editors).toBeUndefined();
+    await events.message(['member-ready']);
+    await receive('member-watch');
+    await events.message(['member-peers', id, nonce() + nonce()], keys);
+    expect(vaults.backups()[0].editors).toBeUndefined();
+    await events.message(row, keys);
+    expect(vaults.backups()[0].editors).toEqual([admin.publicKey]);
+    await list(grant);
+    expect(vaults.backups()[0].editors).toBeUndefined();
+    for (const value of [[owner.key], [recipient.key], [node.key], ['bad'], [admin.publicKey, admin.publicKey]]) {
+        await expect(events.message(row, encodeOffline(value))).rejects.toThrow('invalid shared editors');
+    }
+    await events.message(row, encodeOffline([]));
+    expect(vaults.backups()[0].editors).toEqual([]);
+    await list();
+    await events.message(row, keys);
+    expect(vaults.backups()).toHaveLength(0);
+    await list(grant);
+    expect(vaults.backups()[0].editors).toBeUndefined();
+    const replacement = connect();
+    await replacement.list(grant);
+    await events.message(row, keys);
+    expect(vaults.backups()[0].editors).toBeUndefined();
+});
+
+test('a directory hint that arrived early stays hidden until local authorization catches up', async () => {
+    const { vaults, events, access, notify, receive, list } = await reader();
+    await events.message(['member-ready']);
+    await receive('member-watch');
+    access.roster = updated;
+    await list(grant);
+    await events.message(['member-peers', id, grant.signature], encodeOffline([admin.publicKey]));
+    expect(vaults.backups()).toHaveLength(0);
+    access.roster = roster;
+    const refreshed = Promise.withResolvers<void>();
+    notify.mockImplementationOnce(() => refreshed.resolve());
+    vaults.changed();
+    await refreshed.promise;
+    expect(vaults.backups()[0].editors).toEqual([admin.publicKey]);
 });

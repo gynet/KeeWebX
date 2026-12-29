@@ -21,7 +21,8 @@ const ownership = {
 };
 const sightings = new Map<string, number>();
 const revoke = mock(async (_device: Device) => {});
-const sync = { revoke, peerSessions: {
+const sync = { revoke, retryDevice: mock((_key: string) => true), peerSessions: {
+    pendingConnections: mock((_device: Device) => false),
     lastSeen: (device: Device) => sightings.get(device.key),
     onLastSeen: () => unsubscribe,
     ownership
@@ -75,9 +76,40 @@ beforeEach(() => {
     sightings.clear();
     unsubscribe.mockClear();
     revoke.mockClear();
+    sync.retryDevice.mockClear();
+    sync.peerSessions.pendingConnections.mockReset().mockReturnValue(false);
     for (const action of [ownership.offer, ownership.accept, ownership.cancel, ownership.dismiss]) action.mockClear();
 });
 afterEach(() => act(() => render(null, root)));
+
+test('the network owner sees pending Headless delivery separately from online status', async () => {
+    const hint = 'Keep Mesh open until this device receives the new member connections.';
+    const list = [node, laptop, backup];
+    online.add(node.key);
+    sync.peerSessions.pendingConnections.mockReturnValue(true);
+    await show({ list, owner: false });
+    expect(root.textContent).not.toContain(hint);
+    await show({ list, owner: true });
+    expect(memberList().textContent).toContain(hint);
+    expect(memberList('Local backups').textContent).not.toContain(hint);
+    expect(sync.peerSessions.pendingConnections.mock.calls).toEqual([[node]]);
+    expect(toggle().textContent).toContain('1 of 2 online');
+    sync.peerSessions.pendingConnections.mockReturnValue(false);
+    await show({ list, owner: true });
+    expect(root.textContent).not.toContain(hint);
+    expect(toggle().textContent).toContain('1 of 2 online');
+});
+
+test('a member can retry only the unavailable node without managing the network', async () => {
+    await show({ owner: false, ownerKey: laptop.key });
+    await click('Device options for Archive');
+    await click('Retry connection');
+    expect(sync.retryDevice.mock.calls).toEqual([[node.key]]);
+    expect(revoke).not.toHaveBeenCalled();
+    online.add(node.key);
+    await show({ owner: false, ownerKey: laptop.key });
+    expect(button('Retry connection')).toBeUndefined();
+});
 
 test('the local name is visible to other devices while an alias is local to the browser', async () => {
     await act(() => render(h(ThisDevice, { model: props.model }), root));

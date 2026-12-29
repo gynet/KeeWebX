@@ -11,6 +11,7 @@ export interface ReportedMember {
 }
 
 interface BackupCatalog {
+    ownerReports?(owner: Device, received?: ReadonlyMap<string, Audience>): void;
     missing(owner: Device, id: string, members: Audience['members']): boolean;
     recheck(fileId: string): void;
 }
@@ -86,6 +87,7 @@ export class VaultReports {
         return {
             ready: send => {
                 if (!current()) return;
+                catalog.ownerReports?.(peer);
                 link = { peer, current, send, received: new Map(), sent: new Map(),
                     requested: new Set(), checked: new Set() };
                 this.channels.set(peer.key, link);
@@ -117,6 +119,7 @@ export class VaultReports {
             closed: () => {
                 if (!link || this.channels.get(peer.key) !== link) return;
                 this.channels.delete(peer.key);
+                catalog.ownerReports?.(peer, link.received);
                 if (link.received.size) this.notify();
             }
         };

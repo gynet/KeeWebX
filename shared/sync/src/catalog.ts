@@ -437,6 +437,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     lifecycle.watchDiscovery(transport.discovery, session);
     return {
         get waitingForPeer() { return lifecycle.waitingForPeer; },
+        get pendingLocalOffer() { return session.pendingLocalOffer === true; },
         get streaming() { return active && live(); },
         get canWithdraw() { return active && revocable; },
         get canTransferOwnership() { return canTransferOwnership(); },

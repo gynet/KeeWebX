@@ -10,7 +10,7 @@ import { noticeInbox, route, type Pair } from '@keewebx/p2p/pairing';
 import { connect as openSession } from '@keewebx/p2p/session';
 import type { PairTransport } from '@keewebx/p2p/transport';
 import { catalog, type OfflineEvents, type OfflineSend } from '@keewebx/sync/catalog';
-import { decodeOffline, encodeOffline, signOfflineGrant } from '@keewebx/sync/offline';
+import { decodeOffline, encodeOffline, signMemberEdit, signOfflineGrant, verifyMemberTip } from '@keewebx/sync/offline';
 import { link, me, network } from '../../../shared/p2p/tests/link';
 import { initStore, openStore, StorageError, storeStatus } from '../src';
 import { RemovedFromNetwork, serveNetwork } from '../src/serve-network';
@@ -27,9 +27,9 @@ async function fixture() {
     const peer = { ...pin, key: owner.publicKey, secret: node.secret };
     const data = join(directory, 'store');
     initStore(data);
-    const store = openStore(data);
 
     function start(pairing: Pair = peer, dropAck?: () => void) {
+        const store = openStore(data);
         const wire = link();
         const transport: PairTransport = {
             open(...args) {
@@ -135,20 +135,25 @@ async function fixture() {
                 controller.abort();
                 for (const client of clients) client.stop();
                 const error = await result;
+                store.close();
                 if (error && !(error instanceof RemovedFromNetwork)) throw error;
                 expect(wire.endpoints.every(endpoint => endpoint.closed)).toBe(true);
             }
         };
     }
     return {
-        owner, local, phone, tablet, pin, peer, node, a, b, data, directory, start,
+        owner, local, phone, tablet, pin, peer, node, a, b, data, directory, start, device,
         checkpoint: () => JSON.parse(readFileSync(join(directory, 'roster-checkpoint.json'), 'utf8')),
-        [Symbol.dispose]() { store.close(); rmSync(directory, { recursive: true }); }
+        [Symbol.dispose]() { rmSync(directory, { recursive: true }); }
     };
 }
 
 function sync(ownerKey: string, version: number, message?: string) {
     return JSON.stringify({ ownership: 'sync', ownerKey, version, message });
+}
+
+function installation(ownerKey: string, version: number, installedRoster = '') {
+    return JSON.stringify({ ownership: 'sync', ownerKey, version, installedRoster });
 }
 
 function offlineClient() {
@@ -225,6 +230,72 @@ test('only the intended browser receives a stored snapshot when its vault owner 
     expect(recipient.replies[1]).toEqual({ fields: ['gone', grant.id], bytes: undefined });
 });
 
+test('members exchange a durable edit across Headless restarts while both owners stay offline', async () => {
+    using env = await fixture();
+    const { owner, phone, tablet, node, pin, device } = env;
+    const laptop = await me(), outsider = await me();
+    const initial = await publishRoster(owner, pin.networkId, 1, [
+        node, env.a, env.b, device(laptop, 'desktop'), device(outsider, 'desktop')
+    ]);
+    const update = rosterMessage(initial, node);
+    const { introductions }: { introductions: RosterPeer[] } = JSON.parse(update);
+    const secret = (peer: Identity) => introductions.find(item => item.key === peer.publicKey)!.secret;
+    const signed = sync(pin.ownerKey, 1, JSON.stringify({ roster: initial.roster }));
+    const original = await kdbx.save('Original');
+    const sourceId = nonce(), head = await hash(original);
+    const authorize = (peer: Identity) => signOfflineGrant(phone, {
+        networkId: pin.networkId, roster: initial.roster.signature, sourceId, id: nonce(),
+        name: 'Test vault', node: node.key, recipient: peer.publicKey, head
+    }, true);
+    const writer = await authorize(tablet), reader = await authorize(laptop);
+
+    async function connect(service: ReturnType<typeof env.start>, peer: Identity, backup?: ArrayBuffer) {
+        const client = offlineClient();
+        const session = await service.connect(peer, secret(peer), signed, backup, true, client.events, sourceId);
+        async function request(fields: string[], bytes?: ArrayBuffer) {
+            await client.send(fields, bytes);
+            await service.pump(() => client.replies.length > 0);
+            return client.replies.shift()!;
+        }
+        expect((await request(['member-hello'])).fields).toEqual(['member-ready']);
+        if (backup) await service.pump(session.confirmed);
+        return { ...client, request };
+    }
+    {
+        await using nodeService = env.start();
+        await nodeService.connect(owner, node.secret, update);
+        const source = await connect(nodeService, phone, original);
+        const recipient = await connect(nodeService, tablet);
+        await source.send(['member-access', sourceId], encodeOffline([writer, reader]));
+        await nodeService.pump(() => recipient.lists.length === 2);
+    }
+    // From here on, only ordinary members reconnect. Each service opens a
+    // fresh SQLite handle and must validate a forwarded, signed roster.
+    const bytes = await kdbx.save('Tablet edit', original.slice(0));
+    const edit = await signMemberEdit(tablet, writer, head, bytes);
+    {
+        await using restart = env.start();
+        const editor = await connect(restart, tablet);
+        expect(editor.lists).toMatchObject([[{ id: writer.id, head }]]);
+        const receipt = await editor.request(['member-put', writer.id, head, edit.head, edit.signature], bytes);
+        expect(receipt.fields).toEqual(['member-stored', writer.id, edit.head]);
+    }
+    await using restart = env.start();
+    const unrelated = await connect(restart, outsider);
+    expect(unrelated.lists).toEqual([[]]);
+    const query = ['member-tip', reader.id], download = ['member-read', reader.id, edit.head];
+    expect(await unrelated.request(query)).toEqual({ fields: ['member-gone', reader.id], bytes: undefined });
+    expect(await unrelated.request(download)).toEqual({ fields: ['member-gone', reader.id, edit.head], bytes: undefined });
+    const editor = await connect(restart, laptop);
+    expect(editor.lists).toMatchObject([[{ id: reader.id, head }]]);
+    expect(await editor.request(['member-watch'])).toEqual({
+        fields: ['member-peers', reader.id, reader.signature], bytes: encodeOffline([tablet.publicKey])
+    });
+    const tip = await editor.request(query);
+    expect(await verifyMemberTip(decodeOffline(tip.bytes))).toEqual({ grant: reader, author: writer, edit });
+    expect(await editor.request(download)).toEqual({ fields: ['member-copy', reader.id, edit.head], bytes });
+});
+
 async function handoff(owner: Identity, target: Identity, roster: DeviceRoster) {
     const now = Date.now();
     const former = { key: owner.publicKey, admission: nonce(), name: 'Former', kind: 'desktop' as const };
@@ -247,7 +318,8 @@ test('a committed handoff keeps backups online and rebinds the owner departure i
     const promoted = await service.connect(phone, nextOwner.secret, undefined, await kdbx.save('Phone'), true);
     const other = await service.connect(tablet, introductions.find(t => t.key === b.key)!.secret);
     await service.pump(promoted.confirmed);
-    expect(source.seen[0]).toBe(sync(peer.key, 0));
+    expect(source.seen[0]).toBe(installation(peer.key, 0));
+    expect(source.seen.at(-1)).toBe(installation(peer.key, 1, initial.roster.signature));
     expect(promoted.seen).toEqual([sync(peer.key, 1, JSON.stringify({ roster: initial.roster }))]);
     const oldRoom = await route(await noticeInbox(peer, node.key), network, 'notice');
     const oldInbox = service.endpoints.find(e => e.address.room === oldRoom.room)!;
@@ -260,7 +332,7 @@ test('a committed handoff keeps backups online and rebinds the owner departure i
     const published = JSON.stringify({ roster: transfer.next });
     await service.pump(() => oldInbox.closed && other.seen.includes(published));
     expect(source.seen.at(-1)).toBe(sync(a.key, 2, published));
-    expect(promoted.seen.at(-1)).toBe(sync(a.key, 2));
+    expect(promoted.seen.at(-1)).toBe(installation(a.key, 2, transfer.next.signature));
     expect(env.checkpoint().handoff.owner.key).toBe(a.key);
     expect([source, promoted, other].every(client => !client.endpoint.closed)).toBe(true);
 
@@ -291,7 +363,7 @@ test('an older owner-only checkpoint still requires introductions before a misse
         await using service = env.start();
         const source = await service.connect(owner, node.secret, JSON.stringify({ ownership: 'commit', transfer }),
             undefined, true);
-        expect(source.seen).toEqual([sync(owner.publicKey, 1)]);
+        expect(source.seen).toEqual([installation(owner.publicKey, 1)]);
         expect(env.checkpoint().version).toBe(1);
         expect(service.catalogs()).toHaveLength(2);
         await source.send(JSON.stringify({ ownership: 'commit', transfer, introductions }));
@@ -302,13 +374,14 @@ test('an older owner-only checkpoint still requires introductions before a misse
         await using service = env.start();
         const promoted = await service.connect(phone, introductions.find(t => t.key === a.key)!.secret,
             sync(pin.ownerKey, 1, rosterMessage(initial, node)), await kdbx.save('New owner'), true);
-        expect(promoted.seen).toEqual([sync(a.key, 2)]);
+        expect(promoted.seen).toEqual([installation(a.key, 2)]);
         await promoted.send(sync(a.key, 2));
         expect(service.catalogs()).toHaveLength(4);
         expect(promoted.confirmed()).toBe(false);
         const published = JSON.stringify({ roster: transfer.next });
         await promoted.send(sync(a.key, 2, published));
         await service.pump(promoted.confirmed);
+        expect(promoted.seen.at(-1)).toBe(installation(a.key, 2, transfer.next.signature));
         // Legacy clients still receive a plain list and can deliver backups.
         const former = await service.connect(owner, node.secret, undefined, await kdbx.save('Old owner'));
         const other = await service.connect(tablet, introductions.find(t => t.key === b.key)!.secret,
@@ -320,7 +393,7 @@ test('an older owner-only checkpoint still requires introductions before a misse
     }
 });
 
-test('a forwarded commit and later same-version introduction survive restart under the new owner', async () => {
+test('only the new owner sees installation after a late same-version introduction and restart', async () => {
     using env = await fixture();
     const { owner, phone, tablet, node, a, b, pin } = env;
     const initial = await publishRoster(owner, pin.networkId, 1, [node, a]);
@@ -338,12 +411,16 @@ test('a forwarded commit and later same-version introduction survive restart und
             undefined, true);
         const promoted = await service.connect(phone, promotedSecret, undefined, undefined, true);
         await promoted.send(JSON.stringify({ ownership: 'commit', transfer }));
-        await service.pump(() => promoted.seen.includes(sync(a.key, 2)));
+        await service.pump(() => promoted.seen.includes(installation(a.key, 2, transfer.next.signature)));
         await source.send(sync(a.key, 3, JSON.stringify({ roster: added.roster })));
+        await service.pump(() => promoted.seen.includes(installation(a.key, 3)));
+        expect(promoted.seen.at(-1)).toBe(installation(a.key, 3));
         expect(env.checkpoint().handoff.members).toHaveLength(1);
         await promoted.send(sync(a.key, 3, direct));
-        await service.pump(() => service.catalogs().length === 5);
+        await service.pump(() => service.catalogs().length === 5 &&
+            promoted.seen.includes(installation(a.key, 3, added.roster.signature)));
         expect(env.checkpoint().handoff.members).toHaveLength(2);
+        expect(source.seen.at(-1)).toBe(sync(a.key, 3, JSON.stringify({ roster: added.roster })));
     }
     await using service = env.start();
     const promoted = await service.connect(phone, promotedSecret, JSON.stringify({ roster: transfer.next }));
@@ -362,10 +439,10 @@ test('the node never consents or becomes owner even if a browser mislabels it as
     await using service = env.start();
     const source = await service.connect(owner, node.secret, sync(pin.ownerKey, 1, rosterMessage(initial, node)),
         undefined, true);
-    await service.pump(() => source.seen.includes(sync(pin.ownerKey, 1)));
+    await service.pump(() => source.seen.includes(installation(pin.ownerKey, 1)));
     await source.send(JSON.stringify({ ownership: 'offer', offer: transfer.offer }));
     await source.send(JSON.stringify({ ownership: 'commit', transfer }));
-    expect(source.seen).toEqual([sync(pin.ownerKey, 0), sync(pin.ownerKey, 1)]);
+    expect(source.seen).toEqual([installation(pin.ownerKey, 0), installation(pin.ownerKey, 1)]);
     expect(env.checkpoint().version).toBe(1);
     expect(env.checkpoint().handoff).toBeUndefined();
     expect(source.endpoint.closed).toBe(false);

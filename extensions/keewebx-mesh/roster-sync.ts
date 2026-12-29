@@ -56,14 +56,71 @@ function catchUp(snapshot: StoredRoster, remote: Cursor, peer: Device, localKey:
     return JSON.stringify({ ownership: 'commit', transfer, introductions });
 }
 
+// Scoped to one authenticated Headless channel. Its public roster cursor can
+// advance through another member before it receives the private introductions.
+function headlessDelivery(current: () => boolean, refresh: (() => void) | undefined, report: (waiting: boolean) => void) {
+    let dispatched: string | undefined;
+    let installed: string | undefined;
+    let retried: string | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function cancelRetry() {
+        clearTimeout(timer);
+        timer = undefined;
+    }
+    function update() {
+        if (!current()) return;
+        // Older nodes omit the field. An explicit empty string means the
+        // node supports receipts but has not installed the bindings yet.
+        const waiting = !!dispatched && installed !== undefined && installed !== dispatched;
+        report(waiting);
+        if (!waiting) return cancelRetry();
+        if (!refresh || retried === dispatched || timer !== undefined) return;
+        timer = setTimeout(() => {
+            timer = undefined;
+            if (!current() || !dispatched || installed === undefined || installed === dispatched) return;
+            retried = dispatched;
+            refresh();
+        }, 5000);
+    }
+    return {
+        clear() {
+            cancelRetry();
+            dispatched = installed = retried = undefined;
+            if (current()) report(false);
+        },
+        sent(signature?: string) {
+            if (signature === dispatched) return;
+            cancelRetry();
+            dispatched = signature;
+            update();
+        },
+        received(value: unknown, expected?: string) {
+            if (typeof value !== 'string' || (value && !/^[0-9a-f]{128}$/.test(value))) return;
+            if (value && value === expected) installed = value;
+            else if (installed === undefined) installed = '';
+            update();
+        },
+        // Keep this flag stable after one retry so identical refreshes are
+        // coalesced by the catalog, even if the node repeats an empty receipt.
+        retry(signature: string) { return retried === signature || undefined; }
+    };
+}
+
 export function rosterSync(me: Identity, link: Device, current: () => boolean,
     changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void,
-    rosterSent?: (signature: string) => void) {
+    rosterSent?: (signature: string) => void, pendingConnections?: (waiting: boolean) => void) {
     if (!link.roster) return;
     const joins = joinForwarding(me.publicKey, current);
+    const delivery = link.kind === 'headless' && pendingConnections ?
+        headlessDelivery(current, refresh, pendingConnections) : undefined;
     let remote: Cursor | undefined;
     let withdrawn: string | undefined;
     let outgoingRoster: string | undefined;
+    let introductions = false;
+    function ownerLink(network: DeviceDirectory['network'], peer: Device) {
+        return network.role === 'owner' && me.publicKey === network.ownerKey &&
+            peer.kind === 'headless' && peer.admission === link.admission;
+    }
     async function read(): Promise<Pinned> {
         const { network, devices } = await deviceDirectory();
         // Role changes preserve the session. Resolve its current directory
@@ -71,6 +128,7 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
         const peer = devices.find(d => d.key === link.key && d.secret === link.secret);
         check(current() && network.phase === 'joined' && network.ownerKey && peer?.roster &&
             network.networkId === link.networkId && network.ownerKey === peer.ownerKey, 'stale membership');
+        if (delivery && !ownerLink(network, peer)) delivery.clear();
         return { devices, peer, network: { ...network, ownerKey: network.ownerKey } };
     }
 
@@ -98,10 +156,14 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
         sent() {
             const signature = outgoingRoster;
             outgoingRoster = undefined;
-            if (signature && current()) rosterSent?.(signature);
+            if (signature && current()) {
+                delivery?.sent(introductions ? signature : undefined);
+                rosterSent?.(signature);
+            }
         },
         send: (supported: boolean) => serialized(async () => {
             outgoingRoster = undefined;
+            introductions = false;
             const directory = await read();
             const { peer, network } = directory;
             const snapshot = await snapshotFor(directory);
@@ -134,8 +196,11 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
             const admittedSince = !capable && network.role === 'owner' &&
                 !latest?.next.members.some(item => item.admission === peer.admission);
             if (snapshot && (!latest || admittedSince || remote?.ownerKey === network.ownerKey)) {
-                if (network.role === 'owner') message = rosterMessage(snapshot, peer);
-                else if (peer.key !== network.ownerKey) message = JSON.stringify({ roster: snapshot.roster });
+                if (network.role === 'owner') {
+                    message = rosterMessage(snapshot, peer);
+                    introductions = !!(delivery && capable && ownerLink(network, peer) &&
+                        snapshot.roster.members.some(member => member.kind !== 'headless'));
+                } else if (peer.key !== network.ownerKey) message = JSON.stringify({ roster: snapshot.roster });
                 if (message) outgoingRoster = snapshot.roster.signature;
             }
             if (!capable) return message;
@@ -146,6 +211,7 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
             const forwarding = !remote || remote.ownerKey === network.ownerKey ? await joins.send(directory) : undefined;
             return JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey, form: browserForm(),
                 version: snapshot?.roster.version ?? 0, receipt, message,
+                retryIntroductions: introductions && outgoingRoster ? delivery?.retry(outgoingRoster) : undefined,
                 resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding });
         }),
         receive: (message: string, supported: boolean) => serialized(async () => {
@@ -197,6 +263,13 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
                 reportForm(peer, packet.form, current, changed);
                 const moved = remote?.ownerKey !== packet.ownerKey || remote?.version !== packet.version;
                 remote = { ownerKey: packet.ownerKey, version: packet.version };
+                if (delivery && ownerLink(network, peer) && remote.ownerKey === network.ownerKey &&
+                    remote.version <= network.revision) {
+                    const expected = previous?.roster;
+                    delivery.received(packet.installedRoster, remote.version === network.revision &&
+                        expected?.version === network.revision && expected.ownerKey === network.ownerKey &&
+                        expected.networkId === network.networkId ? expected.signature : undefined);
+                }
                 if (packet.resolving !== undefined && network.role === 'owner' &&
                     remote.ownerKey === network.ownerKey && previous) {
                     // A replay after demotion goes through catchUp. Still the

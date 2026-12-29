@@ -1,7 +1,8 @@
 import { check, hash, type Identity } from '@keewebx/crypto';
 import { catalogTransferTimeoutMs, type OfflineEvents, type OfflineSend } from '@keewebx/sync/catalog';
 import { decodeOffline, encodeOffline, signOfflineGrant, verifyOfflineGrant, type OfflineGrant } from '@keewebx/sync/offline';
-import { isRosterMember } from './device-groups';
+import { isRosterMember, sameLink } from './device-groups';
+import type { Audience } from './vault-audience';
 import { MemberChannel } from './member-channel';
 import { offlinePermissions, type Device } from './store';
 
@@ -9,6 +10,8 @@ export interface OfflineOffer {
     owner: Device;
     node: Device;
     grant: OfflineGrant;
+    /** Display hints scoped to a live grant. Never an authorization or a receipt. */
+    editors?: readonly string[];
 }
 
 interface Snapshot {
@@ -38,6 +41,8 @@ interface Link extends MemberLink {
     listed: OfflineGrant[];
     hasList?: boolean;
     visible: OfflineOffer[];
+    reported: Map<string, { owner: Device; ids: Set<string> }>;
+    watching?: boolean;
     writing: Promise<void>;
     sentRoster?: string;
     revision: number;
@@ -64,6 +69,10 @@ export class OfflineVaults {
     // Directory refreshes reuse the verified grants. A new list, even with
     // identical signatures, supplies fresh evidence from the current node.
     private readonly unavailable = new WeakSet<OfflineGrant>();
+    // Only this verified instance of the listing can carry display hints.
+    // A local directory refresh may lag the listing. A new list (even with
+    // the same signatures) must not inherit hints after an edit downgrade.
+    private readonly editors = new WeakMap<OfflineGrant, readonly string[]>();
 
     constructor(private readonly notify: () => void, private readonly permissions = offlinePermissions) {}
 
@@ -73,6 +82,31 @@ export class OfflineVaults {
 
     backups(): readonly OfflineOffer[] {
         return this.offers().filter(({ grant }) => !this.unavailable.has(grant));
+    }
+
+    // When the owner channel goes away, keep only the association to an
+    // already connected node. The next listing, directory or channel
+    // replaces it. This never enters offers(), receipts or memberLinks().
+    ownerReports(owner: Device, received?: ReadonlyMap<string, Audience>) {
+        for (const link of this.links.values()) {
+            link.reported.delete(owner.key);
+            const { node } = link;
+            if (!received || !link.active() || node.networkId !== owner.networkId ||
+                node.ownerKey !== owner.ownerKey || !node.admission) continue;
+            const ids = new Set<string>();
+            for (const [id, audience] of received) {
+                if (audience.ownerKey === node.ownerKey && audience.members.get(node.key)?.admission === node.admission &&
+                    !link.visible.some(offer => offer.grant.id === id && offer.owner.key === owner.key)) ids.add(id);
+            }
+            if (ids.size) link.reported.set(owner.key, { owner, ids });
+        }
+    }
+
+    reportedNode(owner: Device, id: string, node: Device) {
+        const link = this.links.get(node.key);
+        const report = link?.reported.get(owner.key);
+        return !!report && report.ids.has(id) && sameLink(report.owner, owner) &&
+            !!link?.active() && sameLink(node, link.node) && node.kind === 'headless' && isRosterMember(node);
     }
 
     memberStatus(node: string, id: string, head: string) {
@@ -127,7 +161,11 @@ export class OfflineVaults {
             const state = await this.permissions(link.node, false).catch(() => undefined);
             if (state) for (const grant of link.listed) {
                 const offer = resolve(state, link, grant);
-                if (offer) visible.push(offer);
+                if (offer) {
+                    const editors = this.editors.get(grant);
+                    if (editors) offer.editors = editors;
+                    visible.push(offer);
+                }
             }
         }
         if (!link.active() || revision !== link.revision) return;
@@ -135,9 +173,34 @@ export class OfflineVaults {
             if (!visible.some(item => item.grant.signature === grant.signature)) link.receipts.delete(grant.id);
         }
         link.visible = visible;
+        this.watch(link);
         for (const { offer, reject } of link.requests.values()) {
             if (!visible.some(item => item.grant.signature === offer.grant.signature)) reject();
         }
+        this.notify();
+    }
+
+    // Older nodes ignore the optional subscription. Never hold up a listing,
+    // a download or an edit waiting for it to be supported.
+    private watch(link: Link) {
+        if (link.watching || !link.channel.ready || !link.visible.length) return;
+        link.watching = true;
+        void link.send(['member-watch']).catch(() => { link.watching = false; });
+    }
+
+    private peers(link: Link, fields: string[], bytes?: ArrayBuffer) {
+        if (!link.watching || !link.channel.ready || fields.length !== 3) return;
+        const [, id, signature] = fields;
+        const grant = link.listed.find(item => item.id === id && item.signature === signature);
+        if (!grant || grant.recipient !== link.me.publicKey || grant.node !== link.node.key) return;
+        const keys = decodeOffline(bytes);
+        check(Array.isArray(keys) && keys.length <= 64 && new Set(keys).size === keys.length &&
+            keys.every(key => typeof key === 'string' && /^04[0-9a-f]{128}$/.test(key) &&
+                key !== grant.owner && key !== grant.node && key !== grant.recipient), 'invalid shared editors');
+        this.editors.set(grant, keys);
+        const offer = link.visible.find(item => item.grant === grant);
+        if (!offer) return;
+        offer.editors = keys;
         this.notify();
     }
 
@@ -186,6 +249,7 @@ export class OfflineVaults {
 
     changed() {
         for (const link of this.links.values()) {
+            link.reported.clear();
             void this.refresh(link);
             this.reconcile(link, true);
         }
@@ -199,8 +263,9 @@ export class OfflineVaults {
                 if (!current()) return;
                 const active = (): boolean => current() && this.links.get(node.key) === self;
                 const self: Link = {
-                    node, me, send, active, receipts: new Map(), shared: new Set(),
+                    node, me, send, active, receipts: new Map(), shared: new Set(), reported: new Map(),
                     channel: new MemberChannel(send, active, () => {
+                        if (active()) this.watch(self);
                         if (active() && self.channel.ready && self.backups.size) this.reconcile(self, false);
                         if (active()) this.notify();
                     }),
@@ -219,6 +284,7 @@ export class OfflineVaults {
             message: async (fields, bytes) => {
                 if (!link?.active()) return;
                 const [kind, id, head] = fields;
+                if (kind === 'member-peers') return this.peers(link, fields, bytes);
                 if (kind.startsWith('member-')) return link.channel.receive(fields, bytes);
                 if (kind === 'list' && fields.length === 1) {
                     const values = decodeOffline(bytes);
@@ -226,6 +292,7 @@ export class OfflineVaults {
                     const grants = await Promise.all(values.map(verifyOfflineGrant));
                     check(new Set(grants.map(g => g.id)).size === grants.length, 'duplicate offline offer');
                     link.hasList = true;
+                    link.reported.clear();
                     link.listed = grants;
                     return this.refresh(link);
                 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
 import { pair, pairingDirectMs, route, type Pair } from '../src/pairing';
+import { UnansweredRelay } from '../src/relay-fallback';
 import { connect } from '../src/session';
 import { ChannelInterrupted, createTurnGrant, type Network, type PairTransport, type TurnGrant } from '../src/transport';
 import { link, me, network } from './link';
@@ -15,23 +16,27 @@ function temporaryRelay() {
     });
 }
 
-function observedLink() {
+function observedLink(pendingLocalOffer = false) {
     const wire = link();
     const retireDirectOffers = mock(() => {});
+    const firstRelay = Promise.withResolvers<void>();
     let notify!: () => void;
     const bothRelayed = new Promise<void>(resolve => { notify = resolve; });
     const transport: PairTransport = {
         open(address, events, mode) {
             const channel = wire.transport.open(address, events, mode);
+            if (address.turn) firstRelay.resolve();
             if (wire.endpoints.filter(entry => entry.address.turn).length === 2) notify();
+            if (address.turn && pendingLocalOffer) return { ...channel, pendingLocalOffer };
             return address.turn ? channel : { ...channel, retireOffers: retireDirectOffers };
         }
     };
-    return { ...wire, bothRelayed, transport, retireDirectOffers };
+    return { ...wire, firstRelayed: firstRelay.promise, bothRelayed, transport, retireDirectOffers };
 }
 
-async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 'catalog' = 'sync') {
-    const wire = observedLink();
+async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 'catalog' = 'sync',
+    options?: { backup: 'first' | 'both'; pendingLocalOffer?: boolean }) {
+    const wire = observedLink(options?.pendingLocalOffer);
     const room = await route(nonce(), { ...network, requestRelay }, purpose);
     const keys = await Promise.all([me(), me()]);
     const messages: string[][] = [], failures: unknown[] = [];
@@ -39,6 +44,7 @@ async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 
     const closed = new Promise<void>(resolve => { failed = resolve; });
     const sessions = keys.map((key, i) =>
         connect(wire.transport, room, key, purpose, keys[1 - i].publicKey, {
+            liveCatalog: options && (i === 0 || options.backup === 'both'),
             check() {}, async ready() {}, async message(fields) { messages.push(fields); },
             closed(error) { failures.push(error); failed(); }
         }));
@@ -226,6 +232,108 @@ test.each(['sync', 'catalog'] as const)('%s keeps its ten-second direct window a
         expect(request).toHaveBeenCalledTimes(2);
         await wire.bothRelayed;
         await wire.handshake();
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('a paired backup waits for its local answer, then allows four seconds for a direct connection', async () => {
+    const grant = temporaryRelay(), answer = Promise.withResolvers<void>();
+    const request = mock(async () => grant);
+    const { sessions, wire, failures } = await editors(request, 'catalog', { backup: 'both' });
+    try {
+        const [web, node] = wire.endpoints;
+        node.events.negotiating!(answer.promise);
+        jest.advanceTimersByTime(5_000);
+        expect(request).not.toHaveBeenCalled();
+        answer.resolve();
+        await answer.promise;
+        web.events.negotiating!();
+        jest.advanceTimersByTime(3_999);
+        expect(request).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(request).toHaveBeenCalledTimes(2);
+        await wire.bothRelayed;
+        await wire.handshake();
+        jest.advanceTimersByTime(60_000);
+        expect(failures).toEqual([]);
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('a paired backup meets an older ten-second peer and keeps the matched TURN deadline', async () => {
+    const grant = temporaryRelay();
+    const request = mock(async () => grant);
+    const { sessions, wire, failures } = await editors(request, 'catalog', { backup: 'first' });
+    try {
+        for (const side of wire.endpoints) side.events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        expect(request).toHaveBeenCalledTimes(1);
+        await wire.firstRelayed;
+        jest.advanceTimersByTime(6_000);
+        await wire.bothRelayed;
+        jest.advanceTimersByTime(13_999);
+        for (const relay of wire.endpoints.slice(2)) relay.events.negotiating!();
+        jest.advanceTimersByTime(25_000);
+        expect(failures).toEqual([]);
+        await wire.handshake();
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test.each(['idle', 'pending'])('a lone backup TURN room expires from open with %s ICE', async state => {
+    const grant = temporaryRelay(), delayed = Promise.withResolvers<TurnGrant>();
+    const request = mock(() => delayed.promise);
+    const pendingLocalOffer = state === 'pending';
+    const { sessions, wire, failures } = await editors(request, 'catalog', { backup: 'both', pendingLocalOffer });
+    try {
+        // A silent device in discovery never requests TURN. Its peer only
+        // saw an offer just before that device suspended.
+        wire.endpoints[0].events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        expect(request).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(7_000);
+        delayed.resolve(grant);
+        await wire.firstRelayed;
+        jest.advanceTimersByTime((pendingLocalOffer ? 35_000 : 20_000) - 1);
+        expect(failures).toEqual([]);
+        jest.advanceTimersByTime(1);
+        expect(failures[0]).toBeInstanceOf(UnansweredRelay);
+        expect(wire.endpoints[2].closed).toBe(true);
+        expect(wire.endpoints[1].closed).toBe(false);
+        jest.advanceTimersByTime(90_000);
+        expect(failures).toHaveLength(1);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(wire.endpoints).toHaveLength(3);
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('suspending both sides cancels a late backup answer and the pending TURN room deadlines', async () => {
+    const grant = temporaryRelay(), answer = Promise.withResolvers<void>();
+    const request = mock(async () => grant);
+    const { sessions, wire, failures } = await editors(request, 'catalog', { backup: 'both' });
+    try {
+        wire.endpoints[0].events.negotiating!(answer.promise);
+        wire.endpoints[1].events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        await wire.firstRelayed;
+        await Promise.all(sessions.map(session => session.close()));
+        answer.resolve();
+        await answer.promise;
+        grant.revoke();
+        expect(jest.getTimerCount()).toBe(0);
+        jest.advanceTimersByTime(90_000);
+        expect(failures).toEqual([]);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(wire.endpoints.every(side => side.closed)).toBe(true);
     } finally {
         await Promise.all(sessions.map(session => session.close()));
         grant.revoke();

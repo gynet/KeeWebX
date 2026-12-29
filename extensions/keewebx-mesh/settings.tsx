@@ -177,7 +177,7 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
             {report.review ? <small role="status">{t('Mesh · Review changes')}</small> : sharing && total > 0 &&
                 <small role="status">{mixed ? report.confirmations :
                     t('{} selected · {} synced before · {} confirmed this version', String(selected.length), String(synced), String(confirmed.length))}</small>}
-            {!total && report.nodes.length > 1 && <small role="status">{report.backupConfirmations}</small>}
+            {!total && (report.nodes.length > 1 || report.inactiveOwner) && <small role="status">{report.backupConfirmations}</small>}
             <StorageStatus model={model} file={file} report={report} />
             <VaultDeviceRows model={model} file={file} report={report} />
             {report.current && total > 0 && !mixed && <small class="muted">

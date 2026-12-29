@@ -279,13 +279,31 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     // Recheck live reports on each catalog update without rereading the file.
     const incoming = record?.incoming;
     let members: MemberReceipt[] = [];
+    let presenceOnly: MemberReceipt[] = [];
+    let inactiveOwner: Receipt | undefined;
     if (incoming && received && incoming.source.id === received.id && incoming.source.owner === received.owner &&
         record.directoryVersion === directoryVersion && sync.config.enabled) {
         const { owner, directory } = incoming;
         const backups = receivedBackups(received.id, owner, directory, sync.offlineVaults.backups());
+        const online = nodePresence(model, owner.key) === 'online';
         const reports = sync.peerSessions.vaultReports.members(received.id, owner, directory);
+        if (!online && !reports.length) {
+            for (const device of directory) {
+                if (device.kind === 'headless' && nodePresence(model, device.key) === 'online' &&
+                    sync.offlineVaults.reportedNode(owner, received.id, device)) reports.push({ device });
+            }
+        }
         const shared = receivedMembers(reports, peers, backups, currentHead);
-        members = shared.members;
+        // The owner's channel may linger until its heartbeat expires. Do
+        // not turn those display-only names into pending sync operations.
+        members = online ? shared.members : [];
+        presenceOnly = online ? shared.presenceOnly : [...shared.members, ...shared.presenceOnly];
+        // An independently connected node can be shown without a receipt.
+        // Keep the original editor link and its history intact for reconnect.
+        if (!online && (backups.length || shared.nodes.some(({ node }) => nodePresence(model, node.key) === 'online')) &&
+            !progress.review) {
+            inactiveOwner = progress.selected.find(peer => peer.key === owner.key);
+        }
         for (const { node, head } of shared.nodes) {
             const status = nodePresence(model, node.key);
             const backup = receivedBackupState(ready, status, currentHead, head,
@@ -296,7 +314,8 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     const names = record?.sharing?.names.join(', ');
     const published = usePublishedHistory(model, file);
     const withdrawn = received && peers.some(peer => peer.key === record?.sharing?.source && peer.removed);
-    const deviceProgress = vaultDeviceProgress(progress.selected, progress.confirmed, nodes, members);
+    const deviceProgress = vaultDeviceProgress(progress.selected.filter(peer => peer !== inactiveOwner),
+        progress.confirmed, nodes, members);
     const confirmations = deviceProgress.total > 0 ? t('Mesh · {} of {} confirmed',
         String(deviceProgress.confirmedCount), String(deviceProgress.total)) : undefined;
     const backupConfirmations = nodes.length > 0 ? t('Mesh · Backups {} of {}',
@@ -308,7 +327,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         names ? received ? t('Received from {}', names) : backupOnly ? t('Back up to {}', names) :
             t('Shared with {}', names) : direction;
     return {
-        ...progress, peers, nodes, deviceProgress, confirmations, backupConfirmations,
+        ...progress, peers, nodes, inactiveOwner, presenceOnly, deviceProgress, confirmations, backupConfirmations,
         ready, current, queued, storage, hasStorage, direction, description, received, published,
         sharing: record?.sharing, previous: record?.previous, missing: record?.error === 'missing',
         error: record?.error === 'missing' ? t('The browser copy is missing. Save a separate copy before closing this vault.') :
@@ -467,14 +486,32 @@ export function VaultDeviceRows({ model, file, report, compact = false }: {
             {peer && receipt(peer, true)}
         </DeviceRow>;
     });
+    const owner = report.inactiveOwner;
+    const presenceRow = (member: MemberReceipt, original?: Receipt) => {
+        const status = nodePresence(model, member.key);
+        const name = deviceName(member);
+        return <div key={member.key} class="vault-device-row" data-presence={status}>
+            <Icon name={memberIcon(member.kind, member.reportedForm)} size={16} />
+            <strong>{original ? t('Original owner · {}', name) : name}</strong>
+            <span>{statusLabel(status)}</span>
+            {original?.confirmed && <ReceiptLine message={undefined} date={confirmationDate(original.confirmed)}
+                current={false} lastVersion={lastVersion.get(original)} />}
+        </div>;
+    };
+    const presenceRows = <>
+        {report.presenceOnly.map(member => presenceRow(member))}
+        {owner && presenceRow(owner, owner)}
+    </>;
     if (compact) return <>
         <ReceiptGroup title={t('Sync')} count={confirmedCount} total={total}>{editors}</ReceiptGroup>
         <ReceiptGroup title={t('Backup')} count={confirmedBackups} total={backups.length}>{nodes}</ReceiptGroup>
+        {presenceRows}
     </>;
     return <>
         {editors}
         {report.confirmations && backups.length > 1 && <small role="status">{report.backupConfirmations}</small>}
         {nodes}
+        {presenceRows}
     </>;
 }
 
@@ -485,7 +522,7 @@ type VaultReport = ReturnType<typeof useVaultReport>;
 function summarize(model: AppModel, report: VaultReport) {
     const { nodes, states, waiting, review, deviceProgress } = report;
     const { total, confirmedCount, confirmedBackups, members, peers } = deviceProgress;
-    const editing = [...states.values()];
+    const editing = [...states].filter(([peer]) => peer !== report.inactiveOwner).map(([, state]) => state);
     const editors = review ? 'review' : editing.includes('failed') ? 'failed' :
         editing.includes('syncing') ? 'syncing' : total && confirmedCount === total ? 'confirmed' : 'waiting';
     const backup = nodes.some(node => node.backup === 'failed') ? 'failed' :
@@ -498,7 +535,9 @@ function summarize(model: AppModel, report: VaultReport) {
         report.confirmations ?? report.backupConfirmations;
     const priorities: ConnectionState[] = ['review', 'failed', 'syncing', 'waiting', 'confirmed'];
     const overall = priorities.find(value => value === status || value === backup)!;
-    const accessible = [label, total && report.backupConfirmations].filter(Boolean).join(' · ');
+    const owner = report.inactiveOwner;
+    const accessible = [label, total && report.backupConfirmations,
+        owner && t('Original owner · {}', statusLabel(nodePresence(model, owner.key)))].filter(Boolean).join(' · ');
     const indicator: SyncIndicator | undefined = report.error ? { status: 'failed', label: report.error } :
         label ? { label: accessible, status: overall } : undefined;
     return { status, backup, label, indicator } as const;

@@ -258,6 +258,61 @@ test('long idle windows do not stack new service backoff on top of discovery ren
     expect(sessions[1].stop).not.toHaveBeenCalled();
 });
 
+test('manual retry renews just one idle peer, preserving other sessions and the negotiation window', async () => {
+    const { roster, sessions, tick } = fixture();
+    await tick();
+    const [idle, healthy] = sessions;
+    healthy.events.ready();
+    idle.events.recovery.silentAttempts = 3;
+    idle.events.recovery.firstDeadline = 10_000;
+    await tick(4999);
+    expect(roster.retry(first.key)).toBe(false);
+    await tick(1);
+    expect(roster.retry(first.key)).toBe(true);
+    expect(roster.retry(first.key)).toBe(false);
+    await tick();
+    const fresh = sessions[2];
+    expect(fresh.events.peerSlot).toBe(idle.events.peerSlot);
+    expect(fresh.events.recovery.silentAttempts).toBe(0);
+    expect(fresh.events.recovery.firstDeadline).toBeUndefined();
+    expect(idle.stop).toHaveBeenCalledTimes(1);
+    idle.events.ready();
+    expect(roster.activity(first.key)).toBe('discovering');
+    await tick(14_999);
+    expect(roster.retry(first.key)).toBe(false);
+    fresh.events.negotiating();
+    await tick(1);
+    expect(roster.retry(first.key)).toBe(false);
+    expect(fresh.stop).not.toHaveBeenCalled();
+    fresh.events.failed();
+    expect(roster.retry(first.key)).toBe(true);
+    await tick();
+    expect(sessions[3].member.key).toBe(first.key);
+    await tick(26_000);
+    expect(roster.status(second.key)).toBe('disconnected');
+    expect(roster.retry(second.key)).toBe(false);
+    expect(healthy.stop).not.toHaveBeenCalled();
+    healthy.events.heartbeat('ack');
+    expect(roster.status(second.key)).toBe('online');
+});
+
+test('retry cannot supersede opening, held or unknown peers', async () => {
+    const { roster, opening, sessions, tick } = fixture();
+    const blocked = Promise.withResolvers<void>();
+    opening.mockReturnValueOnce(blocked.promise);
+    await tick();
+    const release = roster.hold(second.key);
+    await tick(20_000);
+    expect(roster.retry(first.key)).toBe(false);
+    expect(roster.retry(second.key)).toBe(false);
+    expect(roster.retry('unknown')).toBe(false);
+    blocked.resolve();
+    await tick();
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0].stop).not.toHaveBeenCalled();
+    release();
+});
+
 test('a dropped live session gets one quick reconnect and repeated flaps preserve backoff', async () => {
     const { sessions, roster, tick } = fixture();
     await tick();

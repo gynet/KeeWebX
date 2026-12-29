@@ -19,6 +19,8 @@ const discoveryWindows = [30_000, 90_000, 240_000, 600_000];
 export interface PeerSessionEvents {
     role?: PeerRole;
     recovery?: DiscoveryRecovery;
+    /** Optional cap for idle discovery only. Relay cooldowns and pending ICE still take precedence. */
+    maxDiscoveryMs?: number;
     negotiating?(): void;
     idle?(): void;
     timeout?(): void;
@@ -50,7 +52,8 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         const index = recovery.silentAttempts;
         const early = policy && index === 0 && recovery.firstDeadline === undefined;
         const now = Date.now();
-        const deadline = Math.min(recovery.firstDeadline ?? Infinity, now + discoveryWindows[index]);
+        const windowMs = Math.min(discoveryWindows[index], events.maxDiscoveryMs ?? Infinity);
+        const deadline = Math.min(recovery.firstDeadline ?? Infinity, now + windowMs);
         let graceUsed = false;
         const renew = () => {
             if (phase !== 'waiting') return;

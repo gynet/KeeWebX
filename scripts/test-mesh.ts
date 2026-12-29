@@ -31,7 +31,7 @@ const modules = new Map([
     ]],
     ['sync', [
         ...suites('core/ui', 'sync-contribution', 'vault-sync-host', 'vault-version-changes'),
-        ...suites(mesh, 'mesh-runtime', 'mesh-progress', 'received-backups', 'member-channel', 'member-sync', 'member-backups', 'member-exchange', 'owner-merge', 'vault-reports', 'mesh-services', 'connection-log', 'network-diagnostics'),
+        ...suites(mesh, 'mesh-runtime', 'peer-catalogs', 'mesh-progress', 'received-backups', 'member-channel', 'member-sync', 'member-backups', 'member-exchange', 'owner-merge', 'vault-reports', 'mesh-services', 'connection-log', 'network-diagnostics'),
         ...suites(sync, 'offline', 'offline-catalog', 'catalog', 'catalog-withdraw', 'live-catalog', 'heartbeat', 'peer-session', 'peer-roster', 'compatibility', 'exchange', 'replication')
     ]],
     ['headless', [

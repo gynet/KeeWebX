@@ -18,7 +18,7 @@ const events = [
     'pair.failed.handshake', 'pair.failed.interrupted', 'pair.failed.different-network',
     'pair.failed.create-first', 'pair.failed.duplicate', 'pair.failed.changed', 'pair.failed.read-failed',
     'pair.failed.save-failed', 'pair.failed.unconfirmed',
-    'peer.online', 'peer.disconnected', 'peer.interrupted', 'peer.sleep_gap',
+    'peer.headless', 'peer.online', 'peer.disconnected', 'peer.interrupted', 'peer.sleep_gap',
     'heartbeat.sent', 'heartbeat.ack', 'heartbeat.failed', 'heartbeat.timeout', 'snapshot.confirmed'
 ] as const;
 

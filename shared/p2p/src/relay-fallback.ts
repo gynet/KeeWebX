@@ -7,6 +7,7 @@ export const pairingDirectMs = 4_000;
 // Bound the wait for a local answer by Trystero's bundled ICE gathering budget.
 const answerMs = 15_000;
 const relayMs = 45_000;
+const unansweredCatalogMs = 20_000;
 
 /** The local TURN room opened, but no remote description arrived in it. */
 export class UnansweredRelay extends ChannelInterrupted {}
@@ -25,6 +26,10 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     mode: DiscoveryMode | undefined, attempt: Attempt): Channel {
     if (!route.relayRoute || route.turn) return transport.open(route, events, mode);
     const { relayRoute, ...direct } = route;
+    // Only the paired browser ↔ Headless backup catalog uses this flag
+    // outside pairing. Interactive catalogs and vault sync keep their budget.
+    const backupCatalog = !attempt.pairing && events.liveCatalog && !events.interactiveCatalog;
+    const fastDirect = attempt.pairing || backupCatalog;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -33,6 +38,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     let leaving = Promise.resolve();
     let matched = false, relayMatched = false, connected = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unanswered: ReturnType<typeof setTimeout> | undefined;
 
     function leave() {
         const previous = active;
@@ -44,6 +50,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     function stop(error?: unknown) {
         if (signal.aborted) return leaving;
         clearTimeout(timer);
+        clearTimeout(unanswered);
         controller.abort();
         const done = leave();
         events.closed(error);
@@ -55,12 +62,14 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         void stop(error).catch(() => {});
     }
 
+    function relayTimeout() {
+        fail(active && !relayMatched ? new UnansweredRelay('relay unanswered') : new ChannelInterrupted('relay timeout'));
+    }
+
     async function fallback() {
         if (!active || signal.aborted || connected || !matched) return;
         clearTimeout(timer);
-        timer = setTimeout(() => fail(active && !relayMatched
-            ? new UnansweredRelay('relay unanswered')
-            : new ChannelInterrupted('relay timeout')), relayMs);
+        timer = setTimeout(relayTimeout, relayMs);
         try {
             attempt.current();
             attempt.relaying?.();
@@ -71,6 +80,13 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             attempt.current();
             attempt.select(next);
             open(next, true);
+            // A suspended browser may have returned to direct discovery.
+            // Allow the legacy 10s direct window, then leave an empty room.
+            // Give an actual bundled offer one bounded answer grace period.
+            if (backupCatalog) unanswered = setTimeout(() => {
+                if (active?.pendingLocalOffer) unanswered = setTimeout(relayTimeout, answerMs);
+                else relayTimeout();
+            }, unansweredCatalogMs);
         } catch (error) {
             fail(error);
         }
@@ -93,11 +109,12 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 if (!current() || connected) return;
                 if (relayed) {
                     relayMatched = true;
+                    clearTimeout(unanswered);
                     return;
                 }
                 if (matched) return;
                 matched = true;
-                if (attempt.pairing && localAnswer) {
+                if (fastDirect && localAnswer) {
                     // The offerer cannot start its direct window until we send the answer.
                     let waiting = true;
                     function startDirect() {
@@ -108,7 +125,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                     }
                     timer = setTimeout(startDirect, answerMs);
                     void localAnswer.then(startDirect, startDirect);
-                } else timer = setTimeout(fallback, attempt.pairing ? pairingDirectMs : directMs);
+                } else timer = setTimeout(fallback, fastDirect ? pairingDirectMs : directMs);
                 events.negotiating?.();
             },
             unreachable(reason) {
@@ -121,6 +138,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 if (!current()) return;
                 connected = true;
                 clearTimeout(timer);
+                clearTimeout(unanswered);
                 if (relayed) retireDirectOffers?.();
                 await events.connected(local, remote);
             },

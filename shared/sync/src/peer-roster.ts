@@ -52,10 +52,12 @@ interface Entry<Member, Link> {
     connectionFailed?: boolean;
     retryDelay: ReturnType<typeof createPeerRetry>;
     lastWakeRestart?: number;
+    lastManualRetry?: number;
     attempt?: Attempt<Link>;
 }
 
 const scanDelay = 5000;
+const manualRetryInterval = 15_000;
 
 /**
  * Maintains one live session per paired device. The host drives tick and
@@ -161,6 +163,23 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         if (!entry) return;
         this.stop(entry);
         entry.retryAt = 0;
+    }
+
+    /** Renew one silent subscription or retry a failed connection. An expired
+     * presence timestamp alone must never tear down an established channel. */
+    retry(key: string) {
+        const entry = this.entries.get(key);
+        if (!entry || this.holds.has(key)) return false;
+        const now = this.now();
+        const { attempt, lastManualRetry } = entry;
+        if (lastManualRetry !== undefined && now - lastManualRetry < manualRetryInterval) return false;
+        if (attempt && (!attempt.link || attempt.negotiating || attempt.seen !== undefined ||
+            now - attempt.openedAt < scanDelay)) return false;
+        entry.lastManualRetry = now;
+        entry.recovery.silentAttempts = 0;
+        entry.recovery.firstDeadline = undefined;
+        this.restart(key);
+        return true;
     }
 
     /** A peer stays suspended until every concurrent operation releases it. */

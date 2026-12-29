@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, setSystemTime, test } from 'bun:test';
+import { afterAll, expect, jest, mock, setSystemTime, test } from 'bun:test';
 import { IoBrowserCache } from 'storage/io-browser-cache';
 import { Logger } from 'util/logger';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
@@ -1107,6 +1107,89 @@ test.each(['owner', 'member'] as const)('%s renews Headless access only after di
     active = false;
     channel.sent();
     expect(sent).toHaveBeenCalledTimes(2);
+});
+
+test('only a matching Headless installation receipt clears delivery and retries are bounded per roster', async () => {
+    const { issuer, directory, members, previous } = await ownershipChange('owner');
+    const node = members.find(peer => peer.kind === 'headless')!;
+    const refresh = mock(() => {});
+    const pending = mock((_value: boolean) => {});
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    let active = true;
+    const link = rosterSync(issuer, node, () => active, () => {}, exchange, refresh, undefined, pending)!;
+    const report = (version: number, installedRoster?: unknown, ownerKey = issuer.publicKey) =>
+        link.receive(JSON.stringify({ ownership: 'sync', ownerKey, version, installedRoster }), true);
+    const first = previous.roster.signature;
+    jest.useFakeTimers();
+    try {
+        const packet = JSON.parse((await link.send(true))!);
+        link.sent();
+        await report(1); // Older Headless.
+        await report(1, true);
+        await report(1, '', node.key);
+        expect(pending).not.toHaveBeenCalledWith(true);
+        await report(1, '');
+        expect(pending).toHaveBeenLastCalledWith(true);
+        await report(1, '0'.repeat(128));
+        await report(0, first);
+        expect(pending).toHaveBeenLastCalledWith(true);
+        await report(1, '');
+        refresh.mockClear();
+        jest.advanceTimersByTime(5000);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        const retry = await link.send(true);
+        expect(JSON.parse(retry!)).toEqual({ ...packet, retryIntroductions: true });
+        link.sent();
+        await report(1, '');
+        jest.advanceTimersByTime(60_000);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(await link.send(true)).toBe(retry);
+        await report(1, first);
+        expect(pending).toHaveBeenLastCalledWith(false);
+        await report(1, '');
+        expect(pending).toHaveBeenLastCalledWith(false);
+
+        const newcomer = { ...members[0], key: (await identity(await generateIdentity())).publicKey,
+            admission: nonce(), secret: nonce() };
+        await addDevice(newcomer, current, undefined, directory.network);
+        const next = JSON.parse((await link.send(true))!);
+        expect(next.retryIntroductions).toBeUndefined();
+        expect(pending).toHaveBeenLastCalledWith(false);
+        link.sent();
+        expect(pending).toHaveBeenLastCalledWith(true);
+        await report(1, first);
+        await report(2, first);
+        expect(pending).toHaveBeenLastCalledWith(true);
+        await report(2, JSON.parse(next.message).roster.signature);
+        expect(pending).toHaveBeenLastCalledWith(false);
+        refresh.mockClear();
+        jest.advanceTimersByTime(60_000);
+        expect(refresh).not.toHaveBeenCalled();
+
+        await removeDevice(newcomer, current);
+        await link.send(true);
+        link.sent();
+        expect(pending).toHaveBeenLastCalledWith(true);
+        active = false;
+        jest.advanceTimersByTime(60_000);
+        expect(refresh).not.toHaveBeenCalled();
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test.each(['owner', 'member'] as const)('a %s ignores installation hints outside an owner-to-Headless link', async view => {
+    const { issuer, observer, directory, contact, previous } = await ownershipChange(view);
+    const me = view === 'owner' ? issuer : observer;
+    const peer = view === 'owner' ? contact : directory.devices.find(item => item.kind === 'headless')!;
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    const pending = mock((_value: boolean) => {});
+    const link = rosterSync(me, peer, current, () => {}, exchange, undefined, undefined, pending)!;
+    await link.send(true);
+    link.sent();
+    await link.receive(JSON.stringify({ ownership: 'sync', ownerKey: issuer.publicKey,
+        version: previous.roster.version, installedRoster: '' }), true);
+    expect(pending).not.toHaveBeenCalledWith(true);
 });
 
 test('a device form is a local display hint and never changes the role, roster or backup type', async () => {

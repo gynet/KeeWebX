@@ -34,6 +34,11 @@ function retained(keep: ReturnType<typeof retention>, grant: OfflineGrant) {
     return keep.get(grant.sourceId)?.has(grant.id) === true;
 }
 
+// Fixed-width identifiers within one authorized node, network and roster.
+function snapshotKey(grant: OfflineGrant) {
+    return grant.owner + grant.sourceId + grant.head;
+}
+
 function validLimits(grants: OfflineGrant[]) {
     if (grants.length > maxRecipients * maxOffers) return false;
     const recipients = new Map<string, Set<string>>();
@@ -141,7 +146,7 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
                     if (!current()) return;
                     const grant = await verifyOfflineGrant(entry);
                     if (!authorized(grant)) continue;
-                    const source = grant.owner + grant.sourceId + grant.head;
+                    const source = snapshotKey(grant);
                     if (!readable.has(source)) readable.set(source, !!await snapshot(grant, current));
                     if (readable.get(source)) restored.push(grant);
                 }
@@ -199,15 +204,46 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
         let previous: string | undefined;
         let listing: AbortController | undefined;
         let retain: ReturnType<typeof retention> | undefined;
+        let watching: Map<OfflineGrant, { stamp: string; cancel: AbortController }> | undefined;
+
+        function notifyEditors(dispatch: OfflineSend, list: OfflineGrant[], catalog: AbortSignal) {
+            if (!watching || !members?.enabled) return;
+            // Only disclose the other editors' public keys for this exact
+            // snapshot. An ordinary grant never opens a directory.
+            const views = watching;
+            const groups = new Map<string, Set<string>>();
+            for (const grant of list) if (grant.edits) groups.set(snapshotKey(grant), new Set());
+            if (!groups.size) return;
+            for (const grant of grants) {
+                if (grant.edits && grant.recipient !== peer && authorized(grant)) {
+                    groups.get(snapshotKey(grant))?.add(grant.recipient);
+                }
+            }
+            for (const grant of list) {
+                if (!grant.edits) continue;
+                const keys = [...groups.get(snapshotKey(grant))!].sort();
+                const stamp = keys.join('');
+                const prior = views.get(grant);
+                if (prior?.stamp === stamp) continue;
+                prior?.cancel.abort();
+                const cancel = new AbortController();
+                views.set(grant, { stamp, cancel });
+                const sending = AbortSignal.any([lifetime, catalog, cancel.signal, revoked(grant)]);
+                void dispatch(['member-peers', grant.id, grant.signature], encodeOffline(keys), sending).catch(() => {
+                    if (!sending.aborted) views.delete(grant);
+                });
+            }
+        }
 
         function notify() {
             if (!send || loading || !allowed()) return;
             void members?.ready();
             const list = grants.filter(g => g.recipient === peer && authorized(g));
             const stamp = list.map(g => g.signature + (g.edits ?? '')).join('');
-            if (previous === stamp) return;
+            if (listing && previous === stamp) return notifyEditors(send, list, listing.signal);
             previous = stamp;
             listing?.abort();
+            watching?.clear();
             listing = new AbortController();
             const sending = AbortSignal.any([lifetime, listing.signal]);
             // Old browsers reject any unknown fields in the ordinary list.
@@ -216,6 +252,9 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
             void send(['list'], encodeOffline(ordinary), sending).catch(() => {
                 if (!sending.aborted) previous = undefined;
             });
+            // The authenticated session queues frames in order. Superseding
+            // this list also cancels any directory still queued behind it.
+            notifyEditors(send, list, listing.signal);
         }
 
         async function get(id: string, head: string) {
@@ -263,6 +302,13 @@ export function offlineVaults(store: HeadlessStore, local: Identity, index: Inde
             async message(fields, bytes) {
                 if (!send || !live()) return;
                 const [kind, id, head] = fields;
+                if (kind === 'member-watch') {
+                    if (!watching && members?.enabled && fields.length === 1 && !bytes) {
+                        watching = new Map();
+                        notify();
+                    }
+                    return;
+                }
                 const editing = kind === 'member-access';
                 if (editing && !members?.enabled) return;
                 if (!editing && kind?.startsWith('member-')) return members?.message(send, fields, bytes);

@@ -55,12 +55,15 @@ export function receivedBackups(id: string, owner: Device, directory: readonly D
         const offer = reports.get(node.key);
         if (!offer || node.kind !== 'headless' || !isRosterMember(node) || !sameLink(node, offer.node) ||
             node.networkId !== owner.networkId || node.ownerKey !== owner.ownerKey) return [];
-        return [{ node, head: offer.grant.head }];
+        const editors = directory.filter(peer => offer.editors?.includes(peer.key) && peer.kind !== 'headless' &&
+            isRosterMember(peer) && peer.networkId === owner.networkId && peer.ownerKey === owner.ownerKey &&
+            peer.key !== owner.key && peer.key !== offer.grant.recipient);
+        return [{ node, head: offer.grant.head, editors }];
     });
 }
 
 export function receivedMembers(reports: readonly ReportedMember[], peers: readonly Receipt[],
-    backups: readonly { node: Device; head: string }[], head: string) {
+    backups: readonly { node: Device; head: string; editors?: readonly Device[] }[], head: string) {
     const known = new Set([...peers.map(peer => peer.key), ...backups.map(({ node }) => node.key)]);
     const members: MemberReceipt[] = [];
     const nodes: { node: Device; head?: string }[] = [...backups];
@@ -78,7 +81,17 @@ export function receivedMembers(reports: readonly ReportedMember[], peers: reado
         const version = date && head ? report.head === head ? 'same' : 'different' : undefined;
         members.push({ key, name, kind, reportedForm, date, version });
     }
-    return { members, nodes };
+    // A node can identify other editors, but it cannot report their versions.
+    // Keep these names out of both sides of the confirmation fraction.
+    const presenceOnly: MemberReceipt[] = [];
+    for (const backup of backups) {
+        for (const { key, name, kind, reportedForm } of backup.editors ?? []) {
+            if (known.has(key)) continue;
+            known.add(key);
+            presenceOnly.push({ key, name, kind, reportedForm });
+        }
+    }
+    return { members, nodes, presenceOnly };
 }
 
 // A backup receipt can never satisfy (or block) a two-way sync. A legacy

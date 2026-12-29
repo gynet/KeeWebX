@@ -111,9 +111,9 @@ test('a reported receipt requires a valid time and the exact current saved versi
 test('only a direct node offer supplies backup evidence even when the owner also reports the node', () => {
     const node: Device = { ...device('mini'), kind: 'headless' };
     const report = { device: node, head: 'v1', confirmed: 123 };
-    expect(receivedMembers([report, report], [], [], 'v1')).toEqual({ members: [], nodes: [{ node }] });
+    expect(receivedMembers([report, report], [], [], 'v1')).toEqual({ members: [], nodes: [{ node }], presenceOnly: [] });
     const direct = { node, head: 'old' };
-    expect(receivedMembers([report], [], [direct], 'v1')).toEqual({ members: [], nodes: [direct] });
+    expect(receivedMembers([report], [], [direct], 'v1')).toEqual({ members: [], nodes: [direct], presenceOnly: [] });
 });
 
 test('a confirmed backup never hides an editor conflict or counts it as confirmed', () => {

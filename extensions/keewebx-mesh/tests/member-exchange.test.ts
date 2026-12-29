@@ -7,7 +7,8 @@ import { CryptoEngine, Credentials, Kdbx } from 'kdbxweb';
 import { generateIdentity, hash, identity, nonce, type Identity } from '@keewebx/crypto';
 import { joinDeviceNetwork, publishRoster, readDeviceNetwork } from '@keewebx/mesh';
 import { offerId, ownerTag } from '@keewebx/sync/catalog';
-import { encodeOffline, signOfflineGrant } from '@keewebx/sync/offline';
+import { encodeOffline, signOfflineGrant, type OfflineGrant } from '@keewebx/sync/offline';
+import { fileRecords } from 'storage/file-records';
 import { argon2 } from '../../../core/db/test/test-support/argon2';
 import { saveCatalogCopy } from '../../../companions/headless/src/catalog-backup';
 import { offlineIndex } from '../../../companions/headless/src/offline-index';
@@ -64,25 +65,27 @@ async function until(label: string, ready: () => boolean | Promise<boolean>) {
 }
 
 async function fixture() {
-    const [owner, mini, phone, tablet] = await Promise.all([newDevice(), newDevice(), newDevice(), newDevice()]);
-    const pin = { networkId: nonce(), ownerKey: owner.publicKey, roster: true } as const;
+    const [admin, owner, mini, phone, tablet] = await Promise.all([
+        newDevice(), newDevice(), newDevice(), newDevice(), newDevice()
+    ]);
+    const pin = { networkId: nonce(), ownerKey: admin.publicKey, roster: true } as const;
     const member = (me: Identity, name: string, kind: Device['kind']): Device =>
         ({ ...pin, key: me.publicKey, name, kind, secret: nonce(), admission: nonce() });
-    const sender: Device = { ...pin, key: owner.publicKey, name: 'Owner', kind: 'desktop', secret: nonce() };
+    const manager: Device = { ...pin, key: admin.publicKey, name: 'Admin', kind: 'mobile', secret: nonce() };
+    const sender = member(owner, 'Owner', 'desktop');
     const node = member(mini, 'Mini', 'headless');
     const a = member(phone, 'Phone', 'mobile'), b = member(tablet, 'Tablet', 'mobile');
-    const { roster } = await publishRoster(owner, pin.networkId, 1, [node, a, b]);
-    const network = joinDeviceNetwork(readDeviceNetwork(undefined), pin.networkId, sender.key, 'member');
+    const { roster } = await publishRoster(admin, pin.networkId, 1, [node, sender, a, b]);
+    const network = joinDeviceNetwork(readDeviceNetwork(undefined), pin.networkId, manager.key, 'member');
     const original = Kdbx.create(new Credentials(null), 'Work');
     original.createEntry(original.getDefaultGroup()).fields.set('Title', 'Initial');
     const initial = await original.save(), head = await hash(initial);
     const root = original.getDefaultGroup().uuid.id;
     const sourceId = await offerId(node, root);
-    const grantFor = async (recipient: Device) => signOfflineGrant(owner, {
+    const grantFor = async (recipient: Device, head: string) => signOfflineGrant(owner, {
         networkId: pin.networkId, roster: roster.signature, node: node.key, recipient: recipient.key,
         sourceId, id: await offerId(recipient, root), head, name: 'Work'
     }, true);
-    const grants = await Promise.all([grantFor(a), grantFor(b)]);
     const directory = mkdtempSync(join(realpathSync(tmpdir()), 'member-exchange-'));
     const volume = join(directory, 'store');
     initStore(volume);
@@ -97,38 +100,59 @@ async function fixture() {
         rmSync(directory, { recursive: true, force: true });
     }
 
+    let grants: OfflineGrant[];
+    async function publishOwner(bytes: ArrayBuffer) {
+        const version = await hash(bytes);
+        grants = await Promise.all([grantFor(a, version), grantFor(b, version)]);
+        const issuer = service.session(sender.key, active);
+        issuer.ready(async () => {});
+        await service.backup(sender.key, sourceId, bytes,
+            () => saveCatalogCopy(sqlite, mini, sender, { id: sourceId, name: 'Work' }, bytes, current));
+        await issuer.message(['member-hello']);
+        await issuer.message(['member-access', sourceId], encodeOffline(grants));
+        issuer.closed();
+    }
+
     async function connect(me: Identity, storage: Storage, self: Device, other: Device) {
         const run = <T>(action: () => T) => profiles.run({ storage, me }, action);
         const owner = { ...sender, secret: self.secret };
         storage.reset();
-        storage.seed(['device-sync-devices', 1], [owner, node, other]);
+        storage.seed(['device-sync-devices', 1], [manager, owner, node, other]);
         storage.seed(['device-sync-membership', 1], network);
         storage.seed(['device-sync-roster', 1], { roster });
         // Both clients only receive this vault and have no outgoing grants.
         const vaults = new OfflineVaults(() => {}, node => store.offlinePermissions(node, false));
-        const { events } = vaults.session(node, me, active)!;
-        const remote = service.session(me.publicKey, active);
         const { file, model, info } = modelFixture(self.name);
         const changes: { peer: string; review: boolean }[] = [];
         const sync = new MemberBackups(model, vaults, () => {}, (_, peer, review) => changes.push({ peer, review }));
-        stop.signal.addEventListener('abort', () => { sync.reset(); events.closed(); remote.closed(); }, { once: true });
         let beforePut: (() => Promise<void>) | undefined;
         let uploads = 0;
-        run(() => events.ready(async (fields, bytes, signal) => {
-            if (fields[0] === 'member-put') {
-                uploads++;
-                if (beforePut) await beforePut();
-            }
-            signal?.throwIfAborted();
-            await remote.message([...fields], bytes?.slice(0));
-        }));
-        remote.ready(async (fields, bytes, signal) => {
-            signal?.throwIfAborted();
-            await run(() => events.message([...fields], bytes?.slice(0)));
-        });
-        await until(self.name + ' offer', () => vaults.offers().length === 1);
+        let disconnect: () => void;
+        async function reconnect() {
+            const { events } = vaults.session(node, me, active)!;
+            const remote = service.session(me.publicKey, active);
+            disconnect = () => { sync.reset(); events.closed(); remote.closed(); };
+            run(() => events.ready(async (fields, bytes, signal) => {
+                if (fields[0] === 'member-put') {
+                    uploads++;
+                    if (beforePut) await beforePut();
+                }
+                signal?.throwIfAborted();
+                await remote.message([...fields], bytes?.slice(0));
+            }));
+            remote.ready(async (fields, bytes, signal) => {
+                signal?.throwIfAborted();
+                await run(() => events.message([...fields], bytes?.slice(0)));
+            });
+            await until(self.name + ' offer', () => vaults.offers().length === 1);
+            await until(self.name + ' editor directory', () => !!vaults.backups()[0]?.editors);
+            expect(vaults.backups()[0].editors).toEqual([other.key]);
+        }
+        stop.signal.addEventListener('abort', () => disconnect(), { once: true });
+        await reconnect();
         const offer = vaults.offers()[0];
-        const grant = grants.find(grant => grant.recipient === self.key)!;
+        const currentGrant = () => grants.find(grant => grant.recipient === self.key)!;
+        const grant = currentGrant();
         expect(offer.grant.signature).toBe(grant.signature);
         const source = { id: grant.id, owner: await ownerTag(owner, grant.id) };
         Object.assign(info, { shareSource: source });
@@ -155,7 +179,14 @@ async function fixture() {
         const saved = () => run(() => store.saved(file.id));
         const state = () => run(() => store.state(file.id));
         return {
-            saved, state,
+            saved, state, disconnect: () => disconnect(), reconnect,
+            async confirmInitial() {
+                const { peers } = await state();
+                const key = fileRecords(file.id, 'member-checkpoint', peers[0].scope!, owner.key, node.key).key();
+                tick();
+                await until(self.name + ' initial node checkpoint', () => !!storage.get(key));
+            },
+            receipt: (version: string) => vaults.memberStatus(node.key, grant.id, version),
             uploads: () => uploads,
             get: (key: string) => fields(file.db).get(key),
             edit: (key: string, value: string) => run(async () => {
@@ -171,7 +202,8 @@ async function fixture() {
                 tick();
                 await until(self.name + ' published checkpoint', async () => {
                     if (vaults.memberStatus(node.key, grant.id, next) !== 'stored') return false;
-                    const operation = await run(() => openMemberSync(model, file, { ...offer, grant }, current));
+                    const latest = vaults.offers()[0];
+                    const operation = await run(() => openMemberSync(model, file, { ...latest, grant: currentGrant() }, current));
                     return operation.base.head === next;
                 });
                 return bytes;
@@ -207,20 +239,38 @@ async function fixture() {
         };
     }
     try {
-        await service.admitted(roster, [sender, a, b]);
-        const issuer = service.session(sender.key, active);
-        issuer.ready(async () => {});
-        await service.backup(sender.key, sourceId, initial,
-            () => saveCatalogCopy(sqlite, mini, sender, { id: sourceId, name: 'Work' }, initial, current));
-        await issuer.message(['member-hello']);
-        await issuer.message(['member-access', sourceId], encodeOffline(grants));
-        issuer.closed();
+        await service.admitted(roster, [manager, sender, a, b]);
+        await publishOwner(initial);
         // No owner connection exists while the two members import and edit.
         const left = await connect(phone, phoneStorage, a, b);
         const right = await connect(tablet, tabletStorage, b, a);
-        return { left, right, head, initial, check: () => checkStore(volume), [Symbol.dispose]: close };
+        return { left, right, head, initial, publishOwner, check: () => checkStore(volume), [Symbol.dispose]: close };
     } catch (error) { close(); throw error; }
 }
+
+test('reconnecting members track a newer Headless backup without either owner online', async () => {
+    using mesh = await fixture();
+    const { left, right, initial } = mesh;
+    await Promise.all([left.confirmInitial(), right.confirmInitial()]);
+    left.disconnect();
+    right.disconnect();
+    const revision = await Kdbx.load(initial.slice(0), new Credentials(null));
+    fields(revision).set('Title', 'Updated by owner');
+    const backup = await revision.save();
+    await mesh.publishOwner(backup);
+    await left.edit('Notes', 'Edited offline');
+    await Promise.all([left.reconnect(), right.reconnect()]);
+    await right.receive();
+    expect(await right.saved()).toEqual(backup);
+    await left.receive();
+    expect(left.get('Title')).toBe('Updated by owner');
+    expect(left.get('Notes')).toBe('Edited offline');
+    const merged = await left.publish();
+    await right.receive();
+    expect(await right.saved()).toEqual(merged);
+    expect(right.receipt(await hash(merged))).toBe('stored');
+    expect((await right.state()).peers[0].confirmed).toBeUndefined();
+}, 15_000);
 
 test('offline owner: members exchange real KDBX edits and merge independent changes via Headless', async () => {
     using mesh = await fixture();

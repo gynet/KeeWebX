@@ -28,12 +28,34 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 | `sync` | Exchange, receipts, live updates and runtime scheduling |
 | `headless` | Multi-editor KDBX scenarios, the SQLite receiver, continuous local copies, concurrent writers and backup recovery |
 
-## Sharing through Headless (Beta 16)
+## Sharing through Headless (Beta)
 
 Network membership identifies devices. The original vault owner decides
 which of those devices can access the vault. A network ownership transfer
 does not issue a vault grant. Private vaults issue no offers, and a
 backup-only vault sends no recipient grants to the node.
+
+When adding a member, keep the network owner's Mesh session open until
+both the new device and Headless have received their private connection
+details. A signed list of names alone cannot establish a new connection.
+Compatible Headless versions acknowledge installation after saving all
+browser connections. The owner retries an unacknowledged delivery once
+after five seconds. An older node does not send this acknowledgement.
+
+Once introduced, a member can reconnect to Headless with both owners
+offline. An authorized member can forward the signed roster after a
+Headless restart. Each device shows its own connection to Headless.
+In **Mesh → Devices**, use **Retry connection** on one device to renew
+discovery without interrupting healthy sessions. Keep the app in the
+foreground while it connects, especially on mobile.
+
+For a received vault, a matching backup remains visible when the original
+owner disconnects. If the owner listed a connected node but the node has
+yet to confirm the backup, the vault shows **Backup not confirmed**. This
+display hint expires with the node session or the next catalog update.
+The node can list other authorized editors for the
+same snapshot. Their presence alone never counts as a version confirmation.
+Membership changes can require the vault owner to renew a grant.
 
 For a shared vault, Headless accepts edits from authorized members and
 compares their parent version with the latest shared version in SQLite.

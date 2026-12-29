@@ -205,6 +205,14 @@ class Runtime {
         this.tick();
         this.notify();
     }
+    retryDevice(key: string) {
+        if (this.stopped || this.exiting || this.withdrawals || !this.config.enabled || document.hidden ||
+            navigator.onLine === false || !canAccessDevices(this.model) ||
+            this.transport.discovery?.cooldownMs(this.config.network.relays) || !this.peerSessions.retry(key)) return false;
+        this.tick();
+        this.notify();
+        return true;
+    }
     // A peer can return long after the vault's bounded retries have ended.
     // Schedule a fresh attempt on the normal clean-vault tick, without
     // treating device availability as confirmation of any particular save.

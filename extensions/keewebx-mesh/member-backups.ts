@@ -125,23 +125,29 @@ export class MemberBackups {
             return false;
         }
         const head = tip.edit?.head ?? tip.grant.head;
-        if (work.aligned === head) return false;
+        if (work.aligned === head && tip.grant.signature === offer.grant.signature &&
+            (head === offer.grant.head || receipts.get(id)?.head === head)) return false;
         await this.authorize(task, offer, tip);
         const vault = await openMemberSync(this.model, file, { ...offer, grant: tip.grant }, current);
         const { local, base, direct, validate } = vault;
-        const receipt = (status: MemberReceipt['status']) => {
-            receipts.set(id, { head: local.head, status });
+        const receipt = (status: MemberReceipt['status'], version = local.head) => {
+            receipts.set(id, { head: version, status });
             this.notify();
         };
-        const align = async () => {
+        const confirmVersion = (version: string) => {
             validate();
-            if (local.head !== base.head) await vault.remember();
-            current();
-            work.aligned = local.head;
-            if (local.head !== offer.grant.head) receipt('stored');
+            work.stamp = file.editSeq;
+            work.database = file.db;
+            work.aligned = version;
+            if (version !== offer.grant.head) receipt('stored', version);
+        };
+        const checkpointLocal = async () => {
+            validate();
+            if (!vault.checkpointed) await vault.remember();
+            confirmVersion(local.head);
         };
         if (local.head === head) {
-            await align();
+            await checkpointLocal();
             return false;
         }
         if (head !== base.head) {
@@ -151,6 +157,9 @@ export class MemberBackups {
             validate();
             const result = await vault.merge({ head, bytes, base: tip.edit?.base });
             work.review = result === 'review';
+            // The node supplied this exact verified version. A locally
+            // generated merge still needs a separate upload and receipt.
+            if (result === 'applied' && vault.installedHead === head) confirmVersion(head);
             this.refresh(task, result, offer.owner.key);
             return result === 'applied';
         }
@@ -175,7 +184,7 @@ export class MemberBackups {
         const published = await channel.tip(id, signal);
         current();
         if (published?.grant.signature === offer.grant.signature && published.edit?.head === local.head) {
-            await align();
+            await checkpointLocal();
             return false;
         }
         return true;

@@ -46,6 +46,7 @@ test('refresh and manual copy both revalidate the bounded event schema, even for
     const log = createConnectionLog(() => tab);
     const record = log.record as (event: string, details: unknown) => void;
     record('secret', {});
+    record('peer.headless', { peerSlot: 3, key: 'secret', name: 'secret' });
     record('heartbeat.ack', { peerSlot: 1, durationMs: 6.7, device: 'secret', relay: 99, retryMs: 'secret' });
     record('discovery.retry', { peerSlot: -2, durationMs: Infinity, retryMs: 3333, toJSON: () => 'secret' });
     expect(log.summary()).not.toContain('secret');
@@ -53,6 +54,7 @@ test('refresh and manual copy both revalidate the bounded event schema, even for
     const rows = log.summary().split('\n').slice(1).map(line => JSON.parse(line));
     expect(rows).toEqual([
         { event: 'discovery.rate_limited', relay: 2, timestamp },
+        { event: 'peer.headless', peerSlot: 3, timestamp: expect.any(String) },
         { event: 'heartbeat.ack', peerSlot: 1, timestamp: expect.any(String), durationMs: 7 },
         { event: 'discovery.retry', retryMs: 3333, timestamp: expect.any(String) }
     ]);

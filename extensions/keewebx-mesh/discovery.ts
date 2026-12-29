@@ -56,6 +56,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     recovery?: DiscoveryRecovery;
     idle?(): void;
     refreshRoster?(): void;
+    pendingConnections?(waiting: boolean): void;
     negotiating?(): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     timeout?(): void;
@@ -83,10 +84,13 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     check(current(), 'inactive');
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
+        // A foreground browser should rediscover a resident backup service
+        // promptly, even after the other browsers have been away for hours.
+        maxDiscoveryMs: device.kind === 'headless' ? 90_000 : undefined,
         offline: offline?.events, vaultReports: hooks.vaultReports, deviceName: selfName(), named: hooks.named,
         deviceVersion: RuntimeInfo.version, componentVersion: manifest.version, versioned: hooks.versioned,
         roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership,
-            hooks.refreshRoster, offline?.rosterSent),
+            hooks.refreshRoster, offline?.rosterSent, hooks.pendingConnections),
         recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat, timeout: hooks.timeout,
         stored: hooks.stored && ((offer, head) => {

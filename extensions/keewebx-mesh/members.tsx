@@ -109,8 +109,12 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
     const sync = runtime(model);
     const { ownership } = sync.peerSessions;
     const [editing, edit] = useState(false);
+    const [retrying, setRetrying] = useState<boolean>();
     const name = deviceName(device);
     const kind = memberKind(device.kind);
+    const presence = nodePresence(model, device.key);
+    const retry = presence === 'disconnected' || presence === 'failed' || presence === 'discovering';
+    useLayoutEffect(() => { if (!retry) setRetrying(undefined); }, [retry]);
     if (editing) return <NameEditor name={memberAlias(device)} label={t('Device name')}
         placeholder={device.proposedName || deviceName({ key: device.key, name: '' })}
         hint={t('This label stays in this browser.')}
@@ -118,6 +122,12 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
     return <div class="device-sync__actions">
         {destinations > 0 && <small class="muted">
             {t('Open vaults using this device for storage · {}', String(destinations))}
+        </small>}
+        {retry && <button type="button" class="link" onClick={() => setRetrying(sync.retryDevice(device.key))}>
+            <Icon name="sync-alt" size={18} />{t('Retry connection')}
+        </button>}
+        {retry && retrying !== undefined && <small class="muted" role="status">
+            {retrying ? t('Discovering…') : t('Mesh will retry automatically.')}
         </small>}
         {kind !== 'headless' && <select class="device-sync__member-kind" aria-label={t('Device type for {}', name)}
             value={kind ?? ''} onChange={event => {
@@ -232,6 +242,10 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                                 <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
                             </button>
                         </div>
+                        {owner && device.roster && kind === 'headless' && sync.peerSessions.pendingConnections(device) &&
+                            <small class="muted" role="status">
+                                {t('Keep Mesh open until this device receives the new member connections.')}
+                            </small>}
                         {localBackup && canAdmitBackup && <details class="mesh-backup-setup">
                             <summary>{t('Add this backup device to Mesh')}</summary>
                             <p>{t('Check that this is its only connection. On the Headless device, stop the process and run unpair, then start with the same configuration. This removes its connections but keeps its backups.')}</p>
