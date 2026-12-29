@@ -1,0 +1,56 @@
+# Share a vault with Mesh (Beta)
+
+A family might share one vault across a phone and a laptop, keep a second private and send a third to a Mac mini for backup. Each vault has its own setting. You can try this in the [Web Beta](https://beta.keewebx.app/app) with a sample vault. Keep a separate KDBX backup before using real data.
+
+## Connect two devices
+
+1. Choose a device you usually have nearby, such as your phone. In **Mesh → Devices**, turn on **Enable device sync** and choose **Create network**. This device becomes the network owner and approves membership changes.
+2. Choose **Invite device**. On the other device, turn on **Enable device sync** and choose **Join existing network**. Scan the QR code or open the invitation file. Compare the codes on both screens. If they match, select **Codes match. Connect** on the inviting device. Otherwise cancel.
+3. If a member invited you, keep KeeWebX open on the inviting device and the owner's device so the request reaches the owner. The owner must approve it in **Mesh → Devices** within 24 hours. After approval, keep the new device and the owner's device online together to finish joining.
+4. Check **Mesh members**. The network has one member list and one transferable owner. The original owner of each vault still controls its sharing. Joining alone gives no access to a private vault.
+
+<img src="../screenshots/mesh-devices.png" width="640" alt="A laptop connected to the iPhone network owner and a Headless Mac mini">
+
+## Choose what to share
+
+Create a new test vault and save it in the browser. Mesh needs a writable browser vault. The built-in demo, WebDAV vaults and vaults linked to local files cannot be shared directly. On the device that owns the open vault, go to **Mesh → Vaults** and expand its card.
+
+| Choice | Where the saved vault goes |
+| --- | --- |
+| **Private** | No Mesh member receives a new copy. |
+| **Backup only** | Headless stores encrypted copies. Other members cannot fetch the vault through Mesh. |
+| **Share with all members** | Browser members can receive and edit the vault. Use this only with trusted devices. An authorized Headless node can also hold backups and exchange edits. |
+
+Options depend on your members. If **Partially shared** appears after a membership change, review the recipients on the original device. A Headless node must receive the change before it can enforce a revocation. Turning off sharing cannot erase copies another device already received.
+
+**Check old connections separately.** The choices above apply to Mesh members. **Share with linked devices** and **Local backups** have independent switches and can still send copies when you select **Private**.
+
+**Check what history you send.** When sharing with the whole Mesh, including another browser, you can turn on **Also share version history** to send earlier versions of the vault. Entry history already inside the KDBX travels with the file either way and may include previous passwords.
+
+On the other device, open **Mesh → Vaults → Available vaults**. Choose the shared vault and unlock it with its normal credentials. Edit a sample entry, save it and check that the other browser shows the change.
+
+## Check which version arrived
+
+**Online** means a device is connected. Check the entry for each receiving device. A browser confirmation concerns a saved version. The Headless receipt **Backup confirmed for this version** means the node stored that version. After another save, wait for the corresponding new receipt before relying on the backup.
+
+<img src="../screenshots/mesh-backup.png" width="370" alt="Travel is set to Backup only. The Mac mini has confirmed this version.">
+
+If a device shows an older receipt, keep the saving browser open with the vault unlocked and reconnect the node. Check that the vault is shared with that device. After an upgrade or membership change, reconnect the original browser with the vault unlocked to refresh grants.
+
+## Use a backup while the original browser is offline
+
+[Set up Headless](../companions/headless/README.md#install-or-upgrade) on a computer you manage. Leave the original browser online until the node receives both a snapshot and permission for the receiving member. A device under **Local backups** needs to [join the Mesh](../companions/headless/README.md#move-a-local-backup-into-mesh) before other members can use it.
+
+For a shared vault, **Via … · Last backup** offers the latest available backup from the original browser. Unsaved changes and changes that never reached the node will be absent. After unlock, the browser checks for other members' edits. The browser can merge independent changes. Review conflicting edits before choosing which value to keep. Headless cannot unlock the vault or resolve conflicts.
+
+## Recover from disk
+
+1. Copy the relevant KDBX files from the node's `backups/` folder to a separate location. Keep the originals intact. Look for files named `Member <id> - <name>.kdbx` too. They may contain edits made while the original browser was offline.
+2. Open each copy with the password and any key file used for that version. Check recent edits from each device. A file with the original vault name may be missing a member's latest change.
+3. Preserve both copies if they differ. Review and merge the changes in an unlocked browser before replacing any file. If automatic KDBX copies are disabled, follow the [storage and recovery guide](../companions/headless/STORAGE.md).
+
+## When devices cannot connect
+
+Mesh uses discovery services to bring devices together. The devices try a direct WebRTC connection first. On a restricted network, check **Connection settings** on both sides. Both must allow relay fallback for TURN to help. A relay forwards encrypted traffic. It does not keep a vault backup. The optional official relay is available in the Web Beta. [Self-hosted and local builds can use their own TURN server](self-host.md#keewebx-mesh-on-restricted-networks).
+
+If the screen says the network owner must approve, open **Mesh → Devices** on the owner's device. Changing relay settings will not grant permission.

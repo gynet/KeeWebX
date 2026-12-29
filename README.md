@@ -1,6 +1,6 @@
 # <img src="core/ui/assets/keewebx-logo.svg" width="36" height="36" alt="" align="top"> KeeWebX
 
-**[KeeWebX](https://keewebx.app/) is a KeePass-compatible password manager with a web-centric, local-first design.** Open, edit, and save your vault offline in your browser. No account or cloud storage required.
+**[KeeWebX](https://keewebx.app/) is a free, open-source, KeePass-compatible password manager for the web.** Open your vault in a browser on your phone, tablet, or computer. Edit it offline, without a KeeWebX account. Your vault stays on the devices and storage you choose.
 
 [![Try the demo](https://img.shields.io/badge/demo-keewebx.app%2Fdemo-f5b324?style=flat-square)](https://keewebx.app/demo)
 [![Latest stable release](https://img.shields.io/github/v/release/gynet/keewebx?style=flat-square)](https://github.com/gynet/keewebx/releases/latest)
@@ -22,9 +22,9 @@
 
 ## Web-centric by design
 
-Use the same editor on your phone, tablet, and desktop. Open it on [keewebx.app](https://keewebx.app/app), serve it from your own static host, or run a downloaded copy offline.
+Use the same editor on [keewebx.app](https://keewebx.app/app), on your own static host, or from a downloaded copy. Your vault stays in the KeePass file format, so you can open it again in KeePass after editing it in the browser.
 
-Your browser encrypts and decrypts your vault on your device. KeeWebX does not store your vault on its servers. You choose where to save it.
+Your browser encrypts and decrypts your vault on your device. Opening a local file doesn’t upload it to KeeWebX. You choose where to save it.
 
 ### Where your changes go
 
@@ -74,10 +74,46 @@ Cross-site sync depends on your browser’s cookie policy and your server’s CO
 
 ## Mesh and Headless (Beta)
 
-**These features are in testing.** Try [Web and Headless Beta 16](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.16). The [stable 0.4 release](https://github.com/gynet/KeeWebX/releases/latest) does not include Mesh or Headless.
+Change a password on your phone and use it on your laptop. **Mesh** syncs encrypted vaults between trusted devices using decentralized peer-to-peer (P2P) technology. Your data stays under your control. With Mesh, KeeWebX never stores your vault on its servers.
 
-- **Mesh (Beta)** connects your trusted devices. Joining a network shares no vaults. Each vault owner can keep a vault private, back it up to Headless only, or share it for two-way editing with all current members.
-- **[Headless (Beta)](companions/headless/README.md)** runs on a device you manage, such as a NAS or Mac mini. Members can exchange encrypted updates to a shared vault while the original device is offline. Unlocked browsers merge changes and flag conflicts for review.
+**Headless** can keep encrypted backups on your own NAS or Mac mini. Both features are in testing and separate from the [stable 0.4 release](https://github.com/gynet/KeeWebX/releases/latest).
+
+<p align="center">
+  <img src="screenshots/mesh-devices.png" width="67%" alt="The desktop Mesh panel shows an iPhone and a Headless Mac mini online">
+  &nbsp;
+  <img src="screenshots/mesh-sharing.png" width="26%" alt="On a phone, Family is shared with all members, Personal stays private and Travel goes to backup only">
+</p>
+
+[Try Mesh (Beta) →](https://beta.keewebx.app/app) · [Set up Mesh, check a backup and recover a vault](docs/mesh.md)
+
+### Try it with a test vault
+
+1. Open the Web Beta on two trusted devices. On a device you keep handy, like your phone, open **Mesh**, enable device sync and choose **Create network**. This device approves new members.
+2. Choose **Invite device**. On the other device, enable device sync and choose **Join existing network**. Scan the QR code or open the invitation file. If the codes match, select **Codes match. Connect** on the inviting device. Joining alone gives no access to private vaults.
+3. Create and save a new test vault in your phone’s browser. Under **Mesh → Vaults**, choose **Share with all members**. On your laptop, open **Available vaults**, select the vault and unlock it. Edit a sample entry, save it and check the change on your phone.
+
+### Choose what to share
+
+The network owner manages membership. Each vault’s original owner controls sharing, even after network ownership changes. The available options depend on which devices have joined.
+
+| Vault setting | Who receives a copy |
+| --- | --- |
+| **Private** | No Mesh member receives a new copy. |
+| **Backup only** | Headless stores encrypted backups. Other browsers cannot download the vault through Mesh. |
+| **Share with all members** | All current browser members can receive and edit the vault. Choose this only for devices you trust. |
+
+With all members selected, **Also share version history** lets you send earlier vault versions. Entry history already inside the KDBX travels with the file either way. Stopping sharing cannot recall copies already received.
+
+In **Mesh → Devices**, check **Linked devices** and **Local backups** separately. These devices don’t automatically join a Mesh. They have their own switches even when you choose **Private**.
+
+### Back up and recover a vault
+
+Run [Headless Beta 16](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.16) on a [Linux or macOS device](companions/headless/README.md#install-or-upgrade) such as a NAS or Mac mini. Keep the original device online until Headless receives the backup and the vault owner’s permission to share it. Authorized devices can then [get the last backup and exchange edits](companions/headless/README.md#open-a-vault-while-its-original-browser-is-offline) while the original device is offline. An unlocked browser merges changes and flags conflicts for review.
+
+- **Is my latest change backed up?** Save the vault and look for **Backup confirmed for this version**. **Online** only tells you the node is connected.
+- **Can I recover without the original browser?** With automatic KDBX files enabled, copy the relevant files from the node’s `backups/` folder to a separate location. A member’s offline edits may be in a separate file. [Check the copies](docs/mesh.md#recover-from-disk) before replacing anything.
+
+### Connections and relays
 
 Mesh uses discovery services to help devices find each other. Devices try a direct connection first. If that fails, an optional TURN relay can forward encrypted traffic. The relay does not store your vault. **KeeWebX Relay (Beta)** is available to browsers on the official [Beta site](https://beta.keewebx.app/app). For a self-hosted site, localhost, or a downloaded copy, [configure your own TURN server](docs/self-host.md#keewebx-mesh-on-restricted-networks) if needed.
 
@@ -99,7 +135,7 @@ Keep the HTML files and bundled assets together. HTTPS or localhost enables feat
 
 WebDAV and other optional network features still make requests when you use them from a downloaded copy.
 
-Only the official app checks for and applies updates. To update a local or self-hosted copy, replace the extracted files with a newer release.
+The official web app checks for updates and applies them at a safe startup. Built-in extensions update with the app and keep your settings. To update a local or self-hosted copy, replace the extracted files together. KeeWebX Connect browser clients have their own release cycle.
 
 See [the self-host guide](docs/self-host.md) for deployment details.
 
