@@ -448,6 +448,16 @@ export function Vault(props: {
             onClick={() => { closeNavigation(); props.onCloseVault?.(allFiles[0]); }}><Icon name="sign-out-alt" size={18} />{t('Close database')}</button>
     </> : <button type="button" onClick={props.onSave}><Icon name="save" size={18} />{t('Save vaults')}</button>;
 
+    const folded = !mobile && sidebar.collapsed;
+    const extensions = model.settings.canOpenSettings && <button type="button" id="open-extensions"
+        class={folded ? 'round' : 'nav-row side__extensions'} aria-label={t('Extensions')} title={t('Extensions')}
+        onClick={event => {
+            closeNavigation();
+            props.onExtensions(event.currentTarget);
+        }}>
+        <NavigationIcon name="puzzle-piece" />
+        {!folded && <span class="nav-row__label">{t('Extensions')}</span>}
+    </button>;
     const tools = <VaultToolbar toolbar={toolbar} mobile={mobile} narrow={layout.sidebar < 220}
         navigationOpen={navigationOpen} toggleNavigation={() => setNavigationOpen(open => !open)}
         closeNavigation={closeNavigation} autoSave={model.settings.autoSave} onLock={props.onLock}
@@ -499,6 +509,7 @@ export function Vault(props: {
                     {!mobile && <SidebarToggle collapsed={sidebar.collapsed} toggle={sidebar.toggle} controls="vault-sidebar-content" label={t('folders panel')} />}
                 </div>
                 <div id="vault-sidebar-content" class="side__content">
+                {!folded && extensions}
                 {allFiles.length === 1 &&
                     <vaultStorage.local.Link key={allFiles[0].id} model={model} file={allFiles[0]} showDeviceStatus={syncEnabled} />}
                 {allFiles.length > 1 && <section class="open-vaults" aria-label={t('Open vaults')}>
@@ -526,11 +537,12 @@ export function Vault(props: {
                 </section>}
                 <NavRow icon="grid" label={t('All items')} on={!Object.values(filter).some(Boolean)} onClick={() => changeFilter({})} />
                 <NavRow icon="trash" label={t('Trash')} on={!!filter.trash} onClick={() => changeFilter({ trash: true })} />
-                <button type="button" class="nav-row" onClick={() => openGroupManager()}>
-                    <NavigationIcon name="folder" />
-                    <span class="nav-row__label">{t('Manage groups')}</span>
-                </button>
-                {grouped.length > 0 && <h2 class="side__heading">{t('Groups')}</h2>}
+                <div class="side__section-header">
+                    <h2 class="side__heading">{t('Groups')}</h2>
+                    <button type="button" aria-label={t('Manage groups')} onClick={() => openGroupManager()}>
+                        {t('Manage')}
+                    </button>
+                </div>
                 {grouped.map(({ file, groups }) => <section key={file.id} aria-label={t('Groups in {}', vaultLabel(file))}>
                     {files.length > 1 && <h3 class="side__heading">{shortLabel(file)}</h3>}
                     {groups.map(g => <GroupBranch key={g.id} group={g} selected={filter.group} onSelect={id => changeFilter({ group: id })}
@@ -540,18 +552,11 @@ export function Vault(props: {
                     dots={AppSettingsModel.tagStyle === 'dot'} onSelect={tag => changeFilter(tag ? { tag } : {})} />}
                 </div>
                 {!mobile && <div class="sidebar-rail">
+                    {folded && extensions}
                     <button type="button" class="round" aria-label={t('All items')} title={t('All items')} onClick={() => changeFilter({})}><NavigationIcon name="grid" /></button>
                     <button type="button" class="round" aria-label={t('Browse groups')} title={t('Browse groups')} onClick={sidebar.toggle}><NavigationIcon name="folder" /></button>
                     <button type="button" class="round" aria-label={t('Trash')} title={t('Trash')} onClick={() => changeFilter({ trash: true })}><NavigationIcon name="trash" /></button>
                 </div>}
-                {model.settings.canOpenSettings && <button type="button" id="open-extensions" class="nav-row side__extensions"
-                    aria-label={t('Extensions')} title={t('Extensions')} onClick={event => {
-                        closeNavigation();
-                        props.onExtensions(event.currentTarget);
-                    }}>
-                    <NavigationIcon name="puzzle-piece" />
-                    <span class="nav-row__label">{t('Extensions')}</span>
-                </button>}
                 {!mobile && tools}
             </nav>
 
