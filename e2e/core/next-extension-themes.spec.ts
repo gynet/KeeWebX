@@ -40,7 +40,7 @@ for (const width of [320, 1280]) test('offline theme preview, safe apply, pause,
     await expect(packInput, importRequirement).toBeAttached();
     const pack = fixturePack();
     await upload({ ...pack, unsupported: true });
-    await expect(page.getByRole('alert')).toContainText('unsupported theme data');
+    await expect(page.getByRole('alert').filter({ hasText: 'unsupported theme data' })).toBeVisible();
     await upload(pack);
     const sample = page.getByRole('region', { name: 'Example vault', exact: true });
     if (width === 320) {
