@@ -4,6 +4,30 @@ import { argon2 } from '../../core/db/test/test-support/argon2';
 
 test.use({ serviceWorkers: 'block' });
 
+test('the Tags grip appears on hover or keyboard focus without moving the divider', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/next.html?demo=1');
+    const divider = page.getByRole('separator', { name: 'Tags height', exact: true });
+    await expect(divider).toBeVisible();
+    const grip = () => divider.evaluate(el => getComputedStyle(el, '::after').opacity);
+    const desktop = await page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches);
+    const box = (await divider.boundingBox())!;
+    const leave = () => page.mouse.move(box.x + 5, box.y - 40);
+    await leave();
+    await expect.poll(grip).toBe(desktop ? '0' : '1');
+    await page.mouse.move(box.x + 5, box.y + 2);
+    await expect.poll(grip).toBe('1');
+    expect(await divider.boundingBox()).toEqual(box);
+    await page.mouse.down();
+    await leave();
+    await expect.poll(grip).toBe('1');
+    await page.mouse.up();
+    await page.mouse.move(box.x + box.width + 100, box.y);
+    await expect.poll(grip).toBe(desktop ? '0' : '1');
+    await divider.press('ArrowDown');
+    await expect.poll(grip).toBe('1');
+});
+
 test('Tags height follows the divider, survives reload and temporarily clamps in short windows', async ({ page }) => {
     const desktop = { width: 1280, height: 900 };
     await page.setViewportSize(desktop);
@@ -97,6 +121,7 @@ test.describe('touch navigation', () => {
         const divider = page.getByRole('separator', { name: 'Tags height', exact: true });
         const height = async () => Number(await divider.getAttribute('aria-valuenow'));
         await expect.poll(height).toBeGreaterThan(0);
+        expect(await divider.evaluate(el => getComputedStyle(el, '::after').opacity)).toBe('1');
         const initial = await height();
         const touch = await page.context().newCDPSession(page);
         const swipeUp = async (x: number, y: number, distance: number) => {

@@ -19,8 +19,11 @@ export function PanelResizer({ label, value, min, max, edge = 'right', controls,
         onDblClick={onReset}
         onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
-            event.preventDefault();
-            event.currentTarget.focus({ preventScroll: true });
+            // Native mouse focus clears :focus-visible after a keyboard interaction.
+            if (event.pointerType !== 'mouse') {
+                event.preventDefault();
+                event.currentTarget.focus({ preventScroll: true });
+            }
             event.currentTarget.setPointerCapture(event.pointerId);
             drag.current = { id: event.pointerId, start: position(event), value };
         }}

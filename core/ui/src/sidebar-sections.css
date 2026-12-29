@@ -42,6 +42,9 @@
     background: var(--kx-muted);
 }
 .side__tag-divider .panel-resizer:is(:hover, :focus-visible, :active)::after { background: var(--kx-acc); }
+@media (hover: hover) and (pointer: fine) {
+    .side__tag-divider:not(:hover) .panel-resizer:not(:focus-visible, :active)::after { opacity: 0; }
+}
 .side__tag-divider button {
     position: absolute;
     inset-inline-end: 0;
