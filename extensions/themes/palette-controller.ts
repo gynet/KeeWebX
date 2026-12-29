@@ -29,36 +29,44 @@ export function communityPaletteTokens(colors: ThemeColors) {
     return { ...tokens, link, line: themeBoundary(colors) };
 }
 
-function readClassicPalette(raw: string | null): { choice: PaletteChoice; pair?: PalettePair } | undefined {
-    if (!raw) return;
-    try {
-        const settings = JSON.parse(raw);
-        const id = paletteChoice(settings?.theme === 'macdark' ? 'dark' : settings?.theme === 'wh' ? 'light' : settings?.theme);
-        if (id === 'system') return;
-        if (settings.autoSwitchTheme === true) {
-            const pair = (Object.keys(palettePairs) as PalettePair[]).find(name =>
-                palettePairs[name].dark === id || palettePairs[name].light === id);
-            if (pair) return { choice: 'system', pair };
-        }
-        return { choice: id };
-    } catch {
-        // Invalid old settings leave the current defaults available.
+// Only retain identifiers for the retired palettes. Their colors come from
+// signed packs, and never style unlock or permission prompts.
+const formerPairs = [
+    ['solarized', 'sd', 'sl'], ['blue', 'fb', 'bl'], ['brown', 'db', 'lb'],
+    ['terminal', 'te', 'lt'], ['contrast', 'dc', 'hc']
+] as const;
+
+export function readPalettePreference(saved: string | null, pair: string | null, classic: string | null) {
+    let auto = false;
+    if (saved === null && classic) {
+        try {
+            const settings = JSON.parse(classic);
+            saved = settings?.theme === 'macdark' ? 'dark' : settings?.theme === 'wh' ? 'light' : settings?.theme;
+            auto = settings?.autoSwitchTheme === true;
+        } catch { /* Leave damaged legacy settings untouched. */ }
     }
+    const match = formerPairs.find(([name, dark, light]) =>
+        saved === 'system' ? name === pair : saved === dark || saved === light);
+    const choice: PaletteChoice = auto || saved === 'system' ? 'system' :
+        match ? (match[1] === saved ? 'dark' : 'light') : paletteChoice(saved);
+    return { choice, pack: match && 'official.theme.' + match[0] };
 }
 
 export function createPaletteController(key: string, pairKey: string, classicSettingsKey: string) {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const read = (name: string) => { try { return localStorage.getItem(name); } catch { return null; } };
     const persist = (name: string, value: string) => { try { localStorage.setItem(name, value); } catch { /* Session preference remains usable. */ } };
-    const savedChoice = read(key);
-    const savedPair = read(pairKey);
-    const migrated = savedChoice === null ? readClassicPalette(read(classicSettingsKey)) : undefined;
-    let choice = migrated?.choice ?? paletteChoice(savedChoice);
-    let pair = palettePair(savedPair ?? migrated?.pair ?? null);
-    if (migrated) {
-        if (savedPair === null && migrated.pair) persist(pairKey, pair);
+    const preference = () => readPalettePreference(read(key), read(pairKey), read(classicSettingsKey));
+    let { choice, pack } = preference();
+    const pair = 'default' as const;
+    // Keep the old selection on disk during an offline upgrade. Normalize it
+    // only after verification, an existing selection, or an explicit opt-out.
+    const finishMigration = () => {
+        if (!pack) return;
+        pack = undefined;
+        persist(pairKey, pair);
         persist(key, choice);
-    }
+    };
     const listeners = new Set<() => void>();
     const state = () => {
         const id = choice === 'system' ? palettePairs[pair][media.matches ? 'dark' : 'light'] : choice;
@@ -83,10 +91,13 @@ export function createPaletteController(key: string, pairKey: string, classicSet
     apply();
     media.addEventListener('change', () => { if (choice === 'system') apply(); });
     window.addEventListener('storage', event => {
-        if (event.key === key || event.key === pairKey || event.key === null) { choice = paletteChoice(read(key)); pair = palettePair(read(pairKey)); apply(); }
+        if (event.key === key || event.key === pairKey || event.key === null) {
+            ({ choice, pack } = preference());
+            apply();
+        }
     });
     return { state, set,
-        setPair(value: PalettePair) { pair = palettePair(value); persist(pairKey, pair); apply(); },
+        pendingPack: () => pack, finishMigration,
         toggle() {
             const current = state();
             const active = Object.values(palettePairs).find(value => value.dark === current.palette || value.light === current.palette)!;

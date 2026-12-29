@@ -33,7 +33,7 @@ The app owns navigation, vault access, save decisions and permissions. Each buil
 - [WebDAV](extensions/webdav) owns remote file requests and connection screens. [Browser authentication](extensions/webdav/browser-auth) holds the optional sign-in policy.
 - [Connect](extensions/connect) includes the [app server](extensions/connect/server), the [handoff page and worker](extensions/connect/bridge), the [browser extension and userscript](extensions/connect/client) and [diagnostic event definitions](extensions/connect/diagnostics).
 - [Languages](extensions/languages) supplies reviewed text catalogs and the language selector. The app resolves the locale and stores the preference.
-- [Themes](extensions/themes) owns built-in palettes, imported packs and theme selection.
+- [Themes](extensions/themes) owns the Light and Dark palettes, system mode and workspace theme selection. Additional official palettes ship as signed data packs.
 - [KeeWebX Mesh](extensions/keewebx-mesh) manages devices, network settings, per-vault sync, conflict review and browser persistence. [Backup history](extensions/keewebx-mesh/backup) has its own entry point so the host can enable it independently.
 
 The built-in Mesh extension uses `@keewebx/mesh-extension`. The shared catalog library uses `@keewebx/mesh`.

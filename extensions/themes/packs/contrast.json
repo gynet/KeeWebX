@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "kind": "theme",
+  "id": "official.theme.contrast",
+  "name": "High contrast",
+  "version": "1.0.0",
+  "notes": "High-contrast text and controls on black or white surfaces.",
+  "permissions": [],
+  "data": {
+    "schemaVersion": 1,
+    "apiVersion": 1,
+    "id": "palette.contrast",
+    "name": "High contrast",
+    "version": "1.0.0",
+    "author": "KeeWebX",
+    "license": "MIT",
+    "contributes": [
+      {
+        "kind": "theme.pair",
+        "id": "contrast",
+        "name": "High contrast",
+        "dark": {
+          "bg": "#000000",
+          "text": "#ffffff",
+          "muted": "#dddddd",
+          "accent": "#ffff00",
+          "accentText": "#000000",
+          "error": "#ffaaaa"
+        },
+        "light": {
+          "bg": "#ffffff",
+          "text": "#000000",
+          "muted": "#333333",
+          "accent": "#000080",
+          "accentText": "#ffffff",
+          "error": "#990000"
+        }
+      }
+    ]
+  }
+}

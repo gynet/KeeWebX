@@ -14,6 +14,7 @@ interface Options {
     store?: OfficialStore;
     /** Only a previously selected language that moved out of the app bundle. */
     languageToRestore?: () => string | undefined;
+    themeMigration?: { pending(): string | undefined; finish(): void };
 }
 
 export interface InstalledPack {
@@ -33,6 +34,7 @@ export interface OfficialRegistryState {
     readonly installed: readonly InstalledPack[];
     readonly catalog: readonly OfficialEntry[];
     readonly themeId?: string;
+    readonly pendingThemeId?: string;
 }
 
 interface Version {
@@ -163,7 +165,7 @@ export class OfficialRegistry {
 
     private publish(changes: Partial<OfficialRegistryState>) {
         if (this.disposed) return;
-        this.snapshot = { ...this.snapshot, ...changes };
+        this.snapshot = { ...this.snapshot, ...changes, pendingThemeId: this.pendingTheme() };
         for (const listener of this.listeners) listener();
     }
 
@@ -196,6 +198,7 @@ export class OfficialRegistry {
             globalThis.document?.addEventListener('visibilitychange', this.resume);
             await this.reload();
         }
+        if (this.state.configured && !this.state.error && !this.pendingTheme()) this.options.themeMigration?.finish();
         this.publish({ ready: true });
         this.checkAutomatically();
     }
@@ -208,6 +211,12 @@ export class OfficialRegistry {
 
     private readonly online = () => this.checkAutomatically();
 
+    private pendingTheme() {
+        if (!this.state.configured || this.data.themeId) return;
+        const id = this.options.themeMigration?.pending();
+        if (id && !this.data.installed.some(item => item.current.pack.id === id)) return id;
+    }
+
     private missingLanguage() {
         const locale = this.options.languageToRestore?.();
         if (!locale || this.locales.has(locale) ||
@@ -217,7 +226,7 @@ export class OfficialRegistry {
 
     private checkAutomatically() {
         if (!this.disposed && this.state.configured && this.state.ready && !this.state.busy &&
-            (this.data.installed.some(automatic) || this.missingLanguage())) {
+            (this.data.installed.some(automatic) || this.missingLanguage() || this.pendingTheme())) {
             this.lastCheck = Date.now();
             void this.run(signal => this.check(signal, true));
         }
@@ -405,16 +414,24 @@ export class OfficialRegistry {
         // pack. Re-read the choice after the network request, never change it.
         const locale = this.missingLanguage();
         const language = locale && catalog.entries.find(entry => entry.locale === locale);
-        if (language && !removed) {
+        const theme = catalog.entries.find(entry => entry.kind === 'theme' && entry.id === this.pendingTheme());
+        for (const entry of [language, theme]) {
+            if (!entry || removed) continue;
             if (this.data.revision !== revision) throw new RegistryError('conflict');
-            await this.downloadPack(language.id, signal);
+            try {
+                await this.downloadPack(entry.id, signal, true);
+                revision++;
+            } catch (reason) {
+                error = failure(reason);
+                if (error === 'conflict' || error === 'storage') throw reason;
+            }
         }
         if (error) throw new RegistryError(error);
     }
 
     install(id: string) { return this.run(signal => this.downloadPack(id, signal)); }
 
-    private async downloadPack(id: string, signal: AbortSignal) {
+    private async downloadPack(id: string, signal: AbortSignal, restoring = false) {
         const before = this.data;
         const { latest, catalog } = before;
         const entry = catalog?.entries.find(entry => entry.id === id);
@@ -436,7 +453,11 @@ export class OfficialRegistry {
         const installed = old ? before.installed.map(item =>
             item === old ? { ...old, current, previous: old.current } : item) :
             [...before.installed, { current, enabled: true, autoUpdate: true }];
-        await this.commit({ ...before, installed }, signal, catalog.expiresAt);
+        // Persist the selected theme with its verified bytes in one transaction.
+        // A choice made during the fetch takes precedence over migration.
+        const select = restoring && pack.kind === 'theme' && this.pendingTheme() === id;
+        await this.commit({ ...before, installed, themeId: select ? id : before.themeId }, signal, catalog.expiresAt);
+        if (select) this.options.themeMigration?.finish();
     }
 
     private change(id: string, modify: (item: Item) => Item | undefined) {
@@ -468,6 +489,7 @@ export class OfficialRegistry {
             if (this.data.themeId !== (id ?? undefined)) {
                 await this.commit({ ...this.data, themeId: id ?? undefined }, signal);
             }
+            this.options.themeMigration?.finish();
         });
     }
 }

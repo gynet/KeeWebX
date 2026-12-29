@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "kind": "theme",
+  "id": "official.theme.brown",
+  "name": "Brown",
+  "version": "1.0.0",
+  "notes": "Brown and mint accents on warm neutral surfaces.",
+  "permissions": [],
+  "data": {
+    "schemaVersion": 1,
+    "apiVersion": 1,
+    "id": "palette.brown",
+    "name": "Brown",
+    "version": "1.0.0",
+    "author": "KeeWebX",
+    "license": "MIT",
+    "contributes": [
+      {
+        "kind": "theme.pair",
+        "id": "brown",
+        "name": "Brown",
+        "dark": {
+          "bg": "#342f2e",
+          "text": "#ffeae9",
+          "muted": "#d6b8b5",
+          "accent": "#83d6a2",
+          "accentText": "#14281b",
+          "error": "#ff9990"
+        },
+        "light": {
+          "bg": "#faf4ef",
+          "text": "#3d2924",
+          "muted": "#725c51",
+          "accent": "#75502e",
+          "accentText": "#ffffff",
+          "error": "#ab2828"
+        }
+      }
+    ]
+  }
+}

@@ -41,8 +41,9 @@ async function fixture() {
         }
     };
     Object.assign(globalThis, { location: new URL('https://example.test/app'), fetch: server.fetch });
-    async function open(languageToRestore?: () => string | undefined) {
-        const registry = new OfficialRegistry({ roots, hostVersion: '0.5.0', bundledLocales: ['en-US', 'fr-FR'], store: disk, languageToRestore });
+    async function open(languageToRestore?: () => string | undefined,
+        themeMigration?: { pending(): string | undefined; finish(): void }) {
+        const registry = new OfficialRegistry({ roots, hostVersion: '0.5.0', bundledLocales: ['en-US', 'fr-FR'], store: disk, languageToRestore, themeMigration });
         registries.push(registry);
         await registry.start();
         return registry;
@@ -449,4 +450,40 @@ test('migration honors browser order and never auto-installs a newly available l
     expect(formerLanguage('de', ['fr'], [])).toBe('de-DE');
     expect(formerLanguage('it-IT', ['de'], [])).toBeUndefined();
     expect(formerLanguage('fr-CA', ['de'], [])).toBe('fr-FR');
+});
+
+test('language and theme restoration fail independently, and a removed theme stays removed', async () => {
+    const { open, serve, server, files, disk } = await fixture();
+    const [hash] = await serve(1, [language, theme]);
+    let pending: string | undefined = theme.id;
+    const migration = { pending: () => pending, finish: () => { pending = undefined; } };
+    server.intercept = url => url.pathname.includes(hash) ? new Response('damaged') : new Response(files.get(url.pathname));
+    const registry = await open(() => language.data.locale, migration);
+    await idle(registry);
+    expect(registry.state.error).toBe('verification');
+    expect(disk.value?.themeId).toBe(theme.id);
+    expect(pending).toBeUndefined();
+    expect(registry.state.installed.map(item => item.pack.id)).toEqual([theme.id]);
+    server.intercept = undefined;
+    await registry.refresh();
+    expect(registry.state.installed.map(item => item.pack.id)).toEqual([theme.id, language.id]);
+    await registry.uninstall(theme.id);
+    await registry.refresh();
+    expect(registry.state.installed.map(item => item.pack.id)).toEqual([language.id]);
+    expect(registry.state.themeId).toBeUndefined();
+});
+
+test('an offline user can cancel theme restoration without installing anything', async () => {
+    const { open, serve, server, requests } = await fixture();
+    await serve(1, [theme]);
+    let pending: string | undefined = theme.id;
+    server.intercept = () => new Response('', { status: 503 });
+    const registry = await open(undefined, { pending: () => pending, finish: () => { pending = undefined; } });
+    await idle(registry);
+    expect(registry.state.pendingThemeId).toBe(theme.id);
+    await registry.selectTheme(null);
+    expect(registry.state.pendingThemeId).toBeUndefined();
+    server.intercept = undefined;
+    await registry.refresh();
+    expect(requests.filter(item => item.url.pathname.endsWith('.kwx.json'))).toHaveLength(0);
 });

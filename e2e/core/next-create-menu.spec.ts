@@ -32,12 +32,12 @@ test('mobile Browse drawer survives reload and keeps one settings action', async
     await page.click('#open-demo');
     await activateVaultUtility(page, 'Settings');
     await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Theme' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toBeVisible();
     await page.reload();
     await page.click('#open-demo');
     await expect(page.getByRole('button', { name: 'Browse vault', exact: true })).toHaveCount(1);
     await expect(page.locator('.mobile-toolbar')).toHaveCount(1);
     await activateVaultUtility(page, 'Settings');
     await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Theme' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { openThemeSettings } from './vault-utilities';
+import { openThemeSettings, selectWorkspaceTheme } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -82,12 +82,13 @@ for (const width of [320, 1280]) {
             await expect(close).not.toHaveCSS('outline-width', '0px');
             await page.keyboard.press('Enter');
             await expect(dialog).toBeHidden();
-            const theme = await openThemeSettings(page);
+            await openThemeSettings(page);
             await checkPanel(page.locator('main.settings'), material);
             if (mode === 'dark') {
-                await theme.selectOption({ label: 'Solarized dark' });
-                material = 'solid';
+                await selectWorkspaceTheme(page, 'official.theme.solarized');
+                // Only the workspace changes. Settings keeps the trusted app material.
                 await checkPanel(page.locator('main.settings'), material);
+                material = 'solid';
             }
             await button('Back to vault').click();
             await checkPanel(entries, material);

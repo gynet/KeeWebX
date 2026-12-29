@@ -100,7 +100,8 @@ for (const mobile of [false, true]) test.describe(mobile ? 'Settings tabs at 320
         const builtIn = page.getByRole('region', { name: 'Built-in extensions', exact: true });
         await expect(heading).toBeFocused();
         await expect(tab(page, 'Extensions')).toHaveCount(0);
-        await expect(builtIn).toContainText('Default · Solarized · Blue · Brown · Terminal · High contrast');
+        await expect(builtIn).toContainText('Default');
+        await expect(builtIn).not.toContainText('Solarized');
         for (const [name, control] of [
             ['Themes', page.getByRole('list', { name: 'Themes', exact: true })],
             ['Languages', page.locator('#extension-locale')],
@@ -114,7 +115,7 @@ for (const mobile of [false, true]) test.describe(mobile ? 'Settings tabs at 320
             await expect(settings).toBeFocused();
             await expect(control).toBeVisible();
             if (name === 'Themes') {
-                await expect(control.getByRole('listitem')).toHaveCount(6);
+                await expect(control.getByRole('listitem')).toHaveText(['Default']);
                 await expect(settings.getByRole('combobox')).toHaveCount(0);
             }
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -20,7 +20,7 @@ for (const width of [320, 1280]) test('offline theme preview, safe apply, pause,
     await page.locator('#open-demo').click();
     await expect(page.locator('.entry-row').first()).toBeVisible();
     const picker = await openThemeSettings(page);
-    await picker.selectOption('sl');
+    await picker.selectOption('system');
     const pageRoot = page.locator('html');
     const workspace = page.locator('.community-workspace-theme');
     const browse = page.getByRole('button', { name: 'Marketplace', exact: true });
@@ -49,7 +49,7 @@ for (const width of [320, 1280]) test('offline theme preview, safe apply, pause,
     await expect(sample).toHaveCSS('background-color', 'rgb(245, 251, 250)');
     await page.getByRole('button', { name: 'Dark', exact: true }).click();
     await expect(sample).toHaveCSS('background-color', 'rgb(16, 33, 43)');
-    await expect(pageRoot).toHaveAttribute('data-kx-palette', 'sl');
+    await expect(pageRoot).toHaveAttribute('data-kx-palette', 'light');
     await expect(workspace).toHaveCount(0);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(sample).toHaveCount(0);
@@ -66,23 +66,23 @@ for (const width of [320, 1280]) test('offline theme preview, safe apply, pause,
     await expect(workspace).toHaveCSS('background-color', 'rgb(245, 251, 250)');
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(workspace).toHaveCSS('background-color', 'rgb(16, 33, 43)');
-    // A dialog inside the themed workspace must still use the trusted Solarized palette.
+    // A dialog inside the themed workspace must still use the trusted built-in dark palette.
     await page.getByRole('button', { name: 'Entry templates…', exact: true }).click();
     const dialog = workspace.getByRole('dialog', { name: 'Entry templates', exact: true });
-    await expect(dialog).toHaveCSS('background-color', 'rgb(253, 246, 227)');
+    await expect(dialog).toHaveCSS('background-color', 'rgb(25, 25, 25)');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
 
     await openThemeSettings(page);
-    await expect(picker).toHaveValue('sl');
-    await expect(picker).toHaveCSS('--kx-bg', '#fdf6e3');
-    await expect(picker).toHaveCSS('color', 'rgb(50, 75, 80)');
+    await expect(picker).toHaveValue('system');
+    await expect(picker).toHaveCSS('--kx-bg', '#191919');
+    await expect(picker).toHaveCSS('color', 'rgb(242, 242, 242)');
     const workspacePicker = page.getByRole('combobox', { name: 'Vault workspace theme', exact: true });
     await expect(workspacePicker.locator('option:checked')).toHaveText('Harbor');
     await workspacePicker.selectOption({ label: 'Built-in theme' });
     await backToVault.click();
     await expect(workspace).toHaveCount(0);
-    await expect(pageRoot).toHaveAttribute('data-kx-palette', 'sl');
+    await expect(pageRoot).toHaveAttribute('data-kx-palette', 'dark');
 
     await openThemeSettings(page);
     await expect(workspacePicker.locator('option:checked')).toHaveText('Built-in theme');
@@ -97,7 +97,7 @@ for (const width of [320, 1280]) test('offline theme preview, safe apply, pause,
     await expect(workspace).toHaveCount(0);
     offline = false;
     await page.reload();
-    await expect(pageRoot).toHaveAttribute('data-kx-palette', 'sl');
+    await expect(pageRoot).toHaveAttribute('data-kx-palette', 'dark');
     await expect(workspace).toHaveCount(0);
 
     await page.locator('#open-demo').click();

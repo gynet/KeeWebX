@@ -4,7 +4,7 @@ import './language-preference.css';
 
 interface LanguagePacks {
     value: string;
-    choices: readonly { locale: string; name: string; installed: boolean; incompatible: boolean }[];
+    choices: readonly { locale: string; name: string; action: 'install' | 'enable' | 'incompatible' }[];
     busy: boolean;
     pending: string;
     error?: string;
@@ -26,9 +26,9 @@ export function LanguagePreference({ id = 'setting-locale', packs }: { id?: stri
             }}>
                 <option value="">{t('Browser language')}</option>
                 {languages.map(({ locale, name }) => <option key={locale} value={locale} lang={locale}>{name}</option>)}
-                {packs.choices.map(({ locale, name, installed, incompatible }) =>
-                    <option key={locale} value={locale} disabled={incompatible || packs.busy}>
-                        {name} · {incompatible ? t('Requires an app update') : installed ? t('Enable') : t('Install')}
+                {packs.choices.map(({ locale, name, action }) =>
+                    <option key={locale} value={locale} disabled={action === 'incompatible' || packs.busy}>
+                        {name} · {action === 'incompatible' ? t('Requires an app update') : action === 'enable' ? t('Enable') : t('Install')}
                     </option>)}
                 {packs.busy && !packs.choices.length && !packs.pending &&
                     <option disabled value="loading">{t('Loading…')}</option>}

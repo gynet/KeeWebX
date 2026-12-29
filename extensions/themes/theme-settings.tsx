@@ -9,6 +9,7 @@ import { t } from 'app/i18n';
 import { coreThemeExtensions } from './palettes';
 import { canBrowseThemes, communityThemes, useCommunityThemes } from './theme-runtime';
 import { installedThemes, ThemeSettingsError } from './theme-store';
+import './theme-settings.css';
 
 export function themeSettingsError(error: unknown) {
     if (error instanceof ThemeDirectoryError) {
@@ -61,7 +62,10 @@ export function CoreThemeSettings({ onBrowse }: { onBrowse(): void }) {
 interface AppearanceProps {
     onBrowse(trigger: HTMLButtonElement): void;
     official: {
-        choices: readonly { id: string; name: string }[];
+        choices: readonly { id: string; name: string; action?: 'install' | 'enable' | 'incompatible' }[];
+        busy: boolean;
+        pending: string;
+        error?: string;
         selected?: string;
         select(id: string | null): Promise<void>;
     };
@@ -77,26 +81,41 @@ function AppearanceExtensionThemes({ onBrowse, official }: AppearanceProps) {
         })));
     const selected = choices.find(choice =>
         choice.selection.packId === state.selection?.packId && choice.selection.pairId === state.selection?.pairId);
+    const hasOfficial = !!official.selected || official.choices.length > 0;
+    const value = official.selected ?? (state.paused ? '' : selected?.key ?? '');
     const change = async (key: string) => {
         try {
             if (official.choices.some(item => item.id === key)) await official.select(key);
             else {
                 if (state.selection || key) communityThemes.select(choices.find(choice => choice.key === key)?.selection ?? null);
-                if (official.selected) await official.select(null);
+                if (official.selected || official.error) await official.select(null);
             }
             setError('');
         } catch (error) { setError(themeSettingsError(error)); }
     };
     return <>
-        {(choices.length > 0 || official.choices.length > 0) && <label class="cardlist__row">
+        {(choices.length > 0 || hasOfficial) && <label class="cardlist__row workspace-theme-preference">
             <span>{t('Vault workspace theme')}</span>
-            <SelectControl value={official.selected ?? (state.paused ? '' : selected?.key ?? '')}
-                disabled={state.paused && !official.choices.length} onChange={event => void change(event.currentTarget.value)}>
+            <SelectControl value={value} aria-busy={official.busy}
+                disabled={!!official.pending || (state.paused && !hasOfficial)}
+                onChange={event => {
+                    const key = event.currentTarget.value;
+                    event.currentTarget.value = value;
+                    void change(key);
+                }}>
                 <option value="">{t('Built-in theme')}</option>
-                {official.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
+                {official.selected && !official.choices.some(item => item.id === official.selected) &&
+                    <option value={official.selected} disabled>{official.busy ? t('Loading…') : t('Unavailable')}</option>}
+                {official.choices.map(({ id, name, action }) =>
+                    <option key={id} value={id} disabled={action === 'incompatible' || official.busy}>
+                        {t(name)}{action && ' · ' + (action === 'incompatible' ? t('Requires an app update')
+                            : action === 'enable' ? t('Enable') : t('Install'))}
+                    </option>)}
                 {choices.map(choice => <option key={choice.key} value={choice.key} disabled={state.paused}>{choice.label}</option>)}
             </SelectControl>
         </label>}
+        {official.pending && <div class="cardlist__row muted" role="status">{official.pending} · {t('Loading…')}</div>}
+        {official.error && <p class="extension-error" role="alert">{official.error}</p>}
         {canBrowseThemes() && <button type="button" class="cardlist__row settings__shortcut"
             onClick={event => onBrowse(event.currentTarget)}>{t('Browse themes')}</button>}
         {error && <p class="extension-error" role="alert">{error}</p>}

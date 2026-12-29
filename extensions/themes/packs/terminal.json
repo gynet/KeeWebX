@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "kind": "theme",
+  "id": "official.theme.terminal",
+  "name": "Terminal",
+  "version": "1.0.0",
+  "notes": "Green accents inspired by terminal displays.",
+  "permissions": [],
+  "data": {
+    "schemaVersion": 1,
+    "apiVersion": 1,
+    "id": "palette.terminal",
+    "name": "Terminal",
+    "version": "1.0.0",
+    "author": "KeeWebX",
+    "license": "MIT",
+    "contributes": [
+      {
+        "kind": "theme.pair",
+        "id": "terminal",
+        "name": "Terminal",
+        "dark": {
+          "bg": "#151b17",
+          "text": "#d9f7e2",
+          "muted": "#9ec5ab",
+          "accent": "#64dc90",
+          "accentText": "#102718",
+          "error": "#ff9690"
+        },
+        "light": {
+          "bg": "#f1faf3",
+          "text": "#173b24",
+          "muted": "#486651",
+          "accent": "#236c3b",
+          "accentText": "#ffffff",
+          "error": "#a72426"
+        }
+      }
+    ]
+  }
+}

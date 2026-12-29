@@ -1,0 +1,4 @@
+/* Leave enough room for a localized pack name and its install action. */
+@container (max-width: 560px) {
+    .settings .cardlist__row.workspace-theme-preference > .kx-select { flex-basis: 13rem; max-width: 100%; }
+}

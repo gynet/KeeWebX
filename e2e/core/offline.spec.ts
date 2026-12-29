@@ -311,9 +311,10 @@ test('a Classic release upgrades in place and reopens its encrypted browser copy
     await upgraded.emulateMedia({ colorScheme: 'dark' });
     await upgraded.goto(origin + '/classic.html');
     await expect(upgraded.locator('#password')).toBeVisible();
-    await expect(upgraded.locator('html')).toHaveAttribute('data-kx-palette', 'sd');
+    // The protected unlock screen always uses the app palette, even after migrating a named workspace theme.
+    await expect(upgraded.locator('html')).toHaveAttribute('data-kx-palette', 'dark');
     await upgraded.emulateMedia({ colorScheme: 'light' });
-    await expect(upgraded.locator('html')).toHaveAttribute('data-kx-palette', 'sl');
+    await expect(upgraded.locator('html')).toHaveAttribute('data-kx-palette', 'light');
     expect(await encryptedRecords(upgraded)).toEqual(encrypted);
     const cacheNames = await upgraded.evaluate(() => caches.keys());
     expect(cacheNames.filter(name => name.startsWith('keewebx-shell-'))).toHaveLength(1);

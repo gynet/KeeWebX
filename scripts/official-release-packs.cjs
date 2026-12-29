@@ -8,6 +8,11 @@ const paths = [
     'extensions/languages/packs/es-ES.json',
     'extensions/languages/packs/fr-FR.json',
     'core/extension-sdk/examples/official-language.json',
+    'extensions/themes/packs/blue.json',
+    'extensions/themes/packs/brown.json',
+    'extensions/themes/packs/contrast.json',
+    'extensions/themes/packs/solarized.json',
+    'extensions/themes/packs/terminal.json',
     'core/extension-sdk/examples/official-theme.json'
 ];
 

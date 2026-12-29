@@ -5,6 +5,7 @@ import { RuntimeInfo } from 'const/runtime-info';
 import { t } from '../i18n';
 import { connectPanel, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
 import { languagesPanel } from '@keewebx/languages';
+import { useThemePacks } from './appearance-packs';
 import { useLanguagePacks } from './language-packs';
 import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@keewebx/themes';
@@ -49,17 +50,12 @@ export type CoreExtensionId = typeof bundledPanels.entries[number]['id'];
 export type LibraryItem = ThemePage;
 export function useExtensionLibrary(host: Parameters<typeof useThemeLibrary>[0]) {
     const { state } = useOfficialPacks();
-    return useThemeLibrary(host, { active: !!state.themeId, clear: () => setOfficialTheme(null) });
+    return useThemeLibrary(host, { active: !!(state.themeId || state.pendingThemeId), clear: () => setOfficialTheme(null) });
 }
 export function LanguagePreference({ id }: { id?: string }) {
     return h(languagesPanel.getSettings(), { id, packs: useLanguagePacks() });
 }
 export function AppearanceSettings({ onBrowse }: { onBrowse(trigger: HTMLButtonElement): void }) {
-    const { state } = useOfficialPacks();
-    const choices = state.installed.flatMap(({ enabled, pack }) =>
-        enabled && pack.kind === 'theme' ? [{ id: pack.id, name: pack.name }] : []);
-    return h(ThemeAppearance, { onBrowse, official: {
-        choices, selected: state.themeId, select: setOfficialTheme
-    } });
+    return h(ThemeAppearance, { onBrowse, official: useThemePacks() });
 }
 export const localFilePanelId = linkedFilePanel.extension.id;

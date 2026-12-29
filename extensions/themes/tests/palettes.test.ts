@@ -1,6 +1,8 @@
 import { test, expect } from 'bun:test';
 import { fixturePack } from '../../../core/extension-contract/tests/fixture';
-import { communityPaletteTokens, palettes, palettePairs, paletteTokens, paletteChoice, palettePair } from '../palette-controller';
+import { readFileSync } from 'node:fs';
+import { parseOfficialPack } from 'extension-contract/official';
+import { readPalettePreference, communityPaletteTokens, palettes, palettePairs, paletteTokens, paletteChoice, palettePair } from '../palette-controller';
 import { coreThemeExtensions, createPaletteCatalog } from '../palettes';
 
 const defaultTheme = coreThemeExtensions.find(theme => theme.pairId === 'default')!;
@@ -9,7 +11,7 @@ const luminance = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 
     .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 const contrast = (a: string, b: string) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
 test('all named palettes keep readable text, muted text, actions and error messages', () => {
-    expect(Object.keys(palettes)).toHaveLength(12);
+    expect(Object.keys(palettes)).toHaveLength(2);
     for (const id of Object.keys(palettes) as (keyof typeof palettes)[]) {
         const c = paletteTokens(id);
         for (const background of ['bg', 'side', 'sub', 'sel']) {
@@ -19,7 +21,7 @@ test('all named palettes keep readable text, muted text, actions and error messa
     }
 });
 test('pairs cover every palette and stored unknown values have a safe fallback', () => {
-    expect(new Set(Object.values(palettePairs).flatMap(p => [p.dark, p.light])).size).toBe(12);
+    expect(new Set(Object.values(palettePairs).flatMap(p => [p.dark, p.light])).size).toBe(2);
     expect(paletteChoice('__proto__')).toBe('system'); expect(palettePair('constructor')).toBe('default');
     for (const id of Object.keys(palettes)) expect(paletteChoice(id)).toBe(id as keyof typeof palettes);
 });
@@ -57,13 +59,31 @@ test('bundled palettes reject invalid or unexpected surface tokens', () => {
     }
 });
 
-test('other built-in themes still derive tones from their own colors', () => {
-    for (const id of ['sd', 'fb', 'db', 'te', 'dc', 'sl', 'bl', 'lb', 'lt', 'hc'] as const) {
-        const tokens = paletteTokens(id);
-        expect(tokens.ok).toBe(tokens.acc);
-        expect(tokens.warn).toBe(tokens.text);
+test('former built-in pairs verify as official packs and preserve mode during migration', () => {
+    for (const [name, dark, light] of [
+        ['solarized', 'sd', 'sl'], ['blue', 'fb', 'bl'], ['brown', 'db', 'lb'],
+        ['terminal', 'te', 'lt'], ['contrast', 'dc', 'hc']
+    ]) {
+        const pack = parseOfficialPack(readFileSync(new URL('../packs/' + name + '.json', import.meta.url), 'utf8'));
+        expect(pack.id).toBe('official.theme.' + name);
+        if (pack.kind !== 'theme') throw Error('Expected theme');
+        const pair = pack.data.contributes[0];
+        expect(pair.id).toBe(name);
+        for (const [old, choice] of [[dark, 'dark'], [light, 'light']] as const) {
+            expect(readPalettePreference(old, 'default', null)).toEqual({ choice, pack: pack.id });
+            expect(readPalettePreference(null, null, JSON.stringify({ theme: old, autoSwitchTheme: true })))
+                .toEqual({ choice: 'system', pack: pack.id });
+            const tokens = communityPaletteTokens(pair[choice]);
+            expect(tokens.ok).toBe(tokens.acc);
+            expect(tokens.warn).toBe(tokens.text);
+        }
+        expect(readPalettePreference('system', name, null)).toEqual({ choice: 'system', pack: pack.id });
     }
-    for (const id of ['dc', 'hc'] as const) expect(paletteTokens(id).line).toBe('#808080');
+    expect(readPalettePreference('dark', 'blue', null).pack).toBeUndefined();
+    expect(readPalettePreference('system', '__proto__', null).pack).toBeUndefined();
+    expect(readPalettePreference(null, null, '{"theme":"wh"}').choice).toBe('light');
+    expect(readPalettePreference(null, null, '{"theme":"macdark"}').choice).toBe('dark');
+    expect(readPalettePreference(null, null, 'bad').choice).toBe('system');
 });
 
 test('community themes retain the accent when it is readable as text', () => {

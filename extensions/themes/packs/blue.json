@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "kind": "theme",
+  "id": "official.theme.blue",
+  "name": "Blue",
+  "version": "1.0.0",
+  "notes": "Cool blue accents on light blue or slate surfaces.",
+  "permissions": [],
+  "data": {
+    "schemaVersion": 1,
+    "apiVersion": 1,
+    "id": "palette.blue",
+    "name": "Blue",
+    "version": "1.0.0",
+    "author": "KeeWebX",
+    "license": "MIT",
+    "contributes": [
+      {
+        "kind": "theme.pair",
+        "id": "blue",
+        "name": "Blue",
+        "dark": {
+          "bg": "#282c34",
+          "text": "#d7dae0",
+          "muted": "#abb2bf",
+          "accent": "#8ab2ff",
+          "accentText": "#101927",
+          "error": "#ff8a80"
+        },
+        "light": {
+          "bg": "#f3f7ff",
+          "text": "#162b4d",
+          "muted": "#496283",
+          "accent": "#225dbe",
+          "accentText": "#ffffff",
+          "error": "#b32626"
+        }
+      }
+    ]
+  }
+}

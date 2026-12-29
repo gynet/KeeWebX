@@ -27,7 +27,7 @@ test('large navigation scrolls independently while footer actions stay visible a
     expect((await footer.boundingBox())!.y).toBe(initial.y);
     await activateVaultUtility(page, 'Settings');
     await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Theme' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toBeVisible();
     await page.click('#settings-back');
     await page.setViewportSize({ width: 1024, height: 320 });
     const shorter = (await footer.boundingBox())!;

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { activateVaultUtility, expectNoThemeShortcut, openThemeSettings } from './vault-utilities';
+import { activateVaultUtility, expectNoThemeShortcut, openThemeSettings, selectWorkspaceTheme, workspaceThemePicker } from './vault-utilities';
 
 test('the first paint and the default runtime palette agree in both system modes', async ({ page }) => {
     const root = page.locator('html');
@@ -27,7 +27,7 @@ test('the first paint and the default runtime palette agree in both system modes
     expect(await tokens()).toEqual(light);
 });
 
-for (const width of [1280, 320]) test(`start Settings exposes every theme and supports keyboard navigation at ${width}px`, async ({ page }) => {
+for (const width of [1280, 320]) test(`start Settings separates built-in modes from downloadable themes at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto('/next.html');
@@ -38,27 +38,28 @@ for (const width of [1280, 320]) test(`start Settings exposes every theme and su
     const classicTheme = await page.evaluate(() => JSON.parse(localStorage.getItem('appSettings') || '{}').theme ?? null);
     const picker = await openThemeSettings(page, { start: true });
     const appearance = page.getByRole('tab', { name: 'Appearance', exact: true });
-    const pair = page.getByRole('combobox', { name: 'System palette', exact: true });
+    const workspace = workspaceThemePicker(page);
+    const solarized = workspace.locator('option[value="official.theme.solarized"]');
     await expect(appearance).toHaveAttribute('aria-selected', 'true');
+    await expect(picker).toHaveValue('system');
+    await expect(picker.locator('option')).toHaveText(['System', 'Dark', 'Light']);
+    await expect(page.getByRole('combobox', { name: 'System palette', exact: true })).toHaveCount(0);
+    await expect(solarized).toHaveText('Solarized · Install');
     await appearance.press('Tab');
     await expect(picker).toBeFocused();
-    await expect(picker).toHaveValue('system');
-    await expect(picker.locator('option')).toHaveText(['System', 'Dark', 'Light', 'Solarized dark', 'Solarized light',
-        'Flat blue', 'Light blue', 'Dark brown', 'Light brown', 'Terminal', 'Light terminal', 'Dark high contrast', 'Light high contrast']);
     await page.keyboard.press('Tab');
-    await expect(pair).toBeFocused();
-    await expect(pair).toHaveValue('default');
-    await expect(pair).toBeInViewport({ ratio: 1 });
+    await expect(workspace).toBeFocused();
+    await expect(workspace).toHaveValue('');
+    await expect(workspace).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Shift+Tab');
     await expect(picker).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(picker).toHaveValue('dark');
     await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'dark');
-    await expect(pair).toHaveCount(0);
-    await picker.selectOption('sd');
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'sd');
-    await expect(picker.locator('option:checked')).toHaveText('Solarized dark');
-    await expect(pair).toHaveCount(0);
+    await selectWorkspaceTheme(page, 'official.theme.solarized');
+    await expect(solarized).toHaveText('Solarized');
+    await expect(picker).toHaveValue('dark');
+    await expect(picker).toHaveCSS('--kx-bg', '#191919');
     await expect(picker).toBeInViewport({ ratio: 1 });
     expect(await page.locator('main.settings').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -70,26 +71,35 @@ for (const width of [1280, 320]) test(`start Settings exposes every theme and su
     await expect(settings).toBeVisible();
     await expect(picker).toHaveCount(0);
     await settings.press('Enter');
-    await expect(picker).toHaveValue('sd');
+    await expect(workspace).toHaveValue('official.theme.solarized');
     await back.click();
     await expect(settings).toBeVisible();
     await page.reload();
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'sd');
+    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'dark');
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('appSettings') || '{}').theme ?? null)).toBe(classicTheme);
-    await expect(await openThemeSettings(page, { start: true })).toHaveValue('sd');
+    await expect(await openThemeSettings(page, { start: true })).toHaveValue('dark');
+    await expect(workspace).toHaveValue('official.theme.solarized');
     await back.click();
     await expect(settings).toBeVisible();
 });
 
-test('Settings applies named themes and system pairs across the vault and Extensions', async ({ page }) => {
+test('a signed theme follows System in the vault while Extensions and dialogs retain trusted colors', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto('/next.html');
     await page.locator('#open-demo').click();
     const back = page.getByRole('button', { name: 'Back to vault', exact: true });
     const picker = await openThemeSettings(page);
     await picker.selectOption('dark');
+    await selectWorkspaceTheme(page, 'official.theme.brown');
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(25, 25, 25)');
     await back.click();
+    const workspace = page.locator('.community-workspace-theme');
+    await expect(workspace).toHaveCSS('--kx-bg', '#342f2e');
+    await page.getByRole('button', { name: 'Entry templates…', exact: true }).click();
+    const dialog = workspace.getByRole('dialog', { name: 'Entry templates', exact: true });
+    await expect(dialog).toHaveCSS('--kx-bg', '#191919');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
 
     await activateVaultUtility(page, 'Extensions');
     await page.getByRole('button', { name: 'Themes', exact: true }).click();
@@ -101,25 +111,17 @@ test('Settings applies named themes and system pairs across the vault and Extens
 
     await openThemeSettings(page);
     await expect(picker).toHaveValue('dark');
-    await picker.selectOption('db');
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'db');
-    await back.click();
-    await openThemeSettings(page);
-    await expect(picker).toHaveValue('db');
+    await expect(workspaceThemePicker(page)).toHaveValue('official.theme.brown');
     await picker.selectOption('system');
-    const pair = page.getByRole('combobox', { name: 'System palette', exact: true });
-    await pair.selectOption('terminal');
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'lt');
+    await selectWorkspaceTheme(page, 'official.theme.terminal');
     await page.screenshot({ path: test.info().outputPath('theme-settings-system-pair-desktop.png'), fullPage: true, animations: 'disabled' });
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'te');
-    await expect(picker).toHaveValue('system');
-    await expect(pair).toHaveValue('terminal');
     await back.click();
+    await expect(workspace).toHaveCSS('--kx-bg', '#f1faf3');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(workspace).toHaveCSS('--kx-bg', '#151b17');
     await page.emulateMedia({ colorScheme: 'light' });
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'lt');
+    await expect(workspace).toHaveCSS('--kx-bg', '#f1faf3');
     expect(await page.evaluate(() => localStorage.getItem('uiTheme'))).toBe('system');
-    expect(await page.evaluate(() => localStorage.getItem('uiPalettePair'))).toBe('terminal');
 });
 
 test('phone Settings applies high contrast and returns to the selected entry', async ({ page }) => {
@@ -133,9 +135,10 @@ test('phone Settings applies high contrast and returns to the selected entry', a
     await expect(settings).toBeVisible();
     await expectNoThemeShortcut(page);
     const picker = await openThemeSettings(page);
-    await picker.selectOption('hc');
-    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'hc');
-    await expect(picker.locator('option:checked')).toHaveText('Light high contrast');
+    await picker.selectOption('light');
+    await selectWorkspaceTheme(page, 'official.theme.contrast');
+    await expect(page.locator('html')).toHaveAttribute('data-kx-palette', 'light');
+    await expect(workspaceThemePicker(page).locator('option:checked')).toHaveText('High contrast');
     await back.press('Enter');
     await expect(settings).toBeVisible();
     await expect(page.locator('#entry-title')).toBeVisible();
@@ -144,7 +147,8 @@ test('phone Settings applies high contrast and returns to the selected entry', a
     await expect(page.locator('#entry-title')).toHaveCSS('color', 'rgb(0, 0, 0)');
     await page.screenshot({ path: test.info().outputPath('theme-mobile-vault-high-contrast.png'), fullPage: true, animations: 'disabled' });
     await settings.press('Enter');
-    await expect(picker).toHaveValue('hc');
+    await expect(picker).toHaveValue('light');
+    await expect(workspaceThemePicker(page)).toHaveValue('official.theme.contrast');
     await back.click();
     await expect(page.locator('#entry-title')).toHaveText('GitHub');
     await expect(page.locator('#entry-title')).toBeVisible();

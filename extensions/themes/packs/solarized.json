@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "kind": "theme",
+  "id": "official.theme.solarized",
+  "name": "Solarized",
+  "version": "1.0.0",
+  "notes": "Warm paper and deep cyan surfaces with olive accents.",
+  "permissions": [],
+  "data": {
+    "schemaVersion": 1,
+    "apiVersion": 1,
+    "id": "palette.solarized",
+    "name": "Solarized",
+    "version": "1.0.0",
+    "author": "KeeWebX",
+    "license": "MIT",
+    "contributes": [
+      {
+        "kind": "theme.pair",
+        "id": "solarized",
+        "name": "Solarized",
+        "dark": {
+          "bg": "#002b36",
+          "text": "#c4d1d2",
+          "muted": "#a0aeae",
+          "accent": "#b5c44b",
+          "accentText": "#002b36",
+          "error": "#ff8d82"
+        },
+        "light": {
+          "bg": "#fdf6e3",
+          "text": "#324b50",
+          "muted": "#4d6469",
+          "accent": "#506600",
+          "accentText": "#ffffff",
+          "error": "#a72426"
+        }
+      }
+    ]
+  }
+}

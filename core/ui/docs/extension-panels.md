@@ -45,6 +45,13 @@ The built-in Languages panel provides English and the language selector.
 one step. Both selectors share the same pack registry and browser preference.
 See [Languages](../../../extensions/languages) for migration and offline use.
 
+Light and Dark ship with the app. System follows the device's color scheme.
+**Settings → Appearance → Vault workspace theme** installs signed pairs using the
+same registry as languages. Each pack provides one light and one dark palette.
+Unlock screens, dialogs and security prompts keep trusted built-in colors.
+If a saved palette moved to a pack, the host tries to restore it on the next
+online launch. Choosing the built-in theme cancels a pending migration.
+
 **Extensions → Marketplace** lists optional official language and theme packs
 when the build includes trusted keys and runs on HTTPS or localhost. The
 [host](../src/extension-host/official-runtime.ts) automatically updates enabled

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from 'preact/hooks';
 import { RuntimeInfo } from 'const/runtime-info';
 import { AppSettingsModel } from 'models/app-settings-model';
+import { themeMigration } from '@keewebx/themes';
 import { languages } from '@keewebx/languages/catalog';
 import { currentLocale } from '../i18n';
 import { SettingsStore } from 'comp/settings/settings-store';
@@ -20,7 +21,7 @@ function languageToRestore() {
     if (!migrated) return formerLanguage(AppSettingsModel.locale, navigator.languages, registry.state.installed);
 }
 const createRegistry = (): OfficialRegistry => new OfficialRegistry({
-    roots, hostVersion: RuntimeInfo.version, bundledLocales: languages.map(item => item.locale), languageToRestore
+    roots, hostVersion: RuntimeInfo.version, bundledLocales: languages.map(item => item.locale), languageToRestore, themeMigration
 });
 let registry = createRegistry();
 
@@ -54,7 +55,7 @@ export function usePackRuntime() {
     }, []);
     const { state } = useOfficialPacks();
     const theme = state.installed.find(item => item.enabled && item.pack.id === state.themeId)?.pack;
-    return theme?.kind === 'theme' ? theme.data.contributes[0] : undefined;
+    return theme?.kind === 'theme' ? { id: theme.id, pair: theme.data.contributes[0] } : undefined;
 }
 
 export function useOfficialPacks() {
@@ -75,6 +76,6 @@ export function useOfficialPacks() {
 // Keep the previous local palette as a fallback. The official selection has
 // priority until the registry confirms a switch to a local or built-in theme.
 export async function setOfficialTheme(id: string | null) {
-    if (registry.state.themeId !== (id ?? undefined)) await registry.selectTheme(id);
+    if (registry.state.pendingThemeId || registry.state.themeId !== (id ?? undefined)) await registry.selectTheme(id);
     if (registry.state.themeId !== (id ?? undefined)) throw new Error('Theme selection was not saved');
 }

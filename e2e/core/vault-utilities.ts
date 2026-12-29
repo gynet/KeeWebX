@@ -149,6 +149,17 @@ export async function openThemeSettings(page: Page, options: { start?: boolean; 
     return appearance.getByRole('combobox', { name: 'Theme', exact: true });
 }
 
+export function workspaceThemePicker(page: Page) {
+    return page.getByRole('combobox', { name: 'Vault workspace theme', exact: true });
+}
+
+export async function selectWorkspaceTheme(page: Page, value: string) {
+    const picker = workspaceThemePicker(page);
+    await picker.selectOption(value);
+    // Official choices are only selected after verification and installation succeed.
+    await expect(picker).toHaveValue(value);
+}
+
 export async function openStartAutoSave(page: Page) {
     await activateVaultUtility(page, 'Settings', { start: true });
     await page.getByRole('tab', { name: 'Saving and content', exact: true }).click();

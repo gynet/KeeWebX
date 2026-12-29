@@ -3,6 +3,13 @@ import { t } from 'app/i18n';
 import { coreThemeExtensions } from './palettes';
 import { CoreThemeSettings } from './theme-settings';
 import manifest from './package.json';
+import { theme } from './theme';
+import { communityThemes } from './theme-runtime';
+
+export const themeMigration = {
+    pending: () => communityThemes.state().selection ? undefined : theme.pendingPack(),
+    finish: theme.finishMigration
+};
 
 export const themesPanel = {
     apiVersion: 1,

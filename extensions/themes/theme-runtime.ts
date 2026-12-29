@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { storageKey } from 'comp/settings/storage-namespace';
 import { RuntimeInfo } from 'const/runtime-info';
 import type { ThemePair } from 'extension-contract/theme-pack';
+import { useThemeMode } from './theme';
 import { communityPaletteTokens } from './palette-controller';
 import { themeDirectoryAvailable } from './theme-directory-client';
 import { createThemeStore, directoryPreferencesKey, selectedTheme } from './theme-store';
@@ -55,10 +56,21 @@ export function communityThemeStyle(pair: ThemePair, mode: 'light' | 'dark') {
         .map(([name, color]) => [`--kx-${name}`, color])) };
 }
 
-export function useWorkspaceTheme(official?: ThemePair) {
+// Only the verified official high-contrast pack can request opaque controls.
+// These tokens stay on the workspace and never change the root palette.
+const contrastTokens = {
+    '--kx-divider': 'var(--kx-line)', '--kx-track': 'var(--kx-sub)',
+    '--kx-glass-base': 'var(--kx-sub)', '--kx-glass-rim': 'var(--kx-line)',
+    '--kx-glass-glint': 'transparent', '--kx-glass-reflection': 'transparent',
+    '--kx-glass-tint-strength': '0%', '--kx-glass-shadow': 'none'
+};
+
+export function useWorkspaceTheme(official?: { id: string; pair: ThemePair }) {
     const community = useCommunityThemes();
-    const pair = official ?? selectedTheme(community, RuntimeInfo.version);
-    const dark = useMediaMatch('(prefers-color-scheme: dark)');
+    const pair = official?.pair ?? selectedTheme(community, RuntimeInfo.version);
+    const { resolved } = useThemeMode();
     const forced = useMediaMatch('(forced-colors: active)');
-    return pair && !forced ? communityThemeStyle(pair, dark ? 'dark' : 'light') : undefined;
+    if (!pair || forced) return;
+    const style = communityThemeStyle(pair, resolved);
+    return official?.id === 'official.theme.contrast' ? { ...style, ...contrastTokens } : style;
 }

@@ -134,7 +134,9 @@ for (const width of [1280, 320]) test('signed updates, opt-out, rollback and fal
     await activateVaultUtility(page, 'Settings', { start: true });
     await expect(page.locator('#setting-locale')).toHaveValue('en-US');
     await expect(page.locator('#setting-locale option[value="it-IT"]')).toHaveText('Italiano · Install');
-    await expect(page.getByRole('combobox', { name: 'Vault workspace theme' })).toHaveCount(0);
+    const themes = page.getByRole('combobox', { name: 'Vault workspace theme' });
+    await expect(themes).toHaveValue('');
+    await expect(themes.locator('option[value="official.theme.tide"]')).toHaveText('Tide · Install');
 });
 
 test('workspace theme, disabled pack, offline restart and incompatible release', async ({ page }) => {
@@ -298,6 +300,9 @@ test('Appearance keeps the current language when the catalog is unreachable or i
     const option = selector.locator('option[value="it-IT"]');
     await expect(option).toHaveText('Italiano · Requires an app update');
     await expect(option).toHaveJSProperty('disabled', true);
+    const tide = page.locator('option[value="official.theme.tide"]');
+    await expect(tide).toHaveText('Tide · Requires an app update');
+    await expect(tide).toHaveJSProperty('disabled', true);
     await expect(selector).toHaveValue('en-US');
     expect(requests).toEqual(['/official-packs/catalog.json']);
 });
@@ -332,4 +337,52 @@ test.describe('Browser language downloads', () => {
         await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
         expect(requests.filter(name => name.endsWith('.kwx.json'))).toHaveLength(1);
     });
+});
+
+test('Appearance verifies Tide, honors the selected mode, and re-enables the installed theme offline', async ({ page }) => {
+    const { button, open, check, back } = controls(page);
+    await page.goto(origin + '/next.html');
+    await activateVaultUtility(page, 'Settings', { start: true });
+    const mode = page.getByRole('combobox', { name: 'Theme', exact: true });
+    const themes = page.getByRole('combobox', { name: 'Vault workspace theme', exact: true });
+    const tide = themes.locator('option[value="official.theme.tide"]');
+    await expect(mode.locator('option')).toHaveCount(3);
+    await expect(themes).toHaveValue('');
+    await expect(tide).toHaveText('Tide · Install');
+    await expect(tide).toHaveJSProperty('disabled', false);
+    expect(requests).toEqual(['/official-packs/catalog.json']);
+    damaged = true;
+    await themes.selectOption('official.theme.tide');
+    await expect(page.getByRole('alert')).toContainText('could not verify');
+    await expect(themes).toHaveValue('');
+    damaged = false;
+    await themes.selectOption('official.theme.tide');
+    await expect(themes).toHaveValue('official.theme.tide');
+    await expect(tide).toHaveText('Tide');
+    await mode.selectOption('dark');
+    await button('Back to vault').click();
+    await page.locator('#open-demo').click();
+    const workspace = page.locator('.community-workspace-theme');
+    await expect(workspace).toHaveCSS('--kx-acc', '#76dbcb');
+    await activateVaultUtility(page, 'Extensions');
+    await open('Tide');
+    await expect(check('Automatic updates')).toBeChecked();
+    await check('Enabled').click();
+    await expect(check('Enabled')).not.toBeChecked();
+    await back();
+    await button('Back to vault').click();
+    await expect(workspace).toHaveCount(0);
+    offline = true;
+    await activateVaultUtility(page, 'Settings');
+    await expect(tide).toHaveText('Tide · Enable');
+    await mode.selectOption('light');
+    await themes.selectOption('official.theme.tide');
+    await expect(themes).toHaveValue('official.theme.tide');
+    await button('Back to vault').click();
+    await expect(workspace).toHaveCSS('--kx-acc', '#006a63');
+    await activateVaultUtility(page, 'Settings');
+    await themes.selectOption('');
+    await expect(themes).toHaveValue('');
+    await expect(workspace).toHaveCount(0);
+    expect(requests.filter(name => name.endsWith('.kwx.json'))).toHaveLength(2);
 });
