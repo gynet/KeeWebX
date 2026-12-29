@@ -10,7 +10,7 @@ test('each reviewed JSON pack is registered once and translates the same message
     expect(new Set(locales).size).toBe(locales.length);
     expect(locales).toContain('en-US');
     expect(locales).toContain('es-ES');
-    expect(files).toEqual(locales.filter(locale => locale !== 'en-US').map(locale => locale + '.json').sort());
+    expect(files).toEqual(locales.map(locale => locale + '.json').sort());
     let reference: string[] | undefined;
     for (const file of files) {
         const pack = parseLanguagePack(readFileSync(dir + '/' + file, 'utf8'));
@@ -19,6 +19,10 @@ test('each reviewed JSON pack is registered once and translates the same message
         expect(language.name).toBe(pack.name);
         expect(language.messages).toEqual(pack.messages);
         const keys = Object.keys(pack.messages).sort();
+        if (pack.locale === 'en-US') {
+            expect(keys).toEqual([]);
+            continue;
+        }
         reference ??= keys;
         expect(keys, file).toEqual(reference);
     }

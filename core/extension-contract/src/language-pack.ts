@@ -36,8 +36,13 @@ export function parseLanguagePack(text: string): LanguagePack {
     if (typeof name !== 'string' || !name || name !== name.trim() || name.length > 64 || controls.test(name) || /[\t\n]/.test(name)) {
         throw new ExtensionDataError('schema', 'Invalid language name.');
     }
-    if (!messages || typeof messages !== 'object' || Array.isArray(messages) || !Object.keys(messages).length) {
+    if (!messages || typeof messages !== 'object' || Array.isArray(messages)) {
         throw new ExtensionDataError('schema', 'Provide a translation dictionary.');
+    }
+    // The default pack uses the original English lookup keys verbatim.
+    const empty = Object.keys(messages).length === 0;
+    if (empty !== (locale === 'en-US')) {
+        throw new ExtensionDataError('schema', 'Use an empty dictionary for en-US and provide translations for every other locale.');
     }
     const dictionary: Record<string, string> = Object.create(null);
     for (const [key, value] of Object.entries(messages)) {

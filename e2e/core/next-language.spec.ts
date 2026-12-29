@@ -37,7 +37,11 @@ for (const width of [1280, 320]) test.describe(`language ${width}`, () => {
         await expect(page.locator('.entry-metadata dt').filter({ hasText: /^Erstellt$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(created);
         await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click();
         const notes = page.locator('.entry-editor textarea');
+        // Move focus away from the editor's initial title field before typing.
+        await notes.click();
+        await expect(notes).toBeFocused();
         await notes.fill('Draft $& {} <script> remains literal');
+        await expect(notes).toHaveValue('Draft $& {} <script> remains literal');
         await activateVaultUtility(page, 'Einstellungen', { browseName: 'Tresor durchsuchen' });
         await page.locator('#setting-locale').selectOption('es-ES');
         await expect(page.getByRole('heading', { name: 'Ajustes', exact: true })).toBeVisible();

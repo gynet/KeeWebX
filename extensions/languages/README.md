@@ -9,6 +9,10 @@ You can switch while offline or while editing an entry. Switching updates the
 interface and the document language. It leaves the contents of your vault and
 unsaved draft in their original language.
 
+Every official language has one JSON file in `packs/`. The English pack has
+an empty `messages` object because the lookup keys already contain the English
+text. This keeps a single copy of the source text in the app.
+
 ## Add a language
 
 1. Copy [packs/es-ES.json](packs/es-ES.json) to a new file under `packs/`, such

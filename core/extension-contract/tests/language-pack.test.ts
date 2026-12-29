@@ -7,6 +7,12 @@ const pack = {
 };
 const parse = (fields: object) => parseLanguagePack(JSON.stringify({ ...pack, ...fields }));
 
+test('the English fallback uses source text and cannot override it', () => {
+    expect(parse({ locale: 'en-US', name: 'English', messages: {} }).messages).toEqual({});
+    expect(() => parse({ locale: 'en-US', name: 'English' })).toThrow('empty dictionary');
+    expect(() => parse({ messages: {} })).toThrow('empty dictionary');
+});
+
 test('language packs are versioned plain text data with literal substitutions', () => {
     const parsed = parse({});
     expect(parsed.locale).toBe('es-ES');
