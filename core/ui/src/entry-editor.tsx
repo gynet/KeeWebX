@@ -11,6 +11,7 @@ import type { GroupModel } from 'models/group-model';
 import { PasswordGeneratorPanel } from './password-generator';
 import { inputTypes } from './input-type';
 import { t } from './i18n';
+import { TagInput, tagSeparators } from './tag-input';
 import './entry-editor.css';
 import { usePendingDraft } from './pending-drafts';
 import { EntryHistory } from './entry-history';
@@ -110,7 +111,7 @@ export function applyEntryDraft(entry: EntryModel, draft: EntryDraft): void {
         }
     }
     if (entry.tags.join(', ') !== draft.tags) {
-        const tags = draft.tags.split(/[,;\n]/).map((tag) => tag.trim()).filter(Boolean);
+        const tags = draft.tags.split(tagSeparators).map((tag) => tag.trim()).filter(Boolean);
         entry.setTags([...new Set(tags)]);
     }
     if (draft.expires !== undefined && draft.expires !== localDate(entry.expires)) entry.setExpires(expires);
@@ -256,11 +257,9 @@ export function EntryEditor({ model, entry, group, tags = [], draftSource, onSav
                         onInput={event => setDraft({ ...draft, expires: event.currentTarget.value })} />
                     <span class="muted">{t('Leave empty for no expiry.')}</span>
                 </label>
-                <label class="field-label entry-editor__field">
-                    <span>{t('Tags')}</span>
-                    <input class="input" value={draft.tags} placeholder={t('Separate tags with commas')}
-                        onInput={(event) => setDraft({ ...draft, tags: event.currentTarget.value })} />
-                </label>
+                <div class="entry-editor__field">
+                    <TagInput multiple value={draft.tags} onInput={value => setDraft({ ...draft, tags: value })} />
+                </div>
                 <EntryOtpFields model={model} value={draft.otp!} original={readEntryOtp(entry ?? draftSource ?? null)}
                     onChange={(otp) => setDraft((current) => ({ ...current, otp }))} />
                 <fieldset class="entry-editor__custom">

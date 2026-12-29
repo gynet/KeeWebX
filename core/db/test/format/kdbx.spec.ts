@@ -460,6 +460,29 @@ describe('Kdbx', () => {
         expect(xml).toContain('<LastModificationTime>2021-01-20T18:10:44Z</LastModificationTime>');
     });
 
+    test('keeps colons in entry, history and group tags when saving an unrelated edit', async () => {
+        const { Kdbx, Credentials, ProtectedValue } = kdbxweb;
+        const credentials = () => new Credentials(ProtectedValue.fromString('test'));
+        const source = Kdbx.create(credentials(), 'Tags');
+        source.header.versionMinor = 1; // Group tags require KDBX 4.1.
+        const root = source.getDefaultGroup();
+        root.tags = ['group:one'];
+        const entry = source.createEntry(root);
+        entry.tags = ['old:tag'];
+        entry.pushHistory();
+        entry.tags = ['geo:ozbekston', 'prefix:', ':'];
+        source.createEntry(root).fields.set('Title', 'Other entry');
+
+        const db = await Kdbx.load(await source.save(), credentials());
+        db.getDefaultGroup().entries[1].fields.set('Title', 'Edited');
+        const reopened = await Kdbx.load(await db.save(), credentials());
+        const saved = reopened.getDefaultGroup();
+        expect(saved.entries[1].fields.get('Title')).toBe('Edited');
+        expect(saved.entries[0].tags).toEqual(entry.tags);
+        expect(saved.entries[0].history[0].tags).toEqual(entry.history[0].tags);
+        expect(saved.tags).toEqual(root.tags);
+    });
+
     test('supports KDBX4.1 features', async () => {
         const cred = new kdbxweb.Credentials(kdbxweb.ProtectedValue.fromString('test'));
         let db = await kdbxweb.Kdbx.load(TestResources.kdbx41, cred);

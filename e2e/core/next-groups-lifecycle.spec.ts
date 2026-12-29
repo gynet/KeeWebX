@@ -647,20 +647,25 @@ test.describe('New group organization and trash recovery', () => {
                 let bar = page.getByRole('group', { name: 'Tag actions: group-fidelity', exact: true });
                 await activate(bar.getByRole('button', { name: 'Rename tag', exact: true }), touch);
                 let dialog = page.getByRole('dialog', { name: 'Rename tag', exact: true });
-                await dialog.getByLabel('Tag name', { exact: true }).fill('bad;tag');
-                await activate(dialog.getByRole('button', { name: 'Rename tag', exact: true }), touch);
-                await expect(dialog.getByRole('alert')).toContainText('without commas');
-                await dialog.getByLabel('Tag name', { exact: true }).fill('GROUP-FIDELITY');
+                const tagName = dialog.getByLabel('Tag name', { exact: true });
+                await expect(tagName).toHaveAccessibleDescription(/one tag.*geo:Paris.*commas .*semicolons/);
+                await expect(dialog.getByText(/Enter one tag/)).toBeVisible();
+                for (const invalid of ['bad;tag', 'bad,tag']) {
+                    await tagName.fill(invalid);
+                    await activate(dialog.getByRole('button', { name: 'Rename tag', exact: true }), touch);
+                    await expect(dialog.getByRole('alert')).toContainText('without commas');
+                }
+                await tagName.fill('GROUP-FIDELITY');
                 await activate(dialog.getByRole('button', { name: 'Rename tag', exact: true }), touch);
                 await expect(dialog.getByRole('alert')).toContainText('already exists');
-                await dialog.getByLabel('Tag name', { exact: true }).fill('Renamed tag');
+                await tagName.fill('geo:Renamed tag');
                 await activate(dialog.getByRole('button', { name: 'Rename tag', exact: true }), touch);
                 await reopen(page, source, touch);
                 let saved = await downloadVault(page, source, touch);
-                expect(allEntries(saved).every(entry => entry.tags.join() === 'Renamed tag')).toBe(true);
+                expect(allEntries(saved).every(entry => entry.tags.join() === 'geo:Renamed tag')).toBe(true);
                 await showNavigation(page, touch);
-                await activate(navigation(page).getByRole('button', { name: 'Renamed tag', exact: true }), touch);
-                bar = page.getByRole('group', { name: 'Tag actions: Renamed tag', exact: true });
+                await activate(navigation(page).getByRole('button', { name: 'geo:Renamed tag', exact: true }), touch);
+                bar = page.getByRole('group', { name: 'Tag actions: geo:Renamed tag', exact: true });
                 await activate(bar.getByRole('button', { name: 'Remove tag', exact: true }), touch);
                 dialog = page.getByRole('dialog', { name: 'Remove tag', exact: true });
                 await activate(dialog.getByRole('button', { name: 'Cancel', exact: true }), touch);

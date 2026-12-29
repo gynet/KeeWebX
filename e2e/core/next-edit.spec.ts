@@ -88,7 +88,10 @@ test.describe('New interface entry editing', () => {
         await form.getByLabel('Website', { exact: true }).fill('https://example.com/edited');
         const markdown = '# Entry notes\n\n**Saved source**\nsecond line';
         await form.getByLabel('Notes', { exact: true }).fill(markdown);
-        await form.getByLabel('Tags', { exact: true }).fill('edited, persisted');
+        const tagInput = form.getByLabel('Tags', { exact: true });
+        await tagInput.fill('geo:ozbekston; edited, persisted');
+        await expect(tagInput).toHaveAccessibleDescription(/commas .*semicolons .*geo:Paris/);
+        await expect(form.getByText(/Separate tags with commas/)).toBeVisible();
         await addField(form, 'Public account', 'visible value');
         await addField(form, 'Private account', 'protected value', true);
         await addField(form, 'Temporary field', 'remove me');
@@ -127,7 +130,7 @@ test.describe('New interface entry editing', () => {
         await expect(form.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
         await expect(form.getByLabel('Website', { exact: true })).toHaveValue('https://example.com/edited');
         await expect(form.getByLabel('Notes', { exact: true })).toHaveValue(markdown);
-        await expect(form.getByLabel('Tags', { exact: true })).toHaveValue('edited, persisted');
+        await expect(form.getByLabel('Tags', { exact: true })).toHaveValue('geo:ozbekston, edited, persisted');
         const names = await form.getByLabel('Field name', { exact: true }).evaluateAll((inputs) =>
             inputs.map((input) => (input as HTMLInputElement).value));
         expect(names).toContain('Renamed account');

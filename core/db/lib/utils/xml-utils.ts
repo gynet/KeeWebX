@@ -11,7 +11,7 @@ import { KdbxBinaries, KdbxBinaryOrRef } from '../format/kdbx-binaries';
 
 const DateRegex = /\.\d\d\d/;
 const EpochSeconds = 62135596800;
-const TagsSplitRegex = /\s*[;,:]\s*/;
+const TagsSplitRegex = /\s*[;,]\s*/;
 
 declare global {
     interface Node {

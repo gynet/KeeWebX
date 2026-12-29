@@ -252,6 +252,16 @@ describe('XmlUtils', () => {
             expect(tags).toEqual(['Tag1', 'Tag2', 'Another tag', 'more tags']);
         });
 
+        test('preserves colons within tags while trimming separator whitespace', () => {
+            const xml = XmlUtils.parse('<Tags>geo:ozbekston; a:b:c, prefix: ; : ; ; </Tags>');
+            expect(XmlUtils.getTags(xml.documentElement)).toEqual([
+                'geo:ozbekston',
+                'a:b:c',
+                'prefix:',
+                ':'
+            ]);
+        });
+
         test('returns empty tags for an empty node', () => {
             const xml = XmlUtils.parse('<item></item>');
             const tags = XmlUtils.getTags(xml.documentElement);

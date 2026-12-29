@@ -37,10 +37,11 @@ test('keep a selected rare tag in the compact set without changing the ranking',
 });
 
 test('search matches a literal substring and preserves display names and ranking', () => {
-    const tags = indexTags([source(['Vault', 'Box', 'Box[2]', '购物'], ['Vault'])]);
+    const tags = indexTags([source(['Vault', 'Box', 'Box[2]', '购物', 'geo:Paris'], ['Vault'])]);
     expect(matchingTags(tags, '  bOX ').map(tag => tag.name)).toEqual(['Box', 'Box[2]']);
     expect(matchingTags(tags, '[').map(tag => tag.name)).toEqual(['Box[2]']);
     expect(matchingTags(tags, '购').map(tag => tag.name)).toEqual(['购物']);
+    expect(matchingTags(tags, 'GEO:').map(tag => tag.name)).toEqual(['geo:Paris']);
     expect(matchingTags(tags, 'absent')).toEqual([]);
     expect(tags[0].name).toBe('Vault');
 });

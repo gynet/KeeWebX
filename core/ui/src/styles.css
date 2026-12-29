@@ -110,6 +110,14 @@ button {
     color: var(--kx-muted);
 }
 
+.tag-input__hint {
+    color: var(--kx-muted);
+    font-size: var(--kx-font-sm);
+    font-weight: 400;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
 /* Shared card layout for app notices and forms */
 .card {
     width: 380px;

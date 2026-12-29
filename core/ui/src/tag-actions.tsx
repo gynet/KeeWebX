@@ -4,6 +4,7 @@ import { Events } from 'framework/events';
 import { LifecycleDialog } from './lifecycle-dialog';
 import { allGroups, lifecycleSnapshot, writable } from './lifecycle-guard';
 import { t } from './i18n';
+import { TagInput, tagSeparators } from './tag-input';
 
 export function TagActions({ model, tag, onChanged }: { model: AppModel; tag: string; onChanged: (tag?: string) => void }) {
     const [request, setRequest] = useState<{ remove: boolean; check: () => string; names: string[] } | null>(null);
@@ -25,7 +26,7 @@ export function TagActions({ model, tag, onChanged }: { model: AppModel; tag: st
                 const reason = request.check();
                 if (reason) return reason;
                 const trimmed = name.trim();
-                if (!request.remove && (!trimmed || name.length > 1024 || /[;,:]/.test(trimmed))) return t('Enter a tag name without commas, semicolons or colons (1–1024 characters).');
+                if (!request.remove && (!trimmed || name.length > 1024 || tagSeparators.test(trimmed))) return t('Enter a tag name without commas or semicolons (1–1024 characters).');
                 if (!request.remove && files.some(file => allGroups(file).some(group => group.group.entries.some(entry => entry.tags.some(other => other.toLowerCase() === trimmed.toLowerCase()))))) return t('A tag with this name already exists.');
                 return '';
             }} apply={() => {
@@ -34,9 +35,7 @@ export function TagActions({ model, tag, onChanged }: { model: AppModel; tag: st
             }}>
             <p>{t('Change “{}” across all open databases, including excluded groups and trash. Entries will be retained.', tag)}</p>
             <ul>{request.names.map(name => <li>{name}</li>)}</ul>
-            {!request.remove && <label class="vault-form__field">{t('Tag name')}
-                <input class="input" value={name} maxLength={1024} onInput={event => setName(event.currentTarget.value)} />
-            </label>}
+            {!request.remove && <TagInput value={name} onInput={setName} />}
         </LifecycleDialog>}
     </div>;
 }
