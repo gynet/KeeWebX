@@ -130,7 +130,7 @@ button.tag:hover .tag__text { background-color: var(--kx-hover); }
 .tag-cloud__name { min-width: 0; overflow-wrap: anywhere; }
 .tag-cloud__count { margin-inline-start: auto; color: var(--kx-muted); font-size: var(--kx-font-xs); font-variant-numeric: tabular-nums; }
 .tag-cloud__empty { margin: 0 var(--kx-space-3) var(--kx-space-4); color: var(--kx-muted); font-size: var(--kx-font-sm); }
-.tag-cloud .tags { row-gap: 0; padding-block-start: 0; }
+.tag-cloud .tags { row-gap: 0; padding-block-start: 0; padding-inline: var(--kx-space-1); }
 .tag-cloud .tag { min-height: 36px; }
 .tag-cloud .tag__text { padding: var(--kx-space-1) var(--kx-space-2); }
 .tags--dots { display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 0; }
