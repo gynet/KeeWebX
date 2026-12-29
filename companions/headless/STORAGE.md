@@ -455,6 +455,30 @@ For an upgrade, keep the original directories, stop all writers and stop the mon
 
 Run these opt-in checks from `companions/headless`. They use synthetic records and leave existing stores alone.
 
+### Recover from a killed Headless process
+
+```sh
+bun test --timeout 30000 ./tests/kdbx-backups.test.ts ./tests/recovery.test.ts
+```
+
+The catalog tests send a synthetic KDBX through an in-memory peer connection
+to a separate Headless process. They send SIGKILL during reception, before
+SQLite commits, after flushing the temporary KDBX and before replacing the
+old copy, and after saving but before sending a confirmation. Each case
+checks the published file before retrying. A fresh process reuses the same
+profile and store, reconnects and receives the same offer. It must confirm
+the correct version once, preserve existing receipts and leave exactly two
+versions with one head. The test reopens the final KDBX and checks its history.
+
+An interruption before replacement can leave an encrypted hidden `.tmp`
+file. The retry uses the committed store and the peer's offer. It never
+treats a temporary file as the published backup.
+
+Process recovery and container upgrades below are the required checks.
+Hardware power interruption, NAS model checks and host boot behavior are
+outside this scope. The optional volume checks can help diagnose a specific
+installation.
+
 ### Verify KDBX files and restore a backup on a target volume
 
 Run `bun run build:volume` once in this package with workspace dependencies
@@ -520,8 +544,11 @@ bun --no-install tests/compose.ts --previous "$PREVIOUS_HEADLESS"
 
 Omit `--previous` to exercise a redeployment of the current bundle. The
 temporary Compose project first captures a copy with the old CLI. It then
-replaces the container on the same mounts, adds a second branch, backs up
-and restarts the monitor. The rollback starts the old CLI on fresh mounts
+replaces the container on the same mounts, adds a second branch and backs up.
+The test enables a container init process so it can kill only the monitor.
+Docker must restart that container under `unless-stopped` with both receipts
+intact. Replaying the second branch must add zero revisions. A separate
+explicit Compose restart checks readback again. The rollback starts the old CLI on fresh mounts
 rebuilt from the pre-upgrade copy. Only the new CLI reads the upgraded store.
 Restoring the newer backup into another pair of empty mounts must recover
 both branches and their receipts. The live store and both backups must
@@ -543,4 +570,4 @@ bun --no-install tests/compose.ts --previous "$PREVIOUS_HEADLESS" \
   --arm64-image "$ARM64_IMAGE" --qemu "$QEMU_AARCH64"
 ```
 
-Record container restarts, emulated processes, native execution and physical power interruption separately. The automated recovery tests model lost uncommitted tail pages using copies of a stopped writer's database and rollback journal.
+Record container restarts, emulated processes and native execution separately. The automated recovery tests model lost uncommitted tail pages using copies of a stopped writer's database and rollback journal.

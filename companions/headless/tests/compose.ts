@@ -88,7 +88,9 @@ function deployment(cleanup: DisposableStack, emulator: ReturnType<typeof option
         const bundle = join(checkout, 'dist/cli.js');
         const bytes = readFileSync(bundle);
         function configure(service: object) {
-            const manifest = JSON.stringify({ services: { monitor: service } });
+            // Give the test monitor a child PID so SIGKILL reaches the application
+            // without marking the container explicitly stopped in Docker.
+            const manifest = JSON.stringify({ services: { monitor: { init: true, ...service } } });
             writeFileSync(override, manifest);
             return { bytes, manifest };
         }
@@ -121,6 +123,7 @@ function deployment(cleanup: DisposableStack, emulator: ReturnType<typeof option
         assert.equal(info.State.Status, 'running');
         assert.equal(info.HostConfig.ReadonlyRootfs, true);
         assert.equal(info.HostConfig.NetworkMode, 'none');
+        assert.equal(info.HostConfig.RestartPolicy.Name, 'unless-stopped');
         assert.deepEqual(info.Config.Cmd, monitor);
         const expected = { state: env.STORE_STATE, data: env.STORE_DATA, backups: env.STORE_BACKUPS };
         for (const [target, path] of Object.entries(expected)) {
@@ -157,6 +160,38 @@ function deployment(cleanup: DisposableStack, emulator: ReturnType<typeof option
         assert.equal(compose('ps', '--quiet', 'monitor'), id);
         assert.notEqual(started(), initial);
     }
+    async function interrupt(id: string) {
+        const inspect = () => JSON.parse(docker('inspect', id))[0];
+        const before = inspect();
+        assert.equal(before.HostConfig.Init, true);
+        assert.ok(['', 'private'].includes(before.HostConfig.PidMode));
+        assert.equal(before.RestartCount, 0);
+        // Run inside this temporary container's PID namespace only. Match the
+        // entire monitor invocation, never the host PID or a CLI helper.
+        const pid = docker('exec', id, ...entrypoint.slice(0, -1), '-e', `
+            const fs = require('node:fs');
+            const expected = ${JSON.stringify([...before.Config.Entrypoint, ...monitor])}.join('\\0') + '\\0';
+            const matches = fs.readdirSync('/proc').filter(p => {
+                if (!/^[0-9]+$/.test(p) || +p <= 1 || +p === process.pid) return false;
+                return fs.readFileSync('/proc/' + p + '/cmdline', 'utf8') === expected;
+            });
+            if (matches.length !== 1) throw Error('Expected one test monitor');
+            process.kill(+matches[0], 'SIGKILL');
+            console.log(matches[0]);
+        `);
+        assert.ok(Number(pid) > 1, 'Monitor did not receive SIGKILL');
+        const deadline = Date.now() + 30000;
+        do {
+            const after = inspect();
+            if (after.State.Status === 'running' && after.RestartCount === 1) {
+                assert.notEqual(after.State.StartedAt, before.State.StartedAt);
+                console.log('Docker restarted the same container after monitor SIGKILL.');
+                return;
+            }
+            await Bun.sleep(250);
+        } while (Date.now() < deadline);
+        throw Error('Docker did not restart the monitor');
+    }
     const run = (...args: string[]) => compose('run', '--pull', 'never', '--rm', '-T', 'monitor', ...args);
     const exec = (...args: string[]) => compose('exec', '-T', 'monitor', ...entrypoint, ...args);
     function restore(release: ReturnType<typeof prepare>, name: 'rollback' | 'recovery') {
@@ -171,7 +206,7 @@ function deployment(cleanup: DisposableStack, emulator: ReturnType<typeof option
         const location = { state: join(env.STORE_STATE, 'store'), data: join(env.STORE_DATA, 'store') };
         return { id: start(release), location };
     }
-    return { state, data, backups, prepare, start, stop, observed, restart, restore, run, exec };
+    return { state, data, backups, prepare, start, stop, observed, restart, interrupt, restore, run, exec };
 }
 
 export async function verifyDeployment(base: RevisionSnapshot, left: RevisionSnapshot, right: RevisionSnapshot) {
@@ -254,8 +289,14 @@ export async function verifyDeployment(base: RevisionSnapshot, left: RevisionSna
     assert.equal(copy('right'), 'Copied revisions: 0. Complete heads: 2.');
     app.exec('backup', ...store, 'copy', '--backup-dir', '/backups/recovery');
     const later = contents(recoveryCopy);
-    app.restart(id);
+    await app.interrupt(id);
     await app.observed(3, 2);
+    assert.deepEqual(contents(live), final);
+    assert.deepEqual(receipt(left), legacy);
+    assert.deepEqual(receipt(right), saved);
+    assert.equal(copy('right'), 'Copied revisions: 0. Complete heads: 2.');
+    app.restart(id);
+    await app.observed(3, 3);
     const report = app.exec('check', ...store);
     assert.equal(app.exec('check', '/backups/recovery/copy'), report);
     assert.deepEqual(receipt(right), saved);

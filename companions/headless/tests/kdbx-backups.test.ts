@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { generateIdentity, identity, nonce, type Identity } from '@keewebx/crypto';
 import type { Pair } from '@keewebx/p2p/pairing';
 import { ownerTag } from '@keewebx/sync/catalog';
-import { initStore, openStore, storeStatus, storeVaultHistory } from '../src';
+import { checkStore, initStore, openStore, storeReceipt, storeStatus, storeVaultHistory } from '../src';
+import { openProfile } from '../src/profile';
 import { saveCatalogCopy } from '../src/catalog-backup';
 import { publishKdbx } from '../src/files';
 import { kdbxBackups, KdbxBackupError, type KdbxBackup } from '../src/kdbx-backups';
@@ -60,6 +61,57 @@ function fixture() {
 }
 
 const read = (path: string) => Uint8Array.from(readFileSync(path)).buffer;
+
+for (const stage of ['receiving', 'before-commit', 'before-rename', 'before-confirm']) {
+    test('Headless resumes after SIGKILL at ' + stage + ' without losing or duplicating a version', async () => {
+        const root = mkdtempSync(join(realpathSync(tmpdir()), 'catalog-restart-'));
+        const directory = join(root, 'store'), backups = join(root, 'backups');
+        const file = join(backups, 'Travel.kdbx');
+        const input = join(root, 'incoming.kdbx');
+        const secret = nonce();
+        function deliver(point: string) {
+            const child = Bun.spawnSync([process.execPath, '--no-install', join(import.meta.dir, 'interrupt-catalog.ts'),
+                root, point], { stdin: Buffer.from(JSON.stringify({ offer, secret })), timeout: 10000 });
+            expect(child.stderr.toString()).toBe('');
+            if (point === 'confirmed') expect(child.exitCode).toBe(0);
+            else expect(child.signalCode).toBe('SIGKILL');
+            expect(child.stdout.toString()).toBe(point);
+        }
+        try {
+            initStore(directory);
+            await openProfile(join(root, 'profile'), true);
+            const { local: sender } = await openProfile(join(root, 'sender'), true);
+            const id = await ownerTag({ key: sender.publicKey, secret }, offer.id);
+            writeFileSync(input, Buffer.from(first));
+            deliver('confirmed');
+            const [base] = (await storeVaultHistory(directory, id)).heads;
+            const original = await storeReceipt(directory, id, base);
+            writeFileSync(input, Buffer.from(second));
+            deliver(stage);
+            const published = stage === 'before-confirm';
+            const committed = published || stage === 'before-rename';
+            expect(read(file)).toEqual(published ? second : first);
+            expect((await kdbx.inspect(read(file))).title).toBe(published ? 'Second' : 'First');
+            // Use the normal startup path, including SQLite rollback, before any redelivery.
+            const reopened = openStore(directory);
+            reopened.close();
+            expect((await checkStore(directory)).revisions).toBe(committed ? 2 : 1);
+            const [previous] = (await storeVaultHistory(directory, id)).heads;
+            const receipt = await storeReceipt(directory, id, previous);
+            expect(previous === base).toBe(!committed);
+            deliver('confirmed');
+            const [latest] = (await storeVaultHistory(directory, id)).heads;
+            expect(latest).not.toBe(base);
+            if (committed) expect(latest).toBe(previous);
+            expect(await storeReceipt(directory, id, previous)).toEqual(receipt);
+            expect(await storeReceipt(directory, id, base)).toEqual(original);
+            expect(await storeVaultHistory(directory, id)).toEqual({ heads: [latest], missing: [], pending: [] });
+            expect((await checkStore(directory)).revisions).toBe(2);
+            expect(read(file)).toEqual(second);
+            expect(await kdbx.inspect(read(file))).toMatchObject({ title: 'Second', history: ['First'] });
+        } finally { rmSync(root, { recursive: true }); }
+    }, 35000);
+}
 
 test('a restarted node advances the same KDBX across a rename and retains both SQLite revisions', async () => {
     using env = fixture();
