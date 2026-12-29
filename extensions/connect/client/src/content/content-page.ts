@@ -1,4 +1,4 @@
-import { getNextFormPasswordInput, setInputText } from './form-fill';
+import { isFillableInput, getNextFormPasswordInput, setInputText } from './form-fill';
 import { findUnambiguousLoginInput, isFillable } from './desktop-form-target';
 import {
     ContentScriptMessage,
@@ -63,6 +63,7 @@ if (!window.kwAutofillInstalled) {
                 autoSelected = true;
             }
 
+            if (!isFillableInput(input)) return;
             const password = input.type === 'password' ? undefined : getNextFormPasswordInput(input);
             const nextCommand = input.type === 'password' ? 'submit-password'
                 : password ? 'submit-username-password' : 'submit-username';
@@ -83,7 +84,7 @@ if (!window.kwAutofillInstalled) {
                 return;
             }
 
-            if (!text) {
+            if (!isFillableInput(input) || !text) {
                 return;
             }
 
@@ -94,17 +95,20 @@ if (!window.kwAutofillInstalled) {
                 if (input !== target.input || !isFillable(input) || (password &&
                     (!target.password || !isFillable(target.password) || getNextFormPasswordInput(input) !== target.password))) return;
             }
+            const expected = password ? getNextFormPasswordInput(input) : undefined;
+            if (password && !isFillableInput(expected ?? null)) return;
             setInputText(input, text);
 
             const form = input.form;
 
             if (password) {
                 input = getNextFormPasswordInput(input);
-                if (!input || (target && (input !== target.password || !isFillable(input)))) {
+                if (!input || input !== expected || !isFillableInput(input) || (target && (input !== target.password || !isFillable(input)))) {
                     return;
                 }
 
                 input.focus();
+                if (document.activeElement !== input || !isFillableInput(input)) return;
                 setInputText(input, password);
             }
 
