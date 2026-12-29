@@ -29,7 +29,7 @@ function isPublicRoot(value) {
 }
 /** @param {string} setting */
 function trustRoots(setting, fallback = '{}') {
-    const keys = JSON.parse(process.env[setting] ?? fallback);
+    const keys = JSON.parse(process.env[setting] || fallback);
     if (!keys || Array.isArray(keys) || typeof keys !== 'object' ||
         Object.entries(keys).some(([id, key]) => !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
             !isPublicRoot(key))) {
