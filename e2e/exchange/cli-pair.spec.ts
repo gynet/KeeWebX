@@ -19,6 +19,9 @@ const vaultName = 'Empty fixture';
 const deviceName = 'Headless';
 const localAlias = 'Personal backup node';
 const browserName = 'Test browser';
+// An enabled browser keeps trying to find a stopped peer. A paused sync or an
+// offline browser would not exercise the reconnect path.
+const unavailablePeer = /^(disconnected|discovering|connecting|failed)$/;
 const deliveryEvents = new Set([
     'discovery.started', 'webrtc.direct', 'webrtc.relay', 'peer.online', 'peer.offline',
     'snapshot.saved', 'snapshot.unchanged', 'snapshot.confirmed'
@@ -410,8 +413,16 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     await cli.expectDeliverySince(beforeBackup);
     await cli.stop();
     cli.checkBackup();
-    await expect(status).toHaveAttribute('data-presence', /^(disconnected|connecting)$/, { timeout: 45_000 });
-    await expect(status).toHaveText('Offline');
+    // Read the state and its label together, even if discovery retries between polls.
+    await expect(async () => {
+        const current = await status.evaluate(el => [el.getAttribute('data-presence'), el.textContent?.trim()]);
+        expect([
+            ['disconnected', 'Not connected'],
+            ['discovering', 'Discovering…'],
+            ['connecting', 'Connecting…'],
+            ['failed', 'Connection failed']
+        ]).toContainEqual(current);
+    }).toPass({ timeout: 45_000 });
     await expect(devices.getByText('0 of 1 online', { exact: true })).toBeVisible();
 
     // A fresh app session must resume the saved grant before Mesh is ever opened.
@@ -437,12 +448,13 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
         await second.suspend(async () => {
             const started = Date.now();
             // One browser heartbeat interval (25s), a missing reply (12s) and 8s scheduling slack.
-            await expect(homeBackup).toHaveAttribute('data-presence', 'disconnected', { timeout: 45_000 });
+            await expect(homeBackup).toHaveAttribute('data-presence', unavailablePeer, { timeout: 45_000 });
             console.log('Detected suspended peer in ms', Date.now() - started);
             await expect(homeBackup).toHaveAttribute('data-backup', 'confirmed');
             // Keep the process paused beyond the node's 45-second sleep threshold.
             await page.waitForTimeout(Math.max(0, 50_000 - (Date.now() - started)));
-            await expect(homeBackup).not.toHaveAttribute('data-presence', 'online');
+            await expect(homeBackup).toHaveAttribute('data-presence', unavailablePeer);
+            await expect(homeBackup).toHaveAttribute('data-backup', 'confirmed');
         });
         await confirmedAtHome();
         checkInitialExport();
