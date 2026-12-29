@@ -1,7 +1,9 @@
 :root {
     /* Match floatingFrame's inset and viewport margin. Notices outside the
        vault shell clear the same toolbar frame. */
-    --toolbar-frame: calc(var(--kx-hit) + 2 * (var(--kx-space-1) + 1px));
+    --toolbar-padding: var(--kx-space-1);
+    --toolbar-border: 1px;
+    --toolbar-frame: calc(var(--kx-hit) + 2 * (var(--toolbar-padding) + var(--toolbar-border)));
     --toolbar-margin: 6px;
 }
 /* Both hosts are fixed stacking contexts. Blur the backing layer only:
@@ -27,8 +29,8 @@
     align-items: center;
     width: max-content;
     max-width: calc(100% - 2 * var(--toolbar-margin));
-    padding: var(--kx-space-1);
-    border: 1px solid var(--kx-line);
+    padding: var(--toolbar-padding);
+    border: var(--toolbar-border) solid var(--kx-line);
     border-radius: var(--kx-radius-card);
     background: var(--kx-window, var(--kx-bg));
     box-shadow: var(--kx-window-shadow, var(--kx-shadow-menu));

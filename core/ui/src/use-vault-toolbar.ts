@@ -10,10 +10,10 @@ function preference(key: string): unknown {
     catch { return null; }
 }
 
-/** Padding plus border on one side of the bar, as the stylesheet computes it. */
+/** Use the floating frame even when the sidebar removes the padding and border. */
 function barInset(bar: HTMLElement): number {
     const style = getComputedStyle(bar);
-    return (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.borderLeftWidth) || 0);
+    return parseFloat(style.getPropertyValue('--toolbar-padding')) + parseFloat(style.getPropertyValue('--toolbar-border'));
 }
 
 function save(key: string, value: unknown) {
