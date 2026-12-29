@@ -239,9 +239,10 @@ function LegacyDevices({ directory, enabled, draft, create }: {
 }) {
     const [status, setStatus] = useState<'ready' | 'creating' | 'failed'>('ready');
     const ownerHint = useId();
+    const title = <strong>{t('Device Sync · Deprecated')}</strong>;
     if (!canCreateMeshWithBackup(directory)) return <div class="device-sync__role">
-        <strong>{t('Linked devices without a Mesh')}</strong>
-        <small class="muted">{t('These devices can still sync. Adding another device requires a new network.')}</small>
+        {title}
+        <small class="muted">{t('Existing devices can still sync outside Mesh. Adding a device requires a new network.')}</small>
     </div>;
     const createMesh = async () => {
         if (status === 'creating') return;
@@ -250,7 +251,7 @@ function LegacyDevices({ directory, enabled, draft, create }: {
         catch { setStatus('failed'); }
     };
     return <div class="device-sync__role device-sync__upgrade">
-        <strong>{t('Invite another device')}</strong>
+        {title}
         <OwnerChoice id={ownerHint} />
         <small class="muted">{t('Only this device will stay linked to your existing Headless backup.')}</small>
         <button type="button" class="pill pill--primary" disabled={!enabled || draft || status === 'creating'}
@@ -400,7 +401,10 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
         {draft && !networkOpen && <small role="status">{t('Save your changes to use these settings for sync.')}</small>}
     </div>;
     const directory = <>
-        {!enabled && canManageDevices && canSetup && !list.length && <p class="muted">{t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}</p>}
+        {!enabled && canManageDevices && canSetup && !list.length && <p class="muted">
+            <strong>{t('Mesh (Beta)')}</strong>{' '}
+            {t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}
+        </p>}
         {devices}
         {canManageDevices && showSetup && !list.length && <DeviceListHelp retry={retry} />}
         {!canManageDevices && <p>{t('Device setup is unavailable in this session.')}</p>}
@@ -443,7 +447,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
         </Card>
         {leave}
         <HeadlessInfo />
-        <small class="muted">{versionLabel}</small>
+        <small class="muted">{t('Mesh (Beta)')} · {versionLabel}</small>
     </>;
     const vaults = <>
         {recovery}

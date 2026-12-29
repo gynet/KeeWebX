@@ -140,6 +140,15 @@ async function denyOrigin() {
     await expect(fetch(origin + '/next.html')).rejects.toThrow();
 }
 
+async function reloadOffline(page: Page, browserName: string) {
+    // Deny even service-worker requests. WebKit's offline emulation aborts
+    // navigation before a fetch handler can return a response, even on localhost.
+    await denyOrigin();
+    if (browserName !== 'webkit') await page.context().setOffline(true);
+    await page.reload();
+    expect(await page.evaluate(() => navigator.onLine)).toBe(browserName === 'webkit');
+}
+
 for (const prefix of ['', '/nested']) test(`redirected demo cache survives repeated homepage navigation at ${prefix || '/'}`, async ({ page }) => {
     await page.goto(origin + prefix + '/next.html');
     await shell(page, prefix + '/next.html');
@@ -306,7 +315,29 @@ test('the default app and demo recover while a Classic vault is still open', asy
     }
 });
 
-test('an app update retains encrypted data and unlocks offline', async ({ page, context }) => {
+test('app updates keep Mesh enabled or disabled across successive releases', async ({ page }) => {
+    await page.goto(origin + '/next.html');
+    await shell(page);
+    await page.reload();
+    const mesh = page.getByRole('button', { name: 'Mesh', exact: true });
+    const toggle = page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
+    const back = page.getByRole('button', { name: 'Back', exact: true });
+    for (const enabled of [true, false]) {
+        await mesh.click();
+        await expect(toggle).toBeChecked({ checked: !enabled });
+        await toggle.setChecked(enabled);
+        await back.click();
+        workerRevision++;
+        await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r!.update()));
+        await page.locator('#apply-app-update').click();
+        await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', String(workerRevision));
+        await mesh.click();
+        await expect(toggle).toBeChecked({ checked: enabled });
+        await back.click();
+    }
+});
+
+test('an app update retains encrypted data and unlocks offline', async ({ page, browserName }) => {
     const entryPoint = '/next.html';
     await page.goto(origin + entryPoint);
     await shell(page, entryPoint);
@@ -328,11 +359,17 @@ test('an app update retains encrypted data and unlocks offline', async ({ page, 
     await expect(page.locator('.entry-editor').getByLabel('Notes', { exact: true })).toHaveValue('Unsaved update draft');
     await page.locator('.entry-editor').getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: 'Lock', exact: true }).click();
-    await expect(page.locator('#apply-app-update')).toBeEnabled();
+    // Lock selects the recent vault. Never interrupt its password form with an update.
+    await expect(page.locator('#password')).toBeVisible();
+    await expect(page.locator('#apply-app-update')).toHaveCount(0);
     await unlock(page);
     await expect(page.getByRole('complementary', { name: 'App update', exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { beforeUpdate?: boolean }).beforeUpdate)).toBe(true);
     await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(page.locator('#password')).toBeVisible();
+    await expect(page.locator('#apply-app-update')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Cancel unlock', exact: true }).click();
+    await expect(page.locator('#password')).toHaveCount(0);
     await expect(page.locator('#apply-app-update')).toBeEnabled();
     const saved = await encryptedRecords(page);
     expect(saved).not.toEqual(before);
@@ -344,15 +381,13 @@ test('an app update retains encrypted data and unlocks offline', async ({ page, 
     await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r!.waiting))).toBe(false);
     const names = await page.evaluate(() => caches.keys());
     expect(names.filter(name => name.startsWith('keewebx-shell-'))).toHaveLength(1);
-    await denyOrigin();
-    await context.setOffline(true);
-    await page.reload();
+    await reloadOffline(page, browserName);
     await unlock(page);
     await page.locator('.entry-row').filter({ hasText: title }).click();
     await expect(page.locator('.entry-notes')).toContainText('Unsaved update draft');
 });
 
-test('a failed New asset update keeps the old offline shell and encrypted vault', async ({ page, context }) => {
+test('a failed New asset update keeps the old offline shell and encrypted vault', async ({ page, browserName }) => {
     await page.goto(origin + '/next.html');
     await shell(page);
     await openFile(page);
@@ -378,9 +413,7 @@ test('a failed New asset update keeps the old offline shell and encrypted vault'
     expect(state).toBe('redundant');
     expect(await page.evaluate(() => caches.keys())).toEqual(names);
     expect(await encryptedRecords(page)).toEqual(before);
-    await denyOrigin();
-    await context.setOffline(true);
-    await page.reload();
+    await reloadOffline(page, browserName);
     await expect(page.locator('meta[name=offline-test-revision]')).toHaveAttribute('content', '0');
     await unlock(page);
 });

@@ -14,6 +14,8 @@ concurrency:
 jobs:
   # Playwright 1.59 supports Ubuntu 24.04; keep browser runners off moving latest.
   e2e-embedded-vault:
+    needs: typecheck
+    if: needs.typecheck.outputs.connect != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -41,6 +43,8 @@ jobs:
           retention-days: 7
 
   e2e-registered-storage:
+    needs: typecheck
+    if: needs.typecheck.outputs.web != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -80,15 +84,28 @@ jobs:
       # Exercise Headless profiles on the same runtime that builds the CLI.
       - uses: ./.github/actions/storage-tools
       - run: bun run test
-      - run: bun run build
+      # The test command already built the database in this job.
+      - run: bun run check:boundaries && bun run --filter @keewebx/ui build
       - name: Validate KDBX XML and open edited files in KeePassXC
         uses: ./.github/actions/check-kdbx
 
   typecheck:
     runs-on: ubuntu-24.04
+    outputs:
+      web: ${{ steps.scope.outputs.web }}
+      client: ${{ steps.scope.outputs.client }}
+      connect: ${{ steps.scope.outputs.connect }}
+      core: ${{ steps.scope.outputs.core }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Select browser suites for this change
+        id: scope
+        env:
+          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun scripts/test-changed.ts --ci
       - run: bun install --frozen-lockfile
       - run: bun run --filter @keewebx/db build
       - name: Type-check webpack and ESLint configs
@@ -116,6 +133,8 @@ jobs:
         run: bunx tsc --noEmit
 
   e2e-mesh-turn:
+    needs: typecheck
+    if: needs.typecheck.outputs.web != 'false'
     name: KeeWebX Mesh / TURN reconnect
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -148,6 +167,8 @@ jobs:
           bunx playwright test -c e2e/sync-turn.playwright.config.ts
 
   e2e-theme-directory:
+    needs: typecheck
+    if: needs.typecheck.outputs.web != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -164,6 +185,8 @@ jobs:
       - run: node e2e/extension-directory/signed-themes.mjs
 
   e2e-extension:
+    needs: typecheck
+    if: needs.typecheck.outputs.client != 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -184,6 +207,8 @@ jobs:
           retention-days: 7
 
   e2e-full-chain-chromium:
+    needs: typecheck
+    if: needs.typecheck.outputs.connect != 'false'
     # Full-chain autofill regression guard for Chromium. Drives the
     # COMPLETE runCommand chain via chrome.action.onClicked.dispatch
     # (a public chrome.events.Event API), including the encrypted
@@ -215,6 +240,8 @@ jobs:
           retention-days: 7
 
   e2e-full-chain-firefox:
+    needs: typecheck
+    if: needs.typecheck.outputs.connect != 'false'
     # Full-chain autofill regression guard for Firefox. Uses Selenium
     # + geckodriver because Playwright's bundled Firefox enforces xpi
     # signature verification (our dev xpi is unsigned). Drives
@@ -283,6 +310,8 @@ jobs:
         run: cat /tmp/dev-server.log || true
 
   e2e-new-interface-connect:
+    needs: typecheck
+    if: needs.typecheck.outputs.connect != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -394,6 +423,8 @@ jobs:
           retention-days: 7
 
   e2e-new-interface-core:
+    needs: typecheck
+    if: needs.typecheck.outputs.core != 'false'
     # Full New core coverage, including database/CRUD/save regressions.
     # The matching config serves built files only and remains fully headless.
     runs-on: ubuntu-24.04
@@ -470,6 +501,8 @@ jobs:
           retention-days: 7
 
   e2e-classic-upgrade:
+    needs: typecheck
+    if: needs.typecheck.outputs.connect != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -501,6 +534,8 @@ jobs:
             bunx playwright test -c e2e/client-extension/new-interface.playwright.config.ts --grep 'pairing survives'
 
   e2e-messageport-webkit:
+    needs: typecheck
+    if: needs.typecheck.outputs.connect != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     permissions:

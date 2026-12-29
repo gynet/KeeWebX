@@ -19,7 +19,7 @@ mock.module('storage', () => ({ Storage: { cache: { io } } }));
 const { addDevice, devices, findDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
     clearRemoval, deviceDirectory, grantSecret, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
     storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity,
-    canCreateMeshWithBackup, createMeshWithBackup } = await import('../store');
+    canCreateMeshWithBackup, createMeshWithBackup, hasLegacyLinks } = await import('../store');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
 const { rosterSync } = await import('../roster-sync');
 const { acknowledgeJoinRequest, admitApplicant, cancelJoin, decideJoin, deliveredJoin, readJoinEntries,
@@ -351,8 +351,28 @@ test('only the stored owner role permits removing a member, even for a peer with
     expect(db.notices()).toEqual([]);
 });
 
+test('the deprecated shortcut only appears for an existing legacy directory and never writes', async () => {
+    const fresh = profile();
+    expect(await hasLegacyLinks()).toBe(false);
+    expect(fresh.writes()).toBe(0);
+    const old = profile(peer);
+    expect(await hasLegacyLinks()).toBe(true);
+    expect(old.writes()).toBe(0);
+    expect((await deviceDirectory()).network.role).toBe('legacy');
+    const writes = old.writes();
+    expect(await hasLegacyLinks()).toBe(true);
+    expect(old.writes()).toBe(writes);
+    for (const role of ['owner', 'member'] as const) {
+        const modern = profile(peer);
+        modern.join(role, owner.key);
+        expect(await hasLegacyLinks()).toBe(false);
+        expect(modern.writes()).toBe(0);
+    }
+});
+
 test('missing membership cannot turn a modern directory into a legacy pairing', async () => {
     const db = profile({ ...owner, ownerKey: owner.key, networkId: nonce() }, member);
+    expect(await hasLegacyLinks()).toBe(false);
     await expect(deviceDirectory()).rejects.toThrow('missing membership');
     await expect(removeDevice(member, current)).rejects.toThrow('missing membership');
     await expect(addDevice(otherMember, current)).rejects.toThrow('stale pairing');
@@ -397,6 +417,7 @@ test('upgrading a single legacy Headless link preserves grants and allows a new 
     await expect(addDevice({ ...phone, networkId: directory.network.networkId }, current, undefined,
         directory.network)).rejects.toThrow('owner required');
     await createMeshWithBackup(directory, current);
+    expect(await hasLegacyLinks()).toBe(false);
     const upgraded = await deviceDirectory();
     expect(upgraded.network).toMatchObject({ phase: 'joined', role: 'owner', ownerKey: browser.publicKey,
         revision: directory.network.revision + 1 });

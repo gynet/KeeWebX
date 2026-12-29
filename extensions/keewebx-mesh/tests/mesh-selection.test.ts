@@ -36,7 +36,7 @@ mock.module('../store', () => ({
 mock.module('app/i18n', () => ({ t: (key: string) => key }));
 mock.module('app/vault-location', () => ({ vaultDisplayName: () => '' }));
 const { runtime } = await import('../runtime');
-const { checkLocalFileChange } = await import('../vault-sync-method');
+const { checkLocalFileChange, meshSelection } = await import('../vault-sync-method');
 const pauseVault = spyOn(runtime(app), 'pauseVault');
 
 beforeEach(() => {
@@ -47,6 +47,9 @@ beforeEach(() => {
 });
 
 test('one selected device prevents linking, including during a global pause', async () => {
+    expect(await meshSelection.read(work.id)).toBe(true);
+    expect(await meshSelection.read(travel.id)).toBe(false);
+    await expect(meshSelection.read('unavailable')).rejects.toThrow('storage');
     await expect(checkLocalFileChange(app, work, true, () => true)).rejects.toThrow('Stop syncing');
     await checkLocalFileChange(app, travel, true, () => true);
     expect(pauseVault).not.toHaveBeenCalled();

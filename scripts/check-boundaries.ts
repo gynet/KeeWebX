@@ -72,6 +72,7 @@ const allowed: Record<Name, readonly Name[]> = {
 const appHelpers = new Set([
     'app-preferences', 'compare-backups', 'confirm-database-password', 'database-details', 'database-file-accept',
     'extension-host/panel-contribution', 'extension-host/sync-contribution', 'extension-host/sync-history', 'extension-host/vault-sync',
+    'extension-host/library-contribution', 'extension-host/storage-contribution',
     'i18n', 'pending-drafts', 'pending-operations', 'prompt-dialog', 'provider-preferences',
     'vault-conflicts', 'vault-location', 'vault-sync-host', 'version-history'
 ]);
@@ -192,7 +193,13 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
         if (!entry || request !== entry.request) return 'Use the public extension package entry point';
         if (entry.role === 'server') return 'Only the Connect frontend may import the Connect server';
         if (entry.role === 'sync' && from !== syncHost) return 'Use the registered KeeWebX Mesh contribution';
-        if (source.name === 'ui') return;
+        if (source.name === 'ui') {
+            if (from.startsWith('core/ui/src/') && !from.startsWith('core/ui/src/extension-host/') &&
+                entry.role !== 'contract' && entry.role !== 'storage') {
+                return 'Bind extension UI in extension-host before using it in a page';
+            }
+            return;
+        }
         if (source.name === 'vault' && (entry.role === 'storage' || entry.role === 'contract')) return;
         if (source.entries && entry.role === 'contract') return;
     }
@@ -203,6 +210,9 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
     if (!allowed[source.name].includes(target.name)) return `${source.name} must not import ${target.name}`;
     if (source.entries && target.name === 'ui') {
         const helper = to.slice('core/ui/src/'.length).replace(/\.tsx?$/, '');
+        if ((helper === 'extension-host/library-contribution' || helper === 'extension-host/storage-contribution') && !typeOnly(node)) {
+            return 'Import this host contract as a type';
+        }
         if (!appHelpers.has(helper) || request !== 'app/' + helper) return 'Use an approved app/* helper';
     }
 }

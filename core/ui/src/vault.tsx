@@ -39,7 +39,7 @@ import { useVaultSyncEnabled, VaultDeviceStatus } from './extension-host/vault-s
 import type { SyncVaultTarget } from './extension-host/sync-contribution';
 import { useVaultIndicators } from './vault-indicators';
 import { VaultPicker } from './vault-picker';
-import { webDavSyncFailed } from '@keewebx/webdav';
+import { vaultStorage } from './extension-host/storage-runtime';
 import { Notes } from './notes';
 import { safeWebsiteUrl } from './website-url';
 import { prepareOtpDraft } from 'comp/app/entry-otp';
@@ -70,7 +70,6 @@ import { useVaultToolbar } from './use-vault-toolbar';
 import { VaultToolbar } from './vault-toolbar';
 import { writableCreationGroup } from './creation-target';
 import { localVaultLocation, vaultLocationIcon } from './vault-location';
-import { LocalFileLink } from '@keewebx/linked-local-file';
 
 
 const SYNC_LABELS: Record<string, string> = {
@@ -279,7 +278,7 @@ export function Vault(props: {
             await saveVault(model, file);
             if (file.active && (file.dirty || file.modified)) throw new Error(t('Changes are still pending. Keep this vault open and retry saving.'));
         } catch (error) {
-            if (!startedSave || !webDavSyncFailed(file)) setNavigationError(error instanceof Error ? error.message : t('Could not save this vault.'));
+            if (!startedSave || !vaultStorage.hasSaveNotice(file)) setNavigationError(error instanceof Error ? error.message : t('Could not save this vault.'));
         }
         finally { finish(); setSaving(current => current.filter(id => id !== file.id)); }
     };
@@ -501,7 +500,7 @@ export function Vault(props: {
                 </div>
                 <div id="vault-sidebar-content" class="side__content">
                 {allFiles.length === 1 &&
-                    <LocalFileLink key={allFiles[0].id} model={model} file={allFiles[0]} showDeviceStatus={syncEnabled} />}
+                    <vaultStorage.local.Link key={allFiles[0].id} model={model} file={allFiles[0]} showDeviceStatus={syncEnabled} />}
                 {allFiles.length > 1 && <section class="open-vaults" aria-label={t('Open vaults')}>
                     {allFiles.map(file => {
                         const state = fileSyncState(file);
@@ -521,7 +520,7 @@ export function Vault(props: {
                                 <button type="button" aria-disabled={saving.includes(file.id)} onClick={() => void saveFile(file)} aria-label={t('Save {}', vaultLabel(file))}>{t('Save database')}</button>
                                 <button type="button" onClick={() => { closeNavigation(); props.onCloseVault?.(file); }} aria-label={t('Close {}', vaultLabel(file))}>{t('Close database')}</button>
                             </EntryActions>
-                            {scopeId === file.id && <LocalFileLink model={model} file={file} showDeviceStatus={syncEnabled} />}
+                            {scopeId === file.id && <vaultStorage.local.Link model={model} file={file} showDeviceStatus={syncEnabled} />}
                         </div>;
                     })}
                 </section>}

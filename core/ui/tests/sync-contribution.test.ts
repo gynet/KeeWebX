@@ -6,7 +6,9 @@ const host = await import('../src/extension-host/vault-sync');
 const provider = host.vaultSync!;
 
 test('the app binds the bundled provider through one stable set of hooks and UI slots', () => {
-    expect(provider.extension.id).toBe('core.device-sync');
+    expect(provider.extension.id).toBe('core.mesh');
+    expect(provider.extension.name).toBe('Mesh');
+    expect(provider.listingTitle).toBe('Mesh (Beta)');
     expect(provider.apiVersion).toBe(1);
     expect(Object.isFrozen(provider)).toBe(true);
     expect(Object.isFrozen(provider.extension)).toBe(true);
@@ -42,10 +44,13 @@ test('the host rejects incompatible versions, mismatched routes and incomplete p
         host.syncExtensionId, { ...provider, ...changes } as SyncContribution<typeof host.syncExtensionId>
     );
     expect(() => register({ apiVersion: 2 })).toThrow('version');
-    for (const changes of [{ kind: 'theme' }, { id: 'core.other' }, { name: '  ' }]) {
+    for (const changes of [{ kind: 'theme' }, { id: 'core.device-sync' }, { id: 'core.other' }, { name: '  ' }]) {
         expect(() => register({ extension: { ...provider.extension, ...changes } })).toThrow('metadata');
     }
+    expect(register({ LegacyEntry: undefined }).LegacyEntry).toBeUndefined();
+    expect(() => register({ LegacyEntry: true })).toThrow('LegacyEntry');
     for (const [name, value] of Object.entries(provider)) {
+        if (name === 'LegacyEntry') continue;
         if (typeof value === 'function') expect(() => register({ [name]: undefined })).toThrow(name);
     }
 });

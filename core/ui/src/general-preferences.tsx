@@ -7,7 +7,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { waitForSync } from 'comp/app/vault-files';
 import { beginPendingOperation, waitForPendingOperations } from './pending-operations';
 import { savePendingDrafts } from './pending-drafts';
-import { webDavSyncFailed } from '@keewebx/webdav';
+import { vaultStorage } from './extension-host/storage-runtime';
 import { t } from './i18n';
 import './general-preferences.css';
 
@@ -91,7 +91,7 @@ export function GeneralPreferences({ model }: { model: AppModel }) {
                 } catch {
                     check(false);
                     needsRetry = true;
-                    if (!webDavSyncFailed(file)) results.push(t('{}: could not synchronize. Your changes remain open; retry when ready.', file.name));
+                    if (!vaultStorage.hasSaveNotice(file)) results.push(t('{}: could not synchronize. Your changes remain open; retry when ready.', file.name));
                 }
             }
             if (current()) {

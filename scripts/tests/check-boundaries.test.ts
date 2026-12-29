@@ -76,6 +76,21 @@ test('workspace exports resolve to the right owner and nested packages are visit
     expect(result).toEqual({ errors: [], checked: 16 });
 });
 
+test('only the host binds provider UI and providers import host interfaces as types', () => {
+    const { errors } = check({
+        'core/ui/src/extension-host/bundled-panels.ts': "import '@keewebx/themes'; import '@keewebx/webdav'",
+        'core/ui/src/extension-host/storage-contribution.ts': '',
+        'core/ui/src/extension-host/library-contribution.ts': '',
+        'core/ui/src/unlock.ts': "import '@keewebx/webdav'; import '@keewebx/linked-local-file/contract'",
+        'extensions/webdav/index.ts': "import type { RemoteStorage } from 'app/extension-host/storage-contribution'",
+        'extensions/themes/index.ts': "import 'app/extension-host/library-contribution'"
+    });
+    expect(errors.sort()).toEqual([
+        'core/ui/src/unlock.ts:1: Bind extension UI in extension-host before using it in a page (@keewebx/webdav)',
+        'extensions/themes/index.ts:1: Import this host contract as a type (app/extension-host/library-contribution)'
+    ]);
+});
+
 test('the browser extension cannot import the native WebRTC implementation', () => {
     const { errors } = check({ 'extensions/keewebx-mesh/index.ts': "import '@keewebx/p2p/headless'" });
     expect(errors).toEqual([

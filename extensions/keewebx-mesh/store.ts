@@ -247,6 +247,26 @@ function directoryNetwork(value: unknown, list: Device[]) {
     return network;
 }
 
+// Listing extensions must not adopt a pre-Mesh directory, create an identity
+// or expose peer names and secrets to the host.
+export async function hasLegacyLinks() {
+    const io = await openCache();
+    return new Promise<boolean>((resolve, reject) => {
+        const tx = io.beginTransaction('readonly');
+        const store = tx.objectStore('files');
+        let found = false;
+        const abort = watchFileTransaction(tx, () => resolve(found), reject);
+        const read = requestReader(() => {}, abort);
+        read(store.get(membershipKey), value => {
+            if (value !== undefined && readDeviceNetwork(value).role !== 'legacy') return;
+            read(store.get(devicesKey), (list: Device[] = []) => {
+                validateDeviceList(list);
+                found = list.length > 0 && list.every(legacyPeer);
+            });
+        });
+    });
+}
+
 // Read the profile and the roster on one IndexedDB snapshot. Older clients
 // stored only the roster. Adopt that set once without modifying its grants.
 export async function deviceDirectory({ includeRosterVersion = false } = {}): Promise<DeviceDirectory> {

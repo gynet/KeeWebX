@@ -1,41 +1,27 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { runtime } from './runtime';
-import { state } from './store';
-import { hasSyncRecord } from 'app/extension-host/sync-history';
+import { state, type VaultState } from './store';
+import type { SyncSelectionSource } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
 
-async function usesMesh(id: string) {
-    return (await state(id)).peers.some(peer => !peer.paused);
-}
-
 // A global pause keeps the vault's chosen sync method. Only releasing its
 // per-device grants makes the browser copy available for a new file link.
-export function useDeviceSelection(model: AppModel, id?: string, locked = false) {
-    const [selection, setSelection] = useState<{ id: string; selected: boolean | 'error' }>();
-    useEffect(() => {
-        if (!id) return;
-        let token = 0;
-        const read = () => {
-            const attempt = ++token;
-            const done = (selected: boolean | 'error') => {
-                if (attempt === token) setSelection({ id, selected });
-            };
-            void (locked ? hasSyncRecord(id) : usesMesh(id)).then(done, () => done('error'));
-        };
-        read();
-        const unsubscribe = !locked && runtime(model).subscribeSelection(read);
-        return () => { token++; if (unsubscribe) unsubscribe(); };
-    }, [model, id, locked]);
-    return !id ? false : selection?.id === id ? selection.selected : undefined;
+function usesMesh(record: VaultState): boolean {
+    return record.peers.some(peer => !peer.paused);
 }
+
+export const meshSelection: SyncSelectionSource = {
+    async read(id) { return usesMesh(await state(id)); },
+    subscribe(model, refresh) { return runtime(model).subscribeSelection(refresh); }
+};
 
 export async function checkLocalFileChange(model: AppModel, file: FileModel, linking: boolean,
     current: () => boolean) {
     const record = await state(file.id);
-    const selected = record.peers.some(peer => !peer.paused);
+    const selected = usesMesh(record);
     if (!current() || (!selected && !record.copyGrants?.length)) return;
     if (linking && selected) throw Error('Stop syncing this vault before linking a local file.');
     // An older build may have linked a vault with grants still attached.

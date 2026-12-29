@@ -76,7 +76,7 @@ Cross-site sync depends on your browser’s cookie policy and your server’s CO
 
 Change a password on your phone and use it on your laptop. **Mesh** syncs encrypted vaults between trusted devices using decentralized peer-to-peer (P2P) technology. Your data stays under your control. With Mesh, KeeWebX never stores your vault on its servers.
 
-**Headless** can keep encrypted backups on your own NAS or Mac mini. Both features are in testing and separate from the [stable 0.4 release](https://github.com/gynet/KeeWebX/releases/latest).
+KeeWebX 0.5 includes **Mesh (Beta)** as a built-in extension. Sync is off by default. Open **Mesh** to enable it. **Headless (Beta)** is a separate download that can keep encrypted backups on your own NAS or Mac mini. Keep an independent KDBX backup before trying either feature.
 
 <p align="center">
   <img src="screenshots/mesh-devices.png" width="67%" alt="The desktop Mesh panel shows an iPhone and a Headless Mac mini online">
@@ -84,11 +84,11 @@ Change a password on your phone and use it on your laptop. **Mesh** syncs encryp
   <img src="screenshots/mesh-sharing.png" width="26%" alt="On a phone, Family is shared with all members, Personal stays private and Travel goes to backup only">
 </p>
 
-[Try Mesh (Beta) →](https://beta.keewebx.app/app) · [Set up Mesh, check a backup and recover a vault](docs/mesh.md)
+[Try Mesh (Beta) →](https://keewebx.app/app) · [Set up Mesh, check a backup and recover a vault](docs/mesh.md)
 
 ### Try it with a test vault
 
-1. Open the Web Beta on two trusted devices. On a device you keep handy, like your phone, open **Mesh**, enable device sync and choose **Create network**. This device approves new members.
+1. Open KeeWebX 0.5 or later on two trusted devices. On a device you keep handy, like your phone, open **Mesh**, enable device sync and choose **Create network**. This device approves new members.
 2. Choose **Invite device**. On the other device, enable device sync and choose **Join existing network**. Scan the QR code or open the invitation file. If the codes match, select **Codes match. Connect** on the inviting device. Joining alone gives no access to private vaults.
 3. Create and save a new test vault in your phone’s browser. Under **Mesh → Vaults**, choose **Share with all members**. On your laptop, open **Available vaults**, select the vault and unlock it. Edit a sample entry, save it and check the change on your phone.
 
@@ -104,7 +104,7 @@ The network owner manages membership. Each vault’s original owner controls sha
 
 With all members selected, **Also share version history** lets you send earlier vault versions. Entry history already inside the KDBX travels with the file either way. Stopping sharing cannot recall copies already received.
 
-In **Mesh → Devices**, check **Linked devices** and **Local backups** separately. These devices don’t automatically join a Mesh. They have their own switches even when you choose **Private**.
+If you see **Device Sync · Deprecated**, open it to manage existing links. These devices don’t automatically join a Mesh. Check linked devices and local backups separately. They have their own switches even when you choose **Private**.
 
 ### Back up and recover a vault
 
@@ -115,11 +115,11 @@ Run [Headless Beta 16](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta
 
 ### Connections and relays
 
-Mesh uses discovery services to help devices find each other. Devices try a direct connection first. If that fails, an optional TURN relay can forward encrypted traffic. The relay does not store your vault. **KeeWebX Relay (Beta)** is available to browsers on the official [Beta site](https://beta.keewebx.app/app). For a self-hosted site, localhost, or a downloaded copy, [configure your own TURN server](docs/self-host.md#keewebx-mesh-on-restricted-networks) if needed.
+Mesh uses discovery services to help devices find each other. Devices try a direct connection first. If that fails, an optional TURN relay can forward encrypted traffic. The relay does not store your vault. **KeeWebX Relay (Beta)** is available to browsers on the official [Beta site](https://beta.keewebx.app/app). For the stable app, a self-hosted site, localhost, or a downloaded copy, [configure your own TURN server](docs/self-host.md#keewebx-mesh-on-restricted-networks) if needed.
 
 ## Run KeeWebX offline or self-host it
 
-Download the ZIP or TAR.GZ archive from the [latest stable release](https://github.com/gynet/KeeWebX/releases/latest). Stable 0.4 releases use the `keewebx-new-` prefix. Verify the matching SHA-256 checksum and extract the complete archive.
+Download the ZIP or TAR.GZ archive from the [latest stable release](https://github.com/gynet/KeeWebX/releases/latest). Stable releases use the `keewebx-new-` prefix. Verify the matching SHA-256 checksum and extract the complete archive.
 
 For **Beta testing**, choose a [pre-release](https://github.com/gynet/KeeWebX/releases) and download `keewebx-web-` for the browser or `keewebx-headless-` for your operating system and processor.
 

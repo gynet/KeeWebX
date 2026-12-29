@@ -1,5 +1,4 @@
-import { Storage } from 'storage';
-import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
+import { fileLinks } from './extension-host/file-links';
 import { vaultDisplayName } from './vault-location';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
@@ -14,7 +13,7 @@ import { hasPendingDrafts, savePendingDrafts, usePendingDraft } from './pending-
 import { t } from './i18n';
 import { PlaintextExport } from './plaintext-export';
 import { DatabasePasskey } from './database-passkey';
-import { WebDavSaveAs } from '@keewebx/webdav';
+import { vaultStorage } from './extension-host/storage-runtime';
 import { RegisteredStorageSettings } from './storage-extensions';
 import { DatabaseBackup } from './database-backup';
 import { DatabaseDetails } from './database-details';
@@ -84,7 +83,7 @@ export function DatabaseSettingsEditor({ model, file, onCancel, onClose }: { mod
             const data = await exportVault(file);
             access.assertOpen(epoch);
             if (!model.settings.canSaveTo) throw new Error('Export is disabled by the host.');
-            if (!file.storage && db === file.db) Storage[linkedFileStorage].rememberRevision(db, data, 'downloaded');
+            fileLinks.downloaded(file, db, data);
             const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
             const link = document.createElement('a');
             link.href = url;
@@ -137,5 +136,5 @@ export function DatabaseSettingsEditor({ model, file, onCancel, onClose }: { mod
         <DatabasePasskey key={file.id} model={model} file={file} />
         {message && <p role="status">{message}</p>}
     </form><DatabaseBackup key={file.id} model={model} file={file} disabled={busy || credentialBusy} />
-        <WebDavSaveAs model={model} file={file} /><RegisteredStorageSettings model={model} file={file} /></>;
+        <vaultStorage.remote.SaveAs model={model} file={file} /><RegisteredStorageSettings model={model} file={file} /></>;
 }

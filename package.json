@@ -1,6 +1,6 @@
 {
   "name": "keewebx",
-  "version": "0.5.0-beta.20",
+  "version": "0.5.0",
   "private": true,
   "description": "A KeePass-compatible password manager for your browser. Open and edit KDBX 4 files locally, even offline.",
   "license": "MIT",
@@ -23,6 +23,7 @@
     "check:boundaries": "bun scripts/check-boundaries.ts",
     "test": "bun run --filter @keewebx/db build && bun test ./scripts/tests && bun run --sequential --filter '*' test",
     "lint": "bun run --filter '*' lint",
+    "test:changed": "bun scripts/test-changed.ts",
     "test:db": "bun run --filter @keewebx/db test",
     "test:core": "bun run --filter @keewebx/ui test",
     "test:mesh": "bun scripts/test-mesh.ts",

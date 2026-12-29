@@ -27,7 +27,7 @@ Libraries work through explicit inputs and adapters. The shared sync engine hand
 
 ## Official extensions
 
-Each extension exports its public entry points in its package manifest. Keep the UI and its adapters together. The host registers contributions through those entry points.
+The app owns navigation, vault access, save decisions and permissions. Each extension exports its public entry points in its package manifest. The host binds them to [typed interfaces](core/ui/docs/extension-panels.md). A page consumes those bindings. Provider-specific forms, errors, workers and subscriptions live with the provider.
 
 - [Linked Local File](extensions/linked-local-file) owns file selection, access checks and writes to a linked file.
 - [WebDAV](extensions/webdav) owns remote file requests and connection screens. [Browser authentication](extensions/webdav/browser-auth) holds the optional sign-in policy.
@@ -35,10 +35,12 @@ Each extension exports its public entry points in its package manifest. Keep the
 - [Themes](extensions/themes) owns built-in palettes, imported packs and theme selection.
 - [KeeWebX Mesh](extensions/keewebx-mesh) manages devices, network settings, per-vault sync, conflict review and browser persistence. [Backup history](extensions/keewebx-mesh/backup) has its own entry point so the host can enable it independently.
 
-The browser extension uses `@keewebx/mesh-extension`. The shared catalog library uses `@keewebx/mesh`.
-Upgrades retain the `core.device-sync` extension ID, the `deviceSync.*` browser preferences and
-the `device-sync` IndexedDB key prefixes. Existing builds can still disable the extension with
-`KEEWEBX_DEVICE_SYNC=0`.
+The built-in Mesh extension uses `@keewebx/mesh-extension`. The shared catalog library uses `@keewebx/mesh`.
+Mesh (Beta) registers as `core.mesh`. The former `core.device-sync` ID is reserved for
+deprecated Device Sync. Existing links remain manageable in the Devices tab. They do
+not become Mesh members automatically. The `deviceSync.*` preferences and `device-sync`
+IndexedDB key prefixes identify stored data independently of the extension route.
+Builds can exclude the provider with `KEEWEBX_DEVICE_SYNC=0`.
 
 The [sync host](core/ui/src/extension-host/vault-sync.ts) binds one trusted, bundled
 [sync contribution](core/ui/src/extension-host/sync-contribution.ts) before the first render.
@@ -73,7 +75,14 @@ sync peer and uses the same unlock flow as a direct transfer.
 
 ## Development
 
-Use Bun and Node.js 22.15 or later. Run commands from the repository root.
+Use Bun 1.3.11 for the full suite, matching the [Headless CI runtime](.github/actions/storage-tools/action.yml),
+and Node.js 22.15 or later. Run commands from the repository root.
+
+Preview local checks with `bun run test:changed --plan` or run them with
+`bun run test:changed`. The default comparison uses the merge base with
+`origin/master`, including local edits. Supply another base as the final argument
+when needed. Changes to shared code, unknown paths or a missing base select
+the full unit suite. Browser jobs use a separate selection from the same plan.
 
 ```sh
 bun install --frozen-lockfile

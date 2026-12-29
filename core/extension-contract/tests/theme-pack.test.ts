@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseExtensionJson } from '../src/strict-json';
-import { parseThemePack, themePackLimit, validateThemePack } from '../src/theme-pack';
+import { parseThemePack, summarizeThemePack, themePackLimit, validateThemePack } from '../src/theme-pack';
 import { compareExtensionVersions } from '../src/versions';
 import { fixturePack } from './fixture';
 
@@ -44,4 +44,30 @@ test('versions compare releases, prerelease numbers and equivalent build metadat
     expect(compareExtensionVersions('1.0.0-alpha.10', '1.0.0-alpha.2')).toBe(1);
     expect(compareExtensionVersions('1.0.0-rc.1', '1.0.0')).toBe(-1);
     expect(compareExtensionVersions('2.0.0+author.1', '2.0.0+author.2')).toBe(0);
+});
+
+test('preview describes contributions and separates host compatibility from package updates', () => {
+    const pack = fixturePack({ minHostVersion: '0.5.0' });
+    const preview = summarizeThemePack(pack, '0.5.0-beta.1');
+    expect(preview).toEqual({
+        id: pack.id, name: pack.name, author: pack.author, license: pack.license, version: pack.version,
+        minHostVersion: '0.5.0', compatible: false, installedVersion: undefined, change: 'install',
+        contributes: [{ kind: 'theme.pair', id: 'harbor', name: 'Harbor' }]
+    });
+    const compare = (version: string) => summarizeThemePack(pack, '0.5.0', { id: pack.id, version });
+    expect(compare('1.0.0-rc.2')).toMatchObject({ compatible: true, change: 'update', installedVersion: '1.0.0-rc.2' });
+    expect(compare('1.0.0+build')).toMatchObject({ change: 'same-version' });
+    expect(compare('1.0.1')).toMatchObject({ change: 'downgrade' });
+    expect(() => compare('broken')).toThrow('semantic version');
+    expect(() => summarizeThemePack(pack, '0.5.0', { id: 'other.theme', version: '0.1.0' })).toThrow('same theme package');
+});
+
+test('preview rejects undeclared permissions and executable contributions before showing metadata', () => {
+    for (const field of ['permissions', 'script', 'worker']) {
+        const pack = { ...fixturePack(), [field]: 'unsupported' };
+        expect(() => summarizeThemePack(pack, '0.5.0')).toThrow('unsupported fields');
+    }
+    const pack = fixturePack();
+    const withWorker = { ...pack.contributes[0], worker: 'code.js' };
+    expect(() => summarizeThemePack({ ...pack, contributes: [withWorker] }, '0.5.0')).toThrow('unsupported fields');
 });

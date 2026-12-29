@@ -69,3 +69,11 @@ test('Beta requires both Web formats and each native target with an exact checks
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('a stable Web release can bundle Mesh Beta without publishing a native release', () => {
+    const version = '0.5.0';
+    const plan = releasePlan({ source, versions: { app: version, ui: version, cli: '0.5.0-beta.20' }, tag: 'v' + version });
+    expect(plan.publish).toBe(true);
+    expect(plan.beta).toBe(false);
+    expect(releaseArchives(plan.version)).toEqual(['keewebx-new-v0.5.0.zip', 'keewebx-new-v0.5.0.tar.gz']);
+});

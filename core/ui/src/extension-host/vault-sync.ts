@@ -1,4 +1,4 @@
-import { hasSyncRecord, useReservedStorage } from './sync-history';
+import { bindSyncSelection, hasSyncRecord, useReservedStorage } from './sync-history';
 import { registerSyncContribution, type SyncContribution } from './sync-contribution';
 
 declare const __KW_DEVICE_SYNC__: boolean;
@@ -6,9 +6,10 @@ declare function require(module: '@keewebx/mesh-extension'): typeof import('@kee
 
 // Resolve once, before rendering. Hook order never changes when sync is paused.
 // The compile-time branch keeps the entire provider out of a local-only build.
-export const syncExtensionId = 'core.device-sync';
+export const syncExtensionId = 'core.mesh';
 export const vaultSync = typeof __KW_DEVICE_SYNC__ === 'undefined' || __KW_DEVICE_SYNC__
-    ? registerSyncContribution(syncExtensionId, require('@keewebx/mesh-extension').contribution) : undefined;
+    ? registerSyncContribution(syncExtensionId, require('@keewebx/mesh-extension').createContribution(bindSyncSelection))
+    : undefined;
 
 const hidden = () => null;
 export const VaultSyncNotice = vaultSync?.Notice ?? hidden;

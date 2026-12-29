@@ -13,9 +13,6 @@ export const themesPanel = {
 } as const satisfies PanelContribution<Parameters<typeof CoreThemeSettings>[0]>;
 
 export { coreThemeExtensions, CoreThemeSettings };
-export { DirectoryBrowser, type DirectoryPreview } from './directory-browser';
-export { ThemeSelect } from './theme';
-export { ThemePackDetails } from './theme-pack-details';
-export { canBrowseThemes, communityThemes, themePackImportEnabled, useCommunityThemes, useThemeStorageSync, useWorkspaceTheme } from './theme-runtime';
-export { AppearanceExtensionThemes, themeSettingsError } from './theme-settings';
-export { directoryThemeKey, installedThemes, readThemeFile } from './theme-store';
+export { useThemeLibrary, type ThemePage } from './theme-library';
+export { useThemeStorageSync, useWorkspaceTheme } from './theme-runtime';
+export { ThemeAppearance } from './theme-settings';

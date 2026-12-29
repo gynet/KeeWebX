@@ -5,7 +5,7 @@ import { Icon } from 'ui-kit/mark';
 import { SettingsPage, SelectControl } from 'ui-kit/components';
 import { SegmentedTabs } from 'ui-kit/segmented-tabs';
 import { t } from './i18n';
-import { ThemeSelect, AppearanceExtensionThemes } from '@keewebx/themes';
+import { AppearanceSettings } from './extension-host/bundled-panels';
 import { ClipboardLockSetting } from './clipboard-lock-setting';
 import type { FileModel } from 'models/file-model';
 import type { AppModel } from 'models/app-model';
@@ -91,8 +91,7 @@ export function Settings({ onBack, model, onExtensions, hidden, initialSection =
                 <section id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" hidden={section !== 'appearance'}>
                     <h2 class="group-title">{t('Appearance')}</h2>
                     <section class="cardlist">
-                        <ThemeSelect />
-                        <AppearanceExtensionThemes onBrowse={trigger => onExtensions('browse', trigger)} />
+                        <AppearanceSettings onBrowse={trigger => onExtensions('browse', trigger)} />
                     </section>
                     <LanguagePreference />
                     <AppearancePreferences />

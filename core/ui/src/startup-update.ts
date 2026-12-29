@@ -86,7 +86,7 @@ export function checkStartupUpdate(options: StartupUpdateOptions): Promise<'cont
             if (activating) return;
             // A first, uncontrolled visit already loaded its shell from the
             // network. Its initial offline precache need not delay unlocking.
-            if (!hadController) { finish(); return; }
+            if (!hadController || navigator.onLine === false) { finish(); return; }
             if (registration.installing) return;
             await registration.update();
             if (!live()) return;

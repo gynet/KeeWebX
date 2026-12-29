@@ -7,7 +7,7 @@ import { VaultApi } from 'comp/app/vault-api';
 import { IdleTracker } from 'comp/browser/idle-tracker';
 import { beginPendingOperation, waitForPendingOperations } from './pending-operations';
 import { savePendingDrafts } from './pending-drafts';
-import { webDavSyncFailed } from '@keewebx/webdav';
+import { vaultStorage } from './extension-host/storage-runtime';
 import { commandKey, editingText, keyboardAvailable } from './keyboard';
 import { PasswordGeneratorPanel } from './password-generator';
 import { PromptDialog } from './prompt-dialog';
@@ -55,7 +55,7 @@ export function useVaultCommands(model: AppModel, surface: { current: HTMLElemen
                 : t('Saved. Check each vault’s sync status for remote changes.'));
         } catch {
             if (access.state === 'open' && access.isCurrent(epoch)) {
-                setMessage(savingFile && webDavSyncFailed(savingFile) ? ''
+                setMessage(savingFile && vaultStorage.hasSaveNotice(savingFile) ? ''
                     : t('Could not save. Resolve invalid fields or storage errors, then try again. Your changes remain open.'));
             }
         } finally { clearTimeout(timeout); finish?.(); saving.current = false; }

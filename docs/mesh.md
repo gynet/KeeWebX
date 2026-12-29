@@ -1,6 +1,8 @@
 # Share a vault with Mesh (Beta)
 
-A family might share one vault across a phone and a laptop, keep a second private and send a third to a Mac mini for backup. Each vault has its own setting. You can try this in the [Web Beta](https://beta.keewebx.app/app) with a sample vault. Keep a separate KDBX backup before using real data.
+A family might share one vault across a phone and a laptop, keep a second private and send a third to a Mac mini for backup. Each vault has its own setting. Open [KeeWebX](https://keewebx.app/app) 0.5 or later and try the built-in **Mesh (Beta)** extension with a new test vault. Sync is off by default. Keep a separate KDBX backup before using real data.
+
+The Beta site and the main site have separate browser storage and device identities. Before switching sites, download an encrypted KDBX backup. Join from the new site as a new device. If the old site owns the network, keep it available to approve the new device and transfer ownership.
 
 ## Connect two devices
 

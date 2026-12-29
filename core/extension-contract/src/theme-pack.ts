@@ -133,3 +133,27 @@ export function validateThemePack(value: unknown, hostVersion?: string): ThemePa
 export function parseThemePack(text: string, hostVersion?: string): ThemePack {
     return validateThemePack(parseExtensionJson(text, themePackLimit), hostVersion);
 }
+
+export interface ThemePackSummary extends Pick<ThemePack, 'id' | 'name' | 'author' | 'license' | 'version' | 'minHostVersion'> {
+    readonly compatible: boolean;
+    readonly installedVersion?: string;
+    readonly change: 'install' | 'update' | 'same-version' | 'downgrade';
+    readonly contributes: readonly Pick<ThemePair, 'kind' | 'id' | 'name'>[];
+}
+
+/** Preview only. The host checks source, publisher, withdrawals and content again at install time. */
+export function summarizeThemePack(value: ThemePack, hostVersion: string,
+    installed?: Pick<ThemePack, 'id' | 'version'>): ThemePackSummary {
+    const pack = validateThemePack(value);
+    const { id, name, author, license, version, minHostVersion } = pack;
+    let change: ThemePackSummary['change'] = 'install';
+    if (installed) {
+        if (installed.id !== id) throw new ExtensionDataError('schema', 'Compare versions of the same theme package.');
+        const order = compareExtensionVersions(version, installed.version);
+        change = order > 0 ? 'update' : order < 0 ? 'downgrade' : 'same-version';
+    }
+    return {
+        id, name, author, license, version, minHostVersion, compatible: isThemePackCompatible(pack, hostVersion),
+        installedVersion: installed?.version, change, contributes: pack.contributes.map(({ kind, id, name }) => ({ kind, id, name }))
+    };
+}

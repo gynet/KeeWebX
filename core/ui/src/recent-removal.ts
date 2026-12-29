@@ -3,7 +3,7 @@ import { vaultSync } from './extension-host/vault-sync';
 import { Storage } from 'storage';
 import { finishRemovedCopy, readRemovedCopies, removedCopyKey } from 'storage/removed-copies';
 import { getSessionAccess } from 'comp/app/session-access';
-import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
+import { fileLinks } from './extension-host/file-links';
 
 export interface PendingRemoval {
     remaining: 'link' | 'recent';
@@ -94,10 +94,10 @@ export async function removeRecent(model: AppModel, id: string, confirm: () => b
     // A retry starts at the first unfinished step.
     async function forgetLink(): Promise<RecentRemovalResult> {
         if (!current()) throw new RecentRemovalChanged();
-        if (storage === linkedFileStorage && path) {
+        if (fileLinks.matches(storage) && path) {
             try {
                 if (!canRemove()) throw new RecentRemovalChanged();
-                await Storage[linkedFileStorage].forget(path, canRemove);
+                await fileLinks.forget(path, canRemove);
             } catch (error) {
                 if (error instanceof RecentRemovalChanged || !current()) throw new RecentRemovalChanged();
                 return { remaining: 'link', isCurrent: current, retry: forgetLink };

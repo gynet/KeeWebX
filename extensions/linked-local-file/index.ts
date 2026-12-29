@@ -14,6 +14,4 @@ export const linkedFilePanel = {
     getSettings: () => LinkedLocalFileSettings
 } as const satisfies PanelContribution<{ model: AppModel }>;
 
-export { LinkedFileSync } from './linked-file-sync';
-export { LocalFileCheckbox, LocalFileLink, LocalFileLinkNotice, changeLocalFileLink, localFileChangeGuard, reportLocalFileLinkFailure, selectLocalFile } from './local-file-link';
-export { canLinkLocalFile, LinkedLocalFileSettings };
+export { linkedFileRuntime } from './unlock-link';

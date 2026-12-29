@@ -8,6 +8,7 @@ import { canUseAppUpdates } from 'comp/browser/app-update-policy';
 const logger = new Logger('service-worker');
 
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
+const FOREGROUND_CHECK_INTERVAL = 15 * 60 * 1000;
 const UPDATE_ACTIVATION_TIMEOUT = 2500;
 let cancelUpdate: (() => void) | undefined;
 
@@ -62,9 +63,29 @@ const ServiceWorkerClient = {
                 };
                 registration.addEventListener('updatefound', watchInstalling);
                 watchInstalling();
-                setInterval(() => {
-                    registration.update().catch(() => {});
-                }, UPDATE_CHECK_INTERVAL);
+                // A suspended PWA may miss its hourly timer. Coalesce the burst of
+                // focus, visibility and network events when it comes back. Only
+                // fetch a candidate here. Activation belongs to startup or a click.
+                let lastCheck = navigator.onLine === false || document.hidden ? -Infinity : Date.now();
+                let checking = false;
+                const check = async () => {
+                    if (document.hidden || !canUseAppUpdates() || this.registration !== registration) return;
+                    this.updateReady();
+                    if (checking || navigator.onLine === false || registration.installing || registration.waiting ||
+                        registration.active?.scriptURL !== scriptURL) return;
+                    const now = Date.now();
+                    if (now >= lastCheck && now - lastCheck < FOREGROUND_CHECK_INTERVAL) return;
+                    checking = true;
+                    lastCheck = now;
+                    try { await registration.update(); } catch { /* Keep the current shell on network failure. */ }
+                    finally { checking = false; }
+                };
+                document.addEventListener('visibilitychange', check);
+                document.addEventListener('resume', check);
+                window.addEventListener('pageshow', check);
+                window.addEventListener('focus', check);
+                window.addEventListener('online', check);
+                setInterval(check, UPDATE_CHECK_INTERVAL);
             })
             .catch((err: unknown) => { this.initialized = false; logger.warn('Registration failed', err); });
     },
@@ -84,7 +105,7 @@ const ServiceWorkerClient = {
     applyUpdate(canReload: () => boolean = () => true): () => void {
         if (!canUseAppUpdates()) { cancelUpdate?.(); return () => {}; }
         if (cancelUpdate) return cancelUpdate;
-        if (!canReload()) return () => {};
+        if (document.hidden || !canReload()) return () => {};
         const waiting = this.registration?.waiting;
         const scriptURL = new URL('service-worker.js', document.baseURI).href;
         if (!waiting || waiting.scriptURL !== scriptURL || this.registration?.scope !== new URL('.', scriptURL).href) {
@@ -98,10 +119,14 @@ const ServiceWorkerClient = {
             container.removeEventListener('controllerchange', controlled);
             waiting.removeEventListener('statechange', changed);
             window.removeEventListener('pagehide', cancel);
+            document.removeEventListener('visibilitychange', cancel);
+            window.removeEventListener('pointerdown', cancel, true);
+            window.removeEventListener('keydown', cancel, true);
+            window.removeEventListener('drop', cancel, true);
             if (cancelUpdate === cancel) cancelUpdate = undefined;
         };
         const controlled = () => {
-            if (!canUseAppUpdates() || !canReload() || Date.now() >= deadline) { cancel(); return; }
+            if (!canUseAppUpdates() || document.hidden || !canReload() || Date.now() >= deadline) { cancel(); return; }
             if (container.controller !== waiting) return;
             cancel();
             location.reload();
@@ -112,6 +137,11 @@ const ServiceWorkerClient = {
         container.addEventListener('controllerchange', controlled);
         waiting.addEventListener('statechange', changed);
         window.addEventListener('pagehide', cancel);
+        // A file picker or a new interaction can begin before its view mounts.
+        document.addEventListener('visibilitychange', cancel);
+        window.addEventListener('pointerdown', cancel, true);
+        window.addEventListener('keydown', cancel, true);
+        window.addEventListener('drop', cancel, true);
         try { waiting.postMessage({ type: 'skip-waiting' }); } catch { cancel(); }
         return cancel;
     }

@@ -3,8 +3,8 @@ import { validateThemePack, validateThemePair, type ThemePack, type ThemePair } 
 
 export const sdkVersion: string = manifest.version;
 export { extensionApiVersion } from '../../extension-contract/src/versions.js';
-export { themePackSchemaVersion } from '../../extension-contract/src/theme-pack.js';
-export type { ThemeColors, ThemePack, ThemePair } from '../../extension-contract/src/theme-pack.js';
+export { parseThemePack, summarizeThemePack, themePackSchemaVersion } from '../../extension-contract/src/theme-pack.js';
+export type { ThemeColors, ThemePack, ThemePackSummary, ThemePair } from '../../extension-contract/src/theme-pack.js';
 
 export function defineExtension(pack: ThemePack, hostVersion?: string): ThemePack {
     return validateThemePack(pack, hostVersion);

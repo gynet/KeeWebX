@@ -43,11 +43,21 @@ export type SyncSettingsProps = Workspace & {
     target?: SyncVaultTarget;
 };
 
+/** Only consulted for an unlocked vault. The host owns lock-screen storage checks. */
+export interface SyncSelectionSource {
+    read(id: string): Promise<boolean>;
+    subscribe(model: AppModel, refresh: () => void): () => void;
+}
+
+export type BindSyncSelection = (source: SyncSelectionSource) => SyncContribution['useSelection'];
+
 // Internal contract for trusted, bundled UI. The public SDK never receives app models.
 export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension['id']> extends PanelContribution<
     SyncSettingsProps, PackagedExtension<'sync'> & { readonly id: Id }
 > {
     Notice: ComponentType<Workspace>;
+    /** A compatibility shortcut can open the same provider without registering a second runtime. */
+    LegacyEntry?: ComponentType<Workspace & { onOpen(trigger: HTMLButtonElement): void }>;
     Conflicts: ComponentType<Workspace>;
     Status: ComponentType<SyncStatusProps>;
     Pause: ComponentType<Vault>;
@@ -80,6 +90,9 @@ export function registerSyncContribution<Id extends CoreExtension['id']>(
     const { extension } = provider;
     if (extension?.kind !== 'sync' || extension.id !== id || typeof extension.name !== 'string' || !extension.name.trim()) {
         throw Error('Invalid sync contribution metadata');
+    }
+    if (provider.LegacyEntry !== undefined && typeof provider.LegacyEntry !== 'function') {
+        throw Error('Invalid sync contribution slot: LegacyEntry');
     }
     for (const slot of slots) {
         if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);

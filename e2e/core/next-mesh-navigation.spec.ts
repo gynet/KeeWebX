@@ -86,6 +86,8 @@ test('the start screen opens all Mesh tabs even before sync or a vault is config
     await expect(shortcut).toBeVisible();
     await openMesh(page);
     await checkSyncToggle(page, false);
+    await expect(page.getByRole('tabpanel').getByText('Mesh (Beta)', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tabpanel').getByText('Device Sync · Deprecated', { exact: true })).toHaveCount(0);
     await tab(page, 'Devices').focus();
     for (const [key, target] of [
         ['ArrowRight', 'Vaults'], ['ArrowLeft', 'Devices'], ['End', 'Settings'], ['Home', 'Devices']
@@ -114,6 +116,9 @@ test('the start screen opens all Mesh tabs even before sync or a vault is config
     await button(page, 'Back').click();
     await expect(shortcut).toBeVisible();
     await expect(button(page, 'Set up Mesh')).toBeFocused();
+    await page.reload();
+    await openMesh(page);
+    await checkSyncToggle(page, false);
 });
 
 test.describe('installed Mesh navigation', () => {
@@ -360,6 +365,9 @@ async function openWithDirectory(page: Page, role: Directory) {
     await page.reload();
     const overview = await openMesh(page);
     await checkGroups(page, expectedGroups[role]);
+    const deprecated = overview.getByRole('tabpanel').getByText('Device Sync · Deprecated', { exact: true });
+    if (role.startsWith('legacy-')) await expect(deprecated).toBeVisible();
+    else await expect(deprecated).toHaveCount(0);
     await expect(overview.getByRole('region', { name: 'Vaults', exact: true })).toHaveCount(0);
 }
 
@@ -511,7 +519,7 @@ const createMesh = (page: Page) => button(page, 'Create Mesh to invite devices')
 for (const role of ['legacy-browser', 'legacy-mixed'] as const) {
     test(`a ${role} directory cannot claim ownership to invite devices`, async ({ page }) => {
         await openWithDirectory(page, role);
-        await expect(page.getByText('Linked devices without a Mesh', { exact: true })).toBeVisible();
+        await expect(page.getByText(/Existing devices can still sync outside Mesh/)).toBeVisible();
         await expect(createMesh(page)).toHaveCount(0);
         await expect(page.getByRole('button', { name: /^(Add device|Invite device|Add Headless)/ })).toHaveCount(0);
         await checkMemberSettings(page, 'Leave network', role === 'legacy-browser' ? 'Laptop' : 'Headless');
@@ -587,6 +595,7 @@ test('a legacy Headless pairing can create a Mesh and invite devices without rep
 
     async function checkOwner() {
         await expect(createMesh(page)).toHaveCount(0);
+        await expect(page.getByRole('tabpanel').getByText('Device Sync · Deprecated', { exact: true })).toHaveCount(0);
         await expect(page.locator('.device-sync__role strong')).toHaveText('This device');
         await checkGroups(page, expectedGroups['legacy-headless']);
         await expect(invite).toBeEnabled();
@@ -609,6 +618,46 @@ test('a legacy Headless pairing can create a Mesh and invite devices without rep
     expect(await readInvitation(page)).toEqual({ role: 'browser', networkId });
     expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
     await fixture.close();
+});
+
+test('an existing Device Sync link has a deprecated shortcut without enabling Mesh or changing the link', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await simulateOffline(page);
+    await page.goto('/next.html');
+    const other = await page.context().newPage();
+    await revisionFixture('admission', new URL(page.url()).origin)(other);
+    await other.evaluate(async () => {
+        const { open, nonce, signer } = window.revisionTest;
+        const cache = await open('FilesCache');
+        try {
+            const peer = { key: (await signer()).publicKey, secret: nonce(), name: 'Old laptop' };
+            await cache.edit(store => store.add([peer], ['device-sync-devices', 1]));
+        } finally { cache.db.close(); }
+    });
+    const saved = () => other.evaluate(async () => {
+        const cache = await window.revisionTest.open('FilesCache');
+        try {
+            const [network] = await cache.values(IDBKeyRange.only(['device-sync-membership', 1])) as DeviceNetwork[];
+            const peers = await cache.values(IDBKeyRange.only(['device-sync-devices', 1]));
+            return { role: network?.role, peers };
+        } finally { cache.db.close(); }
+    });
+    const initial = await saved();
+    await page.locator('#open-demo').click();
+    await activateVaultUtility(page, 'Extensions');
+    const row = button(page, 'Device Sync · Deprecated');
+    await expect(row).toBeVisible();
+    await expect(button(page, 'Mesh')).toHaveCount(1);
+    expect(await saved()).toEqual(initial);
+    await row.click();
+    const mesh = await expectMeshHome(page);
+    await checkSyncToggle(page, false);
+    await expect(mesh.getByText('Old laptop', { exact: true })).toBeVisible();
+    await expect(mesh.getByText('Device Sync · Deprecated', { exact: true })).toBeVisible();
+    await button(page, 'Back to extensions').click();
+    await expect(row).toBeFocused();
+    expect(await saved()).toEqual({ ...initial, role: 'legacy' });
+    await other.close();
 });
 
 test('the phone sidebar keeps Extensions accessible and distinguishes package versions from the host', async ({ page }) => {
@@ -636,7 +685,10 @@ test('the phone sidebar keeps Extensions accessible and distinguishes package ve
     }
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const listing = list.getByRole('button', { name: 'Mesh', exact: true });
-    await expect(listing.locator('strong')).toHaveText('Mesh · Private Device Network');
+    await expect(list).toContainText('Built-in extensions update with KeeWebX and keep your settings.');
+    await expect(button(page, 'Device Sync · Deprecated')).toHaveCount(0);
+    await expect(listing).toHaveAttribute('aria-describedby', 'core.mesh-meta core.mesh-description');
+    await expect(listing.locator('strong')).toHaveText('Mesh (Beta)');
     await expect(listing).toContainText('Your vaults stay on your devices.');
     await expect(listing).not.toHaveAttribute('aria-pressed');
     await listing.click();
@@ -644,7 +696,7 @@ test('the phone sidebar keeps Extensions accessible and distinguishes package ve
     await checkSyncToggle(page, false);
     await tab(page, 'Settings').click();
     const settings = mesh.getByRole('tabpanel', { name: 'Settings', exact: true });
-    await expect(settings).toContainText(versions.get('Mesh') + ' · Bundled with KeeWebX ');
+    await expect(settings).toContainText('Mesh (Beta) · ' + versions.get('Mesh') + ' · Bundled with KeeWebX ');
     const headless = settings.getByRole('complementary', { name: 'KeeWebX Headless' });
     await expect(headless).toBeVisible();
     const download = headless.getByRole('link', { name: 'Download Headless' });

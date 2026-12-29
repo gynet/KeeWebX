@@ -49,17 +49,20 @@ a tab from the same deployment directory.
 
 ## Platform and upgrade boundaries
 
-On `https://keewebx.app`, the main page checks the root service worker for updates before constructing a
-vault model or showing the unlock form. An installed waiting version is activated
-and the page reloads first. Controlled pages explicitly check the network on
-startup; the first uncontrolled visit can continue after registering its fresh
-shell without waiting for the initial offline precache. A 2.5-second total budget
-keeps offline and stalled checks from blocking access. Expired or aborted checks
-cannot reload a model that has since started. Updates discovered during an
-active session wait silently until the next startup. No update banner asks the
-user to interrupt an unlocked vault. Manual updates are offered only with no
-open vault or recovery flow, and their pending activation is canceled when that
-condition changes.
+On `https://keewebx.app` and `https://beta.keewebx.app`, the visible primary
+page checks its own service worker before constructing the vault model or
+showing the unlock form. An installed update can activate and reload the page
+at this point, even offline. A controlled page checks the network when online.
+The first visit can continue during the initial offline precache. A 2.5-second
+budget bounds the startup check. A late response cannot reload a running app.
+
+While visible and online, the app checks hourly. Returning to the foreground
+or reconnecting can also trigger a check after 15 minutes. These checks only
+download an update. It waits for the next safe startup or for the user to
+choose **Reload to update** on the idle welcome screen. Opening a vault,
+entering credentials, visiting Mesh, or starting recovery hides that action.
+Leaving the welcome screen or starting a new interaction cancels a pending
+manual reload.
 
 Local HTML and self-hosted releases use manual upgrades. A self-hosted service
 worker can cache assets from that deployment for offline use.

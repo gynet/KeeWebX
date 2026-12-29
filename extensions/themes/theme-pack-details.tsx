@@ -5,7 +5,7 @@ import { t } from 'app/i18n';
 import { ThemePreview } from './theme-preview';
 
 export function ThemePackDetails({
-    pack, publisher, withdrawn, compatible, defaultPair, activePair, paused, incoming, update, onCancel, onInstall, onApply, onDisable, onRemove
+    pack, publisher, withdrawn, compatible, defaultPair, activePair, paused, incoming, installedVersion, onCancel, onInstall, onApply, onDisable, onRemove
 }: {
     pack: ThemePack;
     publisher?: string;
@@ -15,7 +15,7 @@ export function ThemePackDetails({
     activePair?: string;
     paused: boolean;
     incoming: boolean;
-    update: boolean;
+    installedVersion?: string;
     onCancel(): void;
     onInstall(pairId?: string): void;
     onApply(pairId: string): void;
@@ -29,7 +29,7 @@ export function ThemePackDetails({
             <IconTile name="sun" size={23} />
             <div>
                 <h2 id="theme-pack-heading">{pack.name}</h2>
-                <p class="muted">{pack.author} · {pack.version}</p>
+                <p class="muted">{pack.author} · {incoming && installedVersion && installedVersion !== pack.version && 'v' + installedVersion + ' → '}v{pack.version}</p>
             </div>
             <span class="extension-label">{t(publisher ? 'Verified directory' : 'Local file')}</span>
         </div>
@@ -50,10 +50,10 @@ export function ThemePackDetails({
         <div class="extensions__actions">
             {incoming ? <>
                 {!paused && !withdrawn && compatible && <button type="button" class="pill pill--primary" onClick={() => onInstall(pair.id)}>
-                    {update ? t('Update and apply') : t('Install and apply')}
+                    {installedVersion ? t('Update and apply') : t('Install and apply')}
                 </button>}
                 {!withdrawn && compatible && <button type="button" class={'pill' + (paused ? ' pill--primary' : '')} onClick={() => onInstall()}>
-                    {update ? t('Install update') : t('Install theme')}
+                    {installedVersion ? t('Install update') : t('Install theme')}
                 </button>}
                 <button type="button" class="pill" onClick={onCancel}>{t('Cancel')}</button>
             </> : <>

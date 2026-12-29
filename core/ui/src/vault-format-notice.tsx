@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { FileModel } from 'models/file-model';
 import { pendingFormatFixes } from 'util/kdbxweb/compatibility';
-import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
+import { fileLinks } from './extension-host/file-links';
 import { t } from './i18n';
 
 export function VaultFormatNotice({ file, name, save, busy }: {
@@ -25,7 +25,7 @@ export function VaultFormatNotice({ file, name, save, busy }: {
         </details>
         <div class="vault-format__actions">
             {!readOnly && <button class="pill" type="button" disabled={busy || file.syncing} onClick={save}>
-                {local ? t('Save in browser') : file.storage === linkedFileStorage ? t('Save to linked file')
+                {local ? t('Save in browser') : fileLinks.matches(file.storage) ? t('Save to linked file')
                     : file.storage === 'webdav' ? t('Save to WebDAV') : t('Save database')}
             </button>}
             <button class="pill" type="button" onClick={() => setDismissed(true)}>{t('Dismiss')}</button>

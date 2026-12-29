@@ -3,7 +3,7 @@ import { RuntimeInfo } from 'const/runtime-info';
 import { t } from '../i18n';
 import { connectPanel, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
 import { linkedFilePanel } from '@keewebx/linked-local-file';
-import { themesPanel } from '@keewebx/themes';
+import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@keewebx/themes';
 import { webDavPanel } from '@keewebx/webdav';
 import { bindPanel, createPanelRegistry } from './panel-contribution';
 import type { SyncVaultTarget } from './sync-contribution';
@@ -39,3 +39,9 @@ export const bundledPanels = createPanelRegistry([
 ]);
 
 export type CoreExtensionId = typeof bundledPanels.entries[number]['id'];
+
+// The directory owns navigation. Only its bundled provider knows how to read an item.
+export type LibraryItem = ThemePage;
+export const useExtensionLibrary = useThemeLibrary;
+export const AppearanceSettings = ThemeAppearance;
+export const localFilePanelId = linkedFilePanel.extension.id;

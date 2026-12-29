@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from './i18n';
-import { WebDavSyncAlert, type WebDavSyncNotice } from '@keewebx/webdav';
+import { vaultStorage, type StorageNotice } from './extension-host/storage-runtime';
 import './session-recovery.css';
 
 export interface RecoveryVault { id: string; name: string; }
@@ -12,7 +12,7 @@ export function SessionRecovery({ files, ready, preparing, error, reason, notice
     preparing: boolean;
     error: string;
     reason?: string;
-    notices: readonly WebDavSyncNotice[];
+    notices: readonly StorageNotice[];
     verify: (id: string, password: string, keyFile?: ArrayBuffer) => Promise<void>;
     resume: () => void;
     retry: () => void;
@@ -35,7 +35,7 @@ export function SessionRecovery({ files, ready, preparing, error, reason, notice
                 <h1 id="recovery-title">{t(ready ? discard ? 'Verify to discard unsaved changes' : 'Verify to recover editing' : 'Securing your vaults')}</h1>
                 <p id="recovery-description">{t('Keep this tab open to preserve any unsaved changes.')}</p>
             </header>
-            <WebDavSyncAlert notices={notices} />
+            <vaultStorage.Alert notices={notices} />
             {reason && <p role="status">{reason}</p>}
             {ready && !error && files.length > 0 && <p>{discard
                 ? t('After verifying every vault, confirm discarding changes still in memory. Saved copies and recent records are kept. An unsaved new vault may be lost.')

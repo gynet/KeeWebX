@@ -2,8 +2,7 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { useEffect, useState } from 'preact/hooks';
 import { fileSyncState } from 'comp/app/sync-scheduler';
-import { Storage } from 'storage';
-import { linkedFileStorage } from '@keewebx/linked-local-file/contract';
+import { fileLinks } from './extension-host/file-links';
 import { hasPendingDrafts } from './pending-drafts';
 import { t } from './i18n';
 import { localVaultLocation } from './vault-location';
@@ -23,7 +22,7 @@ export function DatabaseDetails({ model, file }: { model: AppModel; file: FileMo
     const states = { saved: 'No pending changes', pending: 'Unsaved changes', syncing: 'Saving…',
         offline: 'Remote save pending', error: 'Save failed' };
     const state = fileSyncState(file);
-    const linked = file.storage === linkedFileStorage;
+    const linked = fileLinks.matches(file.storage);
     const linkedName = useLinkedFileName(file);
     return <section aria-label={t('Database details')} style={{ overflowWrap: 'anywhere' }}>
         <dl>
@@ -43,13 +42,13 @@ export function DatabaseDetails({ model, file }: { model: AppModel; file: FileMo
 }
 
 export function useLinkedFileName(file: FileModel) {
-    const linked = file.storage === linkedFileStorage;
+    const linked = fileLinks.matches(file.storage);
     const [linkedName, setLinkedName] = useState('');
     useEffect(() => {
         setLinkedName('');
         if (!linked || !file.path) return;
         let active = true;
-        void Storage[linkedFileStorage].fileName(file.path).then(name => {
+        void fileLinks.name(file.path).then(name => {
             if (active) setLinkedName(name);
         }, () => {});
         return () => { active = false; };

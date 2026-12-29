@@ -49,22 +49,23 @@ test('a Home Screen app can recheck local devices without enabling sync or pairi
     const { other } = await configuredDevices(page, db.getDefaultGroup().uuid.id);
     await other.close();
     await reopen(page, password, 'Travel');
-    // Give just the first list read an empty result. The subsequent manual
-    // read must find both records without a reload or a foreground event.
-    await page.evaluate(() => {
+    // The Extensions list also checks for legacy links before opening Mesh.
+    // Keep the directory empty until the user explicitly retries the read.
+    const unblock = await page.evaluateHandle(() => {
         const get = IDBObjectStore.prototype.get;
         IDBObjectStore.prototype.get = function (key) {
             if (Array.isArray(key) && key[0] === 'device-sync-devices') {
-                IDBObjectStore.prototype.get = get;
                 return get.call(this, ['missing-test-row']);
             }
             return get.call(this, key);
         };
+        return () => { IDBObjectStore.prototype.get = get; };
     });
     await openSyncPanel(page, 'Devices');
     await expect(enabled).not.toBeChecked();
     await page.getByText('Missing a device?', { exact: true }).click();
     await expect(page.getByText('Installed app on ' + new URL(page.url()).host)).toBeVisible();
+    await unblock.evaluate(restore => window.addEventListener('click', restore, { capture: true, once: true }));
     await page.getByRole('button', { name: 'Check saved devices again' }).click();
     await expectOfflineDevices(page);
     await expect(enabled).not.toBeChecked();
@@ -103,13 +104,13 @@ test('a lost browser storage connection after unlocking recovers the saved Headl
     await other.close();
     await enabled.check();
     await reopen(page, password, 'Travel');
-    // Abort just the first device read and leave the shared handle closed.
+    // Fail the Mesh directory transaction, not the read-only legacy shortcut.
     // No close event is fired by an explicit IDBDatabase.close().
     await page.evaluate(() => {
         const get = IDBObjectStore.prototype.get;
         IDBObjectStore.prototype.get = function (key) {
             const request = get.call(this, key);
-            if (Array.isArray(key) && key[0] === 'device-sync-devices') {
+            if (this.transaction.mode === 'readwrite' && Array.isArray(key) && key[0] === 'device-sync-devices') {
                 IDBObjectStore.prototype.get = get;
                 this.transaction.db.close();
                 this.transaction.abort();

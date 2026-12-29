@@ -2,7 +2,7 @@
 
 ## Install or upgrade
 
-Use [Web Beta](https://beta.keewebx.app/app) and Headless Beta 16 together.
+Use the **Mesh (Beta)** extension in [KeeWebX](https://keewebx.app/app) 0.5 or later with Headless Beta 16.
 Download the [Beta 16 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.0-beta.16)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 

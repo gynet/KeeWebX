@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Storage } from 'storage';
 import type { AppModel } from 'models/app-model';
+import type { SyncContribution, SyncSelectionSource } from './sync-contribution';
 
 // Before unlock, only check whether this vault has sync history. Never load
 // peer identities, pairing secrets or snapshots into the lock screen.
@@ -16,18 +17,30 @@ export async function hasSyncRecord(id: string): Promise<boolean> {
     });
 }
 
+export function bindSyncSelection(source?: SyncSelectionSource): SyncContribution['useSelection'] {
+    return function useSelection(model: AppModel, id?: string, locked = false) {
+        // Never reuse an unlocked answer while checking the same vault on the lock screen.
+        const request = useMemo(() => Symbol(), [model, id, locked]);
+        const [result, setResult] = useState<{ request: symbol; value: boolean | 'error' }>();
+        useEffect(() => {
+            if (!id) return;
+            const active = locked ? undefined : source;
+            let token = 0;
+            const refresh = () => {
+                const attempt = ++token;
+                const done = (value: boolean | 'error') => {
+                    if (attempt === token) setResult({ request, value });
+                };
+                void (active ? active.read(id) : hasSyncRecord(id)).then(done, () => done('error'));
+            };
+            refresh();
+            const unsubscribe = active?.subscribe(model, refresh);
+            return () => { token++; unsubscribe?.(); };
+        }, [request, model, id, locked]);
+        return !id ? false : result?.request === request ? result.value : undefined;
+    };
+}
+
 // A build without the provider must not silently reactivate old grants
 // when a vault is linked, unlinked and later opened in the full build.
-export function useReservedStorage(_model: AppModel, id?: string) {
-    const [result, setResult] = useState<{ id: string; reserved: boolean | 'error' }>();
-    useEffect(() => {
-        if (!id) return;
-        let current = true;
-        const done = (reserved: boolean | 'error') => {
-            if (current) setResult({ id, reserved });
-        };
-        void hasSyncRecord(id).then(done, () => done('error'));
-        return () => { current = false; };
-    }, [id]);
-    return !id ? false : result?.id === id ? result.reserved : undefined;
-}
+export const useReservedStorage = bindSyncSelection();

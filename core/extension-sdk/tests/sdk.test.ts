@@ -33,6 +33,16 @@ test('a Node author can package a theme offline and an operator can stage a sign
         const pack = parseThemePack(text, '0.4.16');
         expect(pack.id).toBe('example.test');
         expect(pack.contributes).toHaveLength(1);
+        const inspect = Bun.spawnSync(['node', '--input-type=module', '-e', `
+            import { readFileSync } from 'node:fs';
+            import { parseThemePack, summarizeThemePack } from '@keewebx/sdk';
+            const pack = parseThemePack(readFileSync(process.argv[1], 'utf8'));
+            console.log(JSON.stringify(summarizeThemePack(pack, '0.4.16', { id: pack.id, version: '0.9.0' })));
+        `, filename], { cwd: work });
+        expect(inspect.exitCode, inspect.stderr.toString()).toBe(0);
+        expect(JSON.parse(inspect.stdout.toString())).toMatchObject({
+            id: pack.id, name: pack.name, version: pack.version, change: 'update', compatible: true
+        });
         const entry = JSON.parse(run('directory-entry', filename, 'Sample publisher'));
         const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
         const now = Date.now();

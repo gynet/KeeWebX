@@ -155,6 +155,18 @@
     overflow: auto;
 }
 .start__main .start__request { margin-bottom: var(--kx-space-4); }
+.start__update {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0 var(--kx-space-2);
+    width: 100%;
+    margin-top: var(--kx-space-3);
+    font-size: var(--kx-font-sm);
+    color: var(--kx-muted);
+}
+.start__update .link { min-height: var(--kx-hit); }
 .start-flow-drop {
     display: flex;
     flex-direction: column;
@@ -201,6 +213,7 @@
     .start .start__welcome {
         width: 100%;
         flex-direction: row;
+        flex-wrap: wrap;
         gap: var(--kx-space-3);
     }
     .start__welcome > svg { flex: none; width: 40px; height: 40px; }

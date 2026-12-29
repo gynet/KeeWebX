@@ -25,6 +25,24 @@ Edit `extension.mjs` to change the theme. The generated file uses `// @ts-check`
 
 Use `KEEWEBX_THEME_PACK_IMPORT=1 bun run build` from a KeeWebX checkout to build an app for testing local theme imports.
 
+## Preview a package before installation
+
+Read the exported `.kwx.json` as data. Use the same parser and summary as the web app, even when the package requires a newer host.
+
+```js
+import { readFileSync } from 'node:fs';
+import { parseThemePack, summarizeThemePack } from '@keewebx/sdk';
+
+const pack = parseThemePack(readFileSync('artist.my-theme-1.0.0.kwx.json', 'utf8'));
+const installed = { id: 'artist.my-theme', version: '0.9.0' };
+const preview = summarizeThemePack(pack, '0.4.16', installed);
+console.log(preview.name, preview.version, preview.compatible, preview.change, preview.contributes);
+```
+
+Omit `installed` for a new installation. For an existing package, use the same ID and source. The summary reports `install`, `update`, `same-version` or `downgrade` independently of host compatibility. It lists the ID and name of each `theme.pair`. Previewing leaves the installed version unchanged. The host still checks the source, package identity and version at installation. Directory packages also require a verified catalog and matching digest.
+
+Treat the author field in a local file as a label. Theme files cannot request permissions, load scripts or start workers. Run the SDK’s JavaScript build commands only on source you trust. To inspect someone else’s theme, use their exported JSON file.
+
 ## Versions and compatibility
 
 | Field | Purpose |

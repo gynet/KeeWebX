@@ -46,7 +46,7 @@ function fixture() {
     Object.defineProperty(window, 'top', { value: window });
     for (const [key, value] of Object.entries({
         navigator: { serviceWorker: container }, window,
-        document: { baseURI: 'https://keewebx.app/next.html' },
+        document: Object.assign(new EventTarget(), { baseURI: 'https://keewebx.app/next.html' }),
         location: { protocol: 'https:', origin: 'https://keewebx.app', reload: () => { reloads++; } },
         __KEEWEBX_HOSTED_APP_UPDATES__: true
     })) Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -93,8 +93,89 @@ test('standalone caching reuses the offline worker without checking or applying 
     f.registration.dispatchEvent(new Event('updatefound'));
     f.apply();
     jest.advanceTimersByTime(7200000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    f.window.dispatchEvent(new Event('online'));
     expect(f.updates()).toBe(0); expect(f.waiting.posts).toEqual([]);
     expect(updateModel.updateStatus).toBeNull(); expect(f.reloads()).toBe(0);
+});
+
+test('foreground, restored page and hourly checks share a budget and never activate a waiting worker', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    ServiceWorkerClient.init(); await settle();
+    const resume = () => {
+        for (const name of ['pageshow', 'focus', 'online']) f.window.dispatchEvent(new Event(name));
+        for (const name of ['resume', 'visibilitychange']) document.dispatchEvent(new Event(name));
+    };
+    resume();
+    expect(f.updates()).toBe(0);
+    jest.advanceTimersByTime(15 * 60_000);
+    resume(); await settle();
+    expect(f.updates()).toBe(1);
+    jest.advanceTimersByTime(45 * 60_000); await settle();
+    expect(f.updates()).toBe(2);
+    f.registration.waiting = f.waiting;
+    jest.advanceTimersByTime(60 * 60_000);
+    resume(); await settle();
+    expect(updateModel.updateStatus).toBe('ready');
+    expect(f.updates()).toBe(2);
+    expect(f.waiting.posts).toEqual([]);
+    expect(f.reloads()).toBe(0);
+});
+
+test('background or offline sessions defer checks until visible and online', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    Object.assign(document, { hidden: true });
+    ServiceWorkerClient.init(); await settle();
+    jest.advanceTimersByTime(60 * 60_000);
+    f.window.dispatchEvent(new Event('online'));
+    Object.assign(document, { hidden: false });
+    Object.assign(navigator, { onLine: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(f.updates()).toBe(0);
+    Object.assign(navigator, { onLine: true });
+    f.window.dispatchEvent(new Event('online'));
+    expect(f.updates()).toBe(1);
+});
+
+test('a stalled check, a failed network and a pending install cannot cause a retry storm', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    let fail!: () => void;
+    let checks = 0;
+    f.registration.update = () => {
+        checks++;
+        return new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); });
+    };
+    ServiceWorkerClient.init(); await settle();
+    jest.advanceTimersByTime(60 * 60_000);
+    jest.advanceTimersByTime(60 * 60_000);
+    f.window.dispatchEvent(new Event('focus'));
+    expect(checks).toBe(1);
+    fail(); await settle();
+    f.registration.installing = f.waiting;
+    f.window.dispatchEvent(new Event('focus'));
+    expect(checks).toBe(1);
+    f.registration.installing = null;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(checks).toBe(2);
+    fail(); await settle();
+    f.window.dispatchEvent(new Event('online'));
+    expect(checks).toBe(2);
+    expect(f.reloads()).toBe(0);
+});
+
+test('a new interaction or backgrounding cancels pending manual reload consent', () => {
+    for (const name of ['pointerdown', 'keydown', 'drop', 'visibilitychange']) {
+        const f = fixture(); f.apply();
+        (name === 'visibilitychange' ? document : f.window).dispatchEvent(new Event(name));
+        f.activate(); expect(f.reloads()).toBe(0);
+    }
+    const f = fixture();
+    Object.assign(document, { hidden: true });
+    f.apply();
+    expect(f.waiting.posts).toEqual([]);
 });
 
 test('an active vault cannot request an update or reload after activation', () => {

@@ -10,7 +10,6 @@ import type { AppModel } from 'models/app-model';
 import { saveAndLock, startVault } from 'boot';
 import { ServiceWorkerClient } from 'comp/browser/service-worker-client';
 import { canUseAppUpdates } from 'comp/browser/app-update-policy';
-import { UpdateNotice } from './update-notice';
 import { useUnlockPasskeySetup } from './unlock-passkey-setup';
 import { Unlock } from './unlock';
 import { OpenVault, type ReceivedVault, type SyncVaultTarget } from './extension-host/sync-contribution';
@@ -22,12 +21,11 @@ import { waitForSync } from 'comp/app/vault-files';
 import { getSessionAccess, type RecoveryVault } from 'comp/app/session-access';
 import { IdleTracker } from 'comp/browser/idle-tracker';
 import { SessionRecovery } from './session-recovery';
-import { WebDavSyncAlert, webDavSyncNotices, type WebDavSyncNotice } from '@keewebx/webdav';
-import { LinkedFileSync, LocalFileLinkNotice } from '@keewebx/linked-local-file';
+import { vaultStorage, type StorageNotice } from './extension-host/storage-runtime';
 import { LockDecision } from './lock-decision';
 import { SaveVerificationWarning } from './save-verification-warning';
 import { VaultSyncNotice, VaultSyncConflicts, useVaultSync, vaultSync } from './extension-host/vault-sync';
-import { useCoreConnect, NewProtocolUiHost } from '@keewebx/connect';
+import { useWorkspaceRuntime } from './extension-host/workspace-runtime';
 import { EmbeddedVault } from 'comp/browser/embedded-vault';
 import { waitForPendingOperations } from './pending-operations';
 import { hasPendingDrafts, savePendingDrafts, confirmDiscardDrafts, discardPendingDrafts } from './pending-drafts';
@@ -42,7 +40,6 @@ import { AppInstance, appInstanceLock } from './app-instance';
 import { AppInstanceNotice } from './app-instance-notice';
 import { identifyInstance, prepareInstanceReturn, returnToInstance } from './app-instance-return';
 import { checkStartupUpdate } from './startup-update';
-import { useThemeStorageSync, useWorkspaceTheme } from '@keewebx/themes';
 import { ExtensionsPage } from './extension-host/extensions-page';
 import type { ExtensionRoute } from './extension-host/installed-core';
 
@@ -63,8 +60,8 @@ function App({ model }: { model: AppModel }) {
     const [credentialSettingsId, setCredentialSettingsId] = useState<string>();
     const access = getSessionAccess(model);
     const [gate, setGate] = useState<{ epoch: number; ready: boolean; files: readonly RecoveryVault[];
-        error: string; preparing?: boolean; action?: 'choose' | 'discard'; notices?: readonly WebDavSyncNotice[]; reason?: string } | null>(null);
-    const [lockedSyncNotices, setLockedSyncNotices] = useState<WebDavSyncNotice[]>([]);
+        error: string; preparing?: boolean; action?: 'choose' | 'discard'; notices?: readonly StorageNotice[]; reason?: string } | null>(null);
+    const [lockedSyncNotices, setLockedSyncNotices] = useState<StorageNotice[]>([]);
     const operation = useRef<AbortController | null>(null);
     const surface = useRef<HTMLDivElement>(null);
     const previousFocus = useRef<HTMLElement | null>(null);
@@ -106,7 +103,7 @@ function App({ model }: { model: AppModel }) {
             settingsTrigger.current = undefined;
         }
     };
-    const prepareRecovery = async (epoch: number, action?: 'discard', notices?: readonly WebDavSyncNotice[], reason?: string) => {
+    const prepareRecovery = async (epoch: number, action?: 'discard', notices?: readonly StorageNotice[], reason?: string) => {
         const attempt = ++preparation.current;
         let timeout: ReturnType<typeof setTimeout> | undefined;
         const pending = { epoch, ready: false, files: [], error: '', action, notices, reason, preparing: true };
@@ -166,13 +163,13 @@ function App({ model }: { model: AppModel }) {
             applyingDrafts = true;
             savePendingDrafts(undefined, true);
             applyingDrafts = false;
-            await saveAndLock(model, controller.signal, () => setLockedSyncNotices(webDavSyncNotices(model)));
+            await saveAndLock(model, controller.signal, () => setLockedSyncNotices(vaultStorage.notices(model)));
             finishClosed(epoch);
         } catch {
             const timedOut = controller.signal.aborted;
             controller.abort();
             if (!access.isCurrent(epoch)) return;
-            const notices = webDavSyncNotices(model, timedOut);
+            const notices = vaultStorage.notices(model, timedOut);
             const reason = applyingDrafts ? t('Some edits could not be applied before locking.') : notices.length ? undefined
                 : t(timedOut ? 'Saving took too long to finish before locking.' : 'Saving could not finish before locking.');
             const recoveryEpoch = access.requireRecovery(epoch);
@@ -184,7 +181,7 @@ function App({ model }: { model: AppModel }) {
     };
     const lock = async () => {
         if (access.state !== 'open' || operation.current || !model.files.hasOpenFiles()) return;
-        connect.prompts.cancel();
+        connect.cancelPrompts();
         previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         dialogs.current = Array.from(surface.current?.querySelectorAll<HTMLDialogElement>('dialog[open]') ?? []);
         for (const dialog of dialogs.current) dialog.close();
@@ -247,10 +244,8 @@ function App({ model }: { model: AppModel }) {
 
     const syncEnabled = useVaultSync(model);
     const syncId = vaultSync?.extension.id;
-    const connect = useCoreConnect(model, showUnlockView);
-    useThemeStorageSync();
-    const workspaceTheme = useWorkspaceTheme();
-    const syncNotices = webDavSyncNotices(model);
+    const { connect, workspaceTheme } = useWorkspaceRuntime(model, showUnlockView);
+    const syncNotices = vaultStorage.notices(model);
     const showExtensions = extensionLaunch !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
     const openMesh = syncId && vaultSync?.canAccessDevices(model)
@@ -271,12 +266,11 @@ function App({ model }: { model: AppModel }) {
         <>
         <PreferenceEffects />
         {!gate && syncEnabled && <VaultSyncNotice model={model} />}
-        {connect.enabled && <NewProtocolUiHost controller={connect.prompts} />}
+        {connect.dialogs}
         <SaveVerificationWarning model={model} version={version} suspended={!!gate} />
-        {canUseAppUpdates() && <UpdateNotice canReload={!model.files.hasOpenFiles() && !gate} />}
         {!model.files.hasOpenFiles() && !gate ? <>
             {!showSettings && <div class="app-workspace" hidden={showExtensions}>
-                <WebDavSyncAlert notices={lockedSyncNotices} />
+                <vaultStorage.Alert notices={lockedSyncNotices} />
                 <div class="app-workspace__body">
                     <Unlock model={model} showForm={!showExtensions} received={received} consumed={() => setReceived(undefined)}
                         onMesh={openMesh}
@@ -310,10 +304,9 @@ function App({ model }: { model: AppModel }) {
                 }
             }} />}
         <div ref={surface} hidden={!!gate} class="app-workspace">
-        {!gate && <WebDavSyncAlert notices={syncNotices} model={model} />}
+        {!gate && <vaultStorage.Alert notices={syncNotices} model={model} />}
         {!gate && !showExtensions && !showSettings && syncEnabled && <VaultSyncConflicts model={model} />}
-        {!gate && <LinkedFileSync model={model} />}
-        {!gate && <LocalFileLinkNotice model={model} />}
+        {!gate && <vaultStorage.Effects model={model} />}
         <div class="app-workspace__body">
         {commands.content}
         {!gate && passkeySetup.content}
@@ -378,7 +371,7 @@ const showApp = () => {
                 onClose={() => {}} onReturn={() => {}} onRetry={() => {}} /></>, root);
             checked = checkStartupUpdate({ container: navigator.serviceWorker,
                 scriptURL: new URL('service-worker.js', document.baseURI).href,
-                reload: () => location.reload(), canReload: () => !started && (!instance || instance.primary),
+                reload: () => location.reload(), canReload: () => !started && !document.hidden && (!instance || instance.primary),
                 onRegistration: registration => { ServiceWorkerClient.registration = registration; }, signal: startup.signal });
         } else checked = Promise.resolve('continue');
     }

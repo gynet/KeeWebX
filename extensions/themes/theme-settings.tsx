@@ -1,3 +1,4 @@
+import { ThemeSelect } from './theme';
 import { SelectControl } from 'ui-kit/components';
 import { useState } from 'preact/hooks';
 import { RuntimeInfo } from 'const/runtime-info';
@@ -57,7 +58,7 @@ export function CoreThemeSettings({ onBrowse }: { onBrowse(): void }) {
     </>;
 }
 
-export function AppearanceExtensionThemes({ onBrowse }: { onBrowse(trigger: HTMLButtonElement): void }) {
+function AppearanceExtensionThemes({ onBrowse }: { onBrowse(trigger: HTMLButtonElement): void }) {
     const state = useCommunityThemes();
     const [error, setError] = useState('');
     const choices = installedThemes(state)
@@ -84,5 +85,12 @@ export function AppearanceExtensionThemes({ onBrowse }: { onBrowse(trigger: HTML
         {canBrowseThemes() && <button type="button" class="cardlist__row settings__shortcut"
             onClick={event => onBrowse(event.currentTarget)}>{t('Browse themes')}</button>}
         {error && <p class="extension-error" role="alert">{error}</p>}
+    </>;
+}
+
+export function ThemeAppearance({ onBrowse }: { onBrowse(trigger: HTMLButtonElement): void }) {
+    return <>
+        <ThemeSelect />
+        <AppearanceExtensionThemes onBrowse={onBrowse} />
     </>;
 }

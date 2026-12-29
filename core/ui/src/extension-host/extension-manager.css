@@ -44,6 +44,10 @@
     display: none;
 }
 .extension-list { padding: var(--kx-space-1); }
+.extensions__policy {
+    margin: 0 var(--kx-space-1) var(--kx-space-3);
+    font-size: var(--kx-font-sm);
+}
 .extensions__detail, .extensions__import { padding: clamp(var(--kx-space-3), 3cqw, var(--kx-space-6)); }
 .extensions__import h2,
 .extensions__detail-heading h2 {

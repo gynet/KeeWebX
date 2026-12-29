@@ -4,6 +4,50 @@ The installed list, settings shortcuts and panel detail view read one registry.
 A panel ships with the app. The [public SDK](../../extension-sdk/README.md)
 continues to produce data-only theme packs.
 
+## What the host provides
+
+| Entry point | Responsibilities |
+| --- | --- |
+| [PanelContribution](../src/extension-host/panel-contribution.ts) | A stable ID, display metadata, a settings component and an optional shortcut. The app owns focus, Back and navigation. |
+| [RemoteStorage and LinkedStorage](../src/extension-host/storage-contribution.ts) | Providers supply connection forms, file access checks, error presentation and write-back. The app combines a remote connection with the vault credentials only when it calls the vault API. |
+| [SyncContribution](../src/extension-host/sync-contribution.ts) | The app starts a single runtime. The Mesh extension supplies per-vault status, conflicts, sharing and device discovery. Before unlock, the host checks only whether a stored sync record exists. |
+| [Workspace runtime](../src/extension-host/workspace-runtime.tsx) | The app mounts Connect prompts and theme subscriptions once. Connect manages its sessions. The app can cancel pending prompts at lock. |
+| [LibraryHost and LibraryViews](../src/extension-host/library-contribution.ts) | The host places controls, lists and details and ignores stale previews. The theme extension handles parsing, signature checks, previews and removal. |
+
+These are internal interfaces for code reviewed and shipped with the app.
+Some trusted components still receive the application or file model. The
+interfaces organize code and do not isolate untrusted JavaScript. A community
+theme is validated data. It cannot request a vault, a background task or
+network access. Local import requires a build with `KEEWEBX_THEME_PACK_IMPORT=1`.
+
+## Execution and updates
+
+Showing a panel and running work have separate lifetimes. The app calls
+`useWorkspaceRuntime` once at the root. Its `WorkspaceRuntime` exposes the
+Connect controls, prompts and unlock requests plus the active theme style.
+Connect stops the server and cancels pending requests on disable or unmount.
+Themes removes its storage and media listeners on unmount. Mesh uses
+`SyncContribution.useLifecycle` so it can sync while the panel is closed.
+
+An [invitation worker](../../../extensions/keewebx-mesh/invitation-worker.ts)
+encodes one QR image off the main thread. A browser may suspend the whole page. Use
+[Headless](../../../companions/headless/README.md) for a node that runs independently.
+The [service worker](single-app.md#platform-and-upgrade-boundaries) caches
+the app and stages updates. It never runs Mesh in the background.
+
+The app and all built-in extensions ship together. Keep each feature's saved
+settings across upgrades, including a disabled switch. A package version in
+the list is informational. The separately installed Connect browser client,
+userscript and Headless process each have their own release.
+
+Opening **Extensions → Browse** is a user action. Directory lookup, file
+preview and installation require explicit steps. An app upgrade must never
+silently replace an imported theme. The public SDK has no automatic updater.
+
+Run `bun run check:boundaries` after changing a binding. A screen must not
+import provider UI directly. Add a typed capability to the host and test the
+provider against it. Keep access checks in the vault and storage layers too.
+
 ## Add a panel
 
 1. Declare a stable `core.*` ID, name, kind and `packageVersion` in the extension.

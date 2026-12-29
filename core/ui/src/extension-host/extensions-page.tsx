@@ -1,22 +1,14 @@
 import type { ComponentChildren } from 'preact';
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { SettingsPage } from 'ui-kit/components';
-import type { AppModel } from 'models/app-model';
 import { t } from '../i18n';
-import type { BrowserConnectionControl, ExtensionSessionsApi } from '@keewebx/connect';
-import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { ExtensionManager } from './extension-manager';
 import type { CoreExtensionId, ExtensionRoute } from './installed-core';
-import { bundledPanels } from './bundled-panels';
-import type { SyncVaultTarget } from './sync-contribution';
+import { bundledPanels, localFilePanelId, type PanelContext } from './bundled-panels';
 
-interface PageProps {
-    model: AppModel;
+interface PageProps extends Pick<PanelContext, 'model' | 'syncTarget' | 'sessions' | 'control'> {
     route: ExtensionRoute;
-    syncTarget?: SyncVaultTarget;
     fromSettings: boolean;
-    sessions?: ExtensionSessionsApi;
-    control: BrowserConnectionControl;
     onBack(): void;
     onNavigate(route: ExtensionRoute): void;
 }
@@ -59,7 +51,7 @@ export function ExtensionsPage({ model, route, syncTarget, fromSettings, session
         {page && <Workspace name={page.name} onBack={closePage}
             back={selection ? t('Back to extensions') : !fromSettings && !model.files.hasOpenFiles() ? t('Back') : back}>
             {page.render({ model, sessions, control, syncTarget, onBrowse: () => onNavigate('browse'),
-                onManageLocalFile: () => onNavigate(linkedFilePanel.extension.id) })}
+                onManageLocalFile: () => onNavigate(localFilePanelId) })}
         </Workspace>}
     </>;
 }

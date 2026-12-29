@@ -1,6 +1,6 @@
 # Self-host KeeWebX
 
-Download the Web ZIP or TAR.GZ archive from [Releases](https://github.com/gynet/KeeWebX/releases) and verify its accompanying SHA-256 checksum. Beta Web builds use `keewebx-web-`. Stable v0.4 builds use `keewebx-new-`. Extract the complete archive and double-click **index.html**. Both archive formats contain the app, offline assets and license notices.
+Download the Web ZIP or TAR.GZ archive from [Releases](https://github.com/gynet/KeeWebX/releases) and verify its accompanying SHA-256 checksum. Beta Web builds use `keewebx-web-`. Stable builds use `keewebx-new-`. Extract the complete archive and double-click **index.html**. Both archive formats contain the app, offline assets and license notices.
 
 Self-hosted releases and local HTML have no app update checker or automatic updater. To update a static deployment, download a new release and replace the complete directory. Keep an encrypted KDBX backup. Existing bookmarks and app addresses using `next.html`, `classic.html`, or `classic/index.html` open the current interface. Upgrading in place keeps browser-stored vaults on the same origin.
 
@@ -20,7 +20,7 @@ Browser storage is not a backup. Keep an encrypted KDBX copy outside the browser
 
 ## KeeWebX Mesh on restricted networks
 
-**Beta only.** Mesh is part of the 0.5 Beta. The official KeeWebX Relay is disabled on self-hosted sites, localhost, and downloaded copies. The web app uses your own TURN server or provider for relay traffic. Direct connections need no TURN server.
+**Mesh (Beta)** is an optional built-in extension in KeeWebX 0.5 and later. The official KeeWebX Relay is disabled on self-hosted sites, localhost, and downloaded copies. The web app uses your own TURN server or provider for relay traffic. Direct connections need no TURN server.
 
 Leave **Direct only** selected if your devices can connect. If they cannot find each other, check that both devices can reach a common discovery relay. TURN helps when devices can find each other but the network blocks a direct WebRTC connection.
 

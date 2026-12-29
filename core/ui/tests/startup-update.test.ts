@@ -60,9 +60,20 @@ test('a waiting version is activated and reloaded before a vault may start', asy
     f.activate(); expect(f.reloads()).toBe(1);
 });
 
-test('every controlled startup checks the network when no update is pending', async () => {
+test('every online controlled startup checks the network when no update is pending', async () => {
     const f = fixture(); expect(await checkStartupUpdate(f.options)).toBe('continue');
     expect(f.updates()).toBe(1); expect(f.reloads()).toBe(0);
+});
+
+test('offline startup skips the network check yet can activate a previously downloaded worker', async () => {
+    const f = fixture();
+    Object.assign(navigator, { onLine: false });
+    expect(await checkStartupUpdate(f.options)).toBe('continue');
+    expect(f.updates()).toBe(0);
+    f.registration.waiting = f.waiting;
+    const checking = checkStartupUpdate(f.options); await settle();
+    f.activate(); expect(await checking).toBe('reloading');
+    expect(f.reloads()).toBe(1);
 });
 
 test('a first visit starts without waiting for its offline precache or reloading', async () => {

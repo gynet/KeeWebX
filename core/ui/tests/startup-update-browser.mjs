@@ -405,6 +405,39 @@ const cases = {
         await usable(page);
     },
 
+    async 'foreground-download-waits-for-manual-reload'(context, local, result, dir) {
+        const page = await seed(context, local);
+        await page.goto(local.appUrl);
+        await normalUnlock(page);
+        local.state.version = 2;
+        // Advance only the foreground throttle. The update, installation,
+        // controller change and reload all use the real browser.
+        await page.evaluate(() => {
+            const now = Date.now;
+            Date.now = () => now() + 16 * 60_000;
+            try {
+                window.dispatchEvent(new Event('focus'));
+                window.dispatchEvent(new Event('online'));
+                document.dispatchEvent(new Event('visibilitychange'));
+            } finally { Date.now = now; }
+        });
+        const update = page.locator('#apply-app-update');
+        await expect(update).toBeVisible();
+        await stable(page, 1, 250);
+        const [first] = await documents(page);
+        const checks = first.events.filter(event => event.kind === 'native-update-call' && event.scope === local.origin + '/');
+        expect(checks, 'One startup check and one foreground check').toHaveLength(2);
+        expect((await controllerVersion(page)).version).toBe(1);
+        expect((await workerAudit(page)).filter(event => event.kind === 'skip-waiting')).toEqual([]);
+        await Promise.all([page.waitForEvent('domcontentloaded'), update.click()]);
+        await normalUnlock(page);
+        await stable(page, 2, 250);
+        await capture(page, result, dir, 'manual-reload');
+        expect(result.controller.version).toBe(2);
+        expect(result.workerAudit.filter(event => event.kind === 'skip-waiting')).toHaveLength(1);
+        await expect(update).toHaveCount(0);
+    },
+
     async 'network-update-before-model'(context, local, result, dir) {
         const page = await seed(context, local);
         local.state.version = 2;
@@ -448,7 +481,8 @@ const cases = {
         result.unlockElapsedMs = bounded(result.documents[1]);
         expect(result.controller.version).toBe(1);
         expect(result.workerAudit.filter(event => event.kind === 'cached-app-response')).toHaveLength(cachedResponses + 1);
-        expect(result.documents[1].events.some(event => event.kind === 'native-update-call' && event.scope === local.origin + '/')).toBe(true);
+        expect(result.documents[1].events.some(event => event.kind === 'native-update-call' && event.scope === local.origin + '/'))
+            .toBe(result.navigatorOnline);
         await usable(page);
         result.offlineAssetRequests = local.state.requests.slice(offlineRequestStart).filter(request => precache.includes(request.path));
         expect(result.offlineAssetRequests, 'Offline reload serves app assets without the HTTPS server').toEqual([]);
@@ -505,6 +539,23 @@ const cases = {
         expect(result.unlockElapsedMs).toBeGreaterThanOrEqual(2200);
         expect(result.controller.version).toBe(1);
         expect(result.workerAudit.filter(event => event.version === 2 && event.kind === 'skip-waiting' && event.ignored)).toHaveLength(1);
+        // Keep an installed update pending while the user starts a different
+        // task. The synthetic file signature is enough to open the password
+        // form. No database is unlocked or written in this part of the case.
+        const update = page.locator('#apply-app-update');
+        await expect(update).toBeVisible();
+        await page.locator('#open-file-input').setInputFiles({
+            name: 'Update-test.kdbx', mimeType: 'application/octet-stream', buffer: Buffer.from('03d9a29a67fb4bb5', 'hex')
+        });
+        await page.locator('#password').fill('synthetic');
+        await expect(update).toHaveCount(0);
+        await page.getByRole('button', { name: 'Cancel unlock', exact: true }).click();
+        await expect(update).toBeVisible();
+        await page.locator('#open-mesh').click();
+        await expect(page.getByRole('main', { name: 'Mesh', exact: true })).toBeVisible();
+        await expect(update).toHaveCount(0);
+        await page.getByRole('button', { name: 'Back', exact: true }).click();
+        await expect(update).toBeVisible();
         await usable(page);
     },
 
