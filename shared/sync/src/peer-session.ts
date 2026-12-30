@@ -30,98 +30,124 @@ export interface PeerSessionEvents {
 // Only resident device sessions opt in. Negotiation has its own deadline
 // that includes any TURN fallback. One-shot and passive listeners stay idle.
 export function peerSession(network: Network, events: PeerSessionEvents, interrupt: () => void) {
-    let phase: 'waiting' | 'negotiating' | 'ready' | 'stopped' = 'waiting';
-    let expiresAt = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let monitor: ReturnType<typeof heartbeat> | undefined;
+    const session = new PeerLifecycle(network, events, interrupt);
+    // Catalog passes these callbacks to the transport independently.
+    return {
+        get waitingForPeer() { return session.phase === 'waiting'; },
+        get ready() { return session.phase === 'ready'; },
+        watchDiscovery: session.watchDiscovery.bind(session),
+        negotiating: session.negotiating.bind(session),
+        listed: session.listed.bind(session),
+        stop: session.stop.bind(session),
+        pause: session.pause.bind(session),
+        probe: session.probe.bind(session)
+    };
+}
 
-    function stop() {
-        phase = 'stopped';
-        clearTimeout(timer);
-        monitor?.stop();
+interface DiscoveryWindow {
+    policy?: DiscoveryPolicy;
+    session?: Pick<Session, 'pendingLocalOffer'>;
+    recovery: DiscoveryRecovery;
+    index: number;
+    early: boolean;
+    deadline: number;
+    graceUsed: boolean;
+}
+
+class PeerLifecycle {
+    phase: 'waiting' | 'negotiating' | 'ready' | 'stopped' = 'waiting';
+    private expiresAt = 0;
+    private timer?: ReturnType<typeof setTimeout>;
+    private monitor?: ReturnType<typeof heartbeat>;
+
+    constructor(private readonly network: Network, private readonly events: PeerSessionEvents,
+        private readonly interrupt: () => void) {}
+
+    stop() {
+        this.phase = 'stopped';
+        clearTimeout(this.timer);
+        this.monitor?.stop();
     }
-    function expire() {
-        if (phase !== 'negotiating') return;
-        stop();
-        try { events.timeout?.(); }
+
+    private disconnect(reason?: 'idle' | 'timeout') {
+        const { interrupt } = this;
+        this.stop();
+        try { if (reason) this.events[reason]?.(); }
         finally { interrupt(); }
     }
-    function watchDiscovery(policy?: DiscoveryPolicy, session?: Pick<Session, 'pendingLocalOffer'>) {
-        const recovery = events.recovery;
-        if (!recovery || phase !== 'waiting' || timer !== undefined) return;
+
+    private expire() {
+        if (this.phase === 'negotiating') this.disconnect('timeout');
+    }
+
+    watchDiscovery(policy?: DiscoveryPolicy, session?: Pick<Session, 'pendingLocalOffer'>) {
+        const { recovery } = this.events;
+        if (!recovery || this.phase !== 'waiting' || this.timer !== undefined) return;
         const index = recovery.silentAttempts;
-        const early = policy && index === 0 && recovery.firstDeadline === undefined;
+        const early = !!policy && index === 0 && recovery.firstDeadline === undefined;
         const now = Date.now();
-        const windowMs = Math.min(discoveryWindows[index], events.maxDiscoveryMs ?? Infinity);
+        const windowMs = Math.min(discoveryWindows[index], this.events.maxDiscoveryMs ?? Infinity);
         const deadline = Math.min(recovery.firstDeadline ?? Infinity, now + windowMs);
-        let graceUsed = false;
-        const renew = () => {
-            if (phase !== 'waiting') return;
-            const remaining = deadline - Date.now();
-            const cooldown = policy?.cooldownMs(network.relays) ?? 0;
-            // Keep listening throughout a rate limit. A real negotiation can
-            // still win and cancel this timer without reopening any socket.
-            if (cooldown > 0) {
-                timer = setTimeout(renew, Math.max(remaining, cooldown));
-                return;
-            }
-            // A slow answer can outlive either refresh deadline. Preserve the
-            // current offer once per room, without starting negotiation or TURN.
-            if (!graceUsed && session?.pendingLocalOffer) {
-                graceUsed = true;
-                timer = setTimeout(renew, localOfferGraceMs);
-                return;
-            }
-            if (remaining > 0) {
-                if (!early || !policy.reserveEarlyRefresh(network.relays)) {
-                    timer = setTimeout(renew, remaining);
-                    return;
-                }
-                recovery.firstDeadline = deadline;
-            } else {
-                recovery.firstDeadline = undefined;
-                recovery.silentAttempts = Math.min(index + 1, discoveryWindows.length - 1);
-            }
-            stop();
-            try { events.idle?.(); }
-            finally { interrupt(); }
-        };
-        timer = setTimeout(renew, early ? earlyRefreshMs : Math.max(0, deadline - now));
+        const room = { policy, session, recovery, index, early, deadline, graceUsed: false };
+        this.schedule(room, early ? earlyRefreshMs : Math.max(0, deadline - now));
     }
-    function negotiating() {
-        if (phase !== 'waiting') return;
-        clearTimeout(timer);
-        phase = 'negotiating';
-        if (events.recovery) events.recovery.firstDeadline = undefined;
-        const timeout = network.requestRelay ? 75_000 : 45_000;
-        expiresAt = Date.now() + timeout;
-        timer = setTimeout(expire, timeout);
-        events.negotiating?.();
+
+    private schedule(room: DiscoveryWindow, delay: number) {
+        this.timer = setTimeout(() => this.renew(room), delay);
     }
-    function listed(ping?: () => Promise<number>) {
-        if (phase !== 'negotiating') return false;
+
+    private renew(room: DiscoveryWindow) {
+        if (this.phase !== 'waiting') return;
+        const { policy, session, recovery, index, deadline } = room;
+        const remaining = deadline - Date.now();
+        const cooldown = policy?.cooldownMs(this.network.relays) ?? 0;
+        // Keep listening throughout a rate limit. A real negotiation can
+        // still win and cancel this timer without reopening any socket.
+        if (cooldown > 0) return this.schedule(room, Math.max(remaining, cooldown));
+        // A slow answer can outlive either refresh deadline. Preserve the
+        // current offer once per room, without starting negotiation or TURN.
+        if (!room.graceUsed && session?.pendingLocalOffer) {
+            room.graceUsed = true;
+            return this.schedule(room, localOfferGraceMs);
+        }
+        if (remaining > 0) {
+            if (!room.early || !policy?.reserveEarlyRefresh(this.network.relays)) return this.schedule(room, remaining);
+            recovery.firstDeadline = deadline;
+        } else {
+            recovery.firstDeadline = undefined;
+            recovery.silentAttempts = Math.min(index + 1, discoveryWindows.length - 1);
+        }
+        this.disconnect('idle');
+    }
+
+    negotiating() {
+        if (this.phase !== 'waiting') return;
+        clearTimeout(this.timer);
+        this.phase = 'negotiating';
+        if (this.events.recovery) this.events.recovery.firstDeadline = undefined;
+        const timeout = this.network.requestRelay ? 75_000 : 45_000;
+        this.expiresAt = Date.now() + timeout;
+        this.timer = setTimeout(() => this.expire(), timeout);
+        this.events.negotiating?.();
+    }
+
+    listed(ping?: () => Promise<number>) {
+        if (this.phase !== 'negotiating') return false;
         // A queued listing can run before its overdue timer after wake.
-        if (Date.now() >= expiresAt) {
-            expire();
+        if (Date.now() >= this.expiresAt) {
+            this.expire();
             return false;
         }
-        clearTimeout(timer);
-        phase = 'ready';
-        if (events.recovery) {
-            events.recovery.silentAttempts = 0;
-            events.recovery.firstDeadline = undefined;
+        clearTimeout(this.timer);
+        this.phase = 'ready';
+        if (this.events.recovery) {
+            this.events.recovery.silentAttempts = 0;
+            this.events.recovery.firstDeadline = undefined;
         }
-        if (ping) monitor = heartbeat(ping, () => {
-            stop();
-            interrupt();
-        }, events.heartbeat, events.role);
+        if (ping) this.monitor = heartbeat(ping, () => this.disconnect(), this.events.heartbeat, this.events.role);
         return true;
     }
-    return {
-        get waitingForPeer() { return phase === 'waiting'; },
-        get ready() { return phase === 'ready'; },
-        watchDiscovery, negotiating, listed, stop,
-        pause() { monitor?.pause(); },
-        probe() { monitor?.probe(); }
-    };
+
+    pause() { this.monitor?.pause(); }
+    probe() { this.monitor?.probe(); }
 }

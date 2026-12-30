@@ -1,8 +1,8 @@
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { catalogTransferTimeoutMs, type CatalogState, type Offer } from '@keewebx/sync/catalog';
-import { PeerRoster, type PeerAttempt, type PeerLink } from '@keewebx/sync/peer-roster';
+import { CatalogLink, type CatalogObserver } from './catalog-link';
+import { PeerRoster, type PeerAttempt } from '@keewebx/sync/peer-roster';
 import { openCatalog } from './discovery';
 import { connectionLog } from './connection-log';
 import { connectionCacheMs } from './connection-cache';
@@ -16,26 +16,7 @@ import type { RosterChanged } from './roster-sync';
 import type { SessionPresence } from './member-state';
 import { devices, recordDeviceActivity, type Device, type VaultState } from './store';
 
-type Channel = Awaited<ReturnType<typeof openCatalog>>;
-export type CatalogSession = Readonly<CatalogState & {
-    request(offer: Offer): Promise<void>;
-    cancel(): void;
-}>;
-interface Observer {
-    changed(view?: CatalogSession): void;
-    received(offer: Offer, bytes: ArrayBuffer): void;
-}
-interface CatalogLink extends PeerLink {
-    device: Device;
-    readonly pendingConnections: boolean;
-    channel: Channel;
-    reads: Map<string, { file: FileModel; database: FileModel['db']; stamp: number }>;
-    deferred: Set<string>;
-    awaitingUnlock?: string;
-    refresh(id: string): void;
-    withdraw(id: string): void;
-    view?: CatalogSession;
-}
+export type { CatalogSession } from './catalog-link';
 
 interface Confirmation {
     database: FileModel['db'];
@@ -60,7 +41,7 @@ export class PeerCatalogs {
     private ignoreHintsThrough = 0;
     private readonly sightings = new LastSeen(recordDeviceActivity);
     private readonly versions = new DeviceVersions(recordDeviceActivity, () => this.notify());
-    private observers = new Map<string, Observer>();
+    private observers = new Map<string, CatalogObserver>();
     private saved = new WeakMap<FileModel, { stamp: number; name: string; keys: Map<string, string> }>();
     private receipts = new WeakMap<FileModel, Map<string, Confirmation>>();
 
@@ -175,7 +156,7 @@ export class PeerCatalogs {
         return !!head && receipt?.head === head && receipt.database === file.db && receipt.stamp === file.editSeq;
     }
 
-    observe(device: Device, observer: Observer) {
+    observe(device: Device, observer: CatalogObserver) {
         const { key } = device;
         const subscription = { ...observer };
         // A delivered offer is single-use. If the unlock was cancelled,
@@ -217,8 +198,7 @@ export class PeerCatalogs {
             }
             // The first listing reads grants directly. The runtime can finish
             // loading the same grant after Headless has requested its copy.
-            const read = link.reads.get(id);
-            if (read?.file === file && read.database === file.db && read.stamp === file.editSeq) continue;
+            if (link.hasRead(id, file)) continue;
             if (link.device.kind === 'headless' || previous?.keys.get(key) !== id) link.refresh(id);
         }
     }
@@ -270,7 +250,7 @@ export class PeerCatalogs {
             // offer it even if cancelling the draft left the version unchanged.
             if (!link) continue;
             if (renamed) this.replaceOffer(link, id);
-            else if (link.deferred.delete(id) || (edited && link.device.kind === 'headless')) link.refresh(id);
+            else link.saved(id, edited);
         }
     }
 
@@ -286,50 +266,34 @@ export class PeerCatalogs {
         device: Device, attempt: PeerAttempt): Promise<CatalogLink> {
         const { key } = device;
         const { current, failed, peerSlot } = attempt;
-        const opened = performance.now();
-        const elapsed = () => ({ peerSlot, durationMs: performance.now() - opened });
-        connectionLog.record('discovery.started', { peerSlot });
-        if (device.kind === 'headless') connectionLog.record('peer.headless', { peerSlot });
-        let link: CatalogLink | undefined;
-        let listed = false;
-        let pendingConnections = false;
-        let importTimeout: number | undefined;
-        const queued = new Set<string>();
-        const reads: CatalogLink['reads'] = new Map();
-        const deferred = new Set<string>();
-        const refresh = (id: string) => {
-            if (!current() || !link || (!listed && !link.channel.canWithdraw)) return;
-            const { channel } = link;
-            if (!link.view?.ready && typeof channel.refresh === 'function') queued.add(id);
-            else if (channel.streaming) void channel.refresh(id).catch(failed);
-            else this.restart(key);
-        };
-        const channel = await openCatalog(model, transport, network, device, {
+        const link = new CatalogLink(device, attempt, {
+            installed: candidate => this.roster.link(key) === candidate,
+            restart: () => this.restart(key),
+            notify: () => this.notify(),
+            observer: () => this.observers.get(key)
+        });
+        link.channel = await openCatalog(model, transport, network, device, {
             recovery: attempt.recovery,
             recentRelay: () => this.recentPath(device)?.path === 'relay',
             idle() {
-                if (current()) connectionLog.record('discovery.idle', elapsed());
+                if (current()) connectionLog.record('discovery.idle', link.elapsed());
                 attempt.idle();
             },
             offlineVaults: this.offlineVaults,
             editorPolicies: this.editorPolicies?.session(device, current),
             vaultReports: this.vaultReports.session(device, current, this.offlineVaults),
             ownership: this.ownership, refreshRoster: () => this.refreshRoster(key),
-            pendingConnections: waiting => {
-                if (!current() || waiting === pendingConnections) return;
-                pendingConnections = waiting;
-                this.notify();
-            },
+            pendingConnections: waiting => link.setPending(waiting),
             current, rosterChanged: this.rosterChanged,
             negotiating() {
-                if (current()) connectionLog.record('discovery.negotiating', elapsed());
+                if (current()) connectionLog.record('discovery.negotiating', link.elapsed());
                 attempt.negotiating();
             },
             timeout() {
-                if (current()) connectionLog.record('discovery.timeout', elapsed());
+                if (current()) connectionLog.record('discovery.timeout', link.elapsed());
             },
             unreachable() {
-                if (current()) connectionLog.record('discovery.unavailable', elapsed());
+                if (current()) connectionLog.record('discovery.unavailable', link.elapsed());
                 failed();
             },
             heartbeat(event, durationMs) {
@@ -339,31 +303,9 @@ export class PeerCatalogs {
             },
             named: name => this.named(device, name, current),
             versioned: (version, meshVersion) => this.versions.reported(device, version, current, meshVersion),
-            listing() { if (current()) listed = true; },
-            deferred(ids) {
-                // A refresh enumerates all vaults but publishes just one.
-                // Keep other outstanding offers until each is retried or withdrawn.
-                if (current()) for (const id of ids) deferred.add(id);
-            },
-            reading: device.kind === 'headless' ? (id, file) => {
-                if (!current()) return;
-                queued.delete(id);
-                deferred.delete(id);
-                const read = { file, database: file.db, stamp: file.editSeq };
-                reads.set(id, read);
-                connectionLog.record('snapshot.requested', { peerSlot });
-                return stage => {
-                    if (!link || this.roster.link(key) !== link || reads.get(id) !== read) return;
-                    if (stage === 'request') {
-                        // Cancel just this read before its rejection can tear
-                        // down the authenticated channel and unrelated vaults.
-                        if (!current() || !link.channel.canWithdraw || !link.channel.streaming) return;
-                        void link.channel.withdraw(id).catch(failed);
-                    } else if (read.database !== file.db || read.stamp !== file.editSeq) return;
-                    deferred.add(id);
-                    connectionLog.record('snapshot.deferred', { peerSlot });
-                };
-            } : undefined,
+            listing: () => link.listing(),
+            deferred: ids => link.defer(ids),
+            reading: device.kind === 'headless' ? (id, file) => link.reading(id, file) : undefined,
             stored: device.kind === 'headless' ? (file, head) => {
                 if (!current()) return;
                 const receipts = this.receipts.get(file) ?? new Map<string, Confirmation>();
@@ -372,56 +314,13 @@ export class PeerCatalogs {
                 this.receipts.set(file, receipts);
                 this.notify();
             } : undefined,
-            changed: state => {
-                if (!current() || !link) return;
-                const becameReady = state.ready && !link.view?.ready;
-                const requested = state.requested;
-                const cancel = () => {
-                    if (requested && current() && link?.view?.requested === requested) this.restart(key);
-                };
-                // Other offers and heartbeat replies must never extend
-                // the deadline for an outstanding import.
-                if (requested !== link.view?.requested) {
-                    clearTimeout(importTimeout);
-                    if (requested) importTimeout = window.setTimeout(cancel, catalogTransferTimeoutMs);
-                }
-                link.view = { ...state, request: link.channel.request, cancel };
-                this.observers.get(key)?.changed(link.view);
-                if (becameReady) {
-                    connectionLog.record('peer.online', elapsed());
-                    attempt.ready();
-                }
-                else this.notify();
-                if (state.ready) {
-                    for (const id of queued) refresh(id);
-                    queued.clear();
-                }
-            },
-            received: (offer, bytes) => {
-                if (!current() || !link) return;
-                link.awaitingUnlock = offer.id;
-                this.observers.get(key)?.received(offer, bytes);
-            },
+            changed: state => link.changed(state),
+            received: (offer, bytes) => link.received(offer, bytes),
             closed() {
-                if (current()) connectionLog.record(link?.view?.ready ? 'peer.disconnected' : 'peer.interrupted', elapsed());
+                if (current()) connectionLog.record(link.view?.ready ? 'peer.disconnected' : 'peer.interrupted', link.elapsed());
                 failed();
             }
         });
-        link = {
-            device, channel, refresh, reads, deferred,
-            get pendingConnections() { return pendingConnections; },
-            withdraw(id) {
-                reads.delete(id);
-                queued.delete(id);
-                deferred.delete(id);
-                void channel.withdraw(id).catch(failed);
-            },
-            probe: () => channel.probe(),
-            stop() {
-                clearTimeout(importTimeout);
-                channel.stop();
-            }
-        };
         return link;
     }
 }

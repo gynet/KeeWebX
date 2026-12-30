@@ -1,6 +1,8 @@
 export type HeartbeatEvent = 'sent' | 'ack' | 'failed' | 'timeout' | 'sleep_gap';
 export type PeerRole = 'browser' | 'headless';
 
+type Report = (event: HeartbeatEvent, latency?: number) => void;
+
 const intervals = { browser: 25_000, headless: 15_000 };
 const timeoutMs = 12_000;
 
@@ -13,64 +15,81 @@ export function presenceStaleMs(role: PeerRole) {
 // A successful probe must come back over the already established data channel.
 // The transport's own promise may never settle after a network change.
 export function heartbeat(ping: () => Promise<number>, lost: () => void,
-    report?: (event: HeartbeatEvent, latency?: number) => void, role: PeerRole = 'headless') {
-    const intervalMs = intervals[role];
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false, pending = false;
-    let due = Date.now() + intervalMs;
-    let generation = 0;
+    report?: Report, role: PeerRole = 'headless') {
+    const monitor = new HeartbeatMonitor(ping, lost, intervals[role], report);
+    return { stop: monitor.stop.bind(monitor), probe: monitor.probe, pause: monitor.pause.bind(monitor) };
+}
 
-    function stop() {
-        stopped = true;
-        clearTimeout(timer);
+class HeartbeatMonitor {
+    private timer: ReturnType<typeof setTimeout>;
+    private stopped = false;
+    private pending = false;
+    private due: number;
+    private generation = 0;
+
+    constructor(private readonly ping: () => Promise<number>, private readonly lost: () => void,
+        private readonly intervalMs: number, private readonly report?: Report) {
+        this.due = Date.now() + intervalMs;
+        this.timer = setTimeout(this.probe, intervalMs);
     }
-    function fail(event: 'timeout' | 'failed') {
-        stop();
+
+    stop() {
+        this.stopped = true;
+        clearTimeout(this.timer);
+    }
+
+    // On a brief window switch a pending response may arrive after resume.
+    // Invalidate it without extending presence. The next probe starts fresh.
+    pause() {
+        clearTimeout(this.timer);
+        this.generation++;
+        this.pending = false;
+    }
+
+    private fail(event: 'timeout' | 'failed') {
+        const { report, lost } = this;
+        this.stop();
         report?.(event);
         lost();
     }
-    function probe() {
-        if (stopped) return;
-        const lateness = Date.now() - due;
+
+    // Both the periodic timer and network changes use the same callback.
+    readonly probe = () => {
+        if (this.stopped) return;
+        const lateness = Date.now() - this.due;
         const delayed = lateness > timeoutMs;
         // A network event can run before the expired timer. Respect the same
         // deadline as finish(), including the fresh probe after a long sleep.
-        if (pending && !delayed) {
-            if (lateness >= 0) fail('timeout');
+        if (this.pending && !delayed) {
+            if (lateness >= 0) this.fail('timeout');
             return;
         }
-        pending = true;
-        const attempt = ++generation;
-        clearTimeout(timer);
-        due = Date.now() + timeoutMs;
-        // On wake, a queued reply or rejection can run before the timeout.
-        // All three must apply the same deadline to the same probe.
-        function finish(ms?: number, timedOut = false) {
-            if (stopped || !pending || generation !== attempt) return;
-            const overdue = Date.now() - due;
-            if (overdue > timeoutMs) return probe();
-            if (timedOut || overdue >= 0) return fail('timeout');
-            if (ms === undefined || !Number.isFinite(ms) || ms < 0) return fail('failed');
-            clearTimeout(timer);
-            pending = false;
-            due = Date.now() + intervalMs;
-            timer = setTimeout(probe, intervalMs);
-            report?.('ack', ms);
-        }
-        timer = setTimeout(() => finish(undefined, true), timeoutMs);
+        this.pending = true;
+        const attempt = ++this.generation;
+        clearTimeout(this.timer);
+        this.due = Date.now() + timeoutMs;
+        this.timer = setTimeout(() => this.finish(attempt, undefined, true), timeoutMs);
+        const { report, ping } = this;
         if (delayed) report?.('sleep_gap');
         report?.('sent');
         void Promise.resolve().then(() => {
-            if (!stopped && generation === attempt) return ping();
-        }).then(ms => finish(ms), () => finish());
+            if (!this.stopped && this.generation === attempt) return ping();
+        }).then(ms => this.finish(attempt, ms), () => this.finish(attempt));
+    };
+
+    // On wake, a queued reply or rejection can run before the timeout.
+    // All three must apply the same deadline to the same probe.
+    private finish(attempt: number, ms?: number, timedOut = false) {
+        if (this.stopped || !this.pending || this.generation !== attempt) return;
+        const overdue = Date.now() - this.due;
+        if (overdue > timeoutMs) return this.probe();
+        if (timedOut || overdue >= 0) return this.fail('timeout');
+        if (ms === undefined || !Number.isFinite(ms) || ms < 0) return this.fail('failed');
+        clearTimeout(this.timer);
+        this.pending = false;
+        this.due = Date.now() + this.intervalMs;
+        this.timer = setTimeout(this.probe, this.intervalMs);
+        const { report } = this;
+        report?.('ack', ms);
     }
-    timer = setTimeout(probe, intervalMs);
-    // On a brief window switch a pending response may arrive after resume.
-    // Invalidate it without extending presence. The next probe starts fresh.
-    function pause() {
-        clearTimeout(timer);
-        generation++;
-        pending = false;
-    }
-    return { stop, probe, pause };
 }

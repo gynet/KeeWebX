@@ -58,52 +58,64 @@ function catchUp(snapshot: StoredRoster, remote: Cursor, peer: Device, localKey:
 
 // Scoped to one authenticated Headless channel. Its public roster cursor can
 // advance through another member before it receives the private introductions.
-function headlessDelivery(current: () => boolean, refresh: (() => void) | undefined, report: (waiting: boolean) => void) {
-    let dispatched: string | undefined;
-    let installed: string | undefined;
-    let retried: string | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function cancelRetry() {
-        clearTimeout(timer);
-        timer = undefined;
+class HeadlessDelivery {
+    private dispatched?: string;
+    private installed?: string;
+    private retried?: string;
+    private timer?: ReturnType<typeof setTimeout>;
+
+    constructor(private readonly current: () => boolean, private readonly refresh: (() => void) | undefined,
+        private readonly report: (waiting: boolean) => void) {}
+
+    private cancelRetry() {
+        clearTimeout(this.timer);
+        this.timer = undefined;
     }
-    function update() {
-        if (!current()) return;
+
+    private waiting() {
         // Older nodes omit the field. An explicit empty string means the
         // node supports receipts but has not installed the bindings yet.
-        const waiting = !!dispatched && installed !== undefined && installed !== dispatched;
-        report(waiting);
-        if (!waiting) return cancelRetry();
-        if (!refresh || retried === dispatched || timer !== undefined) return;
-        timer = setTimeout(() => {
-            timer = undefined;
-            if (!current() || !dispatched || installed === undefined || installed === dispatched) return;
-            retried = dispatched;
+        return !!this.dispatched && this.installed !== undefined && this.installed !== this.dispatched;
+    }
+
+    private update() {
+        if (!this.current()) return;
+        const waiting = this.waiting();
+        this.report(waiting);
+        if (!waiting) return this.cancelRetry();
+        const { refresh } = this;
+        if (!refresh || this.retried === this.dispatched || this.timer !== undefined) return;
+        this.timer = setTimeout(() => {
+            this.timer = undefined;
+            if (!this.current() || !this.waiting()) return;
+            this.retried = this.dispatched;
             refresh();
         }, 5000);
     }
-    return {
-        clear() {
-            cancelRetry();
-            dispatched = installed = retried = undefined;
-            if (current()) report(false);
-        },
-        sent(signature?: string) {
-            if (signature === dispatched) return;
-            cancelRetry();
-            dispatched = signature;
-            update();
-        },
-        received(value: unknown, expected?: string) {
-            if (typeof value !== 'string' || (value && !/^[0-9a-f]{128}$/.test(value))) return;
-            if (value && value === expected) installed = value;
-            else if (installed === undefined) installed = '';
-            update();
-        },
-        // Keep this flag stable after one retry so identical refreshes are
-        // coalesced by the catalog, even if the node repeats an empty receipt.
-        retry(signature: string) { return retried === signature || undefined; }
-    };
+
+    clear() {
+        this.cancelRetry();
+        this.dispatched = this.installed = this.retried = undefined;
+        if (this.current()) this.report(false);
+    }
+
+    sent(signature?: string) {
+        if (signature === this.dispatched) return;
+        this.cancelRetry();
+        this.dispatched = signature;
+        this.update();
+    }
+
+    received(value: unknown, expected?: string) {
+        if (typeof value !== 'string' || (value && !/^[0-9a-f]{128}$/.test(value))) return;
+        if (value && value === expected) this.installed = value;
+        else if (this.installed === undefined) this.installed = '';
+        this.update();
+    }
+
+    // Keep this flag stable after one retry so identical refreshes are
+    // coalesced by the catalog, even if the node repeats an empty receipt.
+    retry(signature: string) { return this.retried === signature || undefined; }
 }
 
 export function rosterSync(me: Identity, link: Device, current: () => boolean,
@@ -112,7 +124,7 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
     if (!link.roster) return;
     const joins = joinForwarding(me.publicKey, current);
     const delivery = link.kind === 'headless' && pendingConnections ?
-        headlessDelivery(current, refresh, pendingConnections) : undefined;
+        new HeadlessDelivery(current, refresh, pendingConnections) : undefined;
     let remote: Cursor | undefined;
     let withdrawn: string | undefined;
     let outgoingRoster: string | undefined;
