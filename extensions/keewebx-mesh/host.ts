@@ -40,10 +40,12 @@ export function clean(model: AppModel, file: FileModel) {
     return hasSavedVersion(model, file) && !blocksVaultReplacement(file.id);
 }
 
-function grant({ key, secret, grantId, pendingHead, conflictBase }: Peer, resolving: boolean) {
-    return ({ peers }: VaultState) => {
+function grant({ key, secret, grantId, editor, pendingHead, conflictBase }: Peer, resolving: boolean) {
+    return ({ peers, editorPolicy }: VaultState) => {
+        if (editor) check(editorPolicy && peers.some(p => p.key === editorPolicy.owner && p.source &&
+            !p.removed && !p.paused && !p.awaitingConsent), 'inactive editor source');
         const peer = peers.find(p => p.key === key && p.secret === secret);
-        check(peer && peer.grantId === grantId && !peer.paused && !peer.removed &&
+        check(peer && peer.editor === editor && peer.grantId === grantId && !peer.paused && !peer.removed &&
             (!resolving || (peer.pending && pendingHead && peer.pendingHead === pendingHead &&
                 peer.conflictBase === conflictBase)), 'pair changed');
         return peer;
@@ -249,7 +251,7 @@ export function vaultHost(model: AppModel, file: FileModel, pair: Peer, current:
             }
             if (result.kind === 'merged') {
                 const merged = !sameBytes(result.bytes, bytes);
-                const input = merged && pair.scope && !pair.source ? await hash(bytes) : undefined;
+                const input = merged && pair.scope && !pair.source && !pair.editor ? await hash(bytes) : undefined;
                 return install(local, result.bytes, origin, merged, input);
             }
             await stage(local, result, sharedBase);

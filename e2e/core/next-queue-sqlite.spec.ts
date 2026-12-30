@@ -1,12 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './queue-restart';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkSaved, openSettings, reopen, stopControls } from './queue-editor';
 import { completeFrom, editSeparateBranches, reviewBranches, showBranches, verifyCopy, type Saved } from './queue-forks';
-
-test.use({ serviceWorkers: 'block' });
 
 type StoredCopy = Pick<Saved, 'revision' | 'history'>;
 
@@ -89,70 +88,69 @@ function archive(root: string, vaultId: string) {
 }
 
 test('offline edits survive separate SQLite processes and a stopped editor can adopt the reviewed result',
-    async ({ page, browser, baseURL }) => {
+    async ({ runPair, browser, baseURL }) => {
         test.slow();
-        const profile = await browser.newContext({ baseURL, serviceWorkers: 'block' });
-        const root = mkdtempSync(join(realpathSync(tmpdir()), 'queue-sqlite-'));
-        try {
-            const peer = await profile.newPage();
-            const { first, second, base, left, right } = await editSeparateBranches(page, peer);
-            const stopped = stopControls(peer);
-            await stopped.stopSync(true);
-            await expect(stopped.panel).toContainText('Browser storage · Mesh off');
-            const copies = archive(root, first.target.vaultId);
-            copies.stage(copies.second, right);
-            copies.rejectMissingParent();
-            copies.stage(copies.first, base, left);
-            copies.complete(copies.first, 2, 1);
-            copies.complete(copies.second, 1, 2);
-            copies.complete(copies.second, 0, 2);
-            copies.exportHeads([base, left, right], [left, right]);
-            // Fill the second store's missing base without bringing across
-            // the first editor's independent changes.
-            const repaired = copies.repairSecond(base, right);
-            const branches = copies.read(base, left, right);
-            const fork = { heads: [left.id, right.id].sort(), pending: [], missing: [] };
-            expect(await completeFrom(first, repaired)).toEqual({
-                ...fork, copied: [right.id], reads: [right.id]
-            });
-            expect(await completeFrom(first, branches)).toEqual({ ...fork, copied: [], reads: [] });
-            await expect(stopControls(page).panel).toContainText('Complete branches · 2');
-            const { dialog, save } = await reviewBranches(page);
-            await save.click();
-            await expect(dialog).toHaveCount(0);
-            const merged = await checkSaved(first, 'First branch', 4);
-            expect(merged.parents).toEqual([left.id, right.id].sort());
-
-            // The first store still lacks the second branch. The target
-            // already has that parent and can reuse it without another copy.
-            copies.stage(copies.first, merged);
-            copies.complete(copies.first, 1, 1);
-            copies.complete(copies.first, 0, 1);
-            const all = [base, left, right, merged];
-            const [bytes] = copies.exportHeads(all, [merged]);
-            const restoredEditor = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+        await runPair(async (page, peer) => {
+            const root = mkdtempSync(join(realpathSync(tmpdir()), 'queue-sqlite-'));
             try {
-                await openSettings(await restoredEditor.newPage(), { title: 'First branch', bytes: [...bytes] });
-            } finally { await restoredEditor.close(); }
-            const restored = copies.read(...all);
-            const result = { heads: [merged.id], pending: [], missing: [] };
-            const missing = [left.id, merged.id];
-            expect(await completeFrom(second, restored)).toEqual({ ...result, copied: missing, reads: missing });
-            await verifyCopy(second, right, all, []);
-            await stopped.panel.getByRole('button', { name: 'Use newer version', exact: true }).click();
-            const adoption = peer.getByRole('dialog');
-            await adoption.getByRole('button', { name: 'Use this version', exact: true }).click();
-            await expect(adoption).toHaveCount(0);
-            await Promise.all([reopen(page, first.password, 'First branch'), reopen(peer, second.password, 'First branch')]);
-            await Promise.all([showBranches(page, 1), showBranches(peer, 1)]);
-            expect(await completeFrom(second, restored)).toEqual({ ...result, copied: [], reads: [] });
-            await expect(stopped.panel).toContainText('Browser storage · Mesh off');
-            // Moving snapshots in this fixture cannot acknowledge an upload.
-            await expect(stopControls(page).panel).toContainText('Queued uploads · 3');
-            await verifyCopy(first, merged, all, [base, left, merged]);
-            await verifyCopy(second, merged, all, []);
-        } finally {
-            rmSync(root, { recursive: true });
-            await profile.close();
-        }
+                const { first, second, base, left, right } = await editSeparateBranches(page, peer);
+                const stopped = stopControls(peer);
+                await stopped.stopSync(true);
+                await expect(stopped.panel).toContainText('Browser storage · Mesh off');
+                const copies = archive(root, first.target.vaultId);
+                copies.stage(copies.second, right);
+                copies.rejectMissingParent();
+                copies.stage(copies.first, base, left);
+                copies.complete(copies.first, 2, 1);
+                copies.complete(copies.second, 1, 2);
+                copies.complete(copies.second, 0, 2);
+                copies.exportHeads([base, left, right], [left, right]);
+                // Fill the second store's missing base without bringing across
+                // the first editor's independent changes.
+                const repaired = copies.repairSecond(base, right);
+                const branches = copies.read(base, left, right);
+                const fork = { heads: [left.id, right.id].sort(), pending: [], missing: [] };
+                expect(await completeFrom(first, repaired)).toEqual({
+                    ...fork, copied: [right.id], reads: [right.id]
+                });
+                expect(await completeFrom(first, branches)).toEqual({ ...fork, copied: [], reads: [] });
+                await expect(stopControls(page).panel).toContainText('Complete branches · 2');
+                const { dialog, save } = await reviewBranches(page);
+                await save.click();
+                await expect(dialog).toHaveCount(0);
+                const merged = await checkSaved(first, 'First branch', 4);
+                expect(merged.parents).toEqual([left.id, right.id].sort());
+
+                // The first store still lacks the second branch. The target
+                // already has that parent and can reuse it without another copy.
+                copies.stage(copies.first, merged);
+                copies.complete(copies.first, 1, 1);
+                copies.complete(copies.first, 0, 1);
+                const all = [base, left, right, merged];
+                const [bytes] = copies.exportHeads(all, [merged]);
+                const restoredEditor = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+                try {
+                    await openSettings(await restoredEditor.newPage(), { title: 'First branch', bytes: [...bytes] });
+                } finally { await restoredEditor.close(); }
+                const restored = copies.read(...all);
+                const result = { heads: [merged.id], pending: [], missing: [] };
+                const missing = [left.id, merged.id];
+                expect(await completeFrom(second, restored)).toEqual({ ...result, copied: missing, reads: missing });
+                await verifyCopy(second, right, all, []);
+                await stopped.panel.getByRole('button', { name: 'Use newer version', exact: true }).click();
+                const adoption = peer.getByRole('dialog');
+                await adoption.getByRole('button', { name: 'Use this version', exact: true }).click();
+                await expect(adoption).toHaveCount(0);
+                await Promise.all([reopen(page, first.password, 'First branch'), reopen(peer, second.password, 'First branch')]);
+                await Promise.all([showBranches(page, 1), showBranches(peer, 1)]);
+                expect(await completeFrom(second, restored)).toEqual({ ...result, copied: [], reads: [] });
+                await expect(stopped.panel).toContainText('Browser storage · Mesh off');
+                // Moving snapshots in this fixture cannot acknowledge an upload.
+                await expect(stopControls(page).panel).toContainText('Queued uploads · 3');
+                await verifyCopy(first, merged, all, [base, left, merged]);
+                await verifyCopy(second, merged, all, []);
+            } finally {
+                rmSync(root, { recursive: true });
+            }
+        });
     });

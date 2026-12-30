@@ -129,7 +129,11 @@ function snapshot(db: Kdbx) {
     meta.customIcons = new Map(meta.customIcons);
     rows.set('format', format(db));
     rows.set('metadata', meta);
-    for (const deletion of db.deletedObjects) rows.set('deleted/' + deletion.uuid?.id, deletion.deletionTime);
+    for (const { uuid, deletionTime } of db.deletedObjects) {
+        const key = 'deleted/' + uuid?.id;
+        const previous = rows.get(key);
+        if (!(previous instanceof Date) || (deletionTime && deletionTime > previous)) rows.set(key, deletionTime);
+    }
     return rows;
 }
 
@@ -361,21 +365,44 @@ export function mergePlan(base: Kdbx | undefined, here: Kdbx, there: Kdbx, picks
     check(root === there.getDefaultGroup().uuid.id && (!base || root === base.getDefaultGroup().uuid.id), 'wrong vault');
     const a = snapshot(here), b = snapshot(there);
     if (!same(a.get('format'), b.get('format'))) return 'review';
-    if (same(a, b)) return 'equal';
-    if (!base) return 'review';
+    if (!base) return same(a, b) ? 'equal' : 'review';
     const ancestor = snapshot(base);
+
+    // KDBX deleted UUIDs form a grow-only set. Peers can prune tombstones,
+    // so include the base even when both peers otherwise appear identical.
+    const deletions = new Map<string, Kdbx['deletedObjects'][number]>();
+    for (const [db, rows] of [[base, ancestor], [here, a], [there, b]] as const) {
+        for (const record of db.deletedObjects) {
+            const { uuid, deletionTime } = record;
+            if (!uuid || !deletionTime || !Number.isFinite(deletionTime.getTime()) || rows.has(uuid.id)) return 'review';
+            const previous = deletions.get(uuid.id);
+            if (!previous?.deletionTime || previous.deletionTime < deletionTime) deletions.set(uuid.id, record);
+        }
+    }
+    // A live UUID colliding with a deletion is ambiguous unless the base
+    // contains the original object. Below, only an unchanged copy can lose.
+    for (const id of deletions.keys()) {
+        if (!ancestor.has(id) && (a.has(id) || b.has(id))) return 'review';
+    }
+    const originals = objects(base);
+    for (const id of originals.keys()) {
+        if ((!a.has(id) || !b.has(id)) && !deletions.has(id)) return 'review';
+    }
+    if (same(a, b) && [...deletions].every(([id, d]) => same(a.get('deleted/' + id), d.deletionTime))) return 'equal';
     const limit = base.meta.historyMaxItems;
     const commonLimit = limit === here.meta.historyMaxItems && limit === there.meta.historyMaxItems ? limit : undefined;
     const conflicts: FieldConflict[] = [];
     const merged = new Map<string, KdbxEntry>();
-    const lhs = objects(here), rhs = objects(there), originals = objects(base);
+    const lhs = objects(here), rhs = objects(there);
     const groups = new Map<string, KdbxGroup>();
     const groupEdits = new Map<string, KdbxGroup>();
     const parents = new Set<KdbxGroup>();
     const moves: PlannedMove[] = [];
     const history = new Map<string, KdbxEntry[]>();
     const result = new Map<string, unknown>();
+    for (const [id, record] of deletions) result.set('deleted/' + id, record.deletionTime);
     for (const id of new Set([...ancestor.keys(), ...a.keys(), ...b.keys()])) {
+        if (result.has(id)) continue; // Already resolved the tombstone.
         const before = ancestor.get(id), local = a.get(id), remote = b.get(id);
         const localEdit = !same(before, local);
         const remoteEdit = !same(before, remote);
@@ -462,6 +489,8 @@ export function mergePlan(base: Kdbx | undefined, here: Kdbx, there: Kdbx, picks
             check(!applied, 'merge already applied');
             applied = true;
             const existing = same(result, a) ? 'local' : same(result, b) ? 'remote' : undefined;
+            // Kdbx.merge keeps the first date it sees for each deleted UUID.
+            here.deletedObjects = [...deletions.values()];
             here.merge(there);
             restoreMoves(here, moves);
             restore(here.getDefaultGroup());

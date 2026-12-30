@@ -1129,3 +1129,65 @@ for (const minor of [0, 1]) {
         expect(entry.fields.get('Notes')).toBe('ALPHA\nbeta\nGAMMA');
     });
 }
+
+for (const minor of [0, 1]) {
+    test(`deleted UUIDs cannot silently return after tombstone loss in KDBX 4.${minor}`, async () => {
+        const { base, open } = await fixture();
+        base.header.versionMinor = minor;
+        const original = await base.save();
+        const deleted = await open(original);
+        deleted.move(deleted.getDefaultGroup().entries[0], null);
+        const ancestor = await open(await deleted.save());
+        const stripped = await open(await deleted.save());
+        stripped.deletedObjects = [];
+        const stale = await open(original);
+        for (const other of [stripped, stale]) {
+            expect(mergePlan(ancestor, other, stale)).toBe('review');
+            expect(mergePlan(ancestor, stale, other)).toBe('review');
+        }
+        expect(mergePlan(await open(original), stripped, stale)).toBe('review');
+        expect(stale.getDefaultGroup().entries).toHaveLength(2);
+        expect(stripped.getDefaultGroup().entries).toHaveLength(1);
+
+        // Even identical peers cannot erase the base's last deletion record.
+        const here = await open(await stripped.save());
+        const plan = mergePlan(ancestor, here, stripped);
+        if (typeof plan === 'string') throw Error('expected tombstone recovery');
+        expect(plan.apply()).toBeUndefined();
+        const recovered = await open(await here.save());
+        expect(plan.verify(recovered)).toBe(true);
+        expect(mergePlan(undefined, ancestor, recovered)).toBe('equal');
+    });
+
+    test(`reordered deletes converge without overwriting concurrent edits in KDBX 4.${minor}`, async () => {
+        const { base, open, edit } = await fixture();
+        base.header.versionMinor = minor;
+        const original = await base.save();
+        const ancestor = await open(original);
+        const [a, b, edited] = await Promise.all([open(original), open(original), open(original)]);
+        const id = a.getDefaultGroup().entries[0].uuid;
+        for (const [db, time] of [[a, 300000], [b, 200000]] as const) {
+            db.move(db.getDefaultGroup().entries[0], null);
+            db.deletedObjects[0].deletionTime = new Date(time);
+        }
+        edit(edited, 0, 'Password', 'changed', 100000);
+        expect(mergePlan(ancestor, a, edited)).toBe('review');
+        expect(mergePlan(ancestor, edited, a)).toBe('review');
+        expect((edited.getDefaultGroup().entries[0].fields.get('Password') as ProtectedValue).getText()).toBe('changed');
+        const latest = await a.save(), earlier = await b.save();
+        let saved = latest;
+        for (const [local, remote] of [[earlier, latest], [latest, earlier], [latest, original], [original, latest]]) {
+            const here = await open(local);
+            const plan = mergePlan(ancestor, here, await open(remote));
+            if (typeof plan === 'string') throw Error('expected deletion merge');
+            expect(plan.conflicts).toEqual([]);
+            expect(plan.apply()).toBe(local === latest ? 'local' : 'remote');
+            saved = await here.save();
+            const result = await open(saved);
+            expect(plan.verify(result)).toBe(true);
+            expect(result.getDefaultGroup().entries.some(e => e.uuid.equals(id))).toBe(false);
+            expect(result.deletedObjects.map(d => d.deletionTime?.getTime())).toEqual([300000]);
+        }
+        expect(mergePlan(ancestor, await open(saved), await open(latest))).toBe('equal');
+    });
+}

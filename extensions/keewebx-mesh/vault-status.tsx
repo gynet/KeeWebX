@@ -193,7 +193,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
                 const device = directory.find(item => item.key === key);
                 return {
                     name: device?.name ?? peer.name, kind: device?.kind, reportedForm: device?.reportedForm,
-                    key, head, confirmed, paused, removed, pendingHead, pending: !!pending
+                    key, head, confirmed, paused, removed, pendingHead, pending: !!pending, editor: !!peer.editor
                 };
             });
             const saved = receipts?.contentHash ?? (bytes && await hash(bytes));
@@ -297,8 +297,9 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         presenceOnly = online ? shared.presenceOnly : [...shared.members, ...shared.presenceOnly];
         // An independently connected node can be shown without a receipt.
         // Keep the original editor link and its history intact for reconnect.
-        if (!online && (backups.length || shared.nodes.some(({ node }) => sessionPresence(model, node.key) === 'online')) &&
-            !progress.review) {
+        const independent = progress.selected.some(peer => peer.editor && sessionPresence(model, peer.key) === 'online');
+        if (!online && !progress.review && (independent || backups.length ||
+            shared.nodes.some(({ node }) => sessionPresence(model, node.key) === 'online'))) {
             inactiveOwner = progress.selected.find(peer => peer.key === owner.key);
         }
         for (const { node, head } of shared.nodes) {

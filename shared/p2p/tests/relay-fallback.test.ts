@@ -112,7 +112,7 @@ test('only the authenticated winning channel supplies a live connection path', a
 });
 
 const features = [
-    'liveCatalog', 'interactiveCatalog', 'vaultReports', 'revisionOrigin', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'
+    'liveCatalog', 'interactiveCatalog', 'vaultReports', 'editorPolicies', 'revisionOrigin', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'
 ] as const;
 test.each(features)('relay fallback negotiates %s and keeps pings out of band', async feature => {
     const grant = temporaryRelay();

@@ -22,11 +22,54 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 | Module | What to check |
 | --- | --- |
 | `pairing` | Invitations, confirmation order, interruption and cancellation |
-| `members` | Member selection, enrollment, removal and catalog state |
+| `members` | Member selection, enrollment, removal, signed editor lists and catalog state |
 | `versions` | Revision graph, branch selection, missing parents and resumable transfers |
 | `conflicts` | Field and line merges, replay of reviewed notes, saving and reopening a merged file |
 | `sync` | Exchange, receipts, live updates and runtime scheduling |
 | `headless` | Multi-editor KDBX scenarios, the SQLite receiver, continuous local copies, concurrent writers and backup recovery |
+
+## Sync between members (Beta)
+
+After two members have been introduced and both have accepted the shared
+vault, they can sync with each other while the network owner, vault owner
+and Headless are offline. Both browsers need a compatible Mesh version,
+the same signed editor list and an unlocked copy with sync enabled. They
+need to be reachable at the same time for a direct exchange.
+
+- The network owner approves devices. The vault owner signs the list of
+  editors for each vault. Membership alone gives no access to a vault.
+- An editor can forward a signed decision and exchange changes. This grants
+  no permission to add editors, offer the vault to new devices or distribute
+  the optional version history. A member receipt confirms only that member's
+  copy. Headless issues its own backup receipt.
+- Revocation takes effect when a device receives the newer decision.
+  Two isolated devices can keep using their last known permissions until
+  they reconnect to an up-to-date participant. Stopping sharing preserves
+  local files and pending conflict copies.
+
+Catch-up transfers the latest encrypted KDBX, including the entry history it
+still contains. With a common saved version, independent changes to different
+entries or fields merge automatically. A permanent deletion carries a UUID
+and deletion time so an unchanged stale copy cannot restore it. Editing a
+deleted entry concurrently, competing edits to the same value, or missing
+evidence of a shared base can require review. Both copies remain available.
+
+### Implementation and focused tests
+
+| Layer | Responsibility |
+| --- | --- |
+| [Signed decisions](editor-policy.ts) | Validate the schema, verify the vault owner's signature and order versions within one network and vault. |
+| [Authorization](editor-authorization.ts) | Match the current network admissions and local offer to both editors. |
+| [Editor links](editor-links.ts) | Relay signed decisions over negotiated browser catalogs and maintain per-peer grants independently of presence and backup receipts. |
+| [Exchange](../../shared/sync/src/exchange.ts) | Request missing snapshots, stage competing versions and confirm committed heads through the host interface. |
+| [KDBX merge](../../core/vault/src/comp/app/vault-merge.ts) | Compare the two snapshots with their common ancestor and preserve deletion records and unresolved edits. |
+
+Start with `bun run test:mesh members conflicts sync`. For in-process tests,
+run `bun test extensions/keewebx-mesh/tests/headless-sync.test.ts`. This suite
+opens encrypted KDBX files and drives the exchange through JavaScript with
+in-memory storage and delivery. It does not need a Headless server.
+For real browser WebRTC, run the [focused Firefox and WebKit test](../../e2e/CORE_CI.md#firefox-to-mobile-webkit)
+with the `@member-sync` filter.
 
 ## Sharing through Headless (Beta)
 

@@ -5,7 +5,7 @@ import type { ReportedMember } from './vault-reports';
 import { isRosterMember, sameLink } from './device-groups';
 
 export type Receipt = Pick<Peer, 'name' | 'key' | 'head' | 'pendingHead' | 'paused' | 'removed' | 'confirmed'> &
-    Pick<Device, 'kind' | 'reportedForm'> & { pending: boolean };
+    Pick<Device, 'kind' | 'reportedForm'> & { pending: boolean; editor?: boolean };
 export type ConnectionState = 'waiting' | 'syncing' | 'confirmed' | 'review' | 'failed';
 
 // Presence and two-way sync receipts cannot attest to a copy stored on a node.

@@ -63,6 +63,8 @@ export interface ChannelEvents {
     interactiveCatalog?: boolean;
     /** Optional per-vault reports between interactive members of a Mesh. */
     vaultReports?: boolean;
+    /** Optional signed editor lists between interactive members of a Mesh. */
+    editorPolicies?: boolean;
     /** Optional author metadata carried with an editor's snapshot. */
     revisionOrigin?: boolean;
     /** Advertise the protocol version only, never a name. */
@@ -94,6 +96,7 @@ export interface Channel {
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
     readonly vaultReports?: boolean;
+    readonly editorPolicies?: boolean;
     readonly revisionOrigin?: boolean;
     readonly deviceNames?: boolean;
     readonly deviceVersions?: boolean;

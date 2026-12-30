@@ -27,6 +27,7 @@ import { JoinCoordinator } from './join-coordinator';
 import { saveJoinRequest } from './join-store';
 import { vaultAudience } from './vault-audience';
 import { VaultReports } from './vault-reports';
+import { EditorLinks, editorSecret } from './editor-links';
 import { PeerCatalogs } from './peer-catalogs';
 import { connectionCacheMs } from './connection-cache';
 import { connectionLog } from './connection-log';
@@ -109,6 +110,7 @@ class Runtime {
             void this.joinRequests.reload();
             this.informOtherTabs();
             this.peerSessions.rescan();
+            this.editors.refresh();
             this.peerSessions.broadcastRoster();
             this.tick();
             this.notify();
@@ -142,6 +144,19 @@ class Runtime {
     private stopped = false;
     private loading = new Map<FileModel, symbol>();
     private loaded = new Set<FileModel>();
+    private readonly editors = new EditorLinks(
+        () => this.loaded, file => this.model.fileInfos.get(file.id)?.shareSource,
+        file => this.loaded.has(file) && this.active(file) && !this.mutations.has(file),
+        (file, peers) => {
+            if (!this.loaded.has(file) || !this.active(file) || this.mutations.has(file)) return;
+            for (const link of this.links.values()) {
+                if (link.file === file && link.peer.editor && !peers.some(p => p.key === link.peer.key &&
+                    p.editor === link.peer.editor && !p.paused && !p.removed)) this.stopLink(link);
+            }
+            for (const peer of peers) if (peer.editor) this.connectPeer(file, peer);
+            this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
+            this.notify();
+        }, () => this.model.fileInfos);
     private checkedHistory = new WeakMap<FileModel, FileModel['db']>();
     private historyReads = new AbortController();
     private outboxes = new Map<FileModel, AbortController>();
@@ -149,6 +164,7 @@ class Runtime {
     private notify() { this.listeners.forEach(listener => listener()); }
     private readonly memberBackups: MemberBackups;
     constructor(private model: AppModel, readonly transport: PairTransport) {
+        this.peerSessions.editorPolicies = this.editors;
         this.memberBackups = new MemberBackups(model, this.offlineVaults, () => this.notify(), (file, peer, review) => {
             if (review) {
                 const link = this.links.get(this.index(file, peer));
@@ -449,6 +465,7 @@ class Runtime {
             }
             this.catalogEpoch++;
             this.tick();
+            this.editors.refresh();
             this.notify();
         }
     }
@@ -524,6 +541,7 @@ class Runtime {
         this.links.clear();
         for (const outbox of this.outboxes.values()) outbox.abort();
         this.outboxes.clear();
+        this.editors.reset();
         this.loaded.clear();
         this.loading.clear();
     }
@@ -1010,7 +1028,7 @@ class Runtime {
             const activeGrant = ({ peers }: { peers: Peer[] }) => {
                 const grant = peers.find(p => p.key === peer.key && p.secret === peer.secret);
                 check(grant && !grant.paused && !grant.removed && (!grant.scope || grant.scope === vault) &&
-                    grant.grantId === peer.grantId && (grant.grantId === undefined || isDigest(grant.grantId)), 'stale grant');
+                    grant.editor === peer.editor && grant.grantId === peer.grantId && (grant.grantId === undefined || isDigest(grant.grantId)), 'stale grant');
                 return grant;
             };
             const savedPeer = activeGrant(record);
@@ -1046,11 +1064,14 @@ class Runtime {
                 peer.grantId = grantId;
             }
             if (peer.confirmed && !peer.awaitingConsent) link.checkAfter = Date.now() + 10000;
-            const config = await route(peer.secret, this.config.network, 'sync');
+            const secret = peer.editor
+                ? await editorSecret(record, peer, this.model.fileInfos.get(file.id)?.shareSource ?? undefined, vaultRoot(file), vault)
+                : peer.secret;
+            const config = await route(secret, this.config.network, 'sync');
             verify();
             if (config.relayRoute) config.recentRelay = () => this.peerSessions.recentPath(device)?.path === 'relay';
             const source = this.model.fileInfos.get(file.id)?.shareSource;
-            const history = activityPort({
+            const history = peer.editor ? undefined : activityPort({
                 fileId: file.id, root: vaultRoot(file), vaultId: vault, device, link: peer, source: source ?? undefined,
                 current: () => {
                     verify();
@@ -1075,6 +1096,7 @@ class Runtime {
                         this.receiptVersions.set(file, (this.receiptVersions.get(file) ?? 0) + 1);
                         if (status === 'confirmed') {
                             link.failures = 0;
+                            if (peer.awaitingConsent) this.editors.refresh();
                             peer.confirmed = Date.now();
                             delete peer.awaitingConsent;
                         }
@@ -1089,7 +1111,7 @@ class Runtime {
     }
     private pendingCheck(): GrantCheck | undefined {
         for (const [key, link] of this.links) {
-            if (!link.checkAfter || link.checkAfter > Date.now() || link.status !== 'waiting' || !link.peer.scope) continue;
+            if (link.peer.editor || !link.checkAfter || link.checkAfter > Date.now() || link.status !== 'waiting' || !link.peer.scope) continue;
             link.checkAfter = Date.now() + 60000;
             return {
                 key: link.peer.key, scope: link.peer.scope,
@@ -1192,6 +1214,7 @@ class Runtime {
                 }
                 this.loaded.add(file);
                 this.peerSessions.track(file, record.copyGrants);
+                this.editors.refresh();
                 for (const peer of record.peers) this.connectPeer(file, peer);
                 this.notify();
             }).catch(() => this.notify()).finally(() => { if (this.loading.get(file) === attempt) this.loading.delete(file); });

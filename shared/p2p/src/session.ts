@@ -37,6 +37,7 @@ export interface Session {
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
     readonly vaultReports?: boolean;
+    readonly editorPolicies?: boolean;
     readonly revisionOrigin?: boolean;
     readonly deviceNames?: boolean;
     readonly deviceVersions?: boolean;
@@ -60,6 +61,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         liveCatalog?: boolean;
         interactiveCatalog?: boolean;
         vaultReports?: boolean;
+        editorPolicies?: boolean;
         revisionOrigin?: boolean;
         ownerTransfer?: boolean;
         offlineVaults?: boolean;
@@ -94,6 +96,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     const liveCatalog = events.liveCatalog === true;
     const interactiveCatalog = events.interactiveCatalog === true;
     const vaultReports = !!peer && events.vaultReports === true;
+    const editorPolicies = !!peer && events.editorPolicies === true;
     const revisionOrigin = !!peer && events.revisionOrigin === true;
     let deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     const deviceNames = deviceName !== undefined || events.named !== undefined;
@@ -105,11 +108,12 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     const offlineVaults = !!peer && events.offlineVaults === true;
     let versionsAgreed = false, componentsAgreed = false, versionReceived = false;
     let namesAgreed = false;
-    let transferAgreed = false, offlineAgreed = false, reportsAgreed = false, originAgreed = false;
+    let transferAgreed = false, offlineAgreed = false, reportsAgreed = false, policiesAgreed = false, originAgreed = false;
     channel = openChannel(transport, route, {
         liveCatalog,
         interactiveCatalog,
         vaultReports,
+        editorPolicies,
         revisionOrigin,
         deviceNames,
         deviceVersions,
@@ -163,6 +167,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                 transferAgreed = ownerTransfer && channel.ownerTransfer === true;
                 offlineAgreed = offlineVaults && channel.offlineVaults === true;
                 reportsAgreed = vaultReports && channel.vaultReports === true;
+                policiesAgreed = editorPolicies && channel.editorPolicies === true;
                 originAgreed = revisionOrigin && channel.revisionOrigin === true;
                 if (peer && namesAgreed && deviceName) {
                     await session.send(['device-name', deviceName]);
@@ -237,6 +242,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         get ownerTransfer() { return transferAgreed && !closed; },
         get offlineVaults() { return offlineAgreed && !closed; },
         get vaultReports() { return reportsAgreed && !closed; },
+        get editorPolicies() { return policiesAgreed && !closed; },
         get revisionOrigin() { return originAgreed && !closed; },
         async rename(name) {
             guard();

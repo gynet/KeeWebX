@@ -46,6 +46,7 @@ interface Confirmation {
 // Device presence belongs to the roster. This adapter binds each live
 // connection to its offers, file receipts and optional UI observers.
 export class PeerCatalogs {
+    editorPolicies?: import('./editor-links').EditorLinks;
     private readonly roster: PeerRoster<Device, CatalogLink>;
     readonly offlineVaults: OfflineVaults = new OfflineVaults(() => {
         this.vaultReports.nodeListed(this.offlineVaults);
@@ -310,6 +311,7 @@ export class PeerCatalogs {
                 attempt.idle();
             },
             offlineVaults: this.offlineVaults,
+            editorPolicies: this.editorPolicies?.session(device, current),
             vaultReports: this.vaultReports.session(device, current, this.offlineVaults),
             ownership: this.ownership, refreshRoster: () => this.refreshRoster(key),
             pendingConnections: waiting => {

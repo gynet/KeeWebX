@@ -103,3 +103,94 @@ test('both sides retain a conflict through restart and propagate the reviewed li
     }
     await converged(group, 'A\nB1\nC\nD2\nE\nF');
 }, 20000);
+
+test('two members catch up multiple missed saves and retain the intermediate entry history', async () => {
+    const [phone, tablet] = await editors(2, 'original');
+    await phone.edit('missed first edit');
+    await phone.edit('latest edit');
+    expect(await sync(tablet, phone)).toEqual({ status: 'confirmed', payloads: 1 });
+    await converged([phone, tablet], 'latest edit');
+    for (const side of [phone, tablet]) {
+        const entry = (await side.open()).getDefaultGroup().entries[0];
+        expect(entry.history.map(item => item.fields.get('Notes'))).toEqual(['original', 'missed first edit']);
+    }
+    await tablet.edit('return edit');
+    expect(await sync(tablet, phone)).toEqual({ status: 'confirmed', payloads: 1 });
+    expect(await sync(phone, tablet)).toEqual({ status: 'confirmed', payloads: 0 });
+    await converged([tablet, phone], 'return edit');
+}, 15000);
+
+test('an offline member adding a different entry cannot bring a deleted entry back', async () => {
+    const [a, b] = await editors(2, 'obsolete');
+    const local = await a.open();
+    const original = local.getDefaultGroup().entries[0];
+    local.move(original, null);
+    a.disk = await local.save();
+    const remote = await b.open();
+    const created = remote.createEntry(remote.getDefaultGroup());
+    created.fields.set('Notes', 'added offline');
+    b.disk = await remote.save();
+
+    expect((await sync(b, a)).status).toBe('confirmed');
+    const writes = [a.writes, b.writes];
+    expect(await sync(a, b)).toEqual({ status: 'confirmed', payloads: 0 });
+    expect([a.writes, b.writes]).toEqual(writes);
+    await converged([a, b], 'added offline');
+    for (const side of [a, b]) {
+        const db = await side.open();
+        expect(db.getDefaultGroup().entries[0].uuid.id).toBe(created.uuid.id);
+        expect(db.deletedObjects.map(item => item.uuid?.id)).toEqual([original.uuid.id]);
+    }
+}, 15000);
+
+test('a relayed deletion and offline edit stay in review on both members across reconnects', async () => {
+    const [source, a, b] = await editors(3, 'original');
+    const db = await source.open();
+    const id = db.getDefaultGroup().entries[0].uuid.id;
+    db.move(db.getDefaultGroup().entries[0], null);
+    source.disk = await db.save();
+    await b.edit('edited offline');
+    expect(await sync(source, a)).toEqual({ status: 'confirmed', payloads: 1 });
+    expect(await sync(a, source)).toEqual({ status: 'confirmed', payloads: 0 });
+    const relayed = await a.open();
+    expect(relayed.getDefaultGroup().entries).toHaveLength(0);
+    expect(relayed.deletedObjects.map(item => item.uuid?.id)).toEqual([id]);
+    const deleted = a.disk.slice(0), edited = b.disk.slice(0);
+    for (const [first, second] of [[a, b], [b, a]]) {
+        expect((await sync(first, second)).status).toBe('review');
+        expect(a.disk).toEqual(deleted);
+        expect(b.disk).toEqual(edited);
+        expect(a.peer(b).pending).toEqual(edited);
+        expect(b.peer(a).pending).toEqual(deleted);
+        expect([a.writes, b.writes]).toEqual([1, 0]);
+    }
+}, 15000);
+
+test('offline edits to distinct fields of one entry converge and concurrent edits retain both copies', async () => {
+    const [a, b] = await editors(2, 'original');
+    const db = await a.open();
+    const entry = db.getDefaultGroup().entries[0];
+    entry.pushHistory();
+    entry.fields.set('Title', 'Renamed');
+    entry.times.lastModTime = new Date(entry.lastModTime + 1000);
+    a.disk = await db.save();
+    await b.edit('new notes');
+    expect((await sync(a, b)).status).toBe('confirmed');
+    await converged([a, b], 'new notes');
+    for (const side of [a, b]) {
+        expect((await side.open()).getDefaultGroup().entries[0].fields.get('Title')).toBe('Renamed');
+    }
+    await a.edit('left');
+    await b.edit('right');
+    const left = a.disk.slice(0), right = b.disk.slice(0);
+    for (const [first, second] of [[a, b], [b, a]]) {
+        expect((await sync(first, second)).status).toBe('review');
+        expect(a.disk).toEqual(left);
+        expect(b.disk).toEqual(right);
+        expect(a.peer(b).pending).toEqual(right);
+        expect(b.peer(a).pending).toEqual(left);
+    }
+    await b.resolve(a, ['local']);
+    expect((await sync(a, b)).status).toBe('confirmed');
+    await converged([a, b], 'right');
+}, 15000);

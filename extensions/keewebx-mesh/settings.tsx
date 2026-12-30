@@ -122,7 +122,8 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
         const checked = !!peer && selected.includes(peer);
         if (device.kind === 'headless' && !checked) return null;
         if (sharing.targets?.has(device.key) && !checked) return null;
-        if (report.received && sharing.source !== device.key && !checked) return null;
+        // A signed editor is managed by the vault owner, never a manual link.
+        if (peer?.editor || (report.received && sharing.source !== device.key && !checked)) return null;
         if (checked && sharing.linked.has(device.key)) return null;
         const status = peer && report.states.get(peer);
         return <label class="cardlist__row" key={device.key}>
@@ -149,7 +150,7 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
         listings.some(({ view }) => view?.available.some(offer => view.matches.get(offer.id) === file));
     const { total, confirmedBackups, members } = report.deviceProgress;
     const backupConfirmed = !report.received && !report.review && report.nodes.length > 0 && confirmedBackups === report.nodes.length;
-    const mixed = total > 0 && (report.nodes.length > 0 || members.length > 0);
+    const mixed = total > 0 && (report.nodes.length > 0 || members.length > 0 || selected.some(peer => peer.editor));
     const subtitle = report.received ? t('Original owner · {}', owner) :
         backupConfirmed && !mixed ? t('Backup confirmed for this version') :
             report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');

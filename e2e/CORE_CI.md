@@ -36,7 +36,15 @@ Discovery stays in memory. The test starts a local STUN responder on an ephemera
 UDP port at `127.0.0.1` so the browsers can connect even when mDNS is unavailable.
 The temporary Firefox profile allows loopback ICE candidates. Both browsers keep
 host address masking enabled and exchange encrypted KDBX files over real WebRTC.
-Mobile WebKit emulation does not cover physical iPhone behavior.
+Mobile WebKit emulation does not cover physical iPhone or iPad behavior.
+
+Use `--project=firefox-to-mobile-webkit --grep @member-sync` to run just the
+two-recipient case. A third browser context owns the network and the test
+vault. Once both recipients have the vault, the owner closes and stays offline.
+The Firefox and WebKit recipients exchange edits in both directions, catch up
+after a disconnect, merge independent edits, and retain both conflict copies
+after reviewing simultaneous changes to the same field. No Headless node runs
+in this test.
 
 Use `--project=mobile-webkit-presence` with the same config to check saved
 Headless rows after a page resumes, a vault unlocks or IndexedDB closes.

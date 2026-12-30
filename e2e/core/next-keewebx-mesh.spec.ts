@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import uiPackage from '../../core/ui/package.json';
@@ -1744,6 +1744,120 @@ test('one vault checkbox shares with both members and withdraws both offers', as
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
+async function receiveTravel(page: Page) {
+    await selectMeshTab(page, 'Vaults');
+    await button(page, 'Open shared vault').click({ timeout: 30000 });
+    await page.locator('#password').fill(password);
+    await page.locator('#unlock').click();
+    await expect(row(page, 'Travel Maps')).toBeVisible();
+}
+
+test('two recipients sync edits and resolve conflicts without the owner or Headless', { tag: '@member-sync' }, async ({ browser, baseURL, playwright }) => {
+    test.setTimeout(180000);
+    const server = relay();
+    const stun = await startLoopbackStun();
+    const names = ['Laptop', 'Phone', 'Tablet'];
+    const contexts: BrowserContext[] = [];
+    const mixed = test.info().project.metadata.webkitReceiver;
+    let tabletBrowser: Browser | undefined;
+    try {
+        if (mixed) tabletBrowser = await playwright.webkit.launch({ headless: true });
+        const pages: Page[] = [];
+        for (const i of names.keys()) {
+            const receiver = i === 2 ? tabletBrowser : undefined;
+            const context = await (receiver ?? browser).newContext({
+                ...(receiver ? playwright.devices['iPad Pro 11 landscape'] : {}),
+                baseURL, serviceWorkers: 'block'
+            });
+            contexts.push(context);
+            await server.install(context);
+            const page = await context.newPage();
+            await visitApp(page);
+            if (i === 0) await open(page, await vault('Travel'));
+            await configure(page, names[i], i !== 0, stun.url);
+            pages.push(page);
+        }
+        const [owner, phone, tablet] = pages;
+        const members = [phone, tablet];
+        if (mixed) {
+            expect(members.map(page => page.context().browser()?.browserType().name())).toEqual(['firefox', 'webkit']);
+        }
+        await createNetwork(owner);
+        for (const member of members) await inviteMember(owner, member, { viaFile: true });
+        await selectMeshTab(owner, 'Vaults');
+        await shareAll(owner).click();
+        await expect(shareAll(owner)).toBeChecked();
+        for (const member of members) {
+            await member.bringToFront();
+            await receiveTravel(member);
+        }
+        await expectBrowserReceipts(owner, ['Phone', 'Tablet'], 'Confirmed');
+        for (const member of members) {
+            await expect(vaultSummary(member)).toHaveAttribute('title', 'Mesh · 2 of 2 confirmed', { timeout: 30000 });
+        }
+        await contexts[0].close();
+
+        await phone.bringToFront();
+        await edit(phone, 'Travel Maps', 'Phone maps');
+        await expect(row(tablet, 'Phone maps')).toBeVisible({ timeout: 30000 });
+        await tablet.bringToFront();
+        await edit(tablet, 'Travel Transit', 'Tablet tickets');
+        await expect(row(phone, 'Tablet tickets')).toBeVisible({ timeout: 30000 });
+
+        async function setTabletSync(enabled: boolean) {
+            await tablet.bringToFront();
+            await openMeshFromExtensions(tablet);
+            await selectMeshTab(tablet, 'Settings');
+            await tablet.getByLabel('Enable device sync').setChecked(enabled);
+            await backFromSyncPanel(tablet);
+        }
+        await setTabletSync(false);
+        await phone.bringToFront();
+        await edit(phone, 'Phone maps', 'New routes');
+        await expect(row(tablet, 'Phone maps')).toBeVisible();
+        await setTabletSync(true);
+        await expect(row(tablet, 'New routes')).toBeVisible({ timeout: 30000 });
+
+        await setTabletSync(false);
+        await edit(tablet, 'Tablet tickets', 'Train tickets');
+        await phone.bringToFront();
+        await edit(phone, 'New routes', 'City routes');
+        await setTabletSync(true);
+        for (const member of members) {
+            await expect(row(member, 'Train tickets')).toBeVisible({ timeout: 30000 });
+            await expect(row(member, 'City routes')).toBeVisible({ timeout: 30000 });
+            await expect(button(member, 'Review changes')).toHaveCount(0);
+        }
+
+        await setTabletSync(false);
+        await edit(tablet, 'City routes', 'West route');
+        await phone.bringToFront();
+        await edit(phone, 'City routes', 'East route');
+        await setTabletSync(true);
+        for (const member of members) {
+            await expect(button(member, 'Review changes')).toBeVisible({ timeout: 30000 });
+        }
+        await button(tablet, 'Review changes').click();
+        const review = tablet.getByRole('dialog', { name: 'Review changes in Travel' });
+        await expect(review).toContainText('West route');
+        await expect(review).toContainText('East route');
+        await review.getByText('This device', { exact: true }).click();
+        await button(tablet, 'Save and sync').click();
+        await expect(row(phone, 'West route')).toBeVisible({ timeout: 30000 });
+        for (const member of members) {
+            await expect(row(member, 'Train tickets')).toBeVisible();
+            await expect(button(member, 'Review changes')).toHaveCount(0);
+            await openMeshFromExtensions(member);
+            await expandVaultDetails(member, 'Travel');
+            await expect(member.getByText('Conflict copies (2)', { exact: true })).toBeVisible();
+        }
+    } finally {
+        stun.close();
+        await Promise.all(contexts.map(context => context.close()));
+        await tabletBrowser?.close();
+    }
+});
+
 test('a received vault counts a later member only after sharing and version confirmation', async ({ browser, baseURL }) => {
     test.setTimeout(120000);
     const server = relay();
@@ -1760,13 +1874,6 @@ test('a received vault counts a later member only after sharing and version conf
             await configure(page, name, !owner, stun.url);
             return page;
         }
-        async function receive(page: Page) {
-            await selectMeshTab(page, 'Vaults');
-            await button(page, 'Open shared vault').click({ timeout: 30000 });
-            await page.locator('#password').fill(password);
-            await page.locator('#unlock').click();
-            await expect(row(page, 'Travel Maps')).toBeVisible();
-        }
         const phone = await device('iPhone', 390, true);
         const tablet = await device('iPad', 1024);
         await createNetwork(phone);
@@ -1774,7 +1881,7 @@ test('a received vault counts a later member only after sharing and version conf
         await selectMeshTab(phone, 'Vaults');
         const share = shareAll(phone);
         await share.click();
-        await receive(tablet);
+        await receiveTravel(tablet);
         const summary = vaultSummary(tablet);
         await expect(summary).toHaveAttribute('title', 'Mesh · 1 of 1 confirmed', { timeout: 30000 });
 
@@ -1796,12 +1903,13 @@ test('a received vault counts a later member only after sharing and version conf
         await expect(received.getByLabel('Sync Travel with Laptop')).toHaveCount(0);
         await backFromSyncPanel(tablet);
         await expect(summary).toHaveAttribute('title', 'Mesh · 1 of 2 confirmed');
-        await receive(laptop);
+        await receiveTravel(laptop);
         await expectBrowserReceipts(phone, ['iPad', 'Laptop'], 'Confirmed');
         await expect(summary).toHaveAttribute('title', 'Mesh · 2 of 2 confirmed', { timeout: 30000 });
         await openMeshFromExtensions(tablet);
         await expandVaultDetails(tablet, 'Travel');
         await expect(received.getByText('Mesh · 2 of 2 confirmed')).toBeVisible();
+        await expect(received.getByLabel('Sync Travel with Laptop')).toHaveCount(0);
         await expect(laptopRow.getByText('Confirmed', { exact: true })).toBeVisible();
     } finally {
         stun.close();

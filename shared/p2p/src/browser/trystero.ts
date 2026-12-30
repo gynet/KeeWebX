@@ -224,6 +224,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const live = events.liveCatalog === true ? capability('kwxLive') : undefined;
         const picker = events.interactiveCatalog === true ? capability('kwxPicker') : undefined;
         const reports = events.vaultReports === true ? capability('kwxReports') : undefined;
+        const policies = events.editorPolicies === true ? capability('kwxPolicy') : undefined;
         const origin = events.revisionOrigin === true ? capability('kwxOrigin') : undefined;
         const names = events.deviceNames === true ? capability('kwxName') : undefined;
         const versions = events.deviceVersions === true ? capability('kwxVersion') : undefined;
@@ -234,7 +235,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const offline = events.offlineVaults !== true ? undefined :
             events.offlineRole === 'browser' ? capability('kwxOffline', 'B', 'H') :
             events.offlineRole === 'headless' ? capability('kwxOffline', 'H', 'B') : capability('kwxOffline');
-        const capabilities = [live, picker, reports, origin, names, versions, components, transfer, offline]
+        const capabilities = [live, picker, reports, policies, origin, names, versions, components, transfer, offline]
             .filter(feature => feature !== undefined);
         room.onPeerJoin(({ peerId }) => enqueue(async () => {
             discovered();
@@ -288,6 +289,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             get liveCatalog() { return live?.supported === true; },
             get interactiveCatalog() { return picker?.supported === true; },
             get vaultReports() { return reports?.supported === true; },
+            get editorPolicies() { return policies?.supported === true; },
             get revisionOrigin() { return origin?.supported === true; },
             get deviceNames() { return names?.supported === true; },
             get deviceVersions() { return versions?.supported === true; },

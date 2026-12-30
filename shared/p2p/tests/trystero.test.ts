@@ -74,11 +74,11 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
             receive: (ctx: Partial<ActionReceiveContext>) => admit({ peerId: 'a', ...ctx })
         };
     }
-    const live = capability(), picker = capability(), vaultReports = capability(), revisionOrigin = capability();
+    const live = capability(), picker = capability(), vaultReports = capability(), editorPolicies = capability(), revisionOrigin = capability();
     const names = capability(), deviceVersions = capability(), componentVersions = capability();
     const ownerTransfer = capability(), offlineVaults = capability();
     return {
-        peer, ice, sent, action, connection, live, picker, vaultReports, revisionOrigin, names,
+        peer, ice, sent, action, connection, live, picker, vaultReports, editorPolicies, revisionOrigin, names,
         deviceVersions, componentVersions, ownerTransfer, offlineVaults,
         ping: mock(async (_target: string) => 23),
         feature: live.message, admitFeature: live.receive,
@@ -94,6 +94,7 @@ function room(config: { trickleIce: boolean; passive: boolean; rtcConfig: RTCCon
                 case 'kwxLive': return live;
                 case 'kwxPicker': return picker;
                 case 'kwxReports': return vaultReports;
+                case 'kwxPolicy': return editorPolicies;
                 case 'kwxOrigin': return revisionOrigin;
                 case 'kwxName': return names;
                 case 'kwxVersion': return deviceVersions;
@@ -512,7 +513,7 @@ test('name support is separate from live catalog support and never broadcasts an
 });
 
 const independentFeatures = [
-    'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults', 'vaultReports', 'revisionOrigin'
+    'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults', 'vaultReports', 'editorPolicies', 'revisionOrigin'
 ] as const;
 test.each(independentFeatures)('%s announces just its own capability to the selected peer', async feature => {
     const channel = await joined(stats(), { [feature]: true });

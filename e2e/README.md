@@ -181,6 +181,20 @@ processes. It checks that `repair` adds only a missing common ancestor while
 `complete` keeps both editors' branches. Copying a version must leave pending
 uploads unconfirmed.
 
+For a focused cross-browser run, use the same local build and run both
+directions with one worker.
+
+```sh
+KEEWEBX_E2E_MIXED_BROWSERS=1 bunx playwright test -c e2e/offline/queue.config.ts --workers=1 \
+  next-queue-restart.spec.ts next-queue-sqlite.spec.ts -g 'a fork survives|offline edits survive'
+```
+
+The restart case checks two persistent browser profiles. The SQLite case
+transfers encrypted revisions through the Headless CLI and checks the merged
+head and all four versions on both browsers. Neither case needs a running
+Headless node. For live browser-to-browser WebRTC coverage, see the
+[Firefox and WebKit checks](CORE_CI.md#firefox-to-mobile-webkit).
+
 When a browser still holds the common version, open **Local version history**
 and choose **Use branch** next to the desired descendant. Check its identifier
 before confirming. Cancelling must leave the file, history and queue unchanged.

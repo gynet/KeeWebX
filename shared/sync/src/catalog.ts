@@ -101,6 +101,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         /** The host validates membership and supplies snapshots only for opted-in pairings. */
         roster?: CatalogRoster;
         vaultReports?: VaultReportEvents;
+        editorPolicies?: VaultReportEvents;
         offline?: OfflineEvents;
         unreachable?(reason: 'relay' | 'peer'): void;
         requestTimeout?(): void;
@@ -131,8 +132,10 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const interactive = events.interactive === true;
     const backup = interactive ? undefined : events;
     const roster = peer.roster === true ? events.roster : undefined;
-    const reports = revocable && interactive && events.role === 'browser' ? events.vaultReports : undefined;
-    let reportsReady = false;
+    const interactiveMember = revocable && interactive && events.role === 'browser';
+    const reports = interactiveMember ? events.vaultReports : undefined;
+    const policies = interactiveMember ? events.editorPolicies : undefined;
+    let reportsReady = false, policiesReady = false;
     const offline = revocable && !interactive && (events.role === 'browser' || events.role === 'headless') ?
         events.offline : undefined;
     let offlineReady = false;
@@ -163,7 +166,11 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         listing.clear();
         if (reason !== 'closed') void session.close().catch(() => {});
         try {
-            if (reportsReady) reports?.closed();
+            try {
+                if (reportsReady) reports?.closed();
+            } finally {
+                if (policiesReady) policies?.closed();
+            }
             if (offlineReady) offline?.closed();
         } finally {
             if (reason !== 'stopped') events.closed();
@@ -296,6 +303,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         versioned: events.versioned,
         ownerTransfer: roster?.ownerTransfer === true,
         vaultReports: !!reports,
+        editorPolicies: !!policies,
         offlineVaults: !!offline,
         offlineRole: offline && events.role,
         liveCatalog: !!(backup?.offered || backup?.stored),
@@ -318,14 +326,21 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
                 await refreshRoster();
                 guard();
             }
-            if (reports && session.vaultReports && session.interactiveCatalog) {
-                reportsReady = true;
-                reports.ready(async (id, payload, signal) => {
+            function open(events: VaultReportEvents, kind: string) {
+                events.ready(async (id, payload, signal) => {
                     guard();
                     validateReport(id, payload);
-                    await session.send(['vault-report-v1', id], payload, undefined, signal);
+                    await session.send([kind, id], payload, undefined, signal);
                 });
                 guard();
+            }
+            if (reports && session.vaultReports && session.interactiveCatalog) {
+                reportsReady = true;
+                open(reports, 'vault-report-v1');
+            }
+            if (policies && session.editorPolicies && session.interactiveCatalog) {
+                policiesReady = true;
+                open(policies, 'editor-policy-v1');
             }
             const offers = await events.list();
             guard();
@@ -338,11 +353,13 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         },
         async message(fields, bytes) {
             const [kind, id, name] = fields;
-            if (kind === 'vault-report-v1') {
-                check(reportsReady && reports, 'vault reports unavailable');
+            if (kind === 'vault-report-v1' || kind === 'editor-policy-v1') {
+                const policy = kind === 'editor-policy-v1';
+                const handler = policy ? policiesReady && policies : reportsReady && reports;
+                check(handler, policy ? 'editor policies unavailable' : 'vault reports unavailable');
                 check(fields.length === 2, 'invalid vault report');
                 validateReport(id, bytes);
-                reports.message(id, bytes);
+                handler.message(id, bytes);
                 return;
             }
             if (kind === 'offline-v1') {

@@ -53,6 +53,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     ownership?: OwnershipExchange;
     offlineVaults?: OfflineVaults;
     vaultReports?: VaultReportEvents;
+    editorPolicies?: VaultReportEvents;
     recovery?: DiscoveryRecovery;
     recentRelay?: () => boolean;
     idle?(): void;
@@ -88,7 +89,8 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
         // A foreground browser should rediscover a resident backup service
         // promptly, even after the other browsers have been away for hours.
         maxDiscoveryMs: device.kind === 'headless' ? 90_000 : undefined,
-        offline: offline?.events, vaultReports: hooks.vaultReports, deviceName: selfName(), named: hooks.named,
+        offline: offline?.events, vaultReports: hooks.vaultReports, editorPolicies: hooks.editorPolicies,
+        deviceName: selfName(), named: hooks.named,
         deviceVersion: RuntimeInfo.version, componentVersion: manifest.version, versioned: hooks.versioned,
         roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership,
             hooks.refreshRoster, offline?.rosterSent, hooks.pendingConnections),

@@ -3,6 +3,7 @@ import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFro
     type DeviceNetwork, type OwnerTransfer } from '@keewebx/mesh';
 import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
+import type { EditorPolicy } from './editor-policy';
 import type { ShareSource } from '@keewebx/sync/catalog';
 import { isLocalBackup, isRosterMember, legacyPeer, networkDevices, sameLink } from './device-groups';
 import { withdrawnByOwner } from './withdrawal-state';
@@ -21,6 +22,8 @@ import { fileTransaction, requestReader, sameBytes, type Operation } from './rev
 export interface Peer extends Pair {
     name: string;
     source?: ShareSource;
+    // Only for recipient-to-recipient sessions. Bound to one signed policy.
+    editor?: string;
     paused?: boolean;
     removed?: boolean;
     awaitingConsent?: boolean;
@@ -37,6 +40,9 @@ export interface Peer extends Pair {
     resolved?: { head: string; replaces: string };
 }
 export interface VaultState {
+    editorPolicy?: EditorPolicy;
+    // Delivery only. A former recipient must not see a later, wider list.
+    editorWithdrawals?: { key: string; admission: string | null; decision: EditorPolicy }[];
     peers: Peer[];
     // Explicit permission to send encrypted history. Pairing, catalog access
     // and live two-way sync never create or imply a storage grant.
@@ -137,7 +143,7 @@ export async function update(id: string, edit: VaultEdit, expected?: ArrayBuffer
                 store.put(replacement, id);
                 notifyFileCommit(store, id, 'primary');
             }
-            if (record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) {
+            if (record.editorPolicy || record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) {
                 store.put(record, key);
             } else {
                 store.delete(key);
@@ -354,6 +360,12 @@ export interface StoredRoster extends PublishedRoster {
     transfers?: CommittedTransfer[];
     awaitingReceipt?: string;
     pendingOffer?: { id: string; peerKey: string; expiresAt: number };
+}
+
+export function assertEditorRoster(store: IDBObjectStore, read: Operation<void>['read'], roster: StoredRoster['roster']) {
+    read(store.get(publishedKey), (snapshot?: StoredRoster) => {
+        check(snapshot?.roster.signature === roster.signature, 'stale editor roster');
+    });
 }
 
 export async function storedRoster() {
@@ -631,6 +643,8 @@ export async function finishLeave(pending: DeviceNetwork, current: () => boolean
                 const targets = [...record.peers, ...(record.storageGrants ?? [])];
                 for (const { key } of targets.filter(grant => !keep(grant))) revokeUploads(store, id, record, key);
                 delete record.historyShare;
+                delete record.editorPolicy;
+                delete record.editorWithdrawals;
                 record.peers = record.peers.filter(keep);
                 record.copyGrants = record.copyGrants?.filter(keep);
                 if (!record.copyGrants?.length) delete record.copyGrants;
@@ -826,8 +840,13 @@ function revokeGroupGrants(store: IDBObjectStore, keys: Set<string>, current: ()
             !record.storageGrants?.some(g => keys.has(g.key))) return;
         discardLegacyVisibility(record);
         for (const key of keys) revokeUploads(store, id, record, key);
+        if (record.peers.some(peer => peer.source && keys.has(peer.key))) stopEditors(record);
         record.peers = record.peers.filter(peer => {
             if (!keys.has(peer.key)) return true;
+            if (peer.editor && peer.pending) {
+                peer.paused = peer.removed = true;
+                return true;
+            }
             if (!peer.source) return false;
             // The source left the network. Retain the stopped local branch
             // for the same backup and confirmation flow as a withdrawn share.
@@ -837,7 +856,7 @@ function revokeGroupGrants(store: IDBObjectStore, keys: Set<string>, current: ()
             return true;
         });
         record.copyGrants = record.copyGrants?.filter(grant => !keys.has(grant.key));
-        if (record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) cursor.update(record);
+        if (record.editorPolicy || record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) cursor.update(record);
         else cursor.delete();
     });
 }
@@ -899,7 +918,10 @@ export async function withdraw(device: Device, scope: string, current: () => boo
                 revokeUploads(store, id, record, key, grant ? undefined : scope);
                 if (grant) {
                     grant.paused = grant.removed = true;
-                    if (grant.source) store.put(true, receivedStatusKey(id, grant.source));
+                    if (grant.source) {
+                        stopEditors(record);
+                        store.put(true, receivedStatusKey(id, grant.source));
+                    }
                     record.copyGrants = record.copyGrants?.filter(g => g.key !== key || !g.sync);
                 }
                 cursor.update(record);
@@ -947,22 +969,27 @@ function enqueue(store: IDBObjectStore, key: string, scope: string, address?: st
 }
 // Explicitly stopping a vault is bilateral. Suspending the app or disconnecting
 // the network never invokes this path. Keep the merge baseline for a later opt-in.
+function stopEditors(record: VaultState) {
+    for (const peer of record.peers) if (peer.editor) peer.paused = true;
+}
+
 export function stopGrants(store: IDBObjectStore, fileId: string, record: VaultState, scope: string, selected?: Peer) {
     if (!selected) delete record.historyShare;
+    if (selected?.source) stopEditors(record);
     revokeUploads(store, fileId, record, selected?.key);
     for (const peer of selected ? [selected] : record.peers) {
         if (peer.paused) continue;
         peer.paused = true;
         peer.scope = scope;
-        enqueue(store, peer.key, scope);
+        if (!peer.editor) enqueue(store, peer.key, scope);
     }
 }
 export function queueRemovals(store: IDBObjectStore, id: string) {
     const request = store.get(vaultStateKey(id));
     request.onsuccess = () => {
         const record: VaultState | undefined = request.result;
-        for (const { key, scope, removed } of record?.peers || []) {
-            if (removed || !isDigest(scope)) continue;
+        for (const { key, scope, removed, editor } of record?.peers || []) {
+            if (editor || removed || !isDigest(scope)) continue;
             enqueue(store, key, scope);
         }
     };

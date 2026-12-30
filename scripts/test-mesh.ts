@@ -12,9 +12,10 @@ function suites(workspace: string, ...names: string[]) {
 const modules = new Map([
     ['pairing', [
         ...suites(mesh, 'catalog-invitation', 'mesh-invitation', 'member-invitation', 'invitation-image', 'pairing-focus', 'pairing-record', 'device-pairing'),
-        ...suites('shared/p2p', 'pairing', 'device-names', 'rtc-discovery', 'qr', 'relay-fallback')
+        ...suites('shared/p2p', 'pairing', 'device-names', 'rtc-discovery', 'qr', 'relay-fallback', 'trystero')
     ]],
     ['members', [
+        ...suites(mesh, 'editor-policy', 'editor-authorization', 'editor-links'),
         ...suites(mesh, 'member-state', 'members', 'mesh-tabs', 'device-name', 'device-versions', 'device-directory-cache', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
         ...suites(mesh, 'ownership', 'leave-network', 'shared-vaults', 'offline-vault-import', 'offline-vaults', 'join-channel', 'join-coordinator', 'join-forwarding', 'join-requests'),
         ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog',

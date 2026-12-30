@@ -80,14 +80,15 @@ async function reportCatalogs(mode: 'legacy' | 'old' | 'headless' | 'passive' | 
     const offer = { id: nonce(), name: 'Work' };
     const owner = catalogHost([offer]), guest = catalogHost();
     const left = reportHost(), right = reportHost();
+    const localPolicy = reportHost(), remotePolicy = reportHost();
     const sender = await catalog(wire.transport, a, network, { key: b.publicKey, ...pair }, {
-        ...owner, role: 'browser', interactive: true, vaultReports: left
+        ...owner, role: 'browser', interactive: true, vaultReports: left, editorPolicies: localPolicy
     });
     const receiver = await catalog(wire.transport, b, network, { key: a.publicKey, ...pair }, {
         ...guest, role: mode === 'headless' ? 'headless' : 'browser', interactive: mode !== 'passive',
-        vaultReports: mode === 'old' ? undefined : right
+        vaultReports: mode === 'old' ? undefined : right, editorPolicies: mode === 'old' ? undefined : remotePolicy
     });
-    return { wire, left, right, guest, offer, sender, receiver, [Symbol.dispose]() { sender.stop(); receiver.stop(); } };
+    return { wire, left, right, guest, localPolicy, remotePolicy, offer, sender, receiver, [Symbol.dispose]() { sender.stop(); receiver.stop(); } };
 }
 
 test.each(['legacy', 'old', 'headless', 'passive'] as const)(
@@ -96,11 +97,33 @@ test.each(['legacy', 'old', 'headless', 'passive'] as const)(
         await peers.wire.handshake();
         expect(peers.left.ready).not.toHaveBeenCalled();
         expect(peers.right.ready).not.toHaveBeenCalled();
+        expect(peers.localPolicy.ready).not.toHaveBeenCalled();
+        expect(peers.remotePolicy.ready).not.toHaveBeenCalled();
         expect(peers.guest.state.available).toEqual([peers.offer]);
         await peers.receiver.request(peers.guest.state.available[0]);
         await peers.wire.drain();
         expect(peers.guest.copies).toEqual([{ offer: peers.offer, bytes: kdbx() }]);
     });
+
+test('editor policies use a separate bounded stream and close with the interactive session', async () => {
+    using peers = await reportCatalogs();
+    const { wire, localPolicy, remotePolicy, right, sender, receiver, offer: { id } } = peers;
+    expect(localPolicy.ready).not.toHaveBeenCalled();
+    await wire.handshake();
+    const [send] = localPolicy.ready.mock.calls[0];
+    const payload = new ArrayBuffer(32768);
+    await expect(send('bad', payload)).rejects.toThrow();
+    await expect(send(id, new ArrayBuffer(32769))).rejects.toThrow();
+    await send(id, payload);
+    await wire.drain();
+    expect(remotePolicy.message.mock.calls).toEqual([[id, payload]]);
+    expect(right.message).not.toHaveBeenCalled();
+    sender.stop();
+    receiver.stop();
+    expect(localPolicy.closed).toHaveBeenCalledTimes(1);
+    expect(remotePolicy.closed).toHaveBeenCalledTimes(1);
+    await expect(send(id, payload)).rejects.toThrow('inactive');
+});
 
 test('vault reports outlive the initial download, never the negotiated session', async () => {
     using peers = await reportCatalogs();
