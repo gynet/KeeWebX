@@ -98,6 +98,17 @@ export function memberRecord(db: Database, vaultId: string, head?: string) {
     return checked(row);
 }
 
+// A losing concurrent submission is queued for its owner without advancing
+// the public member tip. Its contents may supersede a login in the old vault.
+// A merged result may also be acknowledged before the replacement is uploaded.
+export function pendingMemberChanges(db: Database, source: MemberOrigin, head: string) {
+    if (!exists(db)) return false;
+    return !!db.query(`SELECT 1 FROM member_edits
+        WHERE networkId=? AND owner=? AND node=? AND sourceId=?
+          AND (applied=0 OR (ownerAtAck=? AND ownerResult<>?)) LIMIT 1`)
+        .get(source.networkId, source.owner, source.node, source.sourceId, head, head);
+}
+
 export function memberTip(db: Database, source: MemberOrigin, root: string) {
     if (!exists(db)) return;
     const tip = db.query<{ ordinal: number; root: string }, string[]>(`SELECT ordinal, root FROM member_tips
