@@ -1,0 +1,2 @@
+69c67a8987f2cca4348d8558eada5e00b418eeef507c32887d3f7190c64e7616  keewebx-connect-mesh-0.1.0-beta.1.user.js
+dd6c35a12f9cdd3f654644e1409dde124fadccb69e672d3e5b5e29d84f27da96  keewebx-connect-mesh-0.1.0-beta.1.zip
