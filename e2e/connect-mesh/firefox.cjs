@@ -16,7 +16,7 @@ async function main() {
     try {
         const lines = createInterface({ input: lab.stdout });
         const [line] = await Promise.race([once(lines, 'line'), once(lab, 'exit').then(() => { throw Error('Lab stopped'); })]);
-        const { login, provider, client, hosts } = JSON.parse(line);
+        const { login, provider, client, member, hosts } = JSON.parse(line);
         const interactive = process.argv.includes('--demo');
         const options = new firefox.Options().setBinary(KX_FIREFOX)
             .setAcceptInsecureCerts(true).setPageLoadStrategy('eager')
@@ -42,7 +42,8 @@ async function main() {
             return driver.wait(async () => {
                 for (const handle of await driver.getAllWindowHandles()) {
                     await switchTo(handle);
-                    if ((await driver.getCurrentUrl()).startsWith(prefix)) return handle;
+                    const url = await driver.getCurrentUrl();
+                    if (prefix === client + '/' ? url === prefix : url.startsWith(prefix)) return handle;
                 }
             }, 12000);
         }
@@ -64,7 +65,7 @@ async function main() {
             await newTab(client + '/join');
             await newTab(provider);
             console.log('Invite the client, paste the invitation in Connect client and compare the site and code in both tabs.');
-            console.log('Click Fill with KeeWebX Demo, switch to App approval, then return to Demo login.');
+            console.log('Click Fill with KeeWebX (Beta), switch to App approval, then return to Demo login.');
             console.log('Press Enter to close the temporary profile. It closes automatically in four minutes.');
             const terminal = createInterface({ input: process.stdin });
             const limit = setTimeout(() => terminal.close(), 240000);
@@ -80,7 +81,7 @@ async function main() {
         }
         async function expectStatus(css, expected) {
             const element = await find(css);
-            await driver.wait(async () => (await element.getText()) === expected, 12000)
+            await driver.wait(async () => (await element.getText()) === expected, 24000)
                 .catch(async () => { throw Error('Expected ' + expected + ', observed ' + await element.getText()); });
         }
         // A cross-origin destination must not even open the companion.
@@ -90,12 +91,12 @@ async function main() {
         const button = await find('button');
         await driver.executeScript("document.querySelector('form').action = 'https://different.example/'");
         await button.click();
-        await expectStatus('button', 'Not filled');
+        await expectStatus('button', 'Not filled · Try again');
         assert.equal((await driver.getAllWindowHandles()).length, initial.length);
         console.log('PASS Firefox + Violentmonkey: reject a different form origin');
-        const app = await newTab(provider);
+        let app;
         const click = async id => (await find('#' + id)).click();
-        async function enroll() {
+        async function enroll(delegated = false) {
             await switchTo(app);
             await expectStatus('output', 'Vault unlocked');
             assert.equal(await (await find('#site')).getText(), login);
@@ -131,12 +132,12 @@ async function main() {
                         db.close();
                     };
                 };`));
-            await driver.close();
+            if (!delegated) await driver.close();
             await switchTo(app);
-            await expectStatus('output', 'Listening');
+            await expectStatus('output', delegated ? 'Ready to delegate' : 'Listening');
             console.log('PASS Firefox + Violentmonkey: two-sided Mesh pairing and isolated client key');
+            return clientTab;
         }
-        await enroll();
         async function attempt(name) {
             await switchTo(app);
             if (await (await find('#listen')).isEnabled()) await click('listen');
@@ -146,7 +147,7 @@ async function main() {
             const fill = await find('button');
             // Only a real user gesture may open the companion.
             await driver.executeScript("document.querySelector('button').click()");
-            assert.equal(await fill.getText(), 'Fill with KeeWebX Demo');
+            assert.equal(await fill.getText(), 'Fill with KeeWebX (Beta)');
             await fill.click();
             const popup = await otherWindow(client + '/');
             const output = await find('output');
@@ -192,7 +193,7 @@ async function main() {
                 }
             }
             await switchTo(form);
-            if (name !== 'navigate') await expectStatus('button', name === 'allow' ? 'Demo filled' : 'Not filled');
+            if (name !== 'navigate') await expectStatus('button', name === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
             if (name === 'allow') {
                 assert(await driver.executeScript(`return document.querySelector('[type=password]').value==='demo-only-123'
                     && document.querySelector('input').value==='demo@example.test' && typeof window.GM==='undefined'`));
@@ -203,13 +204,109 @@ async function main() {
             await driver.close();
             console.log('PASS Firefox + Violentmonkey:', name);
         }
-        for (const name of ['allow', 'deny', 'replace', 'switch', 'navigate', 'edit', 'revoke']) await attempt(name);
-        // Reopening the existing Mesh profile checks that Connect never entered the sync roster.
-        for (const name of ['lock', 'leave']) {
-            await switchTo(app);
-            await driver.navigate().refresh();
+        if (!process.argv.includes('--delegated')) {
+            app = await newTab(provider);
             await enroll();
-            await attempt(name);
+            for (const name of ['allow', 'deny', 'replace', 'switch', 'navigate', 'edit', 'revoke']) await attempt(name);
+            // Reopening the existing Mesh profile checks that Connect never entered the sync roster.
+            for (const name of ['lock', 'leave']) {
+                await switchTo(app);
+                await driver.navigate().refresh();
+                await enroll();
+                await attempt(name);
+            }
+            await switchTo(app);
+            await driver.close();
+        }
+
+        // All three trusted contexts are real browser pages. The local native
+        // service counts protocol operations without recording message bodies.
+        const counts = () => driver.executeAsyncScript(`
+            const done = arguments[0];
+            fetch('/stats').then(res => res.json()).then(done, () => done(null));
+        `);
+        async function delegated(choice) {
+            app = await newTab(provider + '/delegate');
+            await expectStatus('output', 'Vault unlocked');
+            const approver = await newTab(member);
+            await expectStatus('output', 'Member ready');
+            const join = await enroll(true);
+            await switchTo(approver);
+            await click('receive');
+            await expectStatus('output', 'Waiting for grant');
+            await switchTo(join);
+            await click('receive');
+            await expectStatus('output', 'Waiting for grant');
+            await switchTo(app);
+            await click('delegate');
+            await expectStatus('output', 'Delegated');
+            const offline = choice !== 'revoke';
+            if (offline) {
+                await driver.close();
+                assert(!(await driver.getAllWindowHandles()).includes(app));
+            }
+            await switchTo(join);
+            await expectStatus('output', 'Ready for one fill');
+            await switchTo(approver);
+            await expectStatus('output', 'Listening');
+            const before = await counts();
+            assert(before && Number.isInteger(before.query) && Number.isInteger(before.forward));
+            await switchTo(form);
+            await driver.get(login);
+            await (await find('button')).click();
+            const popup = await otherWindow(client + '/');
+            await switchTo(approver);
+            await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
+            assert.equal(await (await find('strong')).getText(), login);
+            assert.equal(await (await find('span')).getText(), 'demo@example.test');
+            const after = await counts();
+            assert.equal(after.query, before.query + 1);
+            assert.equal(after.forward, before.forward + 1);
+            const empty = "return [...document.querySelectorAll('input')].every(input => !input.value)";
+            await switchTo(form);
+            assert(await driver.executeScript(empty));
+            if (choice === 'revoke') {
+                await switchTo(app);
+                await click('revoke');
+                await expectStatus('output', 'Revoked');
+                await switchTo(approver);
+                await driver.wait(until.elementIsNotVisible(await find('#allow')), 12000);
+            } else {
+                await switchTo(approver);
+                await click(choice);
+            }
+            await switchTo(form);
+            await expectStatus('button', choice === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
+            if (choice === 'allow') {
+                assert(await driver.executeScript(`return document.querySelector('[type=password]').value==='demo-only-123'
+                    && document.querySelector('input').value==='demo@example.test' && typeof window.GM==='undefined'`));
+                await switchTo(popup);
+                await driver.close();
+                await switchTo(form);
+                await driver.navigate().refresh();
+                await (await find('button')).click();
+                const replay = await otherWindow(client + '/');
+                await switchTo(form);
+                await expectStatus('button', 'Not filled · Try again');
+                assert(await driver.executeScript(empty));
+                await switchTo(approver);
+                assert.deepEqual(await counts(), after);
+                await switchTo(replay);
+                await driver.close();
+            } else {
+                assert(await driver.executeScript(empty));
+                await switchTo(popup);
+                await driver.close();
+            }
+            for (const tab of [join, approver, ...offline ? [] : [app]]) {
+                await switchTo(tab);
+                await driver.close();
+            }
+            await switchTo(form);
+            console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, offline ? '(owner offline)' : '');
+        }
+        if (!process.argv.includes('--direct-only')) {
+            for (const choice of ['allow', 'deny', 'revoke']) await delegated(choice);
         }
     } finally {
         try { if (driver) await driver.quit(); } finally { lab.kill(); }

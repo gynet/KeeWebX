@@ -1,7 +1,7 @@
 import {
     requestMemberFill, requestMeshFill, type ClientNetwork, type ConnectProfile, type FillGrant, type MeshFillClient
 } from '@keewebx/connect-sdk/mesh/client';
-import { accepted, cancel, companion, login, timeoutMs } from './handoff';
+import { accepted, cancel, companion, filled, liveTicket, login, pinned, timeoutMs } from './handoff';
 
 export type CompanionEndpoint = MeshFillClient | {
     readonly mode: 'member';
@@ -22,7 +22,7 @@ function request(endpoint: CompanionEndpoint, origin: string, signal: AbortSigna
     return requestMeshFill({ ...endpoint, signal, origin, current: () => current() && endpoint.current() });
 }
 
-/** Runs on a dedicated trusted lab origin, never in the form page or GM store.
+/** Runs on a dedicated trusted origin, never in the form page or GM store.
  * One popup owns one port and one disposable, pinned Mesh session.
  */
 export function startCompanion(
@@ -30,41 +30,66 @@ export function startCompanion(
     report: (status: string) => void
 ) {
     const opener = window.opener;
-    if (location.href !== companion + '/' || window.top !== window || !opener || opener.closed) return;
+    if (!pinned || !window.isSecureContext || location.href !== companion + '/' ||
+        window.top !== window || !opener || opener.closed) return;
     const lifetime = new AbortController();
     const { signal } = lifetime;
-    const stop = () => lifetime.abort();
-    const expiry = setTimeout(stop, timeoutMs);
-    signal.addEventListener('abort', () => clearTimeout(expiry), { once: true });
+    const started = Date.now();
+    let deadline = started + timeoutMs;
+    let maxTime = performance.now() + timeoutMs;
+    let port: MessagePort | undefined;
+    let awaitingReceipt = false;
+    const current = () => !signal.aborted && Date.now() >= started && Date.now() < deadline &&
+        performance.now() < maxTime && location.href === companion + '/' && window.opener === opener && !opener.closed;
+    const end = (status: string, notify: boolean) => {
+        if (signal.aborted) return;
+        lifetime.abort();
+        clearTimeout(expiry);
+        clearInterval(monitor);
+        try {
+            if (notify && !awaitingReceipt) port?.postMessage(null);
+        } finally {
+            port?.close();
+            report(status);
+        }
+    };
+    const stop = () => end('Request ended', true);
+    const monitor = setInterval(() => { if (!current()) stop(); }, 500);
+    let expiry = setTimeout(stop, timeoutMs);
     window.addEventListener('pagehide', stop, { signal });
+    window.addEventListener('popstate', stop, { signal });
+    window.addEventListener('hashchange', stop, { signal });
     const receive = async (event: MessageEvent) => {
-        if (event.origin !== companion || event.source !== window || event.data?.kind !== accepted ||
+        if (!event.isTrusted || port || event.origin !== companion || event.source !== window || event.data?.kind !== accepted ||
             event.data.origin !== login || event.ports.length !== 1 || Object.keys(event.data).length !== 3) return;
         const { until, origin } = event.data;
-        if (!Number.isSafeInteger(until) || until <= Date.now() || until > Date.now() + timeoutMs) return;
+        if (!current() || !liveTicket(until)) return;
         window.removeEventListener('message', receive);
-        const port = event.ports[0];
-        const timer = setTimeout(stop, until - Date.now());
-        port.onmessage = message => { if (message.data === cancel) stop(); };
+        deadline = Math.min(deadline, until);
+        const remaining = deadline - Date.now();
+        maxTime = Math.min(maxTime, performance.now() + remaining);
+        clearTimeout(expiry);
+        expiry = setTimeout(stop, remaining);
+        port = event.ports[0];
+        port.onmessage = message => {
+            if (message.data === cancel) end('Request ended', false);
+            else if (awaitingReceipt && message.data === filled && current()) {
+                end('Filled · Review before signing in', false);
+            } else stop();
+        };
         port.onmessageerror = stop;
-        const current = () => !signal.aborted && Date.now() < until && location.href === companion + '/' &&
-            window.opener === opener && !opener.closed;
         try {
-            if (!current()) throw Error('Stale site');
             report('Waiting for approval');
             const endpoint = await provision(origin, signal);
             const entry = await request(endpoint, origin, signal, current);
             if (!current()) throw Error('Stale site');
-            port.postMessage(entry);
-            report(entry ? 'Response received' : 'Denied');
-        } catch {
-            if (current()) port.postMessage(null);
-            report('Request ended');
-        } finally {
-            clearTimeout(timer);
-            stop();
-            port.close();
-        }
+            if (!entry) return end('Denied', true);
+            // Never forward grant, profile or other route metadata. Drop all
+            // references to the reply before waiting for the DOM receipt.
+            port.postMessage({ username: entry.username, password: entry.password });
+            awaitingReceipt = true;
+        } catch { stop(); }
     };
     window.addEventListener('message', receive, { signal });
+    return stop;
 }

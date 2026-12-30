@@ -4,7 +4,7 @@ import type { ConnectProfile } from '@keewebx/connect-sdk/mesh/client';
 // Only the dedicated companion loads this module. Never copy this record to GM.
 const records = 'members';
 
-async function profileTransaction(origin: string, profile?: ConnectProfile): Promise<ConnectProfile | undefined> {
+async function profileTransaction(origin: string, profile?: ConnectProfile | null): Promise<ConnectProfile | undefined> {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const open = indexedDB.open('keewebx-connect-companion', 1);
         open.onupgradeneeded = () => open.result.createObjectStore(records);
@@ -13,9 +13,10 @@ async function profileTransaction(origin: string, profile?: ConnectProfile): Pro
     });
     try {
         return await new Promise((resolve, reject) => {
-            const tx = db.transaction(records, profile ? 'readwrite' : 'readonly');
+            const tx = db.transaction(records, profile === undefined ? 'readonly' : 'readwrite');
             const store = tx.objectStore(records);
-            if (profile) store.put(profile, origin);
+            if (profile === null) store.delete(origin);
+            else if (profile) store.put(profile, origin);
             const read = store.get(origin);
             tx.oncomplete = () => resolve(read.result);
             tx.onabort = () => reject(Error('Connect profile unavailable'));
@@ -31,4 +32,8 @@ export async function loadProfile(origin: string): Promise<ConnectProfile> {
     const profile = await profileTransaction(origin);
     if (!profile || profile.link.origin !== origin) throw Error('Site not paired');
     return profile;
+}
+
+export async function forgetProfile(origin: string) {
+    await profileTransaction(origin, null);
 }

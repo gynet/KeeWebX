@@ -1,12 +1,36 @@
 import { trystero } from '../../shared/p2p/src/browser/trystero';
+import type { ApprovalHost } from '../../extensions/connect/app/mesh/approval';
 
-export const channel = { transport: trystero, network: { relays: ['wss://' + location.host + '/relay'], stun: [] } };
+declare const __CONNECT_LAB_STUN__: string;
+export const channel = { transport: trystero,
+    network: { relays: ['wss://' + location.host + '/relay'], stun: [__CONNECT_LAB_STUN__] } };
 export const button = (id: string) => document.querySelector<HTMLButtonElement>('#' + id)!;
 export const invitation = document.querySelector('textarea')!;
 
 export function status(text: string) {
     document.querySelector('output')!.textContent = text;
 }
+
+export async function fixture<T>(path: string, data: unknown, signal: AbortSignal): Promise<T> {
+    const response = await fetch('/fixture/' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal
+    });
+    if (!response.ok) throw Error('Fixture unavailable');
+    return response.json();
+}
+
+export const confirmFill: ApprovalHost['confirm'] = async (request, pin, cancel) => {
+    status('Approval required');
+    const site = document.querySelector('strong')!;
+    const account = document.querySelector('span')!;
+    site.textContent = request.origin;
+    account.textContent = pin.account;
+    try {
+        return await decide(document.getElementById('approval')!, 'allow', 'deny', cancel);
+    } finally {
+        site.textContent = account.textContent = '';
+    }
+};
 
 export function decide(panel: HTMLElement, yes: string, no: string, signal: AbortSignal): Promise<boolean> {
     signal.throwIfAborted();

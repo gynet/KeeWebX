@@ -159,7 +159,7 @@ export async function loopback() {
         }
     };
     return {
-        transport, network,
+        transport, network, bus,
         async close() {
             stun.close();
             await Promise.all([...workers].map(worker => worker.terminate()));

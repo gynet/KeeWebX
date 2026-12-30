@@ -1,5 +1,5 @@
 import { assertTargets, fill, targets, type Targets } from '../../autofill';
-import { accepted, attach, cancel, companion, login, ready, timeoutMs } from '../../mesh/handoff';
+import { accepted, attach, cancel, companion, filled, liveTicket, login, pinned, ready, timeoutMs } from '../../mesh/handoff';
 
 declare const GM_info: { injectInto?: string };
 declare const GM: {
@@ -16,35 +16,54 @@ const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 
 function receiveTicket() {
     const opener = window.opener;
-    if (!opener) return;
+    if (!opener || opener.closed) return;
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    const stop = () => lifetime.abort();
+    const timer = setTimeout(stop, timeoutMs);
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    window.addEventListener('pagehide', stop, { signal });
+    window.addEventListener('popstate', stop, { signal });
+    window.addEventListener('hashchange', stop, { signal });
+    const current = () => !signal.aborted && location.href === companion + '/' && window.opener === opener && !opener.closed;
     let used = false;
     async function receive(event: MessageEvent) {
-        if (used || event.origin !== login || event.source !== opener || event.data?.kind !== attach ||
-            event.ports.length !== 1 || location.href !== companion + '/') return;
+        if (used || !event.isTrusted || !current() || event.origin !== login || event.source !== opener ||
+            event.data?.kind !== attach || Object.keys(event.data).length !== 3 || event.ports.length !== 1) return;
         const { id, proof } = event.data;
         if (typeof id !== 'string' || !idPattern.test(id) || typeof proof !== 'string' || !idPattern.test(proof)) return;
         const ticket = await GM.getValue(ticketKey(id)) as { proof?: string; until?: number } | undefined;
-        if (used || !ticket || ticket.proof !== proof || typeof ticket.until !== 'number' ||
-            ticket.until <= Date.now() || ticket.until > Date.now() + timeoutMs) return;
+        if (used || !current() || !ticket || ticket.proof !== proof || !liveTicket(ticket.until)) return;
         used = true;
         await GM.deleteValue(ticketKey(id));
-        if (location.href === companion + '/' && window.opener === opener && Date.now() < ticket.until) {
+        if (current() && liveTicket(ticket.until)) {
             window.postMessage({ kind: accepted, origin: event.origin, until: ticket.until }, companion, [event.ports[0]]);
         }
+        stop();
     }
-    window.addEventListener('message', event => { void receive(event).catch(() => {}); });
+    window.addEventListener('message', event => { void receive(event).catch(stop); }, { signal });
     opener.postMessage(ready, login);
 }
 
-function safeForm(target: Targets) {
+function safeForm(target: Targets, user = '', password = '') {
     assertTargets(target);
     const form = target.userForm;
-    if (!target.user || !target.password || !form || form !== target.passwordForm ||
-        new URL(form.action, location.href).origin !== login || form.method !== 'post' ||
-        target.password.value || target.user.ownerDocument !== document || window !== window.top) {
-        throw Error('Login form changed');
+    if (window !== window.top || location.href !== login + '/' || !target.user || !target.password ||
+        target.user.value !== user || target.password.value !== password || !form || form !== target.passwordForm ||
+        form.action !== login + '/' || form.method !== 'post' || (form.target !== '' && form.target !== '_self') ||
+        document.querySelector('base[target]')) throw Error('Login form changed');
+    // A submitter can override the form even outside it via form="...".
+    // HTMLFormElement.elements notably omits input[type=image].
+    for (const control of document.querySelectorAll('[formaction],[formmethod],[formtarget],[formenctype]')) {
+        if ((control instanceof HTMLButtonElement || control instanceof HTMLInputElement) && control.form === form) {
+            throw Error('Submit destination changed');
+        }
     }
 }
+
+type Controls = { button: HTMLButtonElement; status: HTMLElement };
+const changed = 'Check the login form. Use an empty username and password and stay on this page.';
+const ended = 'Request ended. Check pairing and approval, then try again.';
 
 class FillAttempt {
     private readonly started = Date.now();
@@ -54,16 +73,19 @@ class FillAttempt {
     private readonly id = crypto.randomUUID();
     private readonly proof = crypto.randomUUID();
     private readonly lifetime = new AbortController();
-    private readonly timer = setTimeout(() => this.finish(false), timeoutMs);
+    private readonly timer = setTimeout(() => this.finish('Request expired. Try again.'), timeoutMs);
+    private readonly monitor = setInterval(() => {
+        if (!this.popup || this.popup.closed) this.finish('The approval window closed.');
+    }, 500);
     private readonly observer = new MutationObserver(() => {
-        try { safeForm(this.target); } catch { this.finish(false); }
+        try { this.check(); } catch { this.finish(changed); }
     });
     private popup: Window | null = null;
     private sent = false;
 
     constructor(
         private readonly target: Targets,
-        private readonly button: HTMLButtonElement,
+        private readonly controls: Controls,
         private readonly complete: () => void
     ) {}
 
@@ -71,24 +93,33 @@ class FillAttempt {
         const { signal } = this.lifetime;
         try {
             safeForm(this.target);
-            this.button.disabled = true;
-            this.button.textContent = 'Waiting for approval';
-            window.addEventListener('pagehide', () => this.finish(false), { signal });
+            this.controls.button.textContent = 'Cancel request';
+            this.controls.status.textContent = 'Waiting for approval. Keep the login form empty.';
+            window.addEventListener('pagehide', this.cancel, { signal });
+            window.addEventListener('popstate', this.cancel, { signal });
+            window.addEventListener('hashchange', this.cancel, { signal });
+            window.addEventListener('input', event => {
+                if (event.isTrusted && (event.target === this.target.user || event.target === this.target.password)) {
+                    this.finish(changed);
+                }
+            }, { capture: true, signal });
             window.addEventListener('message', event => {
-                if (!this.sent && event.origin === companion && event.source === this.popup && event.data === ready) {
+                if (event.isTrusted && !this.sent && event.origin === companion && event.source === this.popup &&
+                    event.data === ready && !event.ports.length) {
                     this.sent = true;
                     try {
                         this.check();
                         this.popup!.postMessage({ kind: attach, id: this.id, proof: this.proof }, companion, [this.channel.port2]);
-                    } catch { this.finish(false); }
+                    } catch { this.finish(ended); }
                 }
             }, { signal });
             this.observer.observe(document, { subtree: true, childList: true, attributes: true });
             this.channel.port1.onmessage = event => this.apply(event.data);
-            this.channel.port1.onmessageerror = () => this.finish(false);
-            // Keep the user gesture for opening the popup. Persist the ticket
-            // before its userscript starts with a snapshot of the GM store.
+            this.channel.port1.onmessageerror = () => this.finish(ended);
+            // Preserve the gesture. Persist the ticket before the popup's
+            // userscript starts with a snapshot of the manager's store.
             this.popup = window.open('about:blank', '_blank');
+            if (!this.popup) return this.finish('Allow the KeeWebX popup, then try again.');
             this.check();
             await GM.setValue(ticketKey(this.id), { proof: this.proof, until: this.deadline });
             if (signal.aborted) {
@@ -96,73 +127,96 @@ class FillAttempt {
                 return;
             }
             this.check();
-            this.popup!.location.replace(companion + '/');
-        } catch { this.finish(false); }
+            this.popup.location.replace(companion + '/');
+        } catch { this.finish(ended); }
     }
 
-    private check() {
+    readonly cancel = () => this.finish('Request cancelled.', 'cancelled');
+
+    private check(user = '', password = '') {
         if (this.lifetime.signal.aborted || Date.now() < this.started || Date.now() >= this.deadline ||
-            performance.now() >= this.maxTime || !this.popup || this.popup.closed) {
+            performance.now() >= this.maxTime || !this.popup || this.popup.closed || !this.controls.button.isConnected) {
             throw Error('Expired request');
         }
-        safeForm(this.target);
+        safeForm(this.target, user, password);
     }
 
     private apply(data: unknown) {
+        const result = data as { username?: unknown; password?: unknown } | null;
+        if (!this.sent || !result || typeof result.username !== 'string' || typeof result.password !== 'string' ||
+            result.username.length > 2048 || !result.password.length || result.password.length > 8192 ||
+            /[\r\n]/.test(result.username) || /[\r\n]/.test(result.password) ||
+            Object.keys(result).length !== 2) return this.finish(ended);
+        let writes = 0;
         try {
-            this.check();
-            const result = data as { username?: unknown; password?: unknown } | null;
-            if (!this.sent || !result || typeof result.username !== 'string' || typeof result.password !== 'string' ||
-                Object.keys(result).length !== 2 || this.target.user!.value) return this.finish(false);
             const user = result.username;
-            let expected = '';
             fill(this.target, { user, password: result.password }, () => {
-                this.check();
-                // The page can change the account synchronously during input.
-                if (this.target.user!.value !== expected) throw Error('Account changed');
-                expected = user;
+                // Input/change handlers can synchronously change the account,
+                // action, target, submitter or either field between writes.
+                this.check(writes === 0 ? '' : user);
+                writes++;
             });
-            this.finish(true);
-        } catch { this.finish(false); }
+            this.check(user, result.password);
+            this.finish('Check the login details. KeeWebX has not submitted the form.', 'filled');
+        } catch {
+            // Undo only our unchanged writes. Never clear a replacement
+            // field or an account the user or site has since entered.
+            const { user, password } = this.target;
+            if (writes === 2 && password?.value === result.password) password.value = '';
+            if (writes && user?.value === result.username) user.value = '';
+            this.finish(changed);
+        }
     }
 
-    private finish(filled: boolean) {
+    private finish(message: string, outcome: 'failed' | 'filled' | 'cancelled' = 'failed') {
         if (this.lifetime.signal.aborted) return;
         this.lifetime.abort();
         clearTimeout(this.timer);
+        clearInterval(this.monitor);
         this.observer.disconnect();
-        if (!filled) this.channel.port1.postMessage(cancel);
+        this.channel.port1.postMessage(outcome === 'filled' ? filled : cancel);
         this.channel.port1.close();
         this.channel.port2.close();
         // A manager may also throw before returning a promise on permission loss.
         void Promise.resolve().then(() => GM.deleteValue(ticketKey(this.id))).catch(() => {});
-        this.button.textContent = filled ? 'Demo filled' : 'Not filled';
-        this.button.disabled = filled;
+        this.controls.button.textContent = outcome === 'filled' ? 'Filled · Review before signing in' :
+            outcome === 'cancelled' ? 'Cancelled · Try again' : 'Not filled · Try again';
+        this.controls.button.disabled = outcome === 'filled';
+        this.controls.status.textContent = message;
         this.complete();
     }
 }
 
 function install() {
-    // This lab supports only a manager reporting content-world execution.
-    // Metadata is an additional guard, never evidence against a compromised manager.
-    if (window !== window.top || !window.isSecureContext || typeof GM_info === 'undefined' ||
+    // Only support a manager reporting content-world execution. Metadata is
+    // an additional guard, never evidence against a compromised manager.
+    if (!pinned || window !== window.top || !window.isSecureContext || typeof GM_info === 'undefined' ||
         GM_info.injectInto !== 'content' || typeof GM === 'undefined' ||
         typeof GM.getValue !== 'function' || typeof GM.setValue !== 'function' || typeof GM.deleteValue !== 'function') return;
     if (location.href === companion + '/') return receiveTicket();
     if (location.href !== login + '/') return;
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = 'Fill with KeeWebX Demo';
+    button.textContent = 'Fill with KeeWebX (Beta)';
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
     // The page can change button.disabled, so keep the in-flight guard private.
-    let pending = false;
+    let pending: FillAttempt | undefined;
     button.addEventListener('click', event => {
-        if (!event.isTrusted || pending || button.disabled || location.href !== login + '/') return;
+        event.preventDefault();
+        if (!event.isTrusted || event.target !== button || !button.isConnected || button.disabled) return;
+        if (pending) return pending.cancel();
+        if (location.href !== login + '/') return;
         try {
-            const attempt = new FillAttempt(targets(), button, () => { pending = false; });
-            pending = true;
-            void attempt.start();
-        } catch { button.textContent = 'Not filled'; }
+            const target = targets();
+            safeForm(target);
+            pending = new FillAttempt(target, { button, status }, () => { pending = undefined; });
+            void pending.start();
+        } catch {
+            button.textContent = 'Not filled · Try again';
+            status.textContent = changed;
+        }
     });
-    document.body.append(button);
+    document.body.append(button, status);
 }
 install();

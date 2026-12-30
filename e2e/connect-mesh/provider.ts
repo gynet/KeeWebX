@@ -3,7 +3,8 @@ import { hasMeshMembership } from '../../extensions/keewebx-mesh/store';
 import { openMesh } from './dependency';
 import type { ConnectMember } from '../../shared/mesh/src/connect';
 import { leaveDemoNetwork, openOwnerDirectory } from './directory';
-import { button, channel, comparison, decide, invitation, status } from './endpoint';
+import { button, channel, comparison, confirmFill, invitation, status } from './endpoint';
+import { openDelegatingOwner } from './owner-fixture';
 import { editDemoVault, openDemoVault } from './vault';
 
 declare const __CONNECT_LAB_LOGIN__: string;
@@ -12,24 +13,15 @@ async function start() {
     const lifetime = new AbortController();
     const { signal } = lifetime;
     window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
-    const directory = await openOwnerDirectory();
-    const mesh = await openMesh(signal, hasMeshMembership);
     let db: Awaited<ReturnType<typeof openDemoVault>> | undefined = await openDemoVault(__CONNECT_LAB_LOGIN__);
+    const delegation = location.pathname === '/delegate' ? await openDelegatingOwner(signal) : undefined;
+    const directory = delegation ?? await openOwnerDirectory();
+    const mesh = await openMesh(signal, delegation ?
+        async () => directory.directory().network.phase === 'joined' : hasMeshMembership);
     let member: ConnectMember | undefined;
+    let delegated = false;
     const owner = new ConnectVaultOwner({
-        ...channel, ...directory, signal, mesh: mesh.access, database: () => db,
-        async confirm(request, pin, cancel) {
-            status('Approval required');
-            const site = document.querySelector('strong')!;
-            const account = document.querySelector('span')!;
-            site.textContent = request.origin;
-            account.textContent = pin.account;
-            try {
-                return await decide(document.getElementById('approval')!, 'allow', 'deny', cancel);
-            } finally {
-                site.textContent = account.textContent = '';
-            }
-        }
+        ...channel, ...directory, signal, mesh: mesh.access, database: () => db, confirm: confirmFill
     });
 
     async function listen() {
@@ -58,20 +50,48 @@ async function start() {
         for (const control of document.querySelectorAll('button')) control.disabled = true;
         status('Locked');
     };
-    button('edit').onclick = () => { if (db) editDemoVault(db); };
-    button('leave').onclick = async () => {
-        button('leave').disabled = true;
-        await leaveDemoNetwork();
-        status('Mesh exit recorded');
-    };
-    button('revoke').onclick = () => {
-        if (!member || !owner.revoke(member)) return;
+    if (delegation) {
+        button('delegate').onclick = async event => {
+            if (!event.isTrusted || !member || button('delegate').disabled) return;
+            button('revoke').disabled = button('delegate').disabled = true;
+            status('Sending grant');
+            try {
+                await owner.delegate(member, { ...delegation.policy, confirm: async () => event.isTrusted }, signal);
+                delegated = true;
+                button('revoke').disabled = false;
+                status('Delegated');
+            } catch {
+                if (!signal.aborted) status('Delegation interrupted');
+            }
+        };
+    } else {
+        button('listen').onclick = () => void listen();
+        button('edit').onclick = () => { if (db) editDemoVault(db); };
+        button('leave').onclick = async () => {
+            button('leave').disabled = true;
+            await leaveDemoNetwork();
+            status('Mesh exit recorded');
+        };
+    }
+    button('revoke').onclick = async event => {
+        if (!event.isTrusted || !member) return;
+        if (delegated) {
+            button('revoke').disabled = true;
+            try {
+                await owner.revokeDelegated(member, signal);
+                delegated = false;
+            } catch {
+                if (!signal.aborted) status('Withdrawal unconfirmed');
+                return;
+            }
+        } else if (!owner.revoke(member)) return;
+        if (signal.aborted) return;
+        button(delegation ? 'delegate' : 'listen').disabled = true;
         member = undefined;
-        button('listen').disabled = button('revoke').disabled = true;
-        button('invite').disabled = false;
+        button('revoke').disabled = true;
+        button('invite').disabled = !!delegation;
         status('Revoked');
     };
-    button('listen').onclick = () => void listen();
     button('invite').onclick = async event => {
         if (!event.isTrusted || button('invite').disabled) return;
         button('invite').disabled = true;
@@ -89,7 +109,10 @@ async function start() {
             }, signal);
             if (signal.aborted) return;
             button('revoke').disabled = false;
-            void listen();
+            if (delegation) {
+                button('delegate').disabled = false;
+                status('Ready to delegate');
+            } else void listen();
         } catch {
             if (!signal.aborted) {
                 status('Pairing ended');

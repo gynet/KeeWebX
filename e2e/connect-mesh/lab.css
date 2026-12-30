@@ -18,4 +18,5 @@ hr { border: 0; border-top: 1px solid #d7e0ed; margin-top: 2rem; }
 textarea { box-sizing: border-box; width: 100%; min-height: 6rem; margin: .75rem 0; }
 code { display: block; font-size: 1.4rem; letter-spacing: .1em; margin: .75rem 0; }
 #site { overflow-wrap: anywhere; }
-#matches, #invite, #join { color: white; background: #1959b4; }
+#matches, #invite, #join, #delegate, #receive { color: white; background: #1959b4; }
+#approval { padding: 0 1rem 1rem; margin-top: 1rem; border: 1px solid #d7e0ed; border-radius: .75rem; }
