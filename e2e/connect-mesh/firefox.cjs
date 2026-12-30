@@ -59,14 +59,15 @@ async function main() {
         console.log('Installed local lab userscript');
         if (interactive) {
             await switchTo(form);
-            await newTab(provider);
-            await switchTo(form);
             await driver.get(login);
             await find('button');
+            await newTab(client + '/join');
+            await newTab(provider);
+            console.log('Invite the client, paste the invitation in Connect client and compare the site and code in both tabs.');
             console.log('Click Fill with KeeWebX Demo, switch to App approval, then return to Demo login.');
-            console.log('Press Enter to close the temporary profile. It closes automatically in two minutes.');
+            console.log('Press Enter to close the temporary profile. It closes automatically in four minutes.');
             const terminal = createInterface({ input: process.stdin });
-            const limit = setTimeout(() => terminal.close(), 120000);
+            const limit = setTimeout(() => terminal.close(), 240000);
             terminal.once('line', () => terminal.close());
             try {
                 await once(terminal, 'close');
@@ -92,9 +93,54 @@ async function main() {
         await expectStatus('button', 'Not filled');
         assert.equal((await driver.getAllWindowHandles()).length, initial.length);
         console.log('PASS Firefox + Violentmonkey: reject a different form origin');
+        const app = await newTab(provider);
+        const click = async id => (await find('#' + id)).click();
+        async function enroll() {
+            await switchTo(app);
+            await expectStatus('output', 'Vault unlocked');
+            assert.equal(await (await find('#site')).getText(), login);
+            await click('invite');
+            const invitation = await find('textarea');
+            await driver.wait(until.elementIsVisible(invitation), 5000);
+            const text = await invitation.getAttribute('value');
+            assert(text.length > 0);
+            const clientTab = await newTab(client + '/join');
+            assert.equal(await (await find('#site')).getText(), login);
+            await driver.executeScript('document.querySelector("textarea").value = arguments[0]', text);
+            await click('join');
+            await expectStatus('output', 'Compare both codes');
+            const code = await (await find('code')).getText();
+            assert(code.length > 0);
+            await switchTo(app);
+            await expectStatus('output', 'Compare both codes');
+            assert.equal(await (await find('code')).getText(), code);
+            await click('matches');
+            await switchTo(clientTab);
+            await click('matches');
+            await expectStatus('output', 'Paired');
+            assert(await driver.executeAsyncScript(`
+                const done = arguments[0];
+                const open = indexedDB.open('keewebx-connect-companion');
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const read = db.transaction('members').objectStore('members').get(document.querySelector('#site').textContent);
+                    read.onsuccess = () => {
+                        const member = read.result;
+                        done(db.objectStoreNames.length === 1 && member.keys.privateKey.extractable === false &&
+                            Object.keys(member).sort().join(',') === 'keys,link');
+                        db.close();
+                    };
+                };`));
+            await driver.close();
+            await switchTo(app);
+            await expectStatus('output', 'Listening');
+            console.log('PASS Firefox + Violentmonkey: two-sided Mesh pairing and isolated client key');
+        }
+        await enroll();
         async function attempt(name) {
-            await switchTo(form);
-            const app = await newTab(provider);
+            await switchTo(app);
+            if (await (await find('#listen')).isEnabled()) await click('listen');
+            await expectStatus('output', 'Listening');
             await switchTo(form);
             await driver.get(login);
             const fill = await find('button');
@@ -108,6 +154,7 @@ async function main() {
             await switchTo(app);
             await driver.wait(until.elementIsVisible(await find('#allow')), 18000);
             assert.equal(await (await find('strong')).getText(), login);
+            assert.equal(await (await find('span')).getText(), 'demo@example.test');
             await switchTo(form);
             const empty = "return [...document.querySelectorAll('input')].every(input => !input.value)";
             assert(await driver.executeScript(empty));
@@ -131,10 +178,14 @@ async function main() {
             if (name === 'navigate') {
                 await expectStatus('output', 'Request ended');
             } else {
-                await (await find('#' + (['lock', 'deny'].includes(name) ? name : 'allow'))).click();
-                const expected = name === 'lock' ? 'Request ended' :
+                await (await find('#' + (['lock', 'revoke', 'deny'].includes(name) ? name : 'allow'))).click();
+                const expected = name === 'lock' ? 'Locked' : name === 'revoke' ? 'Revoked' :
                     ['deny', 'edit'].includes(name) ? 'Denied' : 'Delivered to client';
                 await expectStatus('output', expected);
+                if (name === 'lock' || name === 'revoke') {
+                    assert(!(await (await find('#allow')).isDisplayed()));
+                    assert(!(await (await find('#listen')).isEnabled()));
+                }
             }
             await switchTo(form);
             if (name !== 'navigate') await expectStatus('button', name === 'allow' ? 'Demo filled' : 'Not filled');
@@ -144,13 +195,16 @@ async function main() {
             } else if (name === 'replace' || name === 'switch') {
                 assert(await driver.executeScript("return !document.querySelector('[type=password]').value"));
             } else assert(await driver.executeScript(empty));
-            for (const handle of [popup, app]) {
-                await switchTo(handle);
-                await driver.close();
-            }
+            await switchTo(popup);
+            await driver.close();
             console.log('PASS Firefox + Violentmonkey:', name);
         }
-        for (const name of ['allow', 'deny', 'lock', 'edit', 'replace', 'switch', 'navigate']) await attempt(name);
+        for (const name of ['allow', 'deny', 'replace', 'switch', 'navigate', 'edit', 'revoke']) await attempt(name);
+        // Reopening the existing Mesh profile checks that Connect never entered the sync roster.
+        await switchTo(app);
+        await driver.navigate().refresh();
+        await enroll();
+        await attempt('lock');
     } finally {
         try { if (driver) await driver.quit(); } finally { lab.kill(); }
     }

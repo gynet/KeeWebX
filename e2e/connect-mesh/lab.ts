@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { nonce } from '../../shared/crypto/src';
 
 const hosts = ['login.keewebx.test', 'client.keewebx.test', 'provider.keewebx.test'];
 const [login, client, provider] = hosts;
@@ -40,27 +39,36 @@ const header = `// ==UserScript==
 
 const styles = readFileSync(join(import.meta.dir, 'lab.css'), 'utf8');
 const titles = { [login]: 'Demo login', [client]: 'Connect client', [provider]: 'App approval' };
+const comparison = `<section id="compare" hidden><p>Confirm only if both codes and sites match.</p>
+    <code></code><button id="matches">Codes match</button><button id="reject">Cancel</button></section>`;
+const joinPage = `<output>Paste the owner's invitation</output>
+    <textarea aria-label="Invitation" maxlength="512" autocomplete="off"></textarea>
+    <button id="join">Join for autofill</button>${comparison}`;
 const pages = {
-    [login]: `<p>Leave both fields empty. Request the demo account and approve it in the App approval tab.</p>
+    [login]: `<p>Pair the Connect client first. Leave both fields empty and approve the request in App approval.</p>
         <form method="post"><label>Username<input autocomplete="username"></label>
         <label>Password<input type="password" autocomplete="current-password"></label></form>`,
     [client]: '<output>Checking request</output><p>Switch to App approval to review the request. Return to Demo login to check the fields.</p>',
-    [provider]: `<output>Listening</output>
-        <section hidden><p>Share this username and password once with <strong></strong>?</p>
+    [provider]: `<output>Opening KDBX</output>
+        <p><button id="invite" disabled>Invite client</button><button id="revoke" disabled>Revoke</button></p>
+        <textarea aria-label="Invitation" readonly hidden></textarea>${comparison}
+        <section id="approval" hidden><p>Share this username and password once with <strong></strong>?</p>
         <p>Account <span></span></p><button id="allow">Allow once</button><button id="deny">Deny</button></section>
-        <hr><p>Test controls</p><button id="lock">Lock</button><button id="edit">Change revision</button>`
+        <hr><p>Test controls</p><button id="listen" disabled>Listen again</button>
+        <button id="lock">Lock</button><button id="edit">Edit login</button>`
 };
 
-function page(host: string) {
+function page(host: string, joining = false): string {
+    const scope = host === login ? '' : `<p>Fill one approved login on <b id="site">${url(login)}</b>.
+        No database sync or backups. Access ends on revoke, lock or closing App approval.</p>`;
     return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${titles[host]} · KeeWebX</title>
     <link rel="stylesheet" href="/lab.css">
     <body><main><header>KeeWebX Connect · Local lab</header><h1>${titles[host]}</h1>
     <small>Synthetic data only. Never enter a real password.</small>
-    ${pages[host]}</main>${host === login ? '' : '<script src="/bundle.js"></script>'}</body></html>`;
+    ${scope}${joining ? joinPage : pages[host]}</main>${host === login ? '' : '<script src="/bundle.js"></script>'}</body></html>`;
 }
 
 const builds = new Map<string, string>();
-const waiting = new Map<string, { key: string; resolve(response: Response): void }>();
 const server = Bun.serve<Map<string, Filter>>({
     hostname: '127.0.0.1', port: 0, tls: certificate(), idleTimeout: 90, maxRequestBodySize: 1024,
     async fetch(request, server) {
@@ -68,11 +76,13 @@ const server = Bun.serve<Map<string, Filter>>({
         if (!hosts.includes(host) || request.headers.get('host') !== host + ':' + server.port) return new Response(null, { status: 403 });
         const response = (body: string, type = 'text/html') => new Response(body, { headers: {
             'Cache-Control': 'no-store', 'Content-Type': type + '; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' wss://" +
+            'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'" +
+                (host === provider ? " 'wasm-unsafe-eval'" : "") + "; connect-src 'self' wss://" +
                 host + ":" + server.port + "; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
         } });
         if (request.method === 'GET') {
             if (path === '/') return response(page(host));
+            if (host === client && path === '/join') return response(page(host, true));
             if (path === '/lab.css') return response(styles, 'text/css');
             if (host === login && path === '/install') return response('<a href="/demo.user.js">Install lab</a>');
             if (host === login && path === '/demo.user.js') return response(builds.get(login)!, 'application/javascript');
@@ -80,25 +90,6 @@ const server = Bun.serve<Map<string, Filter>>({
         }
         if (host !== login && request.headers.get('origin') === origin) {
             if (path === '/relay' && server.upgrade(request, { data: new Map() })) return;
-            if (path === '/enroll' && request.method === 'POST') {
-                const key = await request.text();
-                if (!/^04[a-f0-9]{128}$/.test(key)) return new Response(null, { status: 400 });
-                const other = host === client ? provider : client;
-                const pending = waiting.get(other);
-                if (pending) {
-                    waiting.delete(other);
-                    const room = nonce(), secret = nonce();
-                    pending.resolve(Response.json({ room, secret, peerKey: key }));
-                    return Response.json({ room, secret, peerKey: pending.key });
-                }
-                return new Promise<Response>(resolve => {
-                    waiting.get(host)?.resolve(new Response(null, { status: 409 }));
-                    waiting.set(host, { key, resolve });
-                    request.signal.addEventListener('abort', () => {
-                        if (waiting.get(host)?.key === key) waiting.delete(host);
-                    });
-                });
-            }
         }
         return new Response(null, { status: 404 });
     },
@@ -138,6 +129,9 @@ for (const [host, entry] of [
     const script = await result.outputs[0].text();
     if (host === login && /demo-only-123|generateIdentity|requestMeshFill|sign\.detached|indexedDB|connect\.fill\.v2/.test(script)) {
         throw Error('Unexpected privileged code in lab userscript');
+    }
+    if (host !== provider && /demo-only-123|unrelated-demo-password|provider-only-demo-field|KdbxFillSource|openDemoVault/.test(script)) {
+        throw Error('Unexpected vault code in client');
     }
     builds.set(host, (host === login ? header : '') + script);
 }

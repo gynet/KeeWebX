@@ -1,0 +1,34 @@
+import type { ConnectProfile } from '@keewebx/connect-sdk/mesh/client';
+
+// Origin-private structured clones preserve the non-exportable CryptoKey.
+// Only the dedicated companion loads this module. Never copy this record to GM.
+const records = 'members';
+
+async function profileTransaction(origin: string, profile?: ConnectProfile): Promise<ConnectProfile | undefined> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open('keewebx-connect-companion', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore(records);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(Error('Connect profile unavailable'));
+    });
+    try {
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(records, profile ? 'readwrite' : 'readonly');
+            const store = tx.objectStore(records);
+            if (profile) store.put(profile, origin);
+            const read = store.get(origin);
+            tx.oncomplete = () => resolve(read.result);
+            tx.onabort = () => reject(Error('Connect profile unavailable'));
+        });
+    } finally { db.close(); }
+}
+
+export function saveProfile(profile: ConnectProfile) {
+    return profileTransaction(profile.link.origin, profile);
+}
+
+export async function loadProfile(origin: string): Promise<ConnectProfile> {
+    const profile = await profileTransaction(origin);
+    if (!profile || profile.link.origin !== origin) throw Error('Site not paired');
+    return profile;
+}

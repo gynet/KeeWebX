@@ -1,4 +1,5 @@
 {
+    "extends": "../../core/ui/tsconfig.json",
     "compilerOptions": {
         "module": "ESNext",
         "moduleResolution": "bundler",
@@ -12,6 +13,10 @@
     },
     "include": [
         "./*.ts",
+        "../../core/vault/src/types.d.ts",
+        "../../core/vault/src/kdbxweb.d.ts",
+        "../../extensions/connect/app/mesh/*.ts",
+        "../../extensions/connect/tests/kdbx-approval.test.ts",
         "../../extensions/connect/client/userscript/mesh/**/*.ts",
         "../../shared/connect/src/**/*.ts",
         "../../shared/connect/tests/**/*.ts",

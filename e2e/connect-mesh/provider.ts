@@ -1,41 +1,96 @@
-import { serveAppFill } from '../../extensions/connect/app/mesh/provider';
-import { provision, status } from './endpoint';
+import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
+import type { ConnectMember } from '../../shared/mesh/src/connect';
+import { openOwnerDirectory } from './directory';
+import { button, channel, comparison, decide, invitation, status } from './endpoint';
+import { editDemoVault, openDemoVault } from './vault';
 
 declare const __CONNECT_LAB_LOGIN__: string;
 
-const lifetime = new AbortController();
-const panel = document.querySelector('section')!;
-const entry = { id: 'fixture', origin: __CONNECT_LAB_LOGIN__, account: 'demo@example.test', revision: '1' };
-const button = (id: string) => document.querySelector<HTMLButtonElement>('#' + id)!;
-window.addEventListener('pagehide', () => lifetime.abort());
-button('lock').onclick = () => lifetime.abort();
-button('edit').onclick = () => { entry.revision += '1'; };
-
-async function listen() {
-    const endpoint = await provision(lifetime.signal);
-    return serveAppFill(endpoint, {
-        epoch: () => Number(lifetime.signal.aborted),
-        permits: (peer, origin) => !lifetime.signal.aborted && peer === endpoint.peerKey && origin === entry.origin,
-        select: () => entry,
-        confirm(request, pin, signal) {
+async function start() {
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
+    const directory = await openOwnerDirectory();
+    let db: Awaited<ReturnType<typeof openDemoVault>> | undefined = await openDemoVault(__CONNECT_LAB_LOGIN__);
+    let member: ConnectMember | undefined;
+    const owner = new ConnectVaultOwner({
+        ...channel, ...directory, signal, database: () => db,
+        async confirm(request, pin, cancel) {
             status('Approval required');
-            panel.hidden = false;
-            document.querySelector('strong')!.textContent = request.origin;
-            document.querySelector('span')!.textContent = pin.account;
-            return new Promise(resolve => {
-                const finish = (approved: boolean) => {
-                    panel.hidden = true;
-                    button('allow').onclick = button('deny').onclick = null;
-                    resolve(approved);
-                };
-                button('allow').onclick = event => finish(event.isTrusted);
-                button('deny').onclick = () => finish(false);
-                signal.addEventListener('abort', () => finish(false), { once: true });
-            });
-        },
-        read: pin => ({ username: pin.account, password: 'demo-only-123' })
+            const site = document.querySelector('strong')!;
+            const account = document.querySelector('span')!;
+            site.textContent = request.origin;
+            account.textContent = pin.account;
+            try {
+                return await decide(document.getElementById('approval')!, 'allow', 'deny', cancel);
+            } finally {
+                site.textContent = account.textContent = '';
+            }
+        }
     });
+
+    async function listen() {
+        const current = member;
+        if (!current || signal.aborted) return;
+        button('listen').disabled = true;
+        status('Listening');
+        try {
+            const result = await owner.serve(current, signal);
+            if (current === member) status(result === 'sent' ? 'Delivered to client' : 'Denied');
+        } catch {
+            if (current === member) status('Request ended');
+        } finally {
+            if (current === member) button('listen').disabled = false;
+        }
+    }
+
+    const clearInvitation = () => {
+        invitation.hidden = true;
+        invitation.value = '';
+    };
+    button('lock').onclick = () => {
+        member = db = undefined;
+        lifetime.abort();
+        clearInvitation();
+        for (const control of document.querySelectorAll('button')) control.disabled = true;
+        status('Locked');
+    };
+    button('edit').onclick = () => { if (db) editDemoVault(db); };
+    button('revoke').onclick = () => {
+        if (!member || !owner.revoke(member)) return;
+        member = undefined;
+        button('listen').disabled = button('revoke').disabled = true;
+        button('invite').disabled = false;
+        status('Revoked');
+    };
+    button('listen').onclick = () => void listen();
+    button('invite').onclick = async event => {
+        if (!event.isTrusted || button('invite').disabled) return;
+        button('invite').disabled = true;
+        try {
+            member = await owner.invite(__CONNECT_LAB_LOGIN__, {
+                invite(text) {
+                    invitation.value = text;
+                    invitation.hidden = false;
+                    status('Copy the invitation to the Connect client tab');
+                },
+                confirm(code, cancel) {
+                    clearInvitation();
+                    return comparison(code, cancel);
+                }
+            }, signal);
+            if (signal.aborted) return;
+            button('revoke').disabled = false;
+            void listen();
+        } catch {
+            if (!signal.aborted) {
+                status('Pairing ended');
+                button('invite').disabled = false;
+            }
+        } finally { clearInvitation(); }
+    };
+    button('invite').disabled = false;
+    status('Vault unlocked');
 }
 
-listen().then(result => status(result === 'sent' ? 'Delivered to client' : 'Denied'),
-    () => status('Request ended'));
+start().catch(() => status('Provider unavailable'));

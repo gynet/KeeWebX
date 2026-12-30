@@ -13,5 +13,9 @@ button { color: inherit; background: #f7fafe; cursor: pointer; }
 button + button { margin-left: .5rem; }
 body > button, #allow { background: #1959b4; color: white; border-color: #1959b4; }
 body > button { width: 100%; margin-top: 1.25rem; }
-button:disabled { cursor: default; opacity: .75; }
+button:disabled { cursor: default; opacity: .5; }
 hr { border: 0; border-top: 1px solid #d7e0ed; margin-top: 2rem; }
+textarea { box-sizing: border-box; width: 100%; min-height: 6rem; margin: .75rem 0; }
+code { display: block; font-size: 1.4rem; letter-spacing: .1em; margin: .75rem 0; }
+#site { overflow-wrap: anywhere; }
+#matches, #invite, #join { color: white; background: #1959b4; }
