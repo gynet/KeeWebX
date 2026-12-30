@@ -1,57 +1,79 @@
 # Connect Mesh local prototype
 
-This fixture exercises the [Connect SDK](../../shared/connect), App approval adapter and a separate,
-synthetic-only userscript. It never opens a real vault. The distributed Connect installer excludes
-this experiment. Keep the lab isolated from any real login and do not broaden its match patterns.
+Pair a restricted Connect client, approve one login from an encrypted KDBX 4 vault and fill a
+test form. The lab runs on three separate loopback HTTPS origins in a disposable Firefox profile.
+All accounts are synthetic. Keep real credentials, browser profiles and Mesh invitations out of
+this lab. The regular Connect installers and Web App startup exclude this experiment.
 
-## Run locally
+## Run the checks
 
-Use the repository's Bun and Node dependencies, OpenSSL and a compatible Firefox and geckodriver.
-Supply a locally downloaded Mozilla-signed Violentmonkey XPI. Use absolute executable and file paths.
+Use the repository's Bun and Node dependencies. Build the database workspace if
+`core/db/dist/kdbxweb.js` is missing. The first two checks need no browser.
 
 ```sh
-bun test shared/connect/tests extensions/connect/tests/mesh-approval.test.ts
+bun run --filter @keewebx/db build
+bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/mesh-approval.test.ts
+bun test --cwd e2e/connect-mesh ./vault.test.ts ./permissions.test.ts
 core/ui/node_modules/.bin/tsc -p e2e/connect-mesh
+```
+
+For the full run, supply OpenSSL, a compatible Firefox and geckodriver and a locally downloaded
+Mozilla-signed Violentmonkey XPI. Use absolute paths. This command runs the KDBX and permission
+checks before launching Firefox.
+
+```sh
 KX_VM_XPI=/path/to/violentmonkey.xpi \
 KX_FIREFOX=/path/to/firefox \
 KX_GECKODRIVER=/path/to/geckodriver \
 bun run test:e2e:connect-mesh
 ```
 
-The runner creates a temporary Firefox profile, maps three reserved .test names to loopback,
-accepts the temporary local certificate in that profile, blocks external HTTP traffic with a dead
-proxy and installs the test script through the manager's own confirmation UI. No existing profile,
-API token, public signaling service or TURN grant is needed.
+Firefox resolves three reserved `.test` hosts to loopback, accepts a temporary local certificate in
+the test profile, blocks external HTTP traffic with a dead proxy and installs the script through
+the manager's own confirmation UI. Discovery uses a local WebSocket implementing a small subset
+of the Nostr relay protocol. The server has no enrollment endpoint. Both pairing and filling use
+real WebRTC data channels, signed sessions and the shared P2P implementation.
 
-For a single interactive request, append `--demo` to the command above on a desktop with a display.
-Click **Fill with KeeWebX Demo**, review the site and account in **App approval**, and choose
-**Allow once** or **Deny**. Check **Demo login** for the result. Start within a minute of launch
-and decide within 45 seconds of clicking. Press Enter in the terminal to close the temporary profile.
-Each run starts fresh. The fixture never submits the form.
+## Try the flow
 
-The eight scenarios cover a cross-origin form action, approval, denial, lock during approval,
-an edited entry, password input replacement, account substitution during input and a reload during
-approval. The test checks the signed transport receipt separately from the values in the actual DOM.
-A synthetic click cannot start a request. The script stays inactive unless the manager reports
-content-world execution via `GM_info.injectInto`.
+Append `--demo` to the full command on a desktop with a display.
 
-## What this proves
+1. In **App approval**, choose **Invite client**. Copy the invitation to the **Connect client**
+   tab and choose **Join for autofill**.
+2. Compare the HTTPS site and the codes in both tabs. Choose **Codes match** on both sides
+   within two minutes. The invitation is sensitive. Keep it inside the lab.
+3. Once the provider says **Listening**, click **Fill with KeeWebX Demo** in **Demo login**.
+   Use the first minute of each listening window. Review the site and account in **App approval**
+   and choose **Allow once** or **Deny** within 45 seconds of the request.
+4. Return to **Demo login** to inspect the fields. The script never submits the form. Reload
+   that tab and choose **Listen again** in **App approval** to try another request. Try revoking
+   or locking while a prompt is open. A new grant requires a fresh pairing.
 
-* Each disposable client and provider generates its own non-exportable signing key. The fixture
-  exchanges their public pins and a one-use route in place of enrollment. It is a trusted test
-  coordinator. It does not exercise the real network owner's admission flow.
-* A local WebSocket simulates discovery. The actual session uses the browser WebRTC transport,
-  channel bindings and the shared Mesh signature implementation. No cloud service is contacted.
-* The site script uses only a short-lived GM ticket. The isolated script on the companion origin
-  checks the opener, browser-reported origin, ticket and port. It forwards a private MessagePort to
-  the companion on that origin. Credentials never travel via GM storage or a window broadcast.
-* The App shows one synthetic account and the exact origin, requiring a fresh decision. After the
-  response, the companion waits for signed receipt confirmation. The site adapter rechecks the
-  original form and destination before each write. It never submits the form.
-* This assumes trusted browser, script manager, installed script and companion code. A signature
-  authenticates the peer, not the active tab. The destination page can read credentials once filled.
-  A manager that runs scripts inside the page world is outside this experiment's trust model.
+Press Enter in the terminal to close the temporary profile. The demo ends after four minutes.
 
-The test does not establish safety for real credentials, other script managers, devices, background
-delivery, Headless providers, account discovery or production enrollment. Never give the lab a
-real Mesh identity, change its fixture source to a live vault or publish its generated installer.
+## What the tests verify
+
+* [The provider](provider.ts) uses an actual Mesh owner identity and device directory in
+  IndexedDB. The owner signs a separate fill-only membership for a dedicated client key.
+  Reopening the provider checks that the ordinary sync roster is still empty. The App checks
+  the stored network again before admission, before asking and after approval.
+* [The vault fixture](vault.ts) saves and reopens a KDBX 4 file with Argon2id. The account has
+  a protected password and an unrelated private field. Decoys cover another host, subdomain,
+  scheme and port. Only a unique eligible login on the exact HTTPS origin can be approved.
+* [The permission tests](permissions.test.ts) use an in-memory channel with real signing and
+  KDBX access. They attempt unauthorized operations on an authenticated connection, including
+  listing, database and backup access, sync and role changes. They count protected-value reads,
+  exercise revocation during approval and retry the old admission after the same key rejoins.
+* [The Firefox run](firefox.cjs) compares codes, checks the non-exportable client key and reuses
+  the paired profile across requests. It exercises consent, refusal, cross-origin form actions,
+  navigation, input replacement, account substitution, entry edits, revocation, lock and a change
+  to the persisted network while approval is pending. It checks actual field values separately
+  from delivery receipts. The last case stages a network exit in the disposable store.
+* The userscript requires content-world execution and a user gesture. A short-lived ticket
+  authenticates the handoff. Only the companion origin stores the private profile. The script
+  receives the approved username and password through a private MessagePort.
+
+The browser, manager, installed script, companion and provider must be trusted. A signature
+authenticates a peer key. It cannot attest to an active tab. Scripts on the receiving website can
+read filled values, and revocation cannot recall a delivered password. The lab does not test
+real credentials, external relays, separate physical devices, other managers or Headless serving.
