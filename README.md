@@ -109,7 +109,7 @@ If you see **Device Sync · Deprecated**, open it to manage existing links. Thes
 
 ### Back up and recover a vault
 
-Run [Headless 0.5.2 Beta 3](https://github.com/gynet/KeeWebX/releases/tag/v0.5.2-beta.3) on a [Linux or macOS device](companions/headless/README.md#install-or-upgrade) such as a NAS or Mac mini. Keep the original device online until Headless receives the backup and the vault owner’s permission to share it. Authorized devices can then [get the last backup and exchange edits](companions/headless/README.md#open-a-vault-while-its-original-browser-is-offline) while the original device is offline. An unlocked browser merges changes and flags conflicts for review.
+Run [Headless 0.5.2 Beta 4](https://github.com/gynet/KeeWebX/releases/tag/v0.5.2-beta.4) on a [Linux or macOS device](companions/headless/README.md#install-or-upgrade) such as a NAS or Mac mini. Keep the original device online until Headless receives the backup and the vault owner’s permission to share it. Authorized devices can then [get the last backup and exchange edits](companions/headless/README.md#open-a-vault-while-its-original-browser-is-offline) while the original device is offline. An unlocked browser merges changes and flags conflicts for review.
 
 - **Is my latest change backed up?** Save the vault and look for **Backup confirmed for this version**. **Online** only tells you the node is connected.
 - **Can I recover without the original browser?** With automatic KDBX files enabled, copy the relevant files from the node’s `backups/` folder to a separate location. A member’s offline edits may be in a separate file. [Check the copies](docs/mesh.md#recover-from-disk) before replacing anything.
