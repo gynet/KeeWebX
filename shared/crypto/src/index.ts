@@ -1,5 +1,5 @@
 import { check, decode, hex } from './bytes';
-export { check } from './bytes';
+export { check, decode, hex } from './bytes';
 export * from './discovery';
 
 export const isDigest = (value: unknown): value is string =>
