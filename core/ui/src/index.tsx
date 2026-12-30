@@ -244,7 +244,7 @@ function App({ model }: { model: AppModel }) {
 
     const syncEnabled = useVaultSync(model);
     const syncId = vaultSync?.extension.id;
-    const { connect, workspaceTheme } = useWorkspaceRuntime(model, showUnlockView);
+    const { connect, panels, workspaceTheme } = useWorkspaceRuntime(model, showUnlockView);
     const syncNotices = vaultStorage.notices(model);
     const showExtensions = extensionLaunch !== undefined && model.settings.canOpenSettings;
     const showSettings = settingsOpen && model.settings.canOpenSettings;
@@ -258,7 +258,7 @@ function App({ model }: { model: AppModel }) {
         setReceived(copy);
         showUnlockView();
         if (model.files.hasOpenFiles()) setOpeningAnother(true);
-    }}><ExtensionsPage key={extensionLaunch.route} model={model} route={extensionLaunch.route}
+    }}><ExtensionsPage key={extensionLaunch.route} model={model} runtime={panels} route={extensionLaunch.route}
         syncTarget={extensionLaunch.syncTarget}
         onNavigate={route => openExtensions(route, extensionTrigger.current)}
         fromSettings={showSettings} sessions={connect.sessions} control={connect.control} onBack={closeExtensions} /></OpenVault.Provider>;

@@ -40,7 +40,7 @@ export function InstalledCoreExtensions({ model, selected, onSelect }: {
 }
 
 export function CoreExtensionSettings({ id, ...context }: PanelContext & { id: CoreExtensionId }) {
-    const panel = bundledPanels.get(id);
+    const panel = bundledPanels.get(id, context.runtime.graph);
     if (!panel) return <p role="alert">{t('Unavailable')}</p>;
     return <>
         <div class="extensions__detail-heading">

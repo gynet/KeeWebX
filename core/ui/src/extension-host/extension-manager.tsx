@@ -4,19 +4,20 @@ import { CoreExtensionSettings, InstalledCoreExtensions, type CoreExtensionId, t
 import { bundledPanels, localFilePanelId, useExtensionLibrary, type LibraryItem, type PanelContext } from './bundled-panels';
 import { useOfficialPanels, type ExtensionView } from './official-panels';
 import { t } from '../i18n';
+import { syncExtensionId, vaultSync } from './vault-sync';
 import { BackupHistory, BackupHistoryEntry } from '@keewebx/backup-history';
 import './extension-manager.css';
 
 type Selection = { kind: 'core'; id: CoreExtensionId } | { kind: 'official'; id: string }
     | { kind: 'library'; item: LibraryItem } | { kind: 'backup' };
 
-interface ManagerProps extends Pick<PanelContext, 'model' | 'sessions' | 'control'> {
+interface ManagerProps extends Pick<PanelContext, 'runtime' | 'model' | 'sessions' | 'control'> {
     initialRoute: ExtensionRoute;
     pageTitle: { current: HTMLHeadingElement | null };
     onOpenPage(id: CoreExtensionId, trigger: HTMLButtonElement): void;
 }
 
-export function ExtensionManager({ model, initialRoute, sessions, control, pageTitle, onOpenPage }: ManagerProps) {
+export function ExtensionManager({ runtime, model, initialRoute, sessions, control, pageTitle, onOpenPage }: ManagerProps) {
     const [view, setView] = useState<ExtensionView>(initialRoute === 'browse' ? 'browse' : 'installed');
     const [selection, setSelection] = useState<Selection | undefined>(() =>
         initialRoute === 'installed' || initialRoute === 'browse' ? undefined : { kind: 'core', id: initialRoute });
@@ -105,7 +106,7 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
                 {view === 'installed' &&
                     <InstalledCoreExtensions model={model} selected={coreId}
                         onSelect={(id, trigger) => {
-                            if (bundledPanels.page(id)) onOpenPage(id, trigger);
+                            if (bundledPanels.page(id, runtime.graph)) onOpenPage(id, trigger);
                             else showDetail({ kind: 'core', id }, trigger);
                         }} />}
                 {!official.first && official.list}
@@ -120,7 +121,8 @@ export function ExtensionManager({ model, initialRoute, sessions, control, pageT
                 <button type="button" class="extensions__back link" onClick={back}>
                     <Icon name="back" size={16} /> {t('Back to extensions')}
                 </button>
-                {coreId && <CoreExtensionSettings key={coreId} id={coreId} model={model} sessions={sessions} control={control}
+                {coreId && <CoreExtensionSettings runtime={runtime} key={coreId} id={coreId} model={model} sessions={sessions} control={control}
+                    onOpenMesh={vaultSync && (trigger => onOpenPage(syncExtensionId, trigger))}
                     onManageLocalFile={() => showDetail({ kind: 'core', id: localFilePanelId })}
                     onBrowse={() => {
                         selectView('browse');

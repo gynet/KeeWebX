@@ -51,3 +51,37 @@ test('without Mesh a standalone offline build edits and exports a readable vault
     await expect(page.getByRole('button', { name: 'Mesh', exact: true })).toHaveCount(0);
     expect(sockets).toEqual([]);
 });
+
+test('Connect keeps browser connections available in a build without Mesh', async ({ page, context }) => {
+    const dir = process.env.KEEWEBX_LOCAL_DIST || resolve(__dirname, '../../dist');
+    // Exercise the web origin too. Only the three bundled assets are available.
+    const origin = 'https://connect.keewebx.test';
+    await page.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin || !['/next.html', '/css/next.css', '/js/next.js'].includes(url.pathname)) {
+            return route.abort();
+        }
+        return route.fulfill({ path: resolve(dir, url.pathname.slice(1)) });
+    });
+    await page.goto(origin + '/next.html');
+    // Firefox blocks even intercepted navigations when offline.
+    await context.setOffline(true);
+    await page.locator('#open-demo').click();
+    await expect(page.locator('.entry-row').first()).toBeVisible();
+    await activateVaultUtility(page, 'Extensions');
+    await expect(page.getByRole('button', { name: 'Mesh', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'KeeWebX Connect', exact: true }).click();
+    const dependency = page.locator('[data-connect-mesh]');
+    await expect(dependency).toBeVisible();
+    await expect(dependency).toHaveAttribute('data-connect-mesh', 'missing');
+    await expect(page.getByRole('button', { name: 'Open Mesh settings', exact: true })).toHaveCount(0);
+    const legacy = page.getByRole('checkbox', { name: 'Allow browser extension connections', exact: true });
+    const receiver = page.locator('#keewebx-connect-userscript-settings');
+    await expect(legacy).toBeChecked();
+    await expect(receiver).toBeAttached();
+    await legacy.uncheck();
+    await expect(receiver).not.toBeAttached();
+    await legacy.check();
+    await expect(receiver).toBeAttached();
+    await expect(dependency).toHaveAttribute('data-connect-mesh', 'missing');
+});

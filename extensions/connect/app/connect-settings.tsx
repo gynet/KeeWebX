@@ -1,16 +1,31 @@
 import type { AppModel } from 'models/app-model';
 import { CONNECT_SETTINGS_ID } from 'ui-kit/connect/app-server';
 import { t } from 'app/i18n';
+import type { ConnectMeshAccess } from './mesh-dependency';
 import type { BrowserConnectionControl } from './connect';
 import { ExtensionPreferences } from './connect-preferences';
 import { ExtensionSessions, type ExtensionSessionsApi } from './connect-sessions';
 
 declare const __KW_NEW_EXTENSION__: boolean;
 
-export function CoreConnectSettings({ model, sessions, control }: {
+function meshHelp(status: ConnectMeshAccess['status']) {
+    switch (status) {
+        case 'missing': return t('Mesh is not included in this build. Use a KeeWebX build with Mesh for experimental connections.');
+        case 'incompatible': return t('Update KeeWebX to get a compatible version of Mesh.');
+        case 'disabled': return t('Enable device sync in Mesh to use experimental connections.');
+        case 'checking': return t('Checking Mesh membership…');
+        case 'not-joined': return t('Create or join a Mesh network on this device.');
+        case 'ready': return t('This device has joined Mesh. Password requests still require separate approval.');
+        case 'blocked': return t('Mesh is unavailable. Try again after checking device sync.');
+    }
+}
+
+export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh }: {
     model: AppModel;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
+    mesh: ConnectMeshAccess['status'];
+    onOpenMesh?: (trigger: HTMLButtonElement) => void;
 }) {
     return <>
         {__KW_NEW_EXTENSION__ && <div class="cardlist">
@@ -30,6 +45,14 @@ export function CoreConnectSettings({ model, sessions, control }: {
             </p>}
             {control.error && <p class="extension-error" role="alert">{control.error}</p>}
         </div>}
+        {__KW_NEW_EXTENSION__ && <section class="cardlist">
+            <h3>{t('Mesh connection (Experimental)')}</h3>
+            <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>
+            {onOpenMesh && (mesh === 'disabled' || mesh === 'not-joined' || mesh === 'ready') &&
+                <button type="button" class="link" onClick={event => onOpenMesh(event.currentTarget)}>
+                    {t('Open Mesh settings')}
+                </button>}
+        </section>}
         <ExtensionPreferences enabled={__KW_NEW_EXTENSION__} />
         {sessions && <ExtensionSessions model={model} api={sessions} />}
     </>;

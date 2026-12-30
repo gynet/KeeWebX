@@ -1,20 +1,28 @@
 import { h } from 'preact';
+import { useMemo } from 'preact/hooks';
 import { setOfficialTheme, useOfficialPacks } from './official-runtime';
 import type { AppModel } from 'models/app-model';
 import { RuntimeInfo } from 'const/runtime-info';
 import { t } from '../i18n';
-import { connectPanel, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
+import { connectPanel, connectMeshAccess, type ConnectMeshAccess, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
 import { languagesPanel } from '@keewebx/languages';
 import { useThemePacks } from './appearance-packs';
 import { useLanguagePacks } from './language-packs';
 import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@keewebx/themes';
 import { webDavPanel } from '@keewebx/webdav';
-import { bindPanel, createPanelRegistry } from './panel-contribution';
+import { bindPanel, createPanelRegistry, type DependencyResolution } from './panel-contribution';
 import type { SyncVaultTarget } from './sync-contribution';
 import { vaultSync } from './vault-sync';
 
+export interface PanelRuntime {
+    readonly graph: DependencyResolution;
+    readonly connectMesh: ConnectMeshAccess;
+}
+
 export interface PanelContext {
+    runtime: PanelRuntime;
+    onOpenMesh?: (trigger: HTMLButtonElement) => void;
     model: AppModel;
     syncTarget?: SyncVaultTarget;
     sessions?: ExtensionSessionsApi;
@@ -39,10 +47,21 @@ export const bundledPanels = createPanelRegistry([
     ...(sync ? [bind(sync, ({ model, onManageLocalFile, syncTarget }) => ({
         model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
     }))] : []),
-    bind(connectPanel, ({ model, sessions, control }) => ({ model, sessions, control })),
+    bind(connectPanel, ({ model, sessions, control, runtime, onOpenMesh }) => ({
+        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh
+    })),
     bind(themesPanel, ({ onBrowse }) => ({ onBrowse })),
     bind({ ...languagesPanel, getSettings: () => LanguagePreference }, () => ({ id: 'extension-locale' }))
 ]);
+
+// Resolve the build flag once. Pausing Mesh changes the graph, never the order of hooks.
+const useSyncDependency = sync?.useDependency ?? (() => undefined);
+export function usePanelRuntime(model: AppModel): PanelRuntime {
+    const state = useSyncDependency(model);
+    const enabled = state?.enabled;
+    const graph = useMemo(() => bundledPanels.resolve(id => id !== sync?.extension.id || enabled !== false), [enabled]);
+    return { graph, connectMesh: connectMeshAccess(graph, state) };
+}
 
 export type CoreExtensionId = typeof bundledPanels.entries[number]['id'];
 

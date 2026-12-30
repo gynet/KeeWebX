@@ -22,6 +22,7 @@ mock.module('../store', () => ({
     offlinePermissions: mock(), joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
     createDeviceNetwork: mock(), createMeshWithBackup: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'detached', revision: 0 }, devices: [] }),
+    hasMeshMembership: async () => false,
     cacheDb: mock(), assertDeviceLinks: mock(),
     withdrawals: mock(), withdrawalKey: mock(), isCurrentRemoval: mock(),
     state, pendingRemovals: mock(), clearRemoval: mock(), removalId: mock(), inbox: mock(), withdraw: mock(), grantSecret: mock(), hasGrant: mock(), stopGrants: mock(),
