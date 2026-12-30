@@ -223,6 +223,11 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
         return;
     }
     if (target.name === 'connect-sdk') {
+        if (source.name === 'headless') {
+            if (from === 'companions/headless/src/connect-query.ts' && request === '@keewebx/connect-sdk/mesh/headless' &&
+                to === sdk + 'mesh/headless.ts') return;
+            return 'Headless may only use the sealed Connect query adapter';
+        }
         if (!request.startsWith('@keewebx/connect-sdk/')) return 'Use a public Connect SDK subpath';
         if (source.name === 'client-extension' && clientSdk.get(request) !== to) {
             return 'Connect clients may only import legacy or Mesh client SDK entries';
@@ -342,7 +347,7 @@ export function checkBoundaries(directory: string) {
                     return fail('Unresolved internal import');
                 }
                 if (!target && ['headless', 'mesh', 'backup', 'connect-sdk'].includes(source.name) &&
-                    !(from.startsWith(legacy) && request === 'tweetnacl')) {
+                    !((from.startsWith(legacy) || from === sdk + 'mesh/live-box.ts') && request === 'tweetnacl')) {
                     return fail('Expected a local or shared import');
                 }
                 if (target) {

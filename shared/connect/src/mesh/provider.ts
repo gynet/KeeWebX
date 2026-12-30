@@ -5,17 +5,8 @@ import { FillSession, type MeshFillEndpoint } from './session';
 export { isMeshFillOrigin, type MeshFillValues } from './protocol';
 export type { MeshFillEndpoint } from './session';
 
-export interface MeshFillRequest {
-    readonly id: string;
-    readonly origin: string;
-    readonly peerKey: string;
-}
-
-export interface MeshFillApproval {
-    /** Revalidate exactly this site, selected entry, revision and permission. */
-    current(): boolean;
-    read(): MeshFillValues;
-}
+import type { MeshFillApproval, MeshFillRequest } from './approval-types';
+export type { MeshFillApproval, MeshFillRequest } from './approval-types';
 
 export interface MeshFillProvider extends MeshFillEndpoint {
     /** Apply the host policy to the exact origin. A peer signature cannot attest to a browser tab. */
@@ -103,3 +94,7 @@ export async function serveMeshFill(options: MeshFillProvider): Promise<Outcome>
 
 export { pairConnect, connectRoute, type ConnectLink } from './pair';
 export type { Network, PairTransport } from '@keewebx/p2p/transport';
+
+export { issueFillGrant, verifyFillGrant, maxDelegationMs, type FillGrant, type MemberTarget } from './delegation';
+export { sendControl, controlRoute, approvalRoute } from './query-channel';
+export { serveMemberFill } from './member';

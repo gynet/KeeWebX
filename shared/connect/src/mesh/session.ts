@@ -34,7 +34,8 @@ export abstract class FillSession<T> {
     private resolve!: (result: T) => void;
     private reject!: (error: Error) => void;
 
-    constructor(private readonly endpoint: MeshFillEndpoint, private readonly role: 'client' | 'provider') {
+    constructor(private readonly endpoint: MeshFillEndpoint, private readonly role: 'client' | 'provider',
+        private readonly purpose?: string) {
         this.peerKey = endpoint.peerKey;
     }
 
@@ -52,7 +53,8 @@ export abstract class FillSession<T> {
                 this.guard();
                 signal?.addEventListener('abort', this.fail, { once: true });
                 this.timer = setTimeout(this.fail, timeoutMs);
-                const scope = this.role === 'client' ? fillScope(local, this.peerKey) : fillScope(this.peerKey, local);
+                const scope = this.purpose ?? (this.role === 'client' ?
+                    fillScope(local, this.peerKey) : fillScope(this.peerKey, local));
                 this.session = connect(transport, route, identity, scope, this.peerKey, {
                     check: () => this.guard(),
                     beforeHandshake: async () => this.guard(),
@@ -89,10 +91,13 @@ export abstract class FillSession<T> {
     }
 
     protected async send(operation: Operation, id: string, body?: string[], checkGrant?: () => void) {
+        return this.sendFrame([protocol, operation, id], body && encodeBody(body), checkGrant);
+    }
+
+    protected async sendFrame(fields: string[], bytes?: ArrayBuffer, checkGrant?: () => void) {
         const authorize = async () => { this.guard(); checkGrant?.(); };
-        const bytes = body && encodeBody(body);
         try {
-            await this.session!.send([protocol, operation, id], bytes, authorize, this.signal);
+            await this.session!.send(fields, bytes, authorize, this.signal);
         } finally {
             if (bytes?.byteLength) new Uint8Array(bytes).fill(0);
         }

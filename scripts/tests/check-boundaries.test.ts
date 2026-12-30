@@ -298,3 +298,14 @@ test('only the Connect owner adapter can consume restricted Mesh membership', ()
         'extensions/connect/server/index.ts:1: connect must not import mesh (@keewebx/mesh/connect)'
     ].sort());
 });
+
+test('the Headless relay imports only the restricted Connect forwarding entry point', () => {
+    const { errors } = check({
+        'companions/headless/src/connect-query.ts': "import '@keewebx/connect-sdk/mesh/headless'; import '@keewebx/connect-sdk/mesh/client'",
+        'companions/headless/src/store.ts': "import '@keewebx/connect-sdk/mesh/provider'"
+    });
+    expect(errors.sort()).toEqual([
+        'companions/headless/src/connect-query.ts:1: Headless may only use the sealed Connect query adapter (@keewebx/connect-sdk/mesh/client)',
+        'companions/headless/src/store.ts:1: Headless may only use the sealed Connect query adapter (@keewebx/connect-sdk/mesh/provider)'
+    ]);
+});

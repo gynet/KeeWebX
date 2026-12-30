@@ -17,6 +17,7 @@
     "headless": "bun ./src/cli.ts"
   },
   "dependencies": {
+    "@keewebx/connect-sdk": "workspace:*",
     "@keewebx/crypto": "workspace:*",
     "@keewebx/mesh": "workspace:*",
     "@keewebx/p2p": "workspace:*",

@@ -14,6 +14,7 @@
       "name": "@keewebx/headless",
       "version": "0.5.2-beta.4",
       "dependencies": {
+        "@keewebx/connect-sdk": "workspace:*",
         "@keewebx/crypto": "workspace:*",
         "@keewebx/mesh": "workspace:*",
         "@keewebx/p2p": "workspace:*",
