@@ -19,6 +19,7 @@ function setup() {
     entry.fields.set('Password', password);
     entry.fields.set('otp', ProtectedValue.fromString('never shared'));
     const lifetime = new AbortController();
+    const mesh = new AbortController();
     const pins = { networkId: id('3'), vaultId: id('5'), ownerKey: key('6'), rosterSignature: 'b'.repeat(128) };
     const grant: sdk.FillGrant = {
         ...pins, id: id('1'), admission: id('2'), site: id('4'),
@@ -34,6 +35,7 @@ function setup() {
     };
     const state = { authorized: true, prompts: 0, checks: 0, db: db as Kdbx | undefined };
     const host: MemberVaultHost = {
+        mesh: { status: 'ready', signal: mesh.signal },
         ...pins, database: () => state.db, authorized: () => state.authorized,
         vaultOwnerKey: key('a'),
         membership: {
@@ -59,8 +61,17 @@ function setup() {
         try { await serveUnlockedMember(endpoint, grant, origin, host); }
         finally { serve.mockRestore(); }
     }
-    return { client, lifetime, grant, endpoint, host, state, entry, reads, run };
+    return { client, lifetime, mesh, grant, endpoint, host, state, entry, reads, run };
 }
+
+test('disabled Mesh refuses dispatch before opening the member database', async () => {
+    const f = setup();
+    const database = spyOn(f.host, 'database');
+    f.mesh.abort();
+    await expect(serveUnlockedMember(f.endpoint, f.grant, origin, f.host)).rejects.toThrow('Mesh unavailable');
+    expect(database).not.toHaveBeenCalled();
+    expect(f.state.prompts).toBe(0);
+});
 
 test('a live member approves the client once and reads only after both durable checks', async () => {
     const f = setup();
@@ -126,7 +137,7 @@ for (const step of [1, 2]) {
 }
 
 test('loss of access before dispatch cannot be undone by re-enabling access', async () => {
-    for (const change of ['lock', 'revoke', 'transfer', 'roster']) {
+    for (const change of ['lock', 'revoke', 'transfer', 'roster', 'disable Mesh']) {
         const f = setup();
         await f.run(async (approve, signal) => {
             const result = await approve(f.client, signal);
@@ -134,6 +145,7 @@ test('loss of access before dispatch cannot be undone by re-enabling access', as
             if (change === 'lock') f.state.db = undefined;
             if (change === 'revoke') f.state.authorized = false;
             if (change === 'transfer') f.endpoint.current = () => false;
+            if (change === 'disable Mesh') f.mesh.abort();
             if (change === 'roster') Object.assign(f.host, { rosterSignature: 'd'.repeat(128) });
             expect(result!.current()).toBe(false);
             f.state.db = db;

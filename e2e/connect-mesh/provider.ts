@@ -1,4 +1,6 @@
 import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
+import { hasMeshMembership } from '../../extensions/keewebx-mesh/store';
+import { openMesh } from './dependency';
 import type { ConnectMember } from '../../shared/mesh/src/connect';
 import { leaveDemoNetwork, openOwnerDirectory } from './directory';
 import { button, channel, comparison, decide, invitation, status } from './endpoint';
@@ -11,10 +13,11 @@ async function start() {
     const { signal } = lifetime;
     window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
     const directory = await openOwnerDirectory();
+    const mesh = await openMesh(signal, hasMeshMembership);
     let db: Awaited<ReturnType<typeof openDemoVault>> | undefined = await openDemoVault(__CONNECT_LAB_LOGIN__);
     let member: ConnectMember | undefined;
     const owner = new ConnectVaultOwner({
-        ...channel, ...directory, signal, database: () => db,
+        ...channel, ...directory, signal, mesh: mesh.access, database: () => db,
         async confirm(request, pin, cancel) {
             status('Approval required');
             const site = document.querySelector('strong')!;

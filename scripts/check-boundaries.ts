@@ -76,7 +76,7 @@ const allowed: Record<Name, readonly Name[]> = {
 const appHelpers = new Set([
     'app-preferences', 'compare-backups', 'confirm-database-password', 'database-details', 'database-file-accept',
     'extension-host/panel-contribution', 'extension-host/sync-contribution', 'extension-host/sync-history', 'extension-host/vault-sync',
-    'extension-host/library-contribution', 'extension-host/storage-contribution',
+    'extension-host/library-contribution', 'extension-host/storage-contribution', 'extension-host/dependency-contract',
     'i18n', 'pending-drafts', 'pending-operations', 'prompt-dialog', 'provider-preferences',
     'vault-conflicts', 'vault-location', 'vault-sync-host', 'version-history'
 ]);
@@ -263,7 +263,8 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
     if (!allowed[source.name].includes(target.name)) return `${source.name} must not import ${target.name}`;
     if (source.entries && target.name === 'ui') {
         const helper = to.slice('core/ui/src/'.length).replace(/\.tsx?$/, '');
-        if ((helper === 'extension-host/library-contribution' || helper === 'extension-host/storage-contribution') && !typeOnly(node)) {
+        if (!typeOnly(node) && (helper === 'extension-host/library-contribution' ||
+            helper === 'extension-host/storage-contribution' || helper === 'extension-host/dependency-contract')) {
             return 'Import this host contract as a type';
         }
         if (!appHelpers.has(helper) || request !== 'app/' + helper) return 'Use an approved app/* helper';

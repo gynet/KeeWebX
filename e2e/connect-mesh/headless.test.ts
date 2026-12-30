@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { openMesh } from './dependency';
 import { ConnectQueryService } from '../../companions/headless/src/connect-query';
 import { createConnectFixture } from '../../companions/headless/tests/connect-fixture';
 import { ProtectedValue } from '../../core/db';
@@ -64,7 +65,10 @@ async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['
             devices: [f.owner, f.member], signal
         });
         const [ownerDb, db] = await Promise.all([openDemoVault(origin), openDemoVault(origin)]);
+        const issuer = await openMesh(ownerLife.signal, async () => directory.network.phase === 'joined');
+        const approver = await openMesh(signal, async () => f.roster.members.some(m => m.key === f.approver.publicKey));
         const owner = new ConnectVaultOwner({
+            mesh: issuer.access,
             ...channel, identity: f.issuer, signal: ownerLife.signal, database: () => ownerDb,
             directory: () => directory, async verifyDirectory() {},
             async confirm() { throw Error('Unexpected owner fill'); }
@@ -109,6 +113,7 @@ async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['
         const serve = () => serveUnlockedMember({
             transport, identity: f.approver, peerKey: f.memberNode.key, signal, route, current: () => true
         }, memberScope, origin, {
+            mesh: approver.access,
             networkId, ownerKey, vaultId, rosterSignature, vaultOwnerKey, membership, database: () => state.unlocked ? db : undefined,
             authorized: scope => state.authorized && scope.id === memberScope.id,
             async verifyAccess() { if (!state.persisted) throw Error('Vault permission revoked'); },
@@ -136,6 +141,7 @@ async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['
         }, { op: 'authorize', grant });
         return {
             prompts, ownerOffline, state, bus, request, serve, replay, grant, service, inbound, extraField,
+            disableMemberMesh: approver.disable,
             withdrawVault: () => access.accept(withdrawn.list),
             revoke: () => owner.revokeDelegated(client, signal),
             withdraw: () => withdrawDelegation(control, grant, f.node.secret),
@@ -185,7 +191,7 @@ test('denial consumes the grant and owner reconnect cannot re-install the spent 
 }, 15_000);
 
 for (const action of ['lock', 'apply a signed vault withdrawal', 'revoke locally', 'lose persisted permission', 'edit', 'unpair Headless',
-    'revoke from a reconnected owner', 'disconnect client', 'replace roster']) {
+    'revoke from a reconnected owner', 'disconnect client', 'replace roster', 'disable Mesh on the approver']) {
     test(action + ' while the prompt is open prevents delivery and password access', async () => {
         const s = await scenario();
         try {
@@ -196,6 +202,7 @@ for (const action of ['lock', 'apply a signed vault withdrawal', 'revoke locally
                 switch (action) {
                     case 'apply a signed vault withdrawal': await s.withdrawVault(); break;
                     case 'lock': s.state.unlocked = false; break;
+                    case 'disable Mesh on the approver': s.disableMemberMesh(); break;
                     case 'revoke locally': s.state.authorized = false; break;
                     case 'lose persisted permission': s.state.persisted = false; break;
                     case 'edit': s.edit(); break;

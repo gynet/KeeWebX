@@ -1,5 +1,4 @@
-import type { ExtensionDependencies, DependencyResolution } from 'app/extension-host/panel-contribution';
-import type { SyncDependencyState } from 'app/extension-host/sync-contribution';
+import type { ExtensionDependencies, DependencyResolution, SyncDependencyState } from 'app/extension-host/dependency-contract';
 import type { PackagedExtension } from 'vault/extension-host/registry';
 import manifest from '../package.json';
 

@@ -8,8 +8,10 @@ import { withdrawDelegation, type DelegationPolicy } from './delegation';
 import type { ApprovalHost } from './approval';
 import { KdbxFillSource } from './kdbx';
 import { serveAppFill } from './provider';
+import { requireConnectMesh, type ConnectMeshAccess } from '../mesh-dependency';
 
 export interface ConnectVaultHost {
+    readonly mesh: ConnectMeshAccess;
     readonly transport: PairTransport;
     readonly network: Network;
     readonly identity: MeshFillEndpoint['identity'];
@@ -44,18 +46,25 @@ export class ConnectVaultOwner {
     private readonly registrations = new Map<string, Registration>();
     private readonly lifetime = new AbortController();
     private readonly selected: WeakSet<Kdbx>;
+    private readonly networkLifetime: AbortSignal;
 
     constructor(private readonly host: ConnectVaultHost) {
         host.signal.throwIfAborted();
+        this.networkLifetime = requireConnectMesh(host.mesh);
         const db = host.database();
         if (!db) throw Error('Unlock the selected database first');
         this.selected = new WeakSet([db]);
         this.members = new ConnectMembers(host.identity, () => host.directory());
         host.signal.addEventListener('abort', this.close, { once: true });
+        this.networkLifetime.addEventListener('abort', this.close, { once: true });
+        if (host.signal.aborted || this.networkLifetime.aborted) {
+            this.close();
+            throw Error('Session expired');
+        }
     }
 
     private readonly database = () => {
-        if (this.lifetime.signal.aborted || this.host.signal.aborted) return;
+        if (this.lifetime.signal.aborted || this.host.signal.aborted || this.networkLifetime.aborted) return;
         const db = this.host.database();
         if (db && this.selected.has(db)) return db;
         this.close();
@@ -220,6 +229,7 @@ export class ConnectVaultOwner {
     readonly close = () => {
         if (this.lifetime.signal.aborted) return;
         this.host.signal.removeEventListener('abort', this.close);
+        this.networkLifetime.removeEventListener('abort', this.close);
         this.lifetime.abort();
         this.members.close();
         this.registrations.clear();

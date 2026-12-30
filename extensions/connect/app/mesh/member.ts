@@ -4,8 +4,10 @@ import {
 } from '@keewebx/connect-sdk/mesh/provider';
 import { AppFillApproval, type ApprovalHost } from './approval';
 import { KdbxFillSource } from './kdbx';
+import { requireConnectMesh, type ConnectMeshAccess } from '../mesh-dependency';
 
 export interface MemberVaultHost {
+    readonly mesh: ConnectMeshAccess;
     /** Local Mesh and vault pins. Never derive these from the incoming grant. */
     readonly networkId: string;
     readonly ownerKey: string;
@@ -41,7 +43,7 @@ class MemberSession {
     constructor(private readonly endpoint: MeshFillEndpoint, private readonly grant: FillGrant,
         private readonly origin: string, private readonly host: MemberVaultHost) {
         if (!endpoint.signal || endpoint.signal.aborted) throw Error('Member session required');
-        this.signal = AbortSignal.any([endpoint.signal, this.lifetime.signal]);
+        this.signal = AbortSignal.any([endpoint.signal, this.lifetime.signal, requireConnectMesh(host.mesh)]);
         const db = host.database();
         if (!db) throw Error('Member vault unavailable');
         this.selected = new WeakSet([db]);

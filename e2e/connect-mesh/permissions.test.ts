@@ -10,6 +10,7 @@ import { verifyConnectMember } from '../../shared/mesh/src/connect';
 import { joinDeviceNetwork, readDeviceNetwork } from '../../shared/mesh/src/device-network';
 import { connect } from '../../shared/p2p/src/session';
 import { openDemoVault } from './vault';
+import { openMesh } from './dependency';
 
 const origin = 'https://login.keewebx.test:8443';
 const network = { relays: [], stun: [] };
@@ -24,10 +25,11 @@ async function enrolled() {
     const { transport, sent, endpoints, intercept } = wire();
     const lifetime = new AbortController();
     const { signal } = lifetime;
+    const mesh = await openMesh(signal, async () => directory.network.phase === 'joined');
     const prompts: string[] = [];
     const policy = { approve: async (_signal: AbortSignal) => true, directoryAvailable: true };
     const owner = new ConnectVaultOwner({
-        identity: keys, transport, network, directory: () => directory, database: () => db, signal,
+        identity: keys, transport, network, directory: () => directory, database: () => db, signal, mesh: mesh.access,
         async verifyDirectory() {
             if (!policy.directoryAvailable) throw Error('Directory unavailable');
         },
@@ -73,7 +75,7 @@ async function enrolled() {
         [...entry.fields.values()].filter((v): v is ProtectedValue => v instanceof ProtectedValue));
     const reads = secrets.map(value => spyOn(value, 'getBinary'));
     return {
-        ...joined, owner, sent, endpoints, intercept, policy, prompts, join,
+        ...joined, owner, sent, endpoints, intercept, policy, prompts, join, mesh,
         reads: () => reads.reduce((count, read) => count + read.mock.calls.length, 0),
         close() {
             owner.close();
@@ -82,6 +84,25 @@ async function enrolled() {
         }
     };
 }
+
+test('disabling Mesh during owner approval cancels the prompt and retires the old connection', async () => {
+    const f = await enrolled();
+    try {
+        let prompt: AbortSignal | undefined;
+        f.policy.approve = async scope => {
+            prompt = scope;
+            f.mesh.disable();
+            return true;
+        };
+        await expect(f.fill()).rejects.toThrow();
+        expect(prompt?.aborted).toBe(true);
+        expect(f.sent).not.toContain('fill');
+        expect(f.reads()).toBe(0);
+        const before = f.endpoints.length;
+        await expect(f.serve()).rejects.toThrow();
+        expect(f.endpoints).toHaveLength(before);
+    } finally { f.close(); }
+});
 
 test('enrolled client is restricted to one approved account on the original HTTPS site', async () => {
     const f = await enrolled();

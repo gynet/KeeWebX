@@ -81,12 +81,16 @@ test('only the host binds provider UI and providers import host interfaces as ty
         'core/ui/src/extension-host/bundled-panels.ts': "import '@keewebx/themes'; import '@keewebx/webdav'",
         'core/ui/src/extension-host/storage-contribution.ts': '',
         'core/ui/src/extension-host/library-contribution.ts': '',
+        'core/ui/src/extension-host/dependency-contract.ts': '',
+        'extensions/connect/index.ts': "import type { DependencyResolution } from 'app/extension-host/dependency-contract'",
+        'extensions/keewebx-mesh/index.ts': "import 'app/extension-host/dependency-contract'",
         'core/ui/src/unlock.ts': "import '@keewebx/webdav'; import '@keewebx/linked-local-file/contract'",
         'extensions/webdav/index.ts': "import type { RemoteStorage } from 'app/extension-host/storage-contribution'",
         'extensions/themes/index.ts': "import 'app/extension-host/library-contribution'"
     });
     expect(errors.sort()).toEqual([
         'core/ui/src/unlock.ts:1: Bind extension UI in extension-host before using it in a page (@keewebx/webdav)',
+        'extensions/keewebx-mesh/index.ts:1: Import this host contract as a type (app/extension-host/dependency-contract)',
         'extensions/themes/index.ts:1: Import this host contract as a type (app/extension-host/library-contribution)'
     ]);
 });

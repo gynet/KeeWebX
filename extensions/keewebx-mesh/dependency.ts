@@ -1,4 +1,4 @@
-import type { SyncDependencyState } from 'app/extension-host/sync-contribution';
+import type { SyncDependencyState } from 'app/extension-host/dependency-contract';
 
 const readTimeout = 5000;
 const inactive = Object.freeze({ enabled: false, joined: false });

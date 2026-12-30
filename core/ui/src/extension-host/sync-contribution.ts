@@ -3,6 +3,7 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { defineCoreExtensions, type CoreExtension, type PackagedExtension } from 'vault/extension-host/registry';
 import type { SyncStatus } from 'ui-kit/sync-status';
+import type { SyncDependencyState } from './dependency-contract';
 import type { PanelContribution } from './panel-contribution';
 
 export interface ReceivedVault {
@@ -47,16 +48,6 @@ export type SyncSettingsProps = Workspace & {
 export interface SyncSelectionSource {
     read(id: string): Promise<boolean>;
     subscribe(model: AppModel, refresh: () => void): () => void;
-}
-
-/** Live provider generation. It never conveys a vault permission or a device key. */
-export interface SyncDependencyState {
-    readonly enabled: boolean;
-    readonly joined: boolean;
-    readonly checking?: boolean;
-    /** An unreadable membership cannot establish whether the user has joined. */
-    readonly unavailable?: boolean;
-    readonly signal?: AbortSignal;
 }
 
 export type BindSyncSelection = (source: SyncSelectionSource) => SyncContribution['useSelection'];
