@@ -35,6 +35,11 @@ function setup() {
     const state = { authorized: true, prompts: 0, checks: 0, db: db as Kdbx | undefined };
     const host: MemberVaultHost = {
         ...pins, database: () => state.db, authorized: () => state.authorized,
+        vaultOwnerKey: key('a'),
+        membership: {
+            checkpoint: { ownerKey: key('a'), vaultId: pins.vaultId },
+            guard: peer => () => { if (peer !== grant.memberKey) throw Error('No membership'); }
+        },
         async verifyAccess(g) { expect(g).toEqual(grant); state.checks++; },
         async confirm(request, pin) {
             state.prompts++;
@@ -144,7 +149,7 @@ test('loss of access before dispatch cannot be undone by re-enabling access', as
 
 test('check trusted Mesh pins, vault, lifetime and both peers before listening', async () => {
     for (const reason of ['no signal', 'aborted', 'expired', 'node', 'member', 'locked', 'revoked',
-        'ownerKey', 'networkId', 'vaultId', 'rosterSignature']) {
+        'ownerKey', 'networkId', 'vaultId', 'rosterSignature', 'vaultOwnerKey', 'membership']) {
         const f = setup();
         if (reason === 'no signal') f.endpoint.signal = undefined;
         if (reason === 'aborted') f.lifetime.abort();

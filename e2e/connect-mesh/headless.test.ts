@@ -7,8 +7,11 @@ import { serveUnlockedMember } from '../../extensions/connect/app/mesh/member';
 import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
 import { joinConnect, receiveClientGrant, requestMemberFill, type ClientNetwork } from '../../shared/connect/src/mesh/client';
 import { approvalRoute, controlRoute, receiveMemberGrant, sendControl } from '../../shared/connect/src/mesh/provider';
+import { makeRequest } from '../../shared/connect/src/mesh/live-box';
+import { forwardRequest, queryRoute } from '../../shared/connect/src/mesh/query-channel';
 import { wire } from '../../shared/connect/tests/pair-wire';
-import { nonce } from '../../shared/crypto/src';
+import { generateIdentity, identity, nonce } from '../../shared/crypto/src';
+import { vaultMembership, type MemberCapability } from '../../shared/mesh/src/membership';
 import { joinDeviceNetwork, readDeviceNetwork } from '../../shared/mesh/src/device-network';
 import { loopback } from './loopback';
 import { editDemoVault, openDemoVault } from './vault';
@@ -16,7 +19,7 @@ import { editDemoVault, openDemoVault } from './vault';
 const origin = 'https://login.keewebx.test:8443';
 const login = { username: 'demo@example.test', password: 'demo-only-123' };
 
-async function scenario(options?: ClientNetwork) {
+async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['read', 'forward']) {
     const f = await createConnectFixture();
     const bus = wire();
     const channel = options ?? { transport: bus.transport, network: { relays: [], stun: [] } };
@@ -28,12 +31,36 @@ async function scenario(options?: ClientNetwork) {
     try {
         const { networkId, ownerKey, signature: rosterSignature } = f.roster;
         const vaultId = nonce();
+        // The Vault Owner is a different signer. No network administrator can confer vault rights.
+        const vaultOwner = await identity(await generateIdentity());
+        const vaultOwnerKey = vaultOwner.publicKey;
+        const authority = vaultMembership(vaultId, vaultOwnerKey, null);
+        const access = vaultMembership(vaultId, vaultOwnerKey, null);
+        const signed = await authority.issue(vaultOwner, [
+            { ...await authority.prove(f.approver), capabilities: rights },
+            { ...await authority.prove(f.local), capabilities: ['storage-only'] }
+        ]);
+        const membership = await access.accept(signed.list);
+        const withdrawn = await authority.issue(vaultOwner, []);
+        expect(() => membership.guard(f.local.publicKey)('read')).toThrow();
         const directory = {
             network: joinDeviceNetwork(readDeviceNetwork(undefined), networkId, ownerKey, 'owner'),
             devices: [f.node, f.browser]
         };
+        const inbound: string[] = [];
         const service = await ConnectQueryService.start({
-            ...channel, local: f.local, owner: f.owner, roster: f.roster, current: f.current,
+            network, local: f.local, owner: f.owner, roster: f.roster, current: f.current,
+            transport: {
+                open(address, events, mode) {
+                    return transport.open(address, {
+                        ...events,
+                        message(frame, bytes) {
+                            inbound.push(JSON.stringify(frame), new TextDecoder().decode(bytes));
+                            return events.message(frame, bytes);
+                        }
+                    }, mode);
+                }
+            },
             devices: [f.owner, f.member], signal
         });
         const [ownerDb, db] = await Promise.all([openDemoVault(origin), openDemoVault(origin)]);
@@ -53,6 +80,7 @@ async function scenario(options?: ClientNetwork) {
         expect(codes).toHaveLength(2);
         expect(codes[0]).toBe(codes[1]);
         expect(client.role).toBe('connect');
+        expect(() => membership.guard(client.clientKey)).toThrow();
         expect(f.roster.members.some(m => m.key === client.clientKey)).toBe(false);
         const target = { nodeKey: f.node.key, memberKey: f.browser.key, rosterSignature, vaultId };
         const policy = { target, nodeSecret: f.node.secret, memberSecret: f.browser.secret, ttlMs: 120_000,
@@ -81,7 +109,7 @@ async function scenario(options?: ClientNetwork) {
         const serve = () => serveUnlockedMember({
             transport, identity: f.approver, peerKey: f.memberNode.key, signal, route, current: () => true
         }, memberScope, origin, {
-            networkId, ownerKey, vaultId, rosterSignature, database: () => state.unlocked ? db : undefined,
+            networkId, ownerKey, vaultId, rosterSignature, vaultOwnerKey, membership, database: () => state.unlocked ? db : undefined,
             authorized: scope => state.authorized && scope.id === memberScope.id,
             async verifyAccess() { if (!state.persisted) throw Error('Vault permission revoked'); },
             async confirm(request, pin, active) {
@@ -91,12 +119,24 @@ async function scenario(options?: ClientNetwork) {
             }
         });
         const request = (site = origin, abort = signal) => requestMemberFill(channel, profile, clientScope, site, abort);
+        async function extraField(operation: string) {
+            const me = await identity(profile.keys);
+            const pending = await makeRequest(clientScope, me, origin);
+            try {
+                const packet = { ...pending.request, operation };
+                return await forwardRequest({
+                    transport, identity: me, peerKey: f.node.key, signal, current: () => true,
+                    route: await queryRoute(network, clientScope), timeoutMs: 2_000
+                }, 'query', packet);
+            } finally { pending.close(); }
+        }
         const control = { ...channel, identity: f.issuer, signal, current: () => true };
         const replay = async () => sendControl({
             ...control, peerKey: f.node.key, route: await controlRoute(network, networkId, ownerKey, f.node.key, f.node.secret)
         }, { op: 'authorize', grant });
         return {
-            prompts, ownerOffline, state, bus, request, serve, replay, grant, service,
+            prompts, ownerOffline, state, bus, request, serve, replay, grant, service, inbound, extraField,
+            withdrawVault: () => access.accept(withdrawn.list),
             revoke: () => owner.revokeDelegated(client, signal),
             withdraw: () => withdrawDelegation(control, grant, f.node.secret),
             edit: () => editDemoVault(db), unpair: f.unpair,
@@ -123,6 +163,10 @@ test('native WebRTC through Headless reaches a second unlocked KDBX while the ow
             expect(result).toEqual(login);
             expect(s.prompts).toEqual([origin]);
             expect(s.reads()).toBe(1);
+            const frames = s.inbound.join(' ');
+            expect(frames).toContain('"ciphertext"');
+            for (const hidden of [origin, login.username, login.password, 'unrelated-demo-password',
+                'provider-only-demo-field']) expect(frames).not.toContain(hidden);
         } finally { s.close(); }
     } finally { await channel.close(); }
 }, 90_000);
@@ -140,7 +184,7 @@ test('denial consumes the grant and owner reconnect cannot re-install the spent 
     } finally { s.close(); }
 }, 15_000);
 
-for (const action of ['lock', 'revoke locally', 'lose persisted permission', 'edit', 'unpair Headless',
+for (const action of ['lock', 'apply a signed vault withdrawal', 'revoke locally', 'lose persisted permission', 'edit', 'unpair Headless',
     'revoke from a reconnected owner', 'disconnect client', 'replace roster']) {
     test(action + ' while the prompt is open prevents delivery and password access', async () => {
         const s = await scenario();
@@ -150,6 +194,7 @@ for (const action of ['lock', 'revoke locally', 'lose persisted permission', 'ed
             let withdrawal: Promise<void> | undefined;
             s.state.decide = async active => {
                 switch (action) {
+                    case 'apply a signed vault withdrawal': await s.withdrawVault(); break;
                     case 'lock': s.state.unlocked = false; break;
                     case 'revoke locally': s.state.authorized = false; break;
                     case 'lose persisted permission': s.state.persisted = false; break;
@@ -205,3 +250,31 @@ test('a different port or subdomain never opens a query channel and locked provi
         expect(s.reads()).toBe(0);
     } finally { s.close(); }
 }, 15_000);
+
+for (const right of ['storage-only', 'read', 'forward'] as const) {
+    test('a network grant cannot turn ' + right + ' into permission to release passwords', async () => {
+        const s = await scenario(undefined, [right]);
+        try {
+            s.ownerOffline();
+            await expect(s.serve()).rejects.toThrow('Member access expired');
+            expect(s.prompts).toHaveLength(0);
+            expect(s.reads()).toBe(0);
+        } finally { s.close(); }
+    }, 15_000);
+}
+
+for (const operation of ['list', 'backup', 'sync', 'vault']) {
+    test('signed Connect request cannot add a ' + operation + ' selector on the Headless route', async () => {
+        const s = await scenario();
+        try {
+            s.ownerOffline();
+            // Enrollment has its own "approve" frame. Only inspect the subsequent query.
+            const start = s.bus.sent.length;
+            await expect(s.extraField(operation)).rejects.toThrow();
+            const exchange = s.bus.sent.slice(start);
+            expect(exchange).toContain('query');
+            expect(exchange).not.toContain('approve');
+            expect(s.reads()).toBe(0);
+        } finally { s.close(); }
+    }, 15_000);
+}

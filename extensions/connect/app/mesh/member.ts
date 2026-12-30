@@ -11,6 +11,13 @@ export interface MemberVaultHost {
     readonly ownerKey: string;
     readonly vaultId: string;
     readonly rosterSignature: string;
+    /** Independently pinned Vault Owner and a narrow view of the verified vault membership.
+     * Network admission alone never gives a browser permission to release a login. */
+    readonly vaultOwnerKey: string;
+    readonly membership: {
+        readonly checkpoint: { readonly ownerKey: string; readonly vaultId: string };
+        guard(peer: string): (action: 'read' | 'forward') => void;
+    };
     /** Only the explicitly selected, unlocked local copy may be returned. */
     database(): Kdbx | undefined;
     /** Check the active grant, member admission, roster and vault source synchronously. */
@@ -28,6 +35,8 @@ class MemberSession {
     private readonly selected: WeakSet<Kdbx>;
     private readonly source: KdbxFillSource;
     private requested = false;
+    private readonly membership: MemberVaultHost['membership'];
+    private readonly vaultOwnerKey: string;
 
     constructor(private readonly endpoint: MeshFillEndpoint, private readonly grant: FillGrant,
         private readonly origin: string, private readonly host: MemberVaultHost) {
@@ -36,6 +45,8 @@ class MemberSession {
         const db = host.database();
         if (!db) throw Error('Member vault unavailable');
         this.selected = new WeakSet([db]);
+        this.membership = host.membership;
+        this.vaultOwnerKey = host.vaultOwnerKey;
         if (!this.current()) throw Error('Member access expired');
         this.source = new KdbxFillSource(() => host.database(), origin);
     }
@@ -45,6 +56,12 @@ class MemberSession {
         if (this.signal.aborted) return false;
         try {
             const { grant, endpoint, host } = this;
+            if (host.membership !== this.membership || host.vaultOwnerKey !== this.vaultOwnerKey ||
+                this.membership.checkpoint.ownerKey !== this.vaultOwnerKey ||
+                this.membership.checkpoint.vaultId !== grant.vaultId) throw Error('Vault access changed');
+            const requireAccess = this.membership.guard(endpoint.identity.publicKey);
+            requireAccess('read');
+            requireAccess('forward');
             const now = Date.now();
             const db = host.database();
             if (db && this.selected.has(db) && host.networkId === grant.networkId && host.ownerKey === grant.ownerKey &&
