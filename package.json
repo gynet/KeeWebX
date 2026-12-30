@@ -39,7 +39,7 @@
     "test:e2e:pair": "bun run build:e2e:pair && bunx playwright test -c e2e/offline/pair.config.ts",
     "test:e2e:replay": "bun run build && bun run --filter @keewebx/client-extension build-chrome && bun x playwright test -c e2e/replay.playwright.config.ts",
     "test:e2e:live": "bunx playwright test --project=live",
-    "test:e2e:connect-mesh": "node e2e/connect-mesh/firefox.cjs",
+    "test:e2e:connect-mesh": "bun test --cwd e2e/connect-mesh ./vault.test.ts ./permissions.test.ts && node e2e/connect-mesh/firefox.cjs",
     "test:e2e:ext": "cd extensions/connect/client && bunx playwright test",
     "report": "bunx playwright show-report"
   },

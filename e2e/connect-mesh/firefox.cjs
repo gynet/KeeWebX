@@ -175,12 +175,16 @@ async function main() {
             }
             await switchTo(app);
             if (name === 'edit') await (await find('#edit')).click();
+            if (name === 'leave') {
+                await click('leave');
+                await expectStatus('output', 'Mesh exit recorded');
+            }
             if (name === 'navigate') {
                 await expectStatus('output', 'Request ended');
             } else {
                 await (await find('#' + (['lock', 'revoke', 'deny'].includes(name) ? name : 'allow'))).click();
                 const expected = name === 'lock' ? 'Locked' : name === 'revoke' ? 'Revoked' :
-                    ['deny', 'edit'].includes(name) ? 'Denied' : 'Delivered to client';
+                    name === 'leave' ? 'Request ended' : ['deny', 'edit'].includes(name) ? 'Denied' : 'Delivered to client';
                 await expectStatus('output', expected);
                 if (name === 'lock' || name === 'revoke') {
                     assert(!(await (await find('#allow')).isDisplayed()));
@@ -201,10 +205,12 @@ async function main() {
         }
         for (const name of ['allow', 'deny', 'replace', 'switch', 'navigate', 'edit', 'revoke']) await attempt(name);
         // Reopening the existing Mesh profile checks that Connect never entered the sync roster.
-        await switchTo(app);
-        await driver.navigate().refresh();
-        await enroll();
-        await attempt('lock');
+        for (const name of ['lock', 'leave']) {
+            await switchTo(app);
+            await driver.navigate().refresh();
+            await enroll();
+            await attempt(name);
+        }
     } finally {
         try { if (driver) await driver.quit(); } finally { lab.kill(); }
     }

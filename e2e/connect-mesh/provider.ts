@@ -1,6 +1,6 @@
 import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
 import type { ConnectMember } from '../../shared/mesh/src/connect';
-import { openOwnerDirectory } from './directory';
+import { leaveDemoNetwork, openOwnerDirectory } from './directory';
 import { button, channel, comparison, decide, invitation, status } from './endpoint';
 import { editDemoVault, openDemoVault } from './vault';
 
@@ -56,6 +56,11 @@ async function start() {
         status('Locked');
     };
     button('edit').onclick = () => { if (db) editDemoVault(db); };
+    button('leave').onclick = async () => {
+        button('leave').disabled = true;
+        await leaveDemoNetwork();
+        status('Mesh exit recorded');
+    };
     button('revoke').onclick = () => {
         if (!member || !owner.revoke(member)) return;
         member = undefined;

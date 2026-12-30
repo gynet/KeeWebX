@@ -25,9 +25,12 @@ async function enrolled() {
     const lifetime = new AbortController();
     const { signal } = lifetime;
     const prompts: string[] = [];
-    const policy = { approve: async (_signal: AbortSignal) => true };
+    const policy = { approve: async (_signal: AbortSignal) => true, directoryAvailable: true };
     const owner = new ConnectVaultOwner({
         identity: keys, transport, network, directory: () => directory, database: () => db, signal,
+        async verifyDirectory() {
+            if (!policy.directoryAvailable) throw Error('Directory unavailable');
+        },
         confirm(request, pin, scope) {
             prompts.push(request.origin);
             if (request.peerKey !== client.publicKey || pin.account !== 'demo@example.test') throw Error('unexpected approval');
@@ -172,6 +175,19 @@ test('a refused duplicate admission sends no saved receipt and preserves the exi
         expect(f.sent.slice(start)).toContain('join');
         expect(f.sent.slice(start)).not.toContain('saved');
         expect(await f.fill()).toEqual(['sent', { username: 'demo@example.test', password: 'demo-only-123' }]);
+    } finally { f.close(); }
+});
+
+test('losing access to the persisted Mesh profile during consent invalidates the session', async () => {
+    const f = await enrolled();
+    try {
+        f.policy.approve = async () => { f.policy.directoryAvailable = false; return true; };
+        await expect(f.fill()).rejects.toThrow();
+        expect(f.prompts).toEqual([origin]);
+        expect(f.reads()).toBe(0);
+        expect(f.sent).not.toContain('fill');
+        f.policy.directoryAvailable = true;
+        await expect(f.serve()).rejects.toThrow();
     } finally { f.close(); }
 });
 

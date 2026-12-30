@@ -1,5 +1,6 @@
 import { Storage } from '../../core/vault/src/storage';
-import { createDeviceNetwork, deviceDirectory, deviceIdentity } from '../../extensions/keewebx-mesh/store';
+import { beginLeave, createDeviceNetwork, deviceDirectory, deviceIdentity } from '../../extensions/keewebx-mesh/store';
+import { assertNetworkCurrent } from '../../shared/mesh/src/device-network';
 import type { ConnectDirectory } from '../../shared/mesh/src/connect';
 
 // Real Mesh profile in the disposable provider origin. Only the owner persists
@@ -19,14 +20,25 @@ export async function openOwnerDirectory() {
     if (!current || network.phase !== 'joined' || network.role !== 'owner' || network.ownerKey !== owner.publicKey ||
         devices.length !== 0) throw Error('Expected an isolated owner profile');
 
-    // This harness has one owner tab and no profile mutation controls. Provide
-    // only its public snapshot and invalidate it when the owner leaves.
+    // Never pass the full device records or their secrets to Connect.
     const snapshot: ConnectDirectory = Object.freeze({ network: Object.freeze(network), devices: Object.freeze([]) });
     return {
         identity: owner,
+        async verifyDirectory() {
+            const stored = await deviceDirectory();
+            assertNetworkCurrent(network, stored.network);
+            if (!current || stored.devices.length) throw Error('Mesh profile changed');
+        },
         directory(): ConnectDirectory {
             if (!current) throw Error('Provider closed');
             return snapshot;
         }
     };
+}
+
+// Mimic another tab leaving the disposable Mesh without notifying the open prompt.
+export async function leaveDemoNetwork() {
+    const directory = await deviceDirectory();
+    if (directory.devices.length || directory.network.role !== 'owner') throw Error('Unexpected profile');
+    await beginLeave(directory, () => true);
 }

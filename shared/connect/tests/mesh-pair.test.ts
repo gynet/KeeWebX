@@ -3,6 +3,7 @@ import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { pair, route } from '@keewebx/p2p/pairing';
 import { wire } from './pair-wire';
 import { connectRoute, pairConnect, type ConnectLink } from '../src/mesh/pair';
+import { joinConnect, openConnectClient } from '../src/mesh/client';
 
 const origin = 'https://login.example.test:8443';
 const network = { relays: [], stun: [] };
@@ -68,6 +69,30 @@ test('both sides must approve and a comparison error is never disclosed', async 
         await denied(owner, client);
         expect(sent).not.toContain('join');
     }
+});
+
+test('a saved companion profile opens only with the original site, client key and live document', async () => {
+    const { issuer, invitation, transport, endpoints, cancel } = await setup();
+    const owner = pairConnect(issuer);
+    const profile = await joinConnect({
+        transport, network, invitation: await invitation, signal: cancel.signal, origin, confirm: consent
+    });
+    const link = await owner;
+    expect(profile.keys.privateKey.extractable).toBe(false);
+    expect(profile.link).toEqual(link);
+    const before = endpoints.length;
+    const open = (site: string, keys = profile.keys) =>
+        openConnectClient({ transport, network }, { ...profile, keys }, site, cancel.signal);
+    const client = await open(origin);
+    expect(client.peerKey).toBe(link.ownerKey);
+    expect(client.identity.publicKey).toBe(link.clientKey);
+    expect(client.current()).toBe(true);
+    await expect(open('https://login.example.test')).rejects.toThrow();
+    await expect(open(origin, await generateIdentity())).rejects.toThrow();
+    cancel.abort();
+    expect(client.current()).toBe(false);
+    await expect(open(origin)).rejects.toThrow();
+    expect(endpoints).toHaveLength(before);
 });
 
 test('a changed origin, network or admission invalidates the signed comparison', async () => {

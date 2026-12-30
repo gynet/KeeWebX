@@ -14,6 +14,8 @@ export interface ConnectVaultHost {
     /** Abort on lock, vault close, loss of permission or change of active Mesh profile. */
     readonly signal: AbortSignal;
     directory(): ConnectDirectory;
+    /** Check the persisted membership against this session. Reject on change or read failure. */
+    verifyDirectory(): Promise<void>;
     /** Return only the selected database while the user permits serving this particular vault. */
     database(): Kdbx | undefined;
     confirm: ApprovalHost['confirm'];
@@ -56,6 +58,18 @@ export class ConnectVaultOwner {
         this.close();
     };
 
+    private async revalidate(signal: AbortSignal) {
+        signal.throwIfAborted();
+        try {
+            await this.host.verifyDirectory();
+        } catch {
+            this.close();
+            throw Error('Mesh profile unavailable');
+        }
+        signal.throwIfAborted();
+        if (!this.database()) throw Error('Vault unavailable');
+    }
+
     async invite(origin: string, callbacks: Invitation, signal: AbortSignal): Promise<ConnectMember> {
         const { transport, network, identity } = this.host;
         const active = AbortSignal.any([signal, this.lifetime.signal]);
@@ -69,7 +83,7 @@ export class ConnectVaultOwner {
                 confirm: async (code, current) => !!this.database() && await callbacks.confirm(code, current),
                 prepareAdmission: async (candidate, pairing) => {
                     // Sign before the scanner saves its profile. Do not serve until both receipts arrive.
-                    if (!this.database()) throw Error('Vault unavailable');
+                    await this.revalidate(pairing);
                     const reserved = await this.members.admit(candidate, pairing);
                     if (pairing.aborted || !this.database() || !reserved.permits(candidate.clientKey, origin)) {
                         this.members.revoke(reserved.member);
@@ -109,7 +123,13 @@ export class ConnectVaultOwner {
                 epoch: () => Number(!current()),
                 permits: (peer, site) => current() && lease.permits(peer, site),
                 select: site => source.select(site),
-                confirm: (request, entry, cancel) => this.host.confirm(request, entry, cancel),
+                confirm: async (request, entry, cancel) => {
+                    await this.revalidate(cancel);
+                    if (!current() || !await this.host.confirm(request, entry, cancel)) return false;
+                    // Another tab can leave or transfer the network while the prompt is open.
+                    await this.revalidate(cancel);
+                    return current();
+                },
                 read: pin => source.read(pin)
             });
         } finally {

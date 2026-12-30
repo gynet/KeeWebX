@@ -55,7 +55,8 @@ const pages = {
         <section id="approval" hidden><p>Share this username and password once with <strong></strong>?</p>
         <p>Account <span></span></p><button id="allow">Allow once</button><button id="deny">Deny</button></section>
         <hr><p>Test controls</p><button id="listen" disabled>Listen again</button>
-        <button id="lock">Lock</button><button id="edit">Edit login</button>`
+        <button id="lock">Lock</button><button id="edit">Edit login</button>
+        <p><button id="leave">Simulate exit in another tab</button></p>`
 };
 
 function page(host: string, joining = false): string {
