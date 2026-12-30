@@ -76,7 +76,7 @@ export class ConnectMembers {
         check(!clientKey || !devices.some(device => device.key === clientKey), 'dedicated Connect key required');
     }
 
-    /** The caller supplies only the result of a completed, code-confirmed Connect pairing. */
+    /** Reserve after code confirmation and a signed join. Revoke if pairing fails to finish. */
     async admit(paired: ConnectAdmission, signal: AbortSignal): Promise<ConnectLease> {
         // Project the public fields explicitly. The pair secret must never enter a membership record.
         const { networkId, ownerKey, clientKey, origin, admission } = paired;

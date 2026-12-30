@@ -61,20 +61,33 @@ export class ConnectVaultOwner {
         const active = AbortSignal.any([signal, this.lifetime.signal]);
         active.throwIfAborted();
         const source = new KdbxFillSource(this.database, origin);
-        const link = await pairConnect({
-            transport, network, identity, signal: active, origin, intent: { networkId: this.members.networkId },
-            invite: text => callbacks.invite(text),
-            confirm: async (code, current) => !!this.database() && await callbacks.confirm(code, current)
-        });
-        if (!this.database()) throw Error('Vault unavailable');
-        const lease = await this.members.admit(link, active);
-        if (active.aborted || !this.database() || !lease.permits(link.clientKey, origin)) {
-            this.members.revoke(lease.member);
-            throw Error('Connect admission expired');
+        let lease: ConnectLease | undefined;
+        try {
+            const link = await pairConnect({
+                transport, network, identity, signal: active, origin, intent: { networkId: this.members.networkId },
+                invite: text => callbacks.invite(text),
+                confirm: async (code, current) => !!this.database() && await callbacks.confirm(code, current),
+                prepareAdmission: async (candidate, pairing) => {
+                    // Sign before the scanner saves its profile. Do not serve until both receipts arrive.
+                    if (!this.database()) throw Error('Vault unavailable');
+                    const reserved = await this.members.admit(candidate, pairing);
+                    if (pairing.aborted || !this.database() || !reserved.permits(candidate.clientKey, origin)) {
+                        this.members.revoke(reserved.member);
+                        throw Error('Connect admission expired');
+                    }
+                    lease = reserved;
+                }
+            });
+            if (active.aborted || !this.database() || !lease?.permits(link.clientKey, origin)) {
+                throw Error('Connect admission expired');
+            }
+            this.registrations.set(link.clientKey, { lease, source, link, busy: false });
+            lease.signal.addEventListener('abort', () => this.registrations.delete(link.clientKey), { once: true });
+            return lease.member;
+        } catch (error) {
+            if (lease) this.members.revoke(lease.member);
+            throw error;
         }
-        this.registrations.set(link.clientKey, { lease, source, link, busy: false });
-        lease.signal.addEventListener('abort', () => this.registrations.delete(link.clientKey), { once: true });
-        return lease.member;
     }
 
     async serve(member: ConnectMember, signal: AbortSignal): Promise<'sent' | 'denied'> {

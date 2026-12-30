@@ -22,6 +22,8 @@ interface PairInput {
     readonly intent: { networkId: string } | { invitation: string };
     invite(text: string): void;
     confirm(code: string, signal: AbortSignal): Promise<boolean>;
+    /** Issuer only. Reject before sending the signed saved receipt if the grant cannot be issued. */
+    prepareAdmission?(link: ConnectLink, signal: AbortSignal): Promise<void>;
 }
 
 const purpose = 'kwx/connect-pair/1';
@@ -88,10 +90,13 @@ class ConnectPairing {
             peer.key !== this.local && isDigest(peer.secret), 'invalid peer');
         const { networkId, admission, invitation } = this.intent;
         const owner = invitation === undefined;
-        this.staged = Object.freeze({
+        const link = Object.freeze({
             networkId, admission, secret: peer.secret, origin: this.input.origin,
             ownerKey: owner ? this.local : peer.key, clientKey: owner ? peer.key : this.local
         });
+        if (owner) await this.input.prepareAdmission?.(link, this.lifetime.signal);
+        check(this.current(), 'pairing expired');
+        this.staged = link;
     }
 
     async run(): Promise<ConnectLink> {

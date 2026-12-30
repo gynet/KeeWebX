@@ -21,7 +21,7 @@ async function enrolled() {
     const keys = await identity(await generateIdentity());
     const client = await identity(await generateIdentity());
     const directory = { network: joinDeviceNetwork(readDeviceNetwork(undefined), nonce(), keys.publicKey, 'owner'), devices: [] };
-    const { transport, sent, endpoints } = wire();
+    const { transport, sent, endpoints, intercept } = wire();
     const lifetime = new AbortController();
     const { signal } = lifetime;
     const prompts: string[] = [];
@@ -35,14 +35,14 @@ async function enrolled() {
         }
     });
 
-    async function join() {
+    async function join(pairing = signal) {
         let invite!: (text: string) => void;
         const received = new Promise<string>(resolve => { invite = resolve; });
         const codes: string[] = [];
         const confirm = async (code: string) => { codes.push(code); return true; };
-        const admission = owner.invite(origin, { invite, confirm }, signal);
+        const admission = owner.invite(origin, { invite, confirm }, pairing);
         const scanner = received.then(invitation => pairConnect({
-            transport, network, identity: client, signal, origin, intent: { invitation }, confirm,
+            transport, network, identity: client, signal: pairing, origin, intent: { invitation }, confirm,
             invite() { throw Error('unexpected invitation'); }
         }));
         const [member, link] = await Promise.all([admission, scanner]);
@@ -70,7 +70,7 @@ async function enrolled() {
         [...entry.fields.values()].filter((v): v is ProtectedValue => v instanceof ProtectedValue));
     const reads = secrets.map(value => spyOn(value, 'getBinary'));
     return {
-        ...joined, owner, sent, endpoints, policy, prompts, join,
+        ...joined, owner, sent, endpoints, intercept, policy, prompts, join,
         reads: () => reads.reduce((count, read) => count + read.mock.calls.length, 0),
         close() {
             owner.close();
@@ -161,5 +161,31 @@ test('revoking a pending approval prevents reading and the old signed admission 
         }
         expect(f.prompts).toEqual([origin, origin]);
         expect(f.reads()).toBe(1);
+    } finally { f.close(); }
+});
+
+test('a refused duplicate admission sends no saved receipt and preserves the existing grant', async () => {
+    const f = await enrolled();
+    try {
+        const start = f.sent.length;
+        await expect(f.join()).rejects.toThrow();
+        expect(f.sent.slice(start)).toContain('join');
+        expect(f.sent.slice(start)).not.toContain('saved');
+        expect(await f.fill()).toEqual(['sent', { username: 'demo@example.test', password: 'demo-only-123' }]);
+    } finally { f.close(); }
+});
+
+test('an interrupted signed admission releases its reservation before a fresh pairing', async () => {
+    const f = await enrolled();
+    try {
+        expect(f.owner.revoke(f.member)).toBe(true);
+        const cancel = new AbortController();
+        f.intercept(op => { if (op === 'saved') cancel.abort(); });
+        await expect(f.join(cancel.signal)).rejects.toThrow();
+        expect(cancel.signal.aborted).toBe(true);
+        expect(f.reads()).toBe(0);
+        f.intercept(() => {});
+        const next = await f.join();
+        expect(await next.fill()).toEqual(['sent', { username: 'demo@example.test', password: 'demo-only-123' }]);
     } finally { f.close(); }
 });
