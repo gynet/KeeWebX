@@ -1,0 +1,20 @@
+{
+    "compilerOptions": {
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "target": "ES2022",
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "typeRoots": ["../../companions/headless/node_modules/@types", "../../core/ui/node_modules/@types"],
+        "types": ["node", "bun"],
+        "strict": true,
+        "skipLibCheck": true,
+        "noEmit": true
+    },
+    "include": [
+        "./*.ts",
+        "../../extensions/connect/client/userscript/mesh/**/*.ts",
+        "../../shared/connect/src/**/*.ts",
+        "../../shared/connect/tests/**/*.ts",
+        "../../extensions/connect/tests/mesh-approval.test.ts"
+    ]
+}
