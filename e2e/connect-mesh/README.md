@@ -36,6 +36,21 @@ and signed network and vault state. Each endpoint keeps its own private keys. Ac
 Connect pairing, grants, approval, revocation and filling use real WebRTC data channels
 and signed sessions. An isolated native Headless service handles delegated requests.
 
+## Check the single-page Beta flow
+
+With the same three environment variables set, run
+`node e2e/connect-mesh/firefox.cjs --single-page`. This opt-in check builds the test
+page and installer in a temporary directory. The lab substitutes local addresses
+in memory, including discovery and STUN, and recalculates the inline script's CSP
+hash. No public endpoint, fixed port or existing Firefox profile is required.
+
+The browser pairs and waits for its grant automatically. With the Owner tab
+closed, the test checks that a Member can approve or deny a request forwarded by
+native Headless. A third case revokes the grant from the Owner while the Member
+is reviewing it. The test also checks that the demo leaves IndexedDB and Web
+Storage empty and clears filled fields on navigation. The default run keeps
+the separate-origin direct and delegated checks.
+
 ## Try the flow
 
 Append `--demo` to the full command on a desktop with a display.

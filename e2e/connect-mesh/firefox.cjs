@@ -11,12 +11,14 @@ const firefox = require('selenium-webdriver/firefox');
 async function main() {
     const { KX_VM_XPI, KX_FIREFOX, KX_GECKODRIVER } = process.env;
     assert(KX_VM_XPI && KX_FIREFOX && KX_GECKODRIVER, 'Set KX_VM_XPI, KX_FIREFOX and KX_GECKODRIVER');
-    const lab = spawn('bun', [resolve(__dirname, 'lab.ts')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const args = [resolve(__dirname, 'lab.ts')];
+    if (process.argv.includes('--single-page')) args.push('--single-page');
+    const lab = spawn('bun', args, { stdio: ['ignore', 'pipe', 'inherit'] });
     let driver;
     try {
         const lines = createInterface({ input: lab.stdout });
         const [line] = await Promise.race([once(lines, 'line'), once(lab, 'exit').then(() => { throw Error('Lab stopped'); })]);
-        const { login, provider, client, member, hosts } = JSON.parse(line);
+        const { login, demo, provider, client, member, hosts } = JSON.parse(line);
         const interactive = process.argv.includes('--demo');
         const options = new firefox.Options().setBinary(KX_FIREFOX)
             .setAcceptInsecureCerts(true).setPageLoadStrategy('eager')
@@ -50,8 +52,10 @@ async function main() {
         await driver.installAddon(KX_VM_XPI, false);
         await driver.sleep(1400);
         const form = await active();
-        await driver.get(login + '/install');
-        await (await find('a')).click();
+        await driver.get(demo || login + '/install');
+        const download = await find(demo ? '#missing a' : 'a');
+        if (demo) assert.equal(await download.getAttribute('href'), login + '/connect/keewebx-connect-mesh.user.js');
+        await download.click();
         await otherWindow('moz-extension://');
         const install = await driver.wait(until.elementLocated(By.xpath("//button[normalize-space(.)='Install']")), 12000);
         await driver.wait(until.elementIsEnabled(install), 10000);
@@ -84,17 +88,27 @@ async function main() {
             await driver.wait(async () => (await element.getText()) === expected, 24000)
                 .catch(async () => { throw Error('Expected ' + expected + ', observed ' + await element.getText()); });
         }
-        // A cross-origin destination must not even open the companion.
         await switchTo(form);
-        await driver.get(login);
-        const initial = await driver.getAllWindowHandles();
-        const button = await find('button');
-        await driver.executeScript("document.querySelector('form').action = 'https://different.example/'");
-        await button.click();
-        await expectStatus('button', 'Not filled · Try again');
-        assert.equal((await driver.getAllWindowHandles()).length, initial.length);
-        console.log('PASS Firefox + Violentmonkey: reject a different form origin');
-        let app;
+        if (!demo) {
+            // A cross-origin destination must not even open the companion.
+            await driver.get(login);
+            const initial = await driver.getAllWindowHandles();
+            const button = await find('button');
+            await driver.executeScript("document.querySelector('form').action = 'https://different.example/'");
+            await button.click();
+            await expectStatus('button', 'Not filled · Try again');
+            assert.equal((await driver.getAllWindowHandles()).length, initial.length);
+            console.log('PASS Firefox + Violentmonkey: reject a different form origin');
+        }
+        // Inspect storage metadata only. The demo uses an empty disposable origin.
+        const storage = () => driver.executeAsyncScript(`
+            const done = arguments[0];
+            indexedDB.databases().then(dbs => done({
+                databases: dbs.map(db => [db.name, db.version]),
+                local: localStorage.length, session: sessionStorage.length
+            }), () => done(null));
+        `);
+        let app, initialStorage;
         const click = async id => (await find('#' + id)).click();
         async function enroll(delegated = false) {
             await switchTo(app);
@@ -105,8 +119,13 @@ async function main() {
             await driver.wait(until.elementIsVisible(invitation), 5000);
             const text = await invitation.getAttribute('value');
             assert(text.length > 0);
-            const clientTab = await newTab(client + '/join');
-            assert.equal(await (await find('#site')).getText(), login);
+            const clientTab = await newTab(demo || client + '/join');
+            if (demo) {
+                await driver.wait(until.elementIsNotVisible(await find('#missing')), 6000);
+                initialStorage = await storage();
+                assert.deepEqual(initialStorage, { databases: [], local: 0, session: 0 });
+            }
+            assert.equal(await (await find('#site')).getText(), demo || login);
             await driver.executeScript('document.querySelector("textarea").value = arguments[0]', text);
             await click('join');
             await expectStatus('output', 'Compare both codes');
@@ -118,6 +137,13 @@ async function main() {
             await click('matches');
             await switchTo(clientTab);
             await click('matches');
+            if (demo) {
+                await expectStatus('output', 'Paired. On the Member choose Receive one request, then authorize on the owner.');
+                assert.equal(await (await find('textarea')).getAttribute('value'), '');
+                await switchTo(app);
+                await expectStatus('output', 'Ready to delegate');
+                return clientTab;
+            }
             await expectStatus('output', 'Paired');
             assert(await driver.executeAsyncScript(`
                 const done = arguments[0];
@@ -204,7 +230,7 @@ async function main() {
             await driver.close();
             console.log('PASS Firefox + Violentmonkey:', name);
         }
-        if (!process.argv.includes('--delegated')) {
+        if (!demo && !process.argv.includes('--delegated')) {
             app = await newTab(provider);
             await enroll();
             for (const name of ['allow', 'deny', 'replace', 'switch', 'navigate', 'edit', 'revoke']) await attempt(name);
@@ -236,9 +262,11 @@ async function main() {
             await switchTo(approver);
             await click('receive');
             await expectStatus('output', 'Waiting for grant');
-            await switchTo(join);
-            await click('receive');
-            await expectStatus('output', 'Waiting for grant');
+            if (!demo) {
+                await switchTo(join);
+                await click('receive');
+                await expectStatus('output', 'Waiting for grant');
+            }
             await switchTo(app);
             await click('delegate');
             await expectStatus('output', 'Delegated');
@@ -253,10 +281,20 @@ async function main() {
             await expectStatus('output', 'Listening');
             const before = await counts();
             assert(before && Number.isInteger(before.query) && Number.isInteger(before.forward));
-            await switchTo(form);
-            await driver.get(login);
-            await (await find('button')).click();
-            const popup = await otherWindow(client + '/');
+            const target = demo ? join : form;
+            await switchTo(target);
+            let popup;
+            if (demo) {
+                assert.deepEqual(await storage(), initialStorage);
+                await driver.executeScript("document.querySelector('#fill').click()");
+                await expectStatus('output', 'Ready for one fill');
+                await click('fill');
+                await expectStatus('output', 'Waiting for Member approval');
+            } else {
+                await driver.get(login);
+                await (await find('button')).click();
+                popup = await otherWindow(client + '/');
+            }
             await switchTo(approver);
             await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
             assert.equal(await (await find('strong')).getText(), login);
@@ -265,7 +303,7 @@ async function main() {
             assert.equal(after.query, before.query + 1);
             assert.equal(after.forward, before.forward + 1);
             const empty = "return [...document.querySelectorAll('input')].every(input => !input.value)";
-            await switchTo(form);
+            await switchTo(target);
             assert(await driver.executeScript(empty));
             if (choice === 'revoke') {
                 await switchTo(app);
@@ -277,27 +315,42 @@ async function main() {
                 await switchTo(approver);
                 await click(choice);
             }
-            await switchTo(form);
-            await expectStatus('button', choice === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
+            await switchTo(target);
+            if (demo) {
+                await expectStatus('output', choice === 'allow' ? 'Filled. Review the test login.' : 'Not filled. Reset to try again.');
+                assert(!(await (await find('#fill')).isEnabled()));
+                assert.deepEqual(await storage(), initialStorage);
+            } else await expectStatus('button', choice === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
             if (choice === 'allow') {
                 assert(await driver.executeScript(`return document.querySelector('[type=password]').value==='demo-only-123'
                     && document.querySelector('input').value==='demo@example.test' && typeof window.GM==='undefined'`));
+                if (demo) {
+                    // Observe the real navigation after the demo's own pagehide listener.
+                    // Only a pass/fail marker crosses to the next same-origin document.
+                    await driver.executeScript(`window.addEventListener('pagehide', () => {
+                        window.name = ['username', 'password', 'invitation'].every(id =>
+                            document.getElementById(id).value === '') ? 'cleared' : 'retained';
+                    }, { once: true })`);
+                    await driver.get(login + '/');
+                    assert.equal(await driver.executeScript('return window.name'), 'cleared');
+                    assert.deepEqual(await storage(), initialStorage);
+                }
+            } else assert(await driver.executeScript(empty));
+            if (!demo) {
                 await switchTo(popup);
                 await driver.close();
-                await switchTo(form);
+            }
+            if (!demo && choice === 'allow') {
+                await switchTo(target);
                 await driver.navigate().refresh();
                 await (await find('button')).click();
                 const replay = await otherWindow(client + '/');
-                await switchTo(form);
+                await switchTo(target);
                 await expectStatus('button', 'Not filled · Try again');
                 assert(await driver.executeScript(empty));
                 await switchTo(approver);
                 assert.deepEqual(await counts(), after);
                 await switchTo(replay);
-                await driver.close();
-            } else {
-                assert(await driver.executeScript(empty));
-                await switchTo(popup);
                 await driver.close();
             }
             for (const tab of [join, approver, ...offline ? [] : [app]]) {

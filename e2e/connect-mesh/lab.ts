@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
+import { singlePage } from './single-page';
+import { betaOrigin, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
 import { DelegationLab } from './delegation-lab';
 import { loopback } from './loopback';
 
@@ -85,6 +86,7 @@ function announce(item: { kind: number; tags: string[][] }) {
 }
 bridge.onmessage = ({ data }) => announce(data);
 
+let preview: Awaited<ReturnType<typeof singlePage>> | undefined;
 const builds = new Map<string, string>();
 const server = Bun.serve<Map<string, Filter>>({
     hostname: '127.0.0.1', port: 0, tls: certificate(), idleTimeout: 90, maxRequestBodySize: 8192,
@@ -98,16 +100,23 @@ const server = Bun.serve<Map<string, Filter>>({
                 host + ":" + server.port + "; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
         } });
         if (request.method === 'GET') {
+            if (host === login && preview && path === preview.path) {
+                // The packaged page supplies its own hash-based CSP.
+                return new Response(preview.html, { headers: { 'Content-Type': 'text/html; charset=utf-8',
+                    'Cache-Control': 'no-store', 'Content-Security-Policy': "frame-ancestors 'none'" } });
+            }
             if (path === '/' || (host === client && path === '/join') || (host === provider && path === '/delegate')) {
                 return response(page(host, path));
             }
             if (host === member && path === '/stats' && lab) return response(JSON.stringify(lab.stats), 'application/json');
             if (path === '/lab.css') return response(styles, 'text/css');
-            if (host === login && path === '/install') return response('<a href="/demo.user.js">Install lab</a>');
-            if (host === login && path === '/demo.user.js') return response(builds.get(login)!, 'application/javascript');
+            if (host === login && !preview && path === '/install') return response('<a href="/demo.user.js">Install lab</a>');
+            if (host === login && path === (preview ? '/connect/keewebx-connect-mesh.user.js' : '/demo.user.js')) {
+                return response(builds.get(login)!, 'application/javascript');
+            }
             if (host !== login && path === '/bundle.js') return response(builds.get(host)!, 'application/javascript');
         }
-        if (host !== login && request.headers.get('origin') === origin) {
+        if ((host !== login || preview) && request.headers.get('origin') === origin) {
             if (path === '/relay' && server.upgrade(request, { data: new Map() })) return;
             if ((host === provider || host === member) && path.startsWith('/fixture/') &&
                 request.method === 'POST' && request.headers.get('content-type') === 'application/json') {
@@ -147,11 +156,12 @@ const server = Bun.serve<Map<string, Filter>>({
     }
 });
 const url = (host: string) => 'https://' + host + ':' + server.port;
-builds.set(login, await buildInstaller(url(login), url(client)));
+if (Bun.argv.includes('--single-page')) preview = await singlePage(url(login), native.network.stun[0]);
+builds.set(login, preview?.installer ?? await buildInstaller(url(login), url(client)));
 for (const [host, entry] of [[client, 'client.ts'], [provider, 'provider.ts'], [member, 'member.ts']]) {
     const result = await Bun.build({
         target: 'browser', format: 'iife', entrypoints: [join(import.meta.dir, entry)],
-        define: { __CONNECT_LAB_STUN__: JSON.stringify(native.network.stun[0]),
+        define: { __CONNECT_LAB_SINGLE_PAGE__: JSON.stringify(!!preview), __CONNECT_LAB_STUN__: JSON.stringify(native.network.stun[0]),
             __CONNECT_LAB_LOGIN__: JSON.stringify(url(login)), __CONNECT_LAB_COMPANION__: JSON.stringify(url(client)) }
     });
     if (!result.success) throw new AggregateError(result.logs, 'Failed to build lab');
@@ -159,6 +169,6 @@ for (const [host, entry] of [[client, 'client.ts'], [provider, 'provider.ts'], [
     if (host === client && /demo-only-123|unrelated-demo-password|provider-only-demo-field|KdbxFillSource|openDemoVault/.test(script)) {
         throw Error('Unexpected vault code in client');
     }
-    builds.set(host, script);
+    builds.set(host, preview ? script.replaceAll(betaOrigin, url(login)) : script);
 }
-console.log(JSON.stringify({ login: url(login), client: url(client), provider: url(provider), member: url(member), hosts }));
+console.log(JSON.stringify({ login: url(login), demo: preview && url(login) + preview.path, client: url(client), provider: url(provider), member: url(member), hosts }));

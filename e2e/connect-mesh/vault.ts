@@ -3,6 +3,7 @@
 import { Consts, Credentials, CryptoEngine, Kdbx, ProtectedValue } from '../../core/db';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 
+declare const __CONNECT_LAB_SINGLE_PAGE__: boolean;
 const account = 'demo@example.test';
 
 export async function openDemoVault(origin: string): Promise<Kdbx> {
@@ -31,7 +32,8 @@ export async function openDemoVault(origin: string): Promise<Kdbx> {
     }
     const entry = source.createEntry(source.createGroup(root, 'Logins'));
     entry.fields.set('Title', 'Demo login');
-    entry.fields.set('URL', origin + '/login');
+    const preview = typeof __CONNECT_LAB_SINGLE_PAGE__ !== 'undefined' && __CONNECT_LAB_SINGLE_PAGE__;
+    entry.fields.set('URL', origin + (preview ? '/connect/demo.html' : '/login'));
     entry.fields.set('UserName', account);
     entry.fields.set('Password', ProtectedValue.fromString('demo-only-123'));
     entry.fields.set('Private field', ProtectedValue.fromString('provider-only-demo-field'));
