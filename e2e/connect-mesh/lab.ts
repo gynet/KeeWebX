@@ -65,9 +65,10 @@ function page(host: string, path: string): string {
         No database sync or backups.</p>`;
     return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title} · KeeWebX</title>
     <link rel="stylesheet" href="/lab.css">
+    ${host === client ? '<script defer src="/bundle.js"></script>' : ''}
     <body><main><header>KeeWebX Connect · Local lab</header><h1>${title}</h1>
     <small>Synthetic data only. Never enter a real password.</small>
-    ${scope}${content}</main>${host === login ? '' : '<script src="/bundle.js"></script>'}</body></html>`;
+    ${scope}${content}</main>${host === provider || host === member ? '<script src="/bundle.js"></script>' : ''}</body></html>`;
 }
 
 // Native endpoints and browsers share only local signaling. No application

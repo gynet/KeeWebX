@@ -217,6 +217,8 @@ async function main() {
             }
             await switchTo(app);
             await driver.close();
+            // Marionette needs a live browsing context before newWindow.
+            await switchTo(form);
         }
 
         // All three trusted contexts are real browser pages. The local native

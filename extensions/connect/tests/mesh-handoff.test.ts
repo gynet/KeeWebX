@@ -154,12 +154,15 @@ test('the isolated popup consumes a matching ticket once even with concurrent me
     const proof = crypto.randomUUID();
     const until = Date.now() + 30_000;
     const accepted: unknown[] = [];
-    const opener = { closed: false, postMessage() {} };
+    const announcements: unknown[] = [];
+    const opener = { closed: false, postMessage(data: unknown) { announcements.push(data); } };
+    let loaded!: (event: object) => void;
     let message!: (event: object) => void;
     let consumed = 0;
     const browser = {
         opener, isSecureContext: true,
         addEventListener(name: string, listener: (event: object) => void) {
+            if (name === 'load') loaded = listener;
             if (name === 'message') message = listener;
         },
         postMessage(data: unknown, origin: string, ports: unknown[]) {
@@ -172,8 +175,11 @@ test('the isolated popup consumes a matching ticket once even with concurrent me
         async setValue() { throw Error('Unexpected ticket creation'); },
         async deleteValue() { consumed++; }
     };
-    runInNewContext(script, { window: browser, GM, GM_info: { injectInto: 'content' },
+    runInNewContext(script, { window: browser, document: { readyState: 'interactive' }, GM, GM_info: { injectInto: 'content' },
         URL, location: new URL(companion), AbortController, setTimeout, clearTimeout });
+    expect(announcements).toEqual([]);
+    loaded({});
+    expect(announcements).toEqual(['kwx-lab/2/ready']);
     const data = { kind: 'kwx-lab/2/attach', id, proof };
     const send = (changes = {}) => message({ isTrusted: true, source: opener, origin: login, ports: [1], data, ...changes });
     send({ isTrusted: false });

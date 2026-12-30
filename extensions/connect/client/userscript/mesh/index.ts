@@ -41,8 +41,15 @@ function receiveTicket() {
         }
         stop();
     }
-    window.addEventListener('message', event => { void receive(event).catch(stop); }, { signal });
-    opener.postMessage(ready, login);
+    // A script manager may run at "idle" while the deferred companion bundle
+    // is still in flight. The MessagePort is transferable only once.
+    const announce = () => {
+        if (!current()) return stop();
+        window.addEventListener('message', event => { void receive(event).catch(stop); }, { signal });
+        opener.postMessage(ready, login);
+    };
+    if (document.readyState === 'complete') announce();
+    else window.addEventListener('load', announce, { once: true, signal });
 }
 
 function safeForm(target: Targets, user = '', password = '') {

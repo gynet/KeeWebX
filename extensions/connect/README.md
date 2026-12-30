@@ -38,18 +38,17 @@ never starts device sync or joins a network. No extra Marketplace package is req
 The settings panel checks Mesh 0.2.0 or later, its identity, transport and membership
 capabilities, and this device's saved membership. If the profile cannot be read, access stays
 blocked until a successful check. Bringing the window back into focus retries a failed check.
-Joining Mesh does not authorize a password request. The experimental fill flow remains confined
-to the lab.
+Joining Mesh does not authorize a password request. The [separate Userscript Beta](../../scripts/connect-beta) requires an opt-in Web build,
+the two dedicated HTTPS test sites and a separate test Mesh. Use synthetic accounts only.
 
 Each provider binds a session to its own device's Mesh lifetime. Disabling Mesh, leaving the
 network or losing local permission cancels pending approvals on that device. Rejoining requires
 a fresh session. An offline owner does not interrupt an already authorized independent Member.
 Use the signed withdrawal flow to revoke a delegation on other devices.
 
-The [local browser lab](../../e2e/connect-mesh) uses three separate HTTPS origins. It exercises
+The [local browser lab](../../e2e/connect-mesh) uses four separate HTTPS origins. It exercises
 Mesh pairing over WebRTC and a synthetic encrypted KDBX 4 database. Keep real credentials and
-personal Mesh profiles out of the lab. The regular installers and Web App startup exclude this
-experiment.
+personal Mesh profiles out of the lab. The default Web build omits the approval panel and the regular installers keep their existing identities.
 
 ### Pair once per owner session
 
@@ -71,7 +70,8 @@ vault or closing the provider ends the direct session. Pair again for a fresh di
 The prototype also supports [one delegated fill](../../shared/connect#live-member-approval).
 While online, the owner selects one paired client, site, vault, forwarding node and Member.
 Both the client and the Member must be reachable during this setup. The owner can then go
-offline. Each authorization lasts at most 15 minutes and allows one attempt.
+offline. The protocol allows up to 15 minutes. The Beta App limits each authorization
+to two minutes and one attempt.
 
 The [Member](app/mesh/member.ts) needs the selected database unlocked, current read and
 forward permissions from its Vault Owner, and explicit local permission to serve this request.
@@ -79,8 +79,11 @@ The Member reviews the site and account and approves or denies the request. The 
 one login only after approval. If no eligible Member responds, the request ends. Headless
 cannot unlock the database, answer from backups or save a password for the next request.
 
-The local WebRTC test exercises this route through the App and companion APIs. The Firefox
-demo below still uses direct owner approval. The shipped App has no delegation settings yet.
+The Beta panel requires the same device to be Network Owner and Vault Owner and an
+accepted two-way share with the Member. A signed one-session permission never expands
+the underlying sync grant. Closing the owner panel ends its local session. Use **Revoke on
+Headless** and wait for acknowledgment to withdraw a pending delegation before expiry.
+The automated Firefox lab covers direct and delegated fills. Direct approval is lab-only.
 
 ### Approve each fill
 
@@ -91,7 +94,7 @@ profile to request one fill over Mesh.
 
 The [KDBX adapter](app/mesh/kdbx.ts) requires a unique eligible entry whose primary URL has the
 exact HTTPS origin, including any non-default port. A sibling domain, a subdomain or another
-port requires its own grant. The owner reviews the site and account before the adapter reads
+port requires its own grant. The approving device reviews the site and account before the adapter reads
 the protected password. The companion passes only the approved username and password to the
 userscript over a private `MessagePort`. The script rechecks the original form, destination and
 account before writing and never submits the form.

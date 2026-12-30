@@ -1,7 +1,7 @@
 # Connect Mesh local prototype
 
 Pair a restricted Connect client, approve one login from an encrypted KDBX 4 vault and fill a
-test form. The lab runs on three separate loopback HTTPS origins in a disposable Firefox profile.
+test form. The lab runs on four separate loopback HTTPS origins in a disposable Firefox profile.
 All accounts are synthetic. Keep real credentials, browser profiles and Mesh invitations out of
 this lab. The regular Connect installers and Web App startup exclude this experiment.
 
@@ -28,11 +28,13 @@ KX_GECKODRIVER=/path/to/geckodriver \
 bun run test:e2e:connect-mesh
 ```
 
-Firefox resolves three reserved `.test` hosts to loopback, accepts a temporary local certificate in
+Firefox resolves four reserved `.test` hosts to loopback, accepts a temporary local certificate in
 the test profile, blocks external HTTP traffic with a dead proxy and installs the script through
 the manager's own confirmation UI. Discovery uses a local WebSocket implementing a small subset
-of the Nostr relay protocol. The server has no enrollment endpoint. Both pairing and filling use
-real WebRTC data channels, signed sessions and the shared P2P implementation.
+of the Nostr relay protocol. Same-origin fixture endpoints prepare temporary test-device introductions
+and signed network and vault state. Each endpoint keeps its own private keys. Actual
+Connect pairing, grants, approval, revocation and filling use real WebRTC data channels
+and signed sessions. An isolated native Headless service handles delegated requests.
 
 ## Try the flow
 
@@ -74,7 +76,14 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
   the paired profile across requests. It exercises consent, refusal, cross-origin form actions,
   navigation, input replacement, account substitution, entry edits, revocation, lock and a change
   to the persisted network while approval is pending. It checks actual field values separately
-  from delivery receipts. The last case stages a network exit in the disposable store.
+  from delivery receipts. Direct approval ends with a network exit in the disposable store.
+* The delegated run opens the Member on a separate origin, closes the owner tab after
+  grant delivery and checks the Headless query and forward counts. Approval fills both
+  fields once. A second attempt must not reach Headless. Denial and owner revocation
+  during an open prompt both leave the form empty. Use `node e2e/connect-mesh/firefox.cjs
+  --delegated` with the same environment to isolate this flow. The browser fixtures
+  exercise the App approval APIs with a synthetic vault and test controls. The opt-in
+  [hosted Beta UI](../../scripts/connect-beta) has separate adapter and settings tests.
 * The userscript requires content-world execution and a user gesture. A short-lived ticket
   authenticates the handoff. Only the companion origin stores the private profile. The script
   receives the approved username and password through a private MessagePort.
@@ -82,4 +91,4 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
 The browser, manager, installed script, companion and provider must be trusted. A signature
 authenticates a peer key. It cannot attest to an active tab. Scripts on the receiving website can
 read filled values, and revocation cannot recall a delivered password. The lab does not test
-real credentials, external relays, separate physical devices, other managers or the delegated route in Firefox.
+real credentials, external relays, separate physical devices, other managers or the hosted Beta deployment.
