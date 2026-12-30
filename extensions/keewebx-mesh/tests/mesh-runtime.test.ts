@@ -1934,6 +1934,43 @@ test('one fresh proof after a paused receipt, never after a newer read or withdr
     } finally { detach(); }
 });
 
+test('a replaced Headless link cannot defer a new read or overwrite its receipt', async () => {
+    using clock = deadlineClock();
+    streaming = true;
+    installed = [{ ...device, kind: 'headless', roster: true }];
+    const sync = profile([]);
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const peers = sync.peerSessions;
+        const file = files[0];
+        const grants = records.get(file.id)!.copyGrants!;
+        const { id, key } = grants[0];
+        const old = catalogs[0];
+        ready(old.hooks);
+        const defer = old.hooks.reading!(id, file)!;
+        peers.track(file, grants);
+        peers.restart(key);
+        clock.advance(2000);
+        await waitForCatalog(2);
+
+        const live = catalogs[1];
+        ready(live.hooks);
+        live.hooks.reading!(id, file);
+        const head = nonce();
+        live.hooks.stored!(file, head);
+        defer('request');
+        defer('receipt');
+        old.hooks.stored!(file, nonce());
+        peers.savedVersion(file);
+        expect(peers.confirmed(key, file, head)).toBe(true);
+        expect(old.withdraw).not.toHaveBeenCalled();
+        expect(live.withdraw).not.toHaveBeenCalled();
+        expect(live.refresh).not.toHaveBeenCalled();
+        expect(live.stop).not.toHaveBeenCalled();
+    } finally { detach(); }
+});
+
 test('a brief tab switch retains the authenticated node, its backup and other discovery in progress', async () => {
     using clock = deadlineClock();
     streaming = true;

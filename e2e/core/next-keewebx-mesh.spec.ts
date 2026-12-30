@@ -1453,6 +1453,7 @@ test('three profiles reconnect, protect an active draft and stop one sync on bot
         await expect(summary).toHaveAttribute('title', 'Mesh · 2 of 2 confirmed');
         const overview = await openVaultReceipts(laptop);
         await expect(overview.locator('.vault-device-row[data-receipt="confirmed"]')).toHaveCount(2);
+        await closeVaultReceipts(laptop);
         await contexts[2].setOffline(true);
         await expect(vaultSummary(tablet)).toHaveAttribute('title', 'Mesh · Waiting for device');
         await row(tablet, 'Travel Transit').click();
@@ -1466,6 +1467,7 @@ test('three profiles reconnect, protect an active draft and stop one sync on bot
         await edit(phone, 'Travel Maps', 'Hiking maps');
         await expect(row(laptop, 'Hiking maps')).toBeVisible({ timeout: 25000 });
         await expect(summary).toHaveAttribute('title', 'Mesh · 1 of 2 confirmed', { timeout: 10000 });
+        await openVaultReceipts(laptop);
         await expect(overview.locator('.vault-device-row[data-receipt="confirmed"]')).toHaveCount(1);
         await expect(overview.locator('time[title^="Last confirmed"]')).toHaveCount(2);
         await closeVaultReceipts(laptop);

@@ -258,6 +258,9 @@ test('members exchange a durable edit across Headless restarts while both owners
             return client.replies.shift()!;
         }
         expect((await request(['member-hello'])).fields).toEqual(['member-ready']);
+        // Membership and the first vault list arrive independently. Even a
+        // member without grants must receive an explicit empty list.
+        await service.pump(() => client.lists.length > 0);
         if (backup) await service.pump(session.confirmed);
         return { ...client, request };
     }

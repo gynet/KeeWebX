@@ -88,7 +88,7 @@ test('a closed vault with a copy grant keeps devices available but cannot be off
 
 // Use the authenticated catalog and actual encrypted KDBX. Only discovery
 // and the browser profile are simulated. The node never needs the password.
-test.each(['request', 'receipt'] as const)('a busy vault during a Headless %s recovers on the same connection', async phase => {
+test.each(['request', 'receipt', 'grant update'] as const)('a busy vault during a Headless %s recovers on the same connection', async phase => {
     const { PeerCatalogs } = await import('../peer-catalogs');
     const { VaultReports } = await import('../vault-reports');
     const { file, model, device, id } = await sharedFixture();
@@ -102,6 +102,15 @@ test.each(['request', 'receipt'] as const)('a busy vault during a Headless %s re
     const wire = link();
     const sessions = new PeerCatalogs(() => {}, () => {}, async () => {},
         new VaultReports(async () => [], () => {}, () => false));
+    // Delay only the access update that follows a storage receipt.
+    const accessSent = Promise.withResolvers<void>();
+    const backedUp = mock(() => accessSent.promise);
+    if (phase === 'grant update') {
+        sessions.offlineVaults.session = () => ({
+            events: { ready() {}, async message() {}, closed() {} },
+            rosterSent() {}, backedUp
+        });
+    }
     let listing: CatalogState = { ready: false, available: [] };
     const fresh: Offer[] = [];
     const received: { offer: Offer; bytes: ArrayBuffer }[] = [];
@@ -123,12 +132,18 @@ test.each(['request', 'receipt'] as const)('a busy vault during a Headless %s re
         expect(sessions.status(mini.key)).toBe('online');
         expect(listing.available).toHaveLength(1);
         await backup.request(listing.available[0]);
-        if (phase === 'receipt') {
+        if (phase !== 'request') {
             await wire.drain();
             const [item] = received;
             await backup.confirm(item.offer, item.bytes);
         }
+        if (phase === 'grant update') {
+            await wire.drain();
+            expect(backedUp).toHaveBeenCalledTimes(1);
+            expect(sessions.confirmed(mini.key, file, head)).toBe(false);
+        }
         draft = file.id;
+        accessSent.resolve();
         await wire.drain();
         // A cancellation stops the host read synchronously. Its signed
         // withdrawal can still be in flight after the read returns.

@@ -396,3 +396,21 @@ test('a denied early refresh retains the regular deadline and a stopped listener
     expect(interrupted).toHaveBeenCalledTimes(1);
     expect(jest.getTimerCount()).toBe(0);
 });
+
+test('detached catalog callbacks retain their session and interrupt even if a timeout listener throws', () => {
+    const closed = mock(() => {});
+    const session = peerSession(network, {
+        recovery: { silentAttempts: 0 },
+        timeout() { throw Error('listener failure'); }
+    }, closed);
+    const { watchDiscovery, negotiating, listed, stop } = session;
+    watchDiscovery();
+    negotiating();
+    expect(session.waitingForPeer).toBe(false);
+    setSystemTime(Date.now() + 45_000);
+    expect(() => listed()).toThrow('listener failure');
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(session.ready).toBe(false);
+    stop();
+    expect(jest.getTimerCount()).toBe(0);
+});

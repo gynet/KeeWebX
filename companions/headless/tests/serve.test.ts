@@ -1,4 +1,5 @@
 import { expect, jest, test } from 'bun:test';
+import { getEventListeners } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -243,6 +244,36 @@ test('a network change restarts stale discovery immediately but probes an establ
         expect(server.logs).toEqual(['Peer online.']);
         expect(server.endpoints).toHaveLength(3);
     } finally { await server.stop(); }
+});
+
+test('replacing a peer session retires only its own listeners and ignores late events', async () => {
+    const connectivity = new EventTarget();
+    const listeners = () => getEventListeners(connectivity, 'change');
+    const events: string[] = [];
+    const first = await fixture({ connectivity, ping: async () => 8, diagnostic: event => events.push(event) });
+    const second = await fixture({ connectivity });
+    try {
+        await Promise.all([first.listening, second.listening]);
+        const stale = first.endpoints[0];
+        const disconnect = await first.connect([], async () => { throw Error('unexpected read'); });
+        expect(listeners()).toHaveLength(2);
+        disconnect();
+        await first.connect([], async () => { throw Error('unexpected read'); });
+        expect(listeners()).toHaveLength(2);
+        stale.events.closed();
+        connectivity.dispatchEvent(new Event('change'));
+        await first.pump(() => events.includes('heartbeat.ack'));
+        expect(first.logs).toEqual(['Peer online.', 'Peer offline.', 'Peer online.']);
+        await second.pump(() => second.endpoints.length === 2);
+        expect(second.endpoints[0].closed).toBe(true);
+        expect(first.endpoints).toHaveLength(4);
+    } finally {
+        try {
+            await first.stop();
+            expect(listeners()).toHaveLength(1);
+        } finally { await second.stop(); }
+    }
+    expect(listeners()).toHaveLength(0);
 });
 
 test('a wake or network change interrupts capped backoff and resets the retry delay', async () => {

@@ -80,3 +80,20 @@ for (const outcome of ['reply', 'rejection']) {
         } finally { monitor.stop(); }
     });
 }
+
+test('detached controls cancel queued work and handle a synchronous probe failure once', async () => {
+    const ping = mock(() => { throw Error('disconnected'); });
+    const lost = mock(() => {});
+    const events: HeartbeatEvent[] = [];
+    const { probe, pause, stop } = heartbeat(ping, lost, event => events.push(event));
+    probe();
+    pause();
+    probe();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(ping).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['sent', 'sent', 'failed']);
+    expect(lost).toHaveBeenCalledTimes(1);
+    probe();
+    stop();
+    expect(jest.getTimerCount()).toBe(0);
+});
