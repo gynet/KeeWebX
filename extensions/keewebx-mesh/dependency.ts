@@ -3,6 +3,7 @@ import type { SyncDependencyState } from 'app/extension-host/sync-contribution';
 const readTimeout = 5000;
 const inactive = Object.freeze({ enabled: false, joined: false });
 const detached = Object.freeze({ enabled: true, joined: false });
+const unavailable = Object.freeze({ ...detached, unavailable: true });
 const checking = Object.freeze({ ...detached, checking: true });
 
 /** A profile generation can be observed by multiple consumers. It conveys
@@ -24,12 +25,16 @@ export class MeshDependency {
 
     subscribe(observer: () => void) {
         this.observers.add(observer);
-        if (this.observers.size === 1) this.refresh();
+        if (this.observers.size === 1 || this.state.unavailable) this.refresh();
         else observer();
         return () => {
             this.observers.delete(observer);
             if (!this.observers.size) this.refresh();
         };
+    }
+
+    retryUnavailable() {
+        if (this.state.unavailable) this.refresh();
     }
 
     /** Called on permission or profile changes, never on heartbeat or presence updates. */
@@ -44,23 +49,24 @@ export class MeshDependency {
         this.notify();
         if (this.state !== checking || generation !== this.generation) return;
         const start = Date.now();
-        const finish = (joined: boolean) => {
+        const finish = (joined?: boolean) => {
             if (this.state !== checking || generation !== this.generation) return;
             clearTimeout(this.timeout);
             // After suspension an overdue IndexedDB result can precede its timer.
             const elapsed = Date.now() - start;
             if (!this.enabled()) this.state = inactive;
-            else if (joined === true && elapsed >= 0 && elapsed < readTimeout) {
+            else if (typeof joined !== 'boolean' || elapsed < 0 || elapsed >= readTimeout) this.state = unavailable;
+            else if (joined) {
                 this.lease = new AbortController();
                 this.state = Object.freeze({ enabled: true, joined: true, signal: this.lease.signal });
             } else this.state = detached;
             this.notify();
         };
-        this.timeout = setTimeout(() => finish(false), readTimeout);
+        this.timeout = setTimeout(() => finish(), readTimeout);
         // Setup and roster notifications can occur in the same commit.
-        queueMicrotask(() => {
-            if (generation === this.generation && this.enabled()) void this.joined().then(finish, () => finish(false));
-        });
+        void Promise.resolve().then(() => {
+            if (generation === this.generation && this.enabled()) return this.joined();
+        }).then(finish, () => finish());
     }
 
     private notify() {

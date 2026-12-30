@@ -8,16 +8,13 @@ import { checkLocalFileChange, meshSelection, PauseVaultSync } from './vault-syn
 import { MeshNotice, VaultDeviceStatus } from './vault-status';
 import { MeshConflicts } from './conflicts';
 import { LegacyDeviceSyncEntry } from './legacy-entry';
-import manifest from './package.json';
+import { meshExtension } from './descriptor';
 
 // Resolve the panel synchronously on first use. Standalone HTML cannot fetch chunks.
 declare function require(module: './settings'): typeof import('./settings');
 export const createContribution = (bindSelection: BindSyncSelection) => ({
     apiVersion: 1,
-    extension: {
-        id: 'core.mesh', name: 'Mesh', kind: 'sync', packageVersion: manifest.version,
-        provides: ['mesh.identity', 'mesh.transport', 'mesh.membership']
-    },
+    extension: meshExtension,
     icon: 'sync-alt',
     listingTitle: 'Mesh (Beta)',
     presentation: 'page',

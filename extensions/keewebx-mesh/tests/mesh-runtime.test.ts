@@ -299,6 +299,28 @@ test('dependency readiness follows the local profile, independently of peer pres
     } finally { stop(); detach(); }
 });
 
+test('focus retries an unavailable membership once and preserves a healthy lease', async () => {
+    installed = [];
+    hasMeshMembership.mockRejectedValueOnce(Error('storage unavailable'));
+    const sync = profile();
+    const detach = sync.attach();
+    const stop = sync.dependency.subscribe(() => {});
+    try {
+        await settleDependency();
+        expect(sync.dependency.read()).toEqual({ enabled: true, joined: false, unavailable: true });
+        browser.dispatchEvent(new Event('focus'));
+        browser.dispatchEvent(new Event('focus'));
+        expect(sync.dependency.read().checking).toBe(true);
+        await settleDependency();
+        const restored = sync.dependency.read().signal!;
+        expect(restored.aborted).toBe(false);
+        browser.dispatchEvent(new Event('focus'));
+        await settleDependency();
+        expect(sync.dependency.read().signal).toBe(restored);
+        expect(hasMeshMembership).toHaveBeenCalledTimes(2);
+    } finally { stop(); detach(); }
+});
+
 test('leaving synchronously cancels dependency jobs and a new join never revives an old lease', async () => {
     installed = [];
     const sync = profile();

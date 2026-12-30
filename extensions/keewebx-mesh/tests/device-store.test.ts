@@ -372,6 +372,13 @@ test('dependency readiness reads only committed modern membership and never adop
     }
 });
 
+test('a corrupt membership marker rejects the read instead of suggesting a new network', async () => {
+    const db = profile();
+    Object.assign(db.join('member', owner.key), { revision: -1 });
+    await expect(hasMeshMembership()).rejects.toThrow('invalid membership');
+    expect(db.writes()).toBe(0);
+});
+
 test('the deprecated shortcut only appears for an existing legacy directory and never writes', async () => {
     const fresh = profile();
     expect(await hasLegacyLinks()).toBe(false);

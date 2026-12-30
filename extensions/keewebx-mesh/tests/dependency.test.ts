@@ -47,7 +47,7 @@ test('one private membership read feeds several observers until the last one det
     expect(dependency.read().signal).toBeUndefined();
 });
 
-test('a failed or timed-out profile read never grants readiness', async () => {
+test('a failed or timed-out profile read reports unavailable, never detached', async () => {
     using clock = deadlineClock();
     let complete!: (joined: boolean) => void;
     const read = mock(() => new Promise<boolean>(resolve => { complete = resolve; }));
@@ -56,7 +56,7 @@ test('a failed or timed-out profile read never grants readiness', async () => {
     const stop = dependency.subscribe(() => {});
     try {
         await settle();
-        expect(dependency.read().joined).toBe(false);
+        expect(dependency.read()).toEqual({ enabled: true, joined: false, unavailable: true });
         dependency.refresh();
         await settle();
         expect(dependency.read().checking).toBe(true);
@@ -64,9 +64,33 @@ test('a failed or timed-out profile read never grants readiness', async () => {
             advance(5000);
             complete(true);
             await settle();
-            expect(dependency.read()).toEqual({ enabled: true, joined: false });
+            expect(dependency.read()).toEqual({ enabled: true, joined: false, unavailable: true });
             dependency.refresh();
             await settle();
         }
+    } finally { stop(); }
+});
+
+test('malformed results stay unavailable until an explicit retry or a panel opens', async () => {
+    using clock = deadlineClock();
+    const read = mock(async () => false);
+    read.mockResolvedValueOnce('joined' as unknown as boolean);
+    const dependency = new MeshDependency(() => true, read);
+    const stop = dependency.subscribe(() => {});
+    try {
+        await settle();
+        expect(dependency.read()).toEqual({ enabled: true, joined: false, unavailable: true });
+        clock.advance(60000);
+        await settle();
+        expect(read).toHaveBeenCalledTimes(1);
+        const panel = dependency.subscribe(() => {});
+        try {
+            expect(dependency.read().checking).toBe(true);
+            await settle();
+            expect(dependency.read()).toEqual({ enabled: true, joined: false });
+            dependency.retryUnavailable();
+            await settle();
+            expect(read).toHaveBeenCalledTimes(2);
+        } finally { panel(); }
     } finally { stop(); }
 });

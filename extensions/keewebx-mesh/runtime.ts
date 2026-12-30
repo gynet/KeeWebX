@@ -1286,6 +1286,7 @@ class Runtime {
                 this.notify();
                 return;
             }
+            if (event.type === 'focus') this.dependency.retryUnavailable();
             if (this.switching) {
                 // Background timers can be deferred until after visibilitychange.
                 const elapsed = Date.now() - this.switching.since;
