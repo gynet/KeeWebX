@@ -26,7 +26,12 @@ export async function createConnectFixture() {
         const installed = await receiveRoster(pin, node.key, owner, [owner], undefined, rosterMessage(published, node));
         const member = installed?.devices.find(device => device.key === browser.key);
         if (!installed || !member || member.kind !== 'mobile') throw Error('Missing browser introduction');
-        return { local, owner, issuer, roster: installed.roster, node, member, approver, current,
+        const browserOwner = { ...pin, key: issuer.publicKey, secret: browser.secret };
+        const admitted = await receiveRoster(pin, browser.key, browserOwner, [browserOwner], undefined,
+            rosterMessage(published, browser));
+        const memberNode = admitted?.devices.find(device => device.key === node.key);
+        if (!memberNode || memberNode.secret !== member.secret) throw Error('Missing reciprocal node introduction');
+        return { local, owner, issuer, browser, memberNode, roster: installed.roster, node, member, approver, current,
             close, [Symbol.dispose]: close, unpair: remove };
     } catch (error) {
         close();

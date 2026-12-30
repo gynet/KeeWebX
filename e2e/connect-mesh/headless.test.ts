@@ -1,0 +1,198 @@
+import { expect, spyOn, test } from 'bun:test';
+import { ConnectQueryService } from '../../companions/headless/src/connect-query';
+import { createConnectFixture } from '../../companions/headless/tests/connect-fixture';
+import { ProtectedValue } from '../../core/db';
+import { withdrawDelegation } from '../../extensions/connect/app/mesh/delegation';
+import { serveUnlockedMember } from '../../extensions/connect/app/mesh/member';
+import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
+import { joinConnect, requestMemberFill, type ClientNetwork } from '../../shared/connect/src/mesh/client';
+import { approvalRoute, controlRoute, sendControl } from '../../shared/connect/src/mesh/provider';
+import { wire } from '../../shared/connect/tests/pair-wire';
+import { nonce } from '../../shared/crypto/src';
+import { joinDeviceNetwork, readDeviceNetwork } from '../../shared/mesh/src/device-network';
+import { loopback } from './loopback';
+import { editDemoVault, openDemoVault } from './vault';
+
+const origin = 'https://login.keewebx.test:8443';
+const login = { username: 'demo@example.test', password: 'demo-only-123' };
+
+async function scenario(options?: ClientNetwork) {
+    const f = await createConnectFixture();
+    const bus = wire();
+    const channel = options ?? { transport: bus.transport, network: { relays: [], stun: [] } };
+    const { network, transport } = channel;
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    const ownerLife = new AbortController();
+    const dispose = () => { lifetime.abort(); ownerLife.abort(); f.close(); };
+    try {
+        const { networkId, ownerKey, signature: rosterSignature } = f.roster;
+        const vaultId = nonce();
+        const directory = {
+            network: joinDeviceNetwork(readDeviceNetwork(undefined), networkId, ownerKey, 'owner'),
+            devices: [f.node, f.browser]
+        };
+        const service = await ConnectQueryService.start({
+            ...channel, local: f.local, owner: f.owner, roster: f.roster, current: f.current,
+            devices: [f.owner, f.member], signal
+        });
+        const [ownerDb, db] = await Promise.all([openDemoVault(origin), openDemoVault(origin)]);
+        const owner = new ConnectVaultOwner({
+            ...channel, identity: f.issuer, signal: ownerLife.signal, database: () => ownerDb,
+            directory: () => directory, async verifyDirectory() {},
+            async confirm() { throw Error('Unexpected owner fill'); }
+        });
+        let invite!: (text: string) => void;
+        const invitation = new Promise<string>(resolve => { invite = resolve; });
+        const codes: string[] = [];
+        const confirm = async (code: string) => { codes.push(code); return true; };
+        const [client, profile] = await Promise.all([
+            owner.invite(origin, { invite, confirm }, signal),
+            invitation.then(text => joinConnect({ ...channel, origin, invitation: text, confirm, signal }))
+        ]);
+        expect(codes).toHaveLength(2);
+        expect(codes[0]).toBe(codes[1]);
+        expect(client.role).toBe('connect');
+        expect(f.roster.members.some(m => m.key === client.clientKey)).toBe(false);
+        const target = { nodeKey: f.node.key, memberKey: f.browser.key, rosterSignature, vaultId };
+        const policy = { target, nodeSecret: f.node.secret, ttlMs: 120_000,
+            authorized: () => true, confirm: async () => true };
+        await expect(owner.delegate(client, { ...policy, authorized: () => false }, signal)).rejects.toThrow();
+        const grant = await owner.delegate(client, policy, signal);
+        const ownerOffline = () => ownerLife.abort();
+        const route = await approvalRoute(network, grant, f.memberNode.secret);
+        const prompts: string[] = [];
+        const state = {
+            unlocked: true, authorized: true, persisted: true, decide: async (_active: AbortSignal) => true
+        };
+        const secrets = [...db.getDefaultGroup().allEntries()].flatMap(entry =>
+            [...entry.fields.values()].filter((v): v is ProtectedValue => v instanceof ProtectedValue));
+        const reads = secrets.map(value => spyOn(value, 'getBinary'));
+        // Only trusted host code handles the signed scope. Neither side gets the other's pairing secret.
+        const serve = () => serveUnlockedMember({
+            transport, identity: f.approver, peerKey: f.memberNode.key, signal, route, current: () => true
+        }, grant, origin, {
+            networkId, ownerKey, vaultId, rosterSignature, database: () => state.unlocked ? db : undefined,
+            authorized: scope => state.authorized && scope.id === grant.id,
+            async verifyAccess() { if (!state.persisted) throw Error('Vault permission revoked'); },
+            async confirm(request, pin, active) {
+                prompts.push(request.origin);
+                if (request.peerKey !== client.clientKey || pin.account !== login.username) throw Error('Wrong approval');
+                return state.decide(active);
+            }
+        });
+        const request = (site = origin, abort = signal) => requestMemberFill(channel, profile, grant, site, abort);
+        const control = { ...channel, identity: f.issuer, signal, current: () => true };
+        const replay = async () => sendControl({
+            ...control, peerKey: f.node.key, route: await controlRoute(network, networkId, ownerKey, f.node.key, f.node.secret)
+        }, { op: 'authorize', grant });
+        return {
+            prompts, ownerOffline, state, bus, request, serve, replay, grant, service,
+            revoke: () => owner.revokeDelegated(client, signal),
+            withdraw: () => withdrawDelegation(control, grant, f.node.secret),
+            edit: () => editDemoVault(db), unpair: f.unpair,
+            reads: () => reads.reduce((count, read) => count + read.mock.calls.length, 0),
+            close() {
+                service.close();
+                for (const read of reads) read.mockRestore();
+                dispose();
+            }
+        };
+    } catch (error) {
+        dispose();
+        throw error;
+    }
+}
+
+test('native WebRTC through Headless reaches a second unlocked KDBX while the owner is offline', async () => {
+    const channel = await loopback();
+    try {
+        const s = await scenario(channel);
+        try {
+            s.ownerOffline();
+            const [result] = await Promise.all([s.request(), s.serve()]);
+            expect(result).toEqual(login);
+            expect(s.prompts).toEqual([origin]);
+            expect(s.reads()).toBe(1);
+        } finally { s.close(); }
+    } finally { await channel.close(); }
+}, 90_000);
+
+test('denial consumes the grant and owner reconnect cannot re-install the spent authorization', async () => {
+    const s = await scenario();
+    try {
+        s.ownerOffline();
+        s.state.decide = async () => false;
+        const [result] = await Promise.all([s.request(), s.serve()]);
+        expect(result).toBeNull();
+        expect(s.reads()).toBe(0);
+        expect(s.prompts).toEqual([origin]);
+        await expect(s.replay()).rejects.toThrow();
+    } finally { s.close(); }
+}, 15_000);
+
+for (const action of ['lock', 'revoke locally', 'lose persisted permission', 'edit', 'unpair Headless',
+    'revoke from a reconnected owner', 'disconnect client', 'replace roster']) {
+    test(action + ' while the prompt is open prevents delivery and password access', async () => {
+        const s = await scenario();
+        try {
+            s.ownerOffline();
+            const client = new AbortController();
+            let withdrawal: Promise<void> | undefined;
+            s.state.decide = async active => {
+                switch (action) {
+                    case 'lock': s.state.unlocked = false; break;
+                    case 'revoke locally': s.state.authorized = false; break;
+                    case 'lose persisted permission': s.state.persisted = false; break;
+                    case 'edit': s.edit(); break;
+                    case 'unpair Headless': await s.unpair(); break;
+                    case 'revoke from a reconnected owner': withdrawal = s.withdraw(); await withdrawal; break;
+                    case 'disconnect client': client.abort(); break;
+                    case 'replace roster': s.service.close(); break;
+                }
+                if (['revoke from a reconnected owner', 'disconnect client', 'replace roster'].includes(action)) {
+                    if (!active.aborted) await new Promise<void>(resolve =>
+                        active.addEventListener('abort', () => resolve(), { once: true }));
+                }
+                return true;
+            };
+            const [result] = await Promise.allSettled([s.request(origin, client.signal), s.serve()]);
+            expect(result.status === 'rejected' || result.value === null).toBe(true);
+            expect(s.prompts).toEqual([origin]);
+            if (action === 'revoke from a reconnected owner') {
+                expect(withdrawal).toBeDefined();
+                await withdrawal;
+            }
+            expect(s.reads()).toBe(0);
+        } finally { s.close(); }
+    }, 15_000);
+}
+
+test('owner cancels a live delegation before use and the same grant cannot be installed again', async () => {
+    const s = await scenario();
+    try {
+        await s.revoke();
+        await expect(s.replay()).rejects.toThrow();
+        await expect(s.request(origin, AbortSignal.timeout(100))).rejects.toThrow();
+        expect(s.prompts).toHaveLength(0);
+        expect(s.reads()).toBe(0);
+    } finally { s.close(); }
+}, 15_000);
+
+test('a different port or subdomain never opens a query channel and locked providers cannot serve', async () => {
+    const s = await scenario();
+    try {
+        s.ownerOffline();
+        const count = s.bus.endpoints.length;
+        for (const site of ['https://sub.login.keewebx.test:8443', 'https://login.keewebx.test:8444']) {
+            await expect(s.request(site)).rejects.toThrow();
+        }
+        expect(s.bus.endpoints).toHaveLength(count);
+        s.state.unlocked = false;
+        await expect(s.serve()).rejects.toThrow();
+        await expect(s.request(origin, AbortSignal.timeout(250))).rejects.toThrow();
+        expect(s.bus.sent).toContain('query');
+        expect(s.prompts).toHaveLength(0);
+        expect(s.reads()).toBe(0);
+    } finally { s.close(); }
+}, 15_000);
