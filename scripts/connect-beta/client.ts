@@ -3,6 +3,8 @@ import { betaOrigin, fillDeadline, onDemoPage, requestDemo } from '../../extensi
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 
+declare const __CONNECT_STUN__: string[];
+
 const element = (id: string) => document.getElementById(id)!;
 const button = (id: string) => element(id) as HTMLButtonElement;
 const output = element('output');
@@ -136,7 +138,7 @@ class Demo {
 
 if (onDemoPage()) {
     new Demo({ transport: temporaryBrowserTransport(), network: {
-        relays: defaultDiscoveryRelays(), stun: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']
+        relays: defaultDiscoveryRelays(), stun: __CONNECT_STUN__
     } });
 } else {
     button('join').disabled = true;

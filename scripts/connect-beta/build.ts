@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
-import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
+import { defaultNetwork } from '../../extensions/keewebx-mesh/services';
 import { page } from './pages';
 
 async function clientBundle() {
     const result = await Bun.build({
         entrypoints: [join(import.meta.dir, 'client.ts')],
-        target: 'browser', format: 'iife', minify: true
+        target: 'browser', format: 'iife', minify: true,
+        define: { __CONNECT_STUN__: JSON.stringify(defaultNetwork().stun) }
     });
     if (!result.success || result.outputs.length !== 1) {
         throw new AggregateError(result.logs, 'Cannot build the Connect demo');
@@ -41,7 +42,7 @@ export async function buildBeta(directory: string) {
     if (/<\/style/i.test(styles)) throw Error('Unexpected HTML terminator in demo stylesheet');
     const policy = [
         "default-src 'none'", "base-uri 'none'", "form-action 'none'", 'img-src data:',
-        'style-src ' + hash(styles), 'script-src ' + hash(script), 'connect-src ' + defaultDiscoveryRelays().join(' ')
+        'style-src ' + hash(styles), 'script-src ' + hash(script), 'connect-src ' + defaultNetwork().relays.join(' ')
     ].join('; ');
     const html = page(policy, script, styles, 'data:image/svg+xml;base64,' + Buffer.from(icon).toString('base64'));
     await mkdir(join(output, 'connect'));

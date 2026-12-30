@@ -92,7 +92,7 @@ function emitConnectMeshBeta(compilation) {
             const bytes = fs.readFileSync(path.join(temp, file));
             compilation.emitAsset(asset, new webpack.sources.RawSource(bytes), { minimized: true });
         }
-        // Cloudflare serves these two files directly. A frame policy cannot be set in HTML.
+        // Static assets require an HTTP header for the frame policy.
         if (!compilation.getAsset('_headers')) {
             compilation.emitAsset('_headers', new webpack.sources.RawSource(`/connect/demo.html
   Cache-Control: no-store, no-transform

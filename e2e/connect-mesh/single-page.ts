@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildBeta } from '../../scripts/connect-beta/build';
 import { betaOrigin, betaDemo, betaVersion } from '../../extensions/connect/client/userscript/mesh/build';
-import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
+import { defaultNetwork } from '../../extensions/keewebx-mesh/services';
 
 const hash = (script: string) => 'sha256-' + createHash('sha256').update(script).digest('base64');
 
@@ -20,8 +20,7 @@ export async function singlePage(login: string, stun: string) {
         const html = await readFile(join(folder, path), 'utf8');
         const source = await readFile(join(folder, 'keewebx-connect-mesh-' + betaVersion + '.user.js'), 'utf8');
         const original = html.match(/<script>([\s\S]+)<\/script>/)?.[1];
-        const relays = defaultDiscoveryRelays();
-        const servers = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
+        const { relays, stun: servers } = defaultNetwork();
         if (!original || !original.includes(JSON.stringify(relays)) || !original.includes(JSON.stringify(servers)) ||
             !html.includes(hash(original)) || !html.includes('connect-src ' + relays.join(' '))) {
             throw Error('Unexpected Connect preview network or CSP');
