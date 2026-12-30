@@ -6,8 +6,12 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
     "./legacy": "./src/legacy/index.ts",
-    "./legacy/contract": "./src/legacy/contract.ts"
+    "./legacy/contract": "./src/legacy/contract.ts",
+    "./mesh": "./src/mesh/index.ts",
+    "./mesh/client": "./src/mesh/client.ts",
+    "./mesh/provider": "./src/mesh/provider.ts"
   },
   "dependencies": {
     "@keewebx/crypto": "workspace:*",

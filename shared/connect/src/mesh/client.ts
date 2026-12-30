@@ -1,0 +1,56 @@
+import { check, nonce } from '@keewebx/crypto';
+import { isMeshFillOrigin, readBody, readHeader, values, type MeshFillValues } from './protocol';
+import { FillSession, type MeshFillEndpoint } from './session';
+
+export { isMeshFillOrigin, type MeshFillValues } from './protocol';
+export type { MeshFillEndpoint } from './session';
+
+export interface MeshFillClient extends MeshFillEndpoint {
+    /** Exact canonical HTTPS origin obtained from the trusted browsing context. */
+    origin: string;
+}
+
+class Client extends FillSession<MeshFillValues | null> {
+    private readonly id = nonce();
+    private readonly origin: string;
+    private pending?: MeshFillValues | null;
+
+    constructor(options: MeshFillClient) {
+        super(options, 'client');
+        this.origin = options.origin;
+        check(isMeshFillOrigin(this.origin), 'invalid origin');
+        this.signal.addEventListener('abort', () => { this.pending = undefined; }, { once: true });
+    }
+
+    protected async ready() {
+        await this.send('request', this.id, [this.origin]);
+    }
+
+    protected async message(fields: string[], bytes?: ArrayBuffer) {
+        const { operation, id } = readHeader(fields);
+        check(id === this.id, 'wrong request');
+        if (this.pending !== undefined) {
+            check(operation === 'done' && !bytes, 'unconfirmed receipt');
+            this.finish(this.pending);
+            return;
+        }
+        let result: MeshFillValues | null = null;
+        if (operation === 'fill') {
+            const [origin, username, password] = readBody(bytes, 3);
+            check(origin === this.origin, 'wrong site');
+            result = values({ username, password });
+        } else {
+            check(operation === 'denied' && !bytes, 'unexpected response');
+        }
+        // Closing here can overtake the ACK on WebRTC. Do not release the response
+        // until the provider has verified our receipt and signed its final decision.
+        await this.send('ack', id);
+        this.guard();
+        this.pending = result;
+    }
+}
+
+/** Returns null for any denial. Recheck the document and form before using each field. */
+export async function requestMeshFill(options: MeshFillClient): Promise<MeshFillValues | null> {
+    return new Client(options).run();
+}
