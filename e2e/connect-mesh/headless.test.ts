@@ -5,8 +5,8 @@ import { ProtectedValue } from '../../core/db';
 import { withdrawDelegation } from '../../extensions/connect/app/mesh/delegation';
 import { serveUnlockedMember } from '../../extensions/connect/app/mesh/member';
 import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
-import { joinConnect, requestMemberFill, type ClientNetwork } from '../../shared/connect/src/mesh/client';
-import { approvalRoute, controlRoute, sendControl } from '../../shared/connect/src/mesh/provider';
+import { joinConnect, receiveClientGrant, requestMemberFill, type ClientNetwork } from '../../shared/connect/src/mesh/client';
+import { approvalRoute, controlRoute, receiveMemberGrant, sendControl } from '../../shared/connect/src/mesh/provider';
 import { wire } from '../../shared/connect/tests/pair-wire';
 import { nonce } from '../../shared/crypto/src';
 import { joinDeviceNetwork, readDeviceNetwork } from '../../shared/mesh/src/device-network';
@@ -55,12 +55,21 @@ async function scenario(options?: ClientNetwork) {
         expect(client.role).toBe('connect');
         expect(f.roster.members.some(m => m.key === client.clientKey)).toBe(false);
         const target = { nodeKey: f.node.key, memberKey: f.browser.key, rosterSignature, vaultId };
-        const policy = { target, nodeSecret: f.node.secret, ttlMs: 120_000,
+        const policy = { target, nodeSecret: f.node.secret, memberSecret: f.browser.secret, ttlMs: 120_000,
             authorized: () => true, confirm: async () => true };
         await expect(owner.delegate(client, { ...policy, authorized: () => false }, signal)).rejects.toThrow();
-        const grant = await owner.delegate(client, policy, signal);
+        const [grant, clientScope, memberScope] = await Promise.all([
+            owner.delegate(client, policy, signal),
+            receiveClientGrant(channel, profile, signal),
+            receiveMemberGrant({ ...channel, identity: f.approver, signal, current: () => true },
+                { networkId, ownerKey, nodeKey: f.memberNode.key, vaultId, rosterSignature },
+                f.browserOwner.secret, origin, scope => scope.clientKey === client.clientKey)
+        ]);
+        expect(clientScope).toEqual(grant);
+        expect(memberScope).toEqual(grant);
+        expect('secret' in clientScope).toBe(false);
         const ownerOffline = () => ownerLife.abort();
-        const route = await approvalRoute(network, grant, f.memberNode.secret);
+        const route = await approvalRoute(network, memberScope, f.memberNode.secret);
         const prompts: string[] = [];
         const state = {
             unlocked: true, authorized: true, persisted: true, decide: async (_active: AbortSignal) => true
@@ -71,9 +80,9 @@ async function scenario(options?: ClientNetwork) {
         // Only trusted host code handles the signed scope. Neither side gets the other's pairing secret.
         const serve = () => serveUnlockedMember({
             transport, identity: f.approver, peerKey: f.memberNode.key, signal, route, current: () => true
-        }, grant, origin, {
+        }, memberScope, origin, {
             networkId, ownerKey, vaultId, rosterSignature, database: () => state.unlocked ? db : undefined,
-            authorized: scope => state.authorized && scope.id === grant.id,
+            authorized: scope => state.authorized && scope.id === memberScope.id,
             async verifyAccess() { if (!state.persisted) throw Error('Vault permission revoked'); },
             async confirm(request, pin, active) {
                 prompts.push(request.origin);
@@ -81,7 +90,7 @@ async function scenario(options?: ClientNetwork) {
                 return state.decide(active);
             }
         });
-        const request = (site = origin, abort = signal) => requestMemberFill(channel, profile, grant, site, abort);
+        const request = (site = origin, abort = signal) => requestMemberFill(channel, profile, clientScope, site, abort);
         const control = { ...channel, identity: f.issuer, signal, current: () => true };
         const replay = async () => sendControl({
             ...control, peerKey: f.node.key, route: await controlRoute(network, networkId, ownerKey, f.node.key, f.node.secret)

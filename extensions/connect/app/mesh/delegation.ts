@@ -5,6 +5,7 @@ import {
 export interface DelegationPolicy {
     /** Trusted owner UI selection. Never obtain this pairing secret from Connect. */
     readonly nodeSecret: string;
+    readonly memberSecret: string;
     readonly target: MemberTarget;
     readonly ttlMs: number;
     /** The host verifies vault authority and the approver's rights independently of network membership. */

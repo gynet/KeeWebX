@@ -31,7 +31,7 @@ export async function createConnectFixture() {
             rosterMessage(published, browser));
         const memberNode = admitted?.devices.find(device => device.key === node.key);
         if (!memberNode || memberNode.secret !== member.secret) throw Error('Missing reciprocal node introduction');
-        return { local, owner, issuer, browser, memberNode, roster: installed.roster, node, member, approver, current,
+        return { local, owner, issuer, browser, browserOwner, memberNode, roster: installed.roster, node, member, approver, current,
             close, [Symbol.dispose]: close, unpair: remove };
     } catch (error) {
         close();

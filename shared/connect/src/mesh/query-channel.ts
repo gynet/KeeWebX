@@ -6,6 +6,7 @@ import { exact, queryKey, type FillGrant } from './delegation';
 import type { LiveRequest, LiveReply } from './live-box';
 
 const purposes = {
+    offer: 'kwx/connect-offer/1',
     control: 'kwx/connect-control/1',
     query: 'kwx/connect-query/1',
     approve: 'kwx/connect-approve/1'
@@ -57,7 +58,7 @@ class Request<T> extends FillSession<T> {
     private checked = false;
 
     constructor(endpoint: MeshFillEndpoint, private readonly operation: Purpose,
-        private readonly payload: Command | LiveRequest, private readonly read: (body?: ArrayBuffer) => T) {
+        private readonly payload: Command | LiveRequest | FillGrant, private readonly read: (body?: ArrayBuffer) => T) {
         super(endpoint, 'client', purposes[operation]);
     }
 
@@ -156,4 +157,18 @@ export function serveRequest(endpoint: MeshFillEndpoint, operation: 'query' | 'a
 export function forwardRequest(endpoint: MeshFillEndpoint, operation: 'query' | 'approve',
     request: LiveRequest): Promise<LiveReply> {
     return new Request(endpoint, operation, request, unpack).run();
+}
+
+// An offer transfers a signed scope only. No control command is valid on this channel.
+export function sendOffer(endpoint: MeshFillEndpoint, grant: FillGrant) {
+    return new Request(endpoint, 'offer', grant, bytes => {
+        check(!bytes, 'unexpected grant receipt');
+    }).run();
+}
+
+export function receiveOffer(endpoint: MeshFillEndpoint, verify: (input: FillGrant) => Promise<void>) {
+    return new Response(endpoint, 'offer', async (_signal, _check, bytes) => {
+        await verify(unpack(bytes));
+        return undefined;
+    }).run();
 }

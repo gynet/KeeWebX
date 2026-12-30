@@ -1,7 +1,8 @@
 import type { Kdbx } from 'kdbxweb';
 import { ConnectMembers, type ConnectDirectory, type ConnectLease, type ConnectMember } from '@keewebx/mesh/connect';
 import {
-    connectRoute, pairConnect, controlRoute, issueFillGrant, sendControl, type FillGrant, type ConnectLink, type MeshFillEndpoint, type Network, type PairTransport
+    connectRoute, pairConnect, controlRoute, issueFillGrant, sendControl, deliverGrant,
+    type FillGrant, type ConnectLink, type MeshFillEndpoint, type Network, type PairTransport
 } from '@keewebx/connect-sdk/mesh/provider';
 import { withdrawDelegation, type DelegationPolicy } from './delegation';
 import type { ApprovalHost } from './approval';
@@ -119,7 +120,7 @@ export class ConnectVaultOwner {
         const { transport, network, identity } = this.host;
         const { nodeKey, memberKey, vaultId, rosterSignature } = policy.target;
         const target = Object.freeze({ nodeKey, memberKey, vaultId, rosterSignature });
-        const { nodeSecret, ttlMs } = policy;
+        const { nodeSecret, memberSecret, ttlMs } = policy;
         const active = AbortSignal.any([signal, lease.signal, this.lifetime.signal]);
         const current = () => {
             if (active.aborted || !this.database() || !lease.permits(link.clientKey, link.origin)) return false;
@@ -138,11 +139,26 @@ export class ConnectVaultOwner {
             const route = await controlRoute(network, link.networkId, identity.publicKey, nodeKey, nodeSecret);
             const grant = await issueFillGrant(identity, link, target, ttlMs);
             const valid = () => current() && Date.now() < grant.expires;
-            await sendControl({ transport, route, identity, signal: active, peerKey: nodeKey, current: valid },
-                { op: 'authorize', grant });
-            if (!valid()) throw Error('Delegation expired');
+            const host = { transport, network, identity, signal: active, current: valid };
+            // Send the capability to the requester last. Never expose pairing secrets to another role.
             registration.delegated = { grant, secret: nodeSecret };
-            return grant;
+            try {
+                await sendControl({ ...host, route, peerKey: nodeKey }, { op: 'authorize', grant });
+                await deliverGrant(host, 'member', grant, memberSecret);
+                await this.revalidate(active);
+                await deliverGrant(host, 'client', grant, link.secret);
+                if (!valid()) throw Error('Delegation expired');
+                return grant;
+            } catch {
+                // Do not imply cancellation when the remote receipt is missing. Keep
+                // the local handle until the withdrawal is acknowledged or it expires.
+                try {
+                    await withdrawDelegation({ ...host, signal: this.lifetime.signal,
+                        current: () => this.members.networkId === grant.networkId }, grant, nodeSecret);
+                    registration.delegated = undefined;
+                } catch { throw Error('Grant delivery interrupted. Withdrawal unconfirmed'); }
+                throw Error('Grant delivery interrupted');
+            }
         } finally {
             registration.busy = false;
         }

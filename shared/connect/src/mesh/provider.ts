@@ -98,3 +98,4 @@ export type { Network, PairTransport } from '@keewebx/p2p/transport';
 export { issueFillGrant, verifyFillGrant, maxDelegationMs, type FillGrant, type MemberTarget } from './delegation';
 export { sendControl, controlRoute, approvalRoute } from './query-channel';
 export { serveMemberFill } from './member';
+export { deliverGrant, receiveMemberGrant } from './grant-delivery';
