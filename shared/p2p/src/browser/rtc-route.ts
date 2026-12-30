@@ -214,6 +214,11 @@ export function observeRoute(pc: RTCPeerConnection, signal: AbortSignal,
     void refresh().then(schedule);
 
     return {
+        // Reuse the selected pair checked for protected sends. A configured
+        // TURN server or a partial observation is not a verified path.
+        get connectionPath() {
+            return !signal.aborted && connected(pc) && current.route !== 'unknown' && allowed() ? current.route : undefined;
+        },
         requireRoute,
         async send(write: () => Promise<void>, beforeDispatch?: () => Promise<void>) {
             const settling = initialSelection();

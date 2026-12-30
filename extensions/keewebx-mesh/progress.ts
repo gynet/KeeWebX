@@ -1,4 +1,4 @@
-import type { Presence } from './member-state';
+import type { DisplayPresence, Presence } from './member-state';
 import type { Device, Peer } from './store';
 import type { OfflineOffer, OfflineVaults } from './offline-vaults';
 import type { ReportedMember } from './vault-reports';
@@ -27,7 +27,7 @@ export function receivedBackupState(ready: boolean, status: Presence, head: stri
 export interface BackupReceipt {
     key: string;
     name: string;
-    status: Presence;
+    status: DisplayPresence;
     backup: ReturnType<typeof receivedBackupState>;
 }
 

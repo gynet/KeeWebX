@@ -49,6 +49,8 @@ export function pairingMode(network: Network) {
 export interface Route extends Network {
     room: string;
     secret: string;
+    /** Local retry timing hint only. Does not grant TURN access or identify the active path. */
+    recentRelay?: () => boolean;
     relayRoute?(signal: AbortSignal): Promise<Route>;
 }
 /** A transport interruption can be retried with a fresh authenticated session. */
@@ -82,6 +84,8 @@ export interface ChannelEvents {
     closed(error?: unknown): void;
 }
 export interface Channel {
+    /** Locally verified path of this channel. Unknown during ICE changes or when blocked. */
+    readonly connectionPath?: 'direct' | 'relay';
     /** A local offer is gathering candidates or awaiting an answer. It does not prove presence. */
     readonly pendingLocalOffer?: boolean;
     /** Signal that a replacement connected, so discovery can discard the old offers. */

@@ -7,6 +7,8 @@ export type MemberLabel = { kind: BrowserKind | undefined } | { name: string };
 export type SessionPresence = 'online' | 'connecting' | 'disconnected' | 'discovering' | 'failed';
 export type Presence = SessionPresence | 'paused' | 'offline';
 
+export type DisplayPresence = Presence | 'unconfirmed';
+
 export const memberNameLimit = 50;
 
 export function normalizeMemberName(value: string) {

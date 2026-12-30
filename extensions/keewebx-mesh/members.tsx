@@ -3,13 +3,14 @@ import type { AppModel } from 'models/app-model';
 import { currentLocale, t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import { Card, IconTile } from 'ui-kit/components';
+import { connectionCacheMs, type ConnectionPath, type PathHint } from './connection-cache';
 import { groupDevices } from './device-groups';
 import { browserForm, browserKind, selfName, storedName } from './device-name';
 import { browserKinds, memberAlias, memberIcon, memberKind, memberNameLimit, type MemberKind } from './member-state';
 import { OfferOwnership } from './ownership-ui';
 import { runtime } from './runtime';
 import type { Device } from './store';
-import { deviceName, nodePresence, statusLabel } from './vault-status';
+import { deviceName, nodePresence, sessionPresence, statusLabel } from './member-presence';
 
 function kindLabel(kind?: MemberKind) {
     switch (kind) {
@@ -99,6 +100,21 @@ function LastSeen({ at }: { at: number }) {
     return <time class="mesh-last-seen" dateTime={date.toISOString()} title={label}>{label}</time>;
 }
 
+function pathLabel(path: ConnectionPath) {
+    return path === 'direct' ? t('Direct') : t('Relay');
+}
+
+function LastConnection({ path, at }: PathHint) {
+    const [expired, setExpired] = useState<number>();
+    const until = at + connectionCacheMs;
+    useLayoutEffect(() => {
+        const timer = setTimeout(() => setExpired(at), Math.max(0, until - Date.now()));
+        return () => clearTimeout(timer);
+    }, [at, until]);
+    if (expired === at || Date.now() >= until) return null;
+    return <span>{t('Last connection · {}', pathLabel(path))}</span>;
+}
+
 type MemberOptionsProps = Pick<MembersProps, 'model' | 'owner' | 'removed' | 'failed'> & {
     device: Device;
     destinations: number;
@@ -112,7 +128,7 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
     const [retrying, setRetrying] = useState<boolean>();
     const name = deviceName(device);
     const kind = memberKind(device.kind);
-    const presence = nodePresence(model, device.key);
+    const presence = sessionPresence(model, device.key);
     const retry = presence === 'disconnected' || presence === 'failed' || presence === 'discovering';
     useLayoutEffect(() => { if (!retry) setRetrying(undefined); }, [retry]);
     if (editing) return <NameEditor name={memberAlias(device)} label={t('Device name')}
@@ -216,6 +232,10 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                     const versionLabel = release ? `v${release}` : t('Version unknown');
                     const open = expanded === device.key;
                     const lastSeen = (open || status !== 'online') && sync.peerSessions.lastSeen(device);
+                    const label = statusLabel(status);
+                    const path = status === 'online' && sync.peerSessions.connectionPath(device);
+                    const recent = (status === 'disconnected' || status === 'discovering' || status === 'connecting') &&
+                        sync.peerSessions.recentPath(device);
                     return <div key={device.key} class="device-sync__peer">
                         <div class="device-sync__member">
                             <IconTile name={memberIcon(kind, device.reportedForm)} size={20} />
@@ -226,6 +246,8 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                                 <span class="mesh-member-meta">
                                     {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
                                     {displayKind && <span class="device-sync__member-kind">{kindLabel(displayKind)}</span>}
+                                    {path && <span class="mesh-member-path">{pathLabel(path)}</span>}
+                                    {recent && <LastConnection {...recent} />}
                                     {localBackup && <span>{t('Backs up this device only · Not a Mesh member')}</span>}
                                     <span>KeeWebX <span class="mesh-device-version" title={versionLabel}>{versionLabel}</span></span>
                                     {kind !== 'headless' && (extension || open) && <span>{t('Mesh')}{' '}
@@ -234,9 +256,7 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                                 </span>
                                 {lastSeen ? <LastSeen at={lastSeen} /> : null}
                             </span>
-                            <small data-presence={status} title={statusLabel(status)}>
-                                {statusLabel(status)}
-                            </small>
+                            <small data-presence={status} title={label}>{label}</small>
                             <button type="button" class="link mesh-more" aria-label={t('Device options for {}', name)}
                                 aria-expanded={open} onClick={() => expand(open ? undefined : device.key)}>
                                 <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />

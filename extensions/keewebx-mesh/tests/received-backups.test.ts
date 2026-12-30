@@ -35,6 +35,7 @@ let reports: readonly ReportedMember[];
 let draft: boolean;
 let openHead: string;
 const online = new Set<string>();
+const unanswered = new Set<string>();
 let ownerConfirmed: boolean;
 let root: Element;
 let reportReady: ReturnType<typeof Promise.withResolvers<void>>;
@@ -58,6 +59,7 @@ const sync = {
         return online.has(key) && ownerConfirmed ? 'confirmed' : undefined;
     },
     peerSessions: {
+        unconfirmed: (key: string) => unanswered.has(key),
         status: (key: string) => online.has(key) ? 'online' : 'disconnected',
         confirmed: (key: string, current: FileModel, version: string) => current === file && version === head && stored.has(key),
         vaultReports: { members: reportedMembers }
@@ -107,6 +109,7 @@ beforeEach(() => {
     draft = false;
     openHead = head;
     ownerConfirmed = true;
+    unanswered.clear();
     online.clear();
     online.add(node.key);
 });
@@ -668,4 +671,20 @@ test('an offline owner with an unresolved conflict still requires review despite
     expect(summary()).toBe('Mesh · Review changes');
     expect(status()).toBe('review');
     expect(root.textContent).toContain('Backup confirmed for this version');
+});
+
+test('a missed manual probe changes device presence alone, never a current authenticated member receipt', async () => {
+    offers = [otherVersion];
+    memberBackups.set(node.key, 'stored');
+    await show();
+    expect(summary()).toBe('Mesh · Backups 1 of 1');
+    unanswered.add(node.key);
+    await show();
+    expect(root.textContent).toContain('No reply yet');
+    expect(root.textContent).toContain('Your version is backed up');
+    expect(summary()).toBe('Mesh · Backups 1 of 1');
+    unanswered.clear();
+    await show();
+    expect(root.textContent).not.toContain('No reply yet');
+    expect(summary()).toBe('Mesh · Backups 1 of 1');
 });

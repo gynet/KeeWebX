@@ -76,6 +76,41 @@ test('absent peers, discovery failures and successful direct sessions never requ
     } finally { await Promise.all(sessions.map(session => session.close())); }
 });
 
+test('only the authenticated winning channel supplies a live connection path', async () => {
+    const grant = temporaryRelay();
+    const wire = observedLink();
+    const room = await route(nonce(), { ...network, requestRelay: async () => grant }, 'catalog');
+    let path: 'relay' | undefined = 'relay';
+    const transport: PairTransport = {
+        open(address, events, mode) {
+            const channel = wire.transport.open(address, events, mode);
+            return { ...channel, get connectionPath() { return address.turn ? path : 'direct' as const; } };
+        }
+    };
+    const keys = await Promise.all([me(), me()]);
+    const sessions = keys.map((key, i) => connect(transport, room, key, 'catalog', keys[1 - i].publicKey, {
+        check() {}, async ready() {}, async message() {}, closed() {}
+    }));
+    try {
+        const [session] = sessions;
+        expect(session.connectionPath).toBeUndefined();
+        for (const side of wire.endpoints) side.events.negotiating!();
+        jest.advanceTimersByTime(10_000);
+        await wire.bothRelayed;
+        expect(session.connectionPath).toBeUndefined();
+        await wire.handshake();
+        expect(session.connectionPath).toBe('relay');
+        path = undefined;
+        expect(session.connectionPath).toBeUndefined();
+        path = 'relay';
+        await session.close();
+        expect(session.connectionPath).toBeUndefined();
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
 const features = [
     'liveCatalog', 'interactiveCatalog', 'vaultReports', 'revisionOrigin', 'deviceVersions', 'componentVersions', 'ownerTransfer', 'offlineVaults'
 ] as const;

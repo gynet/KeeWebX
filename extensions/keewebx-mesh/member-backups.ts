@@ -12,6 +12,7 @@ interface Work {
     link: MemberLink;
     id: string;
     signature?: string;
+    edits?: string;
     stamp: number;
     database: FileModel['db'];
     next: number;
@@ -19,6 +20,7 @@ interface Work {
     aligned?: string;
     review?: boolean;
     controller?: AbortController;
+    tip?: 'reading' | 'interrupted';
 }
 
 interface Task {
@@ -50,6 +52,25 @@ export class MemberBackups {
         this.jobs.delete(file);
     }
 
+    // A window switch interrupts an active transfer, not a saved receipt.
+    pause() {
+        for (const [file, jobs] of this.jobs) {
+            for (const [key, work] of jobs) if (work.controller) {
+                // A tip reply carries only the offer ID, not a request number.
+                // Drain this read before reusing its slot, but never apply its
+                // result after a pause. A full reset still aborts the request.
+                if (work.tip && work.signature && work.database === file.db && work.stamp === file.editSeq &&
+                    this.model.fileInfos.get(file.id)?.shareSource?.id === work.id &&
+                    work.link.receipts.get(work.id)?.status === 'stored') {
+                    work.tip = 'interrupted';
+                    continue;
+                }
+                this.discard(work);
+                jobs.delete(key);
+            }
+        }
+    }
+
     reset() {
         for (const file of this.jobs.keys()) this.detach(file);
     }
@@ -66,10 +87,10 @@ export class MemberBackups {
             live.add(key);
             const work = jobs.get(key);
             if (work && work.link === link && work.id === id && work.signature === offer?.grant.signature &&
-                work.stamp === file.editSeq && work.database === file.db) continue;
+                work.edits === offer?.grant.edits && work.stamp === file.editSeq && work.database === file.db) continue;
             if (work) this.discard(work);
             jobs.set(key, { link, id, stamp: file.editSeq, database: file.db, signature: offer?.grant.signature,
-                next: 0, failures: 0 });
+                edits: offer?.grant.edits, next: 0, failures: 0 });
         }
         for (const [key, job] of jobs) {
             if (live.has(key)) continue;
@@ -85,7 +106,7 @@ export class MemberBackups {
             if (!work || work.review || now < work.next) continue;
             const controller = work.controller = new AbortController();
             const { signal } = controller;
-            const current = () => check(!signal.aborted && active() && link.channel.ready &&
+            const current = () => check(!signal.aborted && work.tip !== 'interrupted' && active() && link.channel.ready &&
                 (!offer || this.vaults.listed(link, offer)), 'inactive member transfer');
             const task = { file, work, current, signal };
             const run = offer ? this.sync(task, offer) : this.collect(task);
@@ -93,8 +114,12 @@ export class MemberBackups {
                 work.failures = 0;
                 work.next = Date.now() + (again ? 1000 : idle);
             }).catch(() => {
-                work.next = Date.now() + Math.min(60_000, 4000 * 2 ** Math.min(work.failures++, 4));
-            }).finally(() => { work.controller = undefined; });
+                work.next = work.tip === 'interrupted' ? 0 :
+                    Date.now() + Math.min(60_000, 4000 * 2 ** Math.min(work.failures++, 4));
+            }).finally(() => {
+                work.tip = undefined;
+                work.controller = undefined;
+            });
             break;
         }
     }
@@ -117,8 +142,10 @@ export class MemberBackups {
         const { file, work, signal, current } = task;
         const { id, link } = work;
         const { channel, receipts } = link;
+        work.tip = 'reading';
         const tip = await channel.tip(id, signal);
         current();
+        work.tip = undefined;
         if (!tip) {
             if (receipts.delete(id)) this.notify();
             work.aligned = undefined;
@@ -181,8 +208,10 @@ export class MemberBackups {
         receipt('stored');
         // A receipt covers durable storage, not winning a simultaneous save.
         // Read back the actual tip before advancing the local merge ancestor.
+        work.tip = 'reading';
         const published = await channel.tip(id, signal);
         current();
+        work.tip = undefined;
         if (published?.grant.signature === offer.grant.signature && published.edit?.head === local.head) {
             await checkpointLocal();
             return false;

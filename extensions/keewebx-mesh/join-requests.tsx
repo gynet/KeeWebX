@@ -3,7 +3,7 @@ import { currentLocale, t } from 'app/i18n';
 import { maxRequestsPerMember, type JoinEntry } from './join-request';
 import type { runtime } from './runtime';
 import type { Device } from './store';
-import { deviceName } from './vault-status';
+import { deviceName } from './member-presence';
 
 type Requests = Pick<ReturnType<typeof runtime>['joinRequests'], 'ready' | 'failed' | 'entries' | 'decide' | 'cancel' | 'reload'>;
 

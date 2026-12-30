@@ -112,7 +112,7 @@ test('public gossip can remove a peer but only a same-snapshot owner message can
     const [owner, laptop] = joined!.devices;
     expect(owner).toEqual(direct);
     expect(laptop).toMatchObject({ ...pin, key: b.key, roster: true, name: 'Laptop', admission: b.admission });
-    const alias = { ...laptop, alias: 'Local', name: 'Local', lastSeen: 42 };
+    const alias = { ...laptop, alias: 'Local', name: 'Local', lastSeen: 42, lastConnection: { path: 'direct' as const, at: 42 } };
     const list = [direct, alias];
     const next = await publish(2, [a, { ...b, proposedName: 'Renamed' }, c], initial);
     const gossip = JSON.stringify({ roster: next.roster });
@@ -141,7 +141,7 @@ test('a newer admission never inherits an alias, previous heartbeat or ticket, e
     const joined = await receiveRoster(pin, a.key, direct, [direct], undefined, rosterMessage(first, a));
     const list = joined!.devices;
     const old = list.find(d => d.key === c.key)!;
-    Object.assign(old, { name: 'Local alias', alias: 'Local alias', lastSeen: 123 });
+    Object.assign(old, { name: 'Local alias', alias: 'Local alias', lastSeen: 123, lastConnection: { path: 'relay', at: 123 } });
     const sender = list.find(d => d.key === b.key)!;
     const fresh = { ...c, admission: nonce(), secret: nonce() };
     const next = await publish(2, [a, b, fresh], first);
@@ -154,6 +154,7 @@ test('a newer admission never inherits an alias, previous heartbeat or ticket, e
     expect(replacement.secret).not.toBe(old.secret);
     expect(replacement.alias).toBeUndefined();
     expect(replacement.lastSeen).toBeUndefined();
+    expect(replacement.lastConnection).toBeUndefined();
     expect(replacement.admission).toBe(fresh.admission);
     expect(replacement.name).toBe('Archive');
     const later = await publish(3, [a, b, fresh], next);

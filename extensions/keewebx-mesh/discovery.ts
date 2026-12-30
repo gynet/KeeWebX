@@ -54,6 +54,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     offlineVaults?: OfflineVaults;
     vaultReports?: VaultReportEvents;
     recovery?: DiscoveryRecovery;
+    recentRelay?: () => boolean;
     idle?(): void;
     refreshRoster?(): void;
     pendingConnections?(waiting: boolean): void;
@@ -91,7 +92,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
         deviceVersion: RuntimeInfo.version, componentVersion: manifest.version, versioned: hooks.versioned,
         roster: hooks.rosterChanged && rosterSync(me, device, current, hooks.rosterChanged, hooks.ownership,
             hooks.refreshRoster, offline?.rosterSent, hooks.pendingConnections),
-        recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
+        recentRelay: hooks.recentRelay, recovery: hooks.recovery, idle: hooks.idle, negotiating: hooks.negotiating, unreachable: hooks.unreachable,
         heartbeat: hooks.heartbeat, timeout: hooks.timeout,
         stored: hooks.stored && ((offer, head) => {
             const copy = sent.get(offer.id);

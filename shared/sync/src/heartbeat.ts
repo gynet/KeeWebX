@@ -65,5 +65,12 @@ export function heartbeat(ping: () => Promise<number>, lost: () => void,
         }).then(ms => finish(ms), () => finish());
     }
     timer = setTimeout(probe, intervalMs);
-    return { stop, probe };
+    // On a brief window switch a pending response may arrive after resume.
+    // Invalidate it without extending presence. The next probe starts fresh.
+    function pause() {
+        clearTimeout(timer);
+        generation++;
+        pending = false;
+    }
+    return { stop, probe, pause };
 }

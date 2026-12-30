@@ -49,6 +49,16 @@ In **Mesh → Devices**, use **Retry connection** on one device to renew
 discovery without interrupting healthy sessions. Keep the app in the
 foreground while it connects, especially on mobile.
 
+The device list, connection status and backup receipts update independently.
+**Refresh** reads the local directory and checks each device in parallel.
+A device that misses the five-second deadline shows **No reply yet** while
+normal retries continue. This check cannot create or erase a backup receipt.
+
+On a short tab switch, Mesh can reuse surviving connections and discovery
+for up to five seconds. A reload always reconnects and authenticates each
+device. **Last connection** shows a recent Direct or Relay path for up to
+five seconds. It grants no relay access and never counts as online.
+
 For a received vault, a matching backup remains visible when the original
 owner disconnects. If the owner listed a connected node but the node has
 yet to confirm the backup, the vault shows **Backup not confirmed**. This

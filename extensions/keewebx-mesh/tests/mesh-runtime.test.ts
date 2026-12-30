@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import EventEmitter from 'node:events';
 import { nonce } from '@keewebx/crypto';
@@ -47,13 +47,14 @@ const reviewHost = mock((_model: AppModel, _file: FileModel, peer: Peer, current
 }));
 const rooms = new Set<symbol>();
 type Hooks = Parameters<typeof openCatalog>[4];
+let catalogPath: 'direct' | 'relay' | undefined;
 let streaming = false;
 let pendingLocalOffer = false;
 const cooldownMs = mock(() => 0);
 let holdOpen: Promise<void> | undefined;
 const catalogs: {
     key: string; hooks: Hooks; stop: ReturnType<typeof mock>; refresh: ReturnType<typeof mock>;
-    probe: ReturnType<typeof mock>; rename: ReturnType<typeof mock>; withdraw: ReturnType<typeof mock>
+    pause: ReturnType<typeof mock>; probe: ReturnType<typeof mock>; rename: ReturnType<typeof mock>; withdraw: ReturnType<typeof mock>
 }[] = [];
 mock.module('../discovery', () => ({
     async openCatalog(_model: AppModel, _transport: unknown, _network: unknown, peer: Device, hooks: Hooks) {
@@ -62,10 +63,12 @@ mock.module('../discovery', () => ({
         const probe = mock(() => {});
         const rename = mock(async (_name: string) => {});
         const withdraw = mock(async (_id: string) => {});
-        catalogs.push({ key: peer.key, hooks, stop, refresh, probe, rename, withdraw });
+        const pause = mock(() => {});
+        const connectionPath = catalogPath;
+        catalogs.push({ key: peer.key, hooks, stop, refresh, pause, probe, rename, withdraw });
         if (holdOpen) await holdOpen;
-        return streaming ? { stop, streaming, refresh, probe, rename, withdraw, canWithdraw: !!peer.roster } :
-            { stop, probe, rename, get pendingLocalOffer() { return pendingLocalOffer; } };
+        return streaming ? { stop, streaming, refresh, pause, connectionPath, probe, rename, withdraw, canWithdraw: !!peer.roster } :
+            { stop, pause, connectionPath, probe, rename, get pendingLocalOffer() { return pendingLocalOffer; } };
     }
 }));
 const pending: Removal[] = [];
@@ -208,6 +211,7 @@ beforeEach(async () => {
     installed = [device];
     catalogs.length = 0;
     streaming = false;
+    catalogPath = undefined;
     holdOpen = undefined;
     connections.clear();
     sessions.removeAllListeners();
@@ -233,6 +237,7 @@ beforeEach(async () => {
     }
 });
 afterEach(() => {
+    Reflect.deleteProperty(document, 'hidden');
     expect(rooms.size).toBe(0);
     expect(settings.listenerCount('change')).toBe(0);
 });
@@ -1886,4 +1891,176 @@ test('legacy discovery upgrades persist once and editing back to two relays surv
     expect(sync.config.network).toEqual(old);
     expect(JSON.parse(data).discoverySource).toBe('custom');
     expect(sync.config.enabled).toBe(false);
+});
+
+function hidePage(value: boolean) {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+}
+
+test('a brief tab switch retains the authenticated node, its backup and other discovery in progress', async () => {
+    using clock = deadlineClock();
+    streaming = true;
+    catalogPath = 'relay';
+    installed = [{ ...device, kind: 'headless' }, additional];
+    const sync = profile([]);
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [node, other] = catalogs;
+        const file = files[0], head = nonce();
+        ready(node.hooks);
+        node.hooks.stored!(file, head);
+        clock.advance(10_000);
+        hidePage(true);
+        expect(node.pause).toHaveBeenCalledTimes(1);
+        expect(other.pause).toHaveBeenCalledTimes(1);
+        expect(node.hooks.current()).toBe(false);
+        expect(other.hooks.current()).toBe(false);
+        clock.advance(4999);
+        hidePage(false);
+        browser.dispatchEvent(new Event('focus'));
+        await Bun.sleep(0);
+        expect(node.hooks.current()).toBe(true);
+        expect(other.hooks.current()).toBe(true);
+        expect(catalogs).toHaveLength(2);
+        expect(node.probe).toHaveBeenCalledTimes(1);
+        expect(other.probe).not.toHaveBeenCalled();
+        expect(sync.peerSessions.confirmed(device.key, file, head)).toBe(true);
+        expect(sync.peerSessions.connectionPath(installed[0])).toBe('relay');
+        expect(sync.peerSessions.status(additional.key, true)).toBe('discovering');
+    } finally { detach(); }
+});
+
+for (const reason of ['timeout', 'throttled', 'lock', 'offline', 'pagehide', 'freeze']) {
+    test('a parked link is discarded on ' + reason, async () => {
+        using clock = deadlineClock();
+        const sync = profile([]);
+        const detach = sync.attach();
+        try {
+            await waitForCatalog();
+            const first = catalogs[0];
+            ready(first.hooks);
+            hidePage(true);
+            if (reason === 'timeout') clock.advance(5000);
+            else if (reason === 'throttled') {
+                clock.sleep(5000);
+                hidePage(false);
+            } else if (reason === 'lock') invalidate!();
+            else if (reason === 'freeze') document.dispatchEvent(new Event('freeze'));
+            else browser.dispatchEvent(new Event(reason));
+            expect(first.stop).toHaveBeenCalledTimes(1);
+            expect(first.hooks.current()).toBe(false);
+            expect(first.probe).not.toHaveBeenCalled();
+            expect(sync.peerSessions.status(device.key)).not.toBe('online');
+        } finally { detach(); }
+    });
+}
+
+test('reloaded peers can hint the last path only until the deadline and never establish presence', async () => {
+    using clock = deadlineClock();
+    const at = Date.now();
+    installed = [{ ...device, lastSeen: at, lastConnection: { path: 'relay', at } },
+        { ...additional, lastSeen: at, lastConnection: { path: 'direct', at } }];
+    const sync = profile([]);
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        expect(catalogs[0].hooks.recentRelay!()).toBe(true);
+        expect(catalogs[1].hooks.recentRelay!()).toBe(false);
+        expect(sync.peerSessions.status(device.key)).not.toBe('online');
+        expect(sync.peerSessions.connectionPath(installed[0])).toBeUndefined();
+        expect(sync.peerSessions.confirmed(device.key, files[0], nonce())).toBe(false);
+        clock.advance(5000);
+        expect(catalogs[0].hooks.recentRelay!()).toBe(false);
+    } finally { detach(); }
+});
+
+test('manual refresh awaits each peer without invalidating an independent stored backup', async () => {
+    using clock = deadlineClock();
+    streaming = true;
+    installed = [{ ...device, kind: 'headless' }, additional];
+    const sync = profile([]);
+    const detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const [node, editor] = catalogs;
+        const file = files[0], head = nonce();
+        ready(node.hooks);
+        ready(editor.hooks);
+        node.hooks.stored!(file, head);
+        const finished = mock(() => {});
+        const first = sync.refreshDevices();
+        expect(sync.refreshDevices()).toBe(first);
+        void first.then(finished);
+        expect(editor.probe).toHaveBeenCalledTimes(1);
+        expect(node.probe).toHaveBeenCalledTimes(1);
+        node.hooks.heartbeat!('ack');
+        editor.hooks.heartbeat!('sent');
+        await Bun.sleep(0);
+        clock.advance(4999);
+        expect(finished).not.toHaveBeenCalled();
+        clock.advance(1);
+        await first;
+        expect(finished).toHaveBeenCalledTimes(1);
+        expect(sync.peerSessions.unconfirmed(device.key)).toBe(false);
+        expect(sync.peerSessions.unconfirmed(additional.key)).toBe(true);
+        expect(sync.peerSessions.confirmed(device.key, file, head)).toBe(true);
+        expect(sync.peerSessions.confirmed(device.key, file, nonce())).toBe(false);
+        editor.hooks.heartbeat!('ack');
+        expect(sync.peerSessions.unconfirmed(additional.key)).toBe(false);
+        expect(catalogs).toHaveLength(2);
+    } finally { detach(); }
+});
+
+test('a waiting owner editor can pause without detaching the member backup of that vault', async () => {
+    const { MemberBackups } = await import('../member-backups');
+    const detached = spyOn(MemberBackups.prototype, 'detach');
+    const file = files[0];
+    const peer = records.get(file.id)!.peers[0];
+    installed = [device, { ...additional, kind: 'headless' }];
+    const opening = nextSession(peer);
+    const sync = profile([file]);
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        const editor = await opening;
+        await waitForCatalog(2);
+        ready(catalogs[1].hooks);
+        expect(sync.status(file, device)).toBe('waiting');
+        expect(sync.peerSessions.status(device.key)).toBe('disconnected');
+        hidePage(true);
+        expect(editor.closed).toBe(true);
+        clock.advance(1000);
+        hidePage(false);
+        expect(sync.peerSessions.status(additional.key)).toBe('online');
+        expect(catalogs[1].stop).not.toHaveBeenCalled();
+        expect(detached).not.toHaveBeenCalledWith(file);
+    } finally { detach(); detached.mockRestore(); }
+});
+
+test('an offline editor cannot force a confirmed editor of the same vault to rediscover', async () => {
+    const file = files[0];
+    const { peers } = records.get(file.id)!;
+    const [waiting] = peers;
+    const other = { ...additional, scope: waiting.scope, secret: waiting.secret };
+    peers.push(other);
+    installed.push(additional);
+    const opening = Promise.all([nextSession(waiting), nextSession(other)]);
+    const sync = profile([file]);
+    using clock = deadlineClock();
+    const detach = sync.attach();
+    try {
+        const [owner, active] = await opening;
+        active.progress('confirmed');
+        hidePage(true);
+        expect(owner.closed).toBe(true);
+        expect(active.closed).toBe(false);
+        clock.advance(1000);
+        const reconnect = nextSession(waiting);
+        hidePage(false);
+        await reconnect;
+        expect(active.closed).toBe(false);
+        expect(sync.status(file, other)).toBe('confirmed');
+    } finally { detach(); }
 });

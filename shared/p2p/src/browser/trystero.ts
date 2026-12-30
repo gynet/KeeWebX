@@ -283,6 +283,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
             }
         });
         return {
+            get connectionPath() { return currentPeer() ? path?.connectionPath : undefined; },
             get pendingLocalOffer() { return !target && ice.pendingLocalOffer; },
             get liveCatalog() { return live?.supported === true; },
             get interactiveCatalog() { return picker?.supported === true; },

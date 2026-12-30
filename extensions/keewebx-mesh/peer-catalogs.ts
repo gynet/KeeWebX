@@ -5,6 +5,8 @@ import { catalogTransferTimeoutMs, type CatalogState, type Offer } from '@keeweb
 import { PeerRoster, type PeerAttempt, type PeerLink } from '@keewebx/sync/peer-roster';
 import { openCatalog } from './discovery';
 import { connectionLog } from './connection-log';
+import { connectionCacheMs } from './connection-cache';
+import { sameLink } from './device-groups';
 import { LastSeen } from './last-seen';
 import { DeviceVersions } from './device-versions';
 import { VaultReports } from './vault-reports';
@@ -54,6 +56,7 @@ export class PeerCatalogs {
         return !!active && active.device.secret === peer.secret && this.status(peer.key) === 'online' &&
             active.channel.canTransferOwnership === true;
     }, key => this.refreshRoster(key), () => this.notify());
+    private ignoreHintsThrough = 0;
     private readonly sightings = new LastSeen(recordDeviceActivity);
     private readonly versions = new DeviceVersions(recordDeviceActivity, () => this.notify());
     private observers = new Map<string, Observer>();
@@ -67,8 +70,8 @@ export class PeerCatalogs {
             role: 'browser', read: devices, changed: notify, connected,
             retry: (peerSlot, retryMs) => connectionLog.record('discovery.retry', { peerSlot, retryMs }),
             // Aliases are editable. Pairing and backup capabilities are fixed at the handshake.
-            samePair: (a, b) => a.secret === b.secret && (a.kind === 'headless') === (b.kind === 'headless'),
-            seen: (device, time) => this.sightings.observe(device, time),
+            samePair: (a, b) => sameLink(a, b) && (a.kind === 'headless') === (b.kind === 'headless'),
+            seen: (device, time) => this.sightings.observe(device, time, this.connectionPath(device)),
             stopped: key => {
                 this.ownership.disconnected(key);
                 this.sightings.flush();
@@ -99,8 +102,32 @@ export class PeerCatalogs {
     }
     pendingConnections(device: Device) {
         const link = this.roster.link(device.key);
-        return !!link?.pendingConnections && device.secret === link.device.secret &&
-            device.admission === link.device.admission && device.networkId === link.device.networkId;
+        return !!link?.pendingConnections && sameLink(device, link.device);
+    }
+    connectionPath(device: Device) {
+        const link = this.roster.link(device.key);
+        if (link && sameLink(device, link.device) && this.status(device.key) === 'online') {
+            return link.channel.connectionPath;
+        }
+    }
+    recentPath(device: Device) { return this.sightings.recent(device, this.ignoreHintsThrough); }
+    invalidateHints() { this.ignoreHintsThrough = Date.now(); }
+    unconfirmed(key: string) { return this.roster.unconfirmed(key); }
+    pause() {
+        this.roster.cancelRefresh();
+        for (const link of this.roster.links()) {
+            if (this.status(link.device.key) === 'online') this.sightings.park(link.device, this.ignoreHintsThrough);
+            if (link.view?.requested || link.awaitingUnlock) this.restart(link.device.key);
+            else link.channel.pause();
+        }
+        this.sightings.flush();
+    }
+    resume() {
+        for (const link of this.roster.links()) if (link.view?.ready) link.probe();
+    }
+    refresh(allowRetry: boolean) {
+        this.invalidateHints();
+        return this.roster.refresh(key => allowRetry && !this.roster.link(key)?.channel.pendingLocalOffer, connectionCacheMs);
     }
     lastSeen(device: Device) { return this.sightings.get(device); }
     onLastSeen(listener: () => void) { return this.sightings.subscribe(listener); }
@@ -277,6 +304,7 @@ export class PeerCatalogs {
         };
         const channel = await openCatalog(model, transport, network, device, {
             recovery: attempt.recovery,
+            recentRelay: () => this.recentPath(device)?.path === 'relay',
             idle() {
                 if (current()) connectionLog.record('discovery.idle', elapsed());
                 attempt.idle();

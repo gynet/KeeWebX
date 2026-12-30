@@ -134,3 +134,57 @@ test('invalid or future stored timestamps cannot prevent the first real observat
     await Promise.resolve();
     expect(stored[0].lastSeen).toBe(at);
 });
+
+test('a reload hint expires at five seconds without extending the last acknowledged heartbeat', async () => {
+    using clock = deadlineClock();
+    const { history, stored, persist } = fixture();
+    const at = Date.now();
+    history.observe(first, at, 'relay');
+    history.observe(second, at, 'direct');
+    await Promise.resolve();
+    clock.advance(8000);
+    expect(history.recent(first, 0)).toBeUndefined();
+    history.park(first);
+    history.flush();
+    const reloaded = new LastSeen(persist);
+    const parked = Date.now();
+    expect(reloaded.get(stored[0])).toBe(at);
+    expect(reloaded.recent(stored[0], 0)).toEqual({ path: 'relay', at: parked });
+    expect(reloaded.recent(stored[1], 0)).toBeUndefined();
+    expect(reloaded.recent(stored[0], parked)).toBeUndefined();
+    clock.advance(4999);
+    expect(reloaded.recent(stored[0], 0)?.path).toBe('relay');
+    clock.advance(1);
+    expect(reloaded.recent(stored[0], 0)).toBeUndefined();
+});
+
+test('a new pairing, admission or network cannot inherit the previous route or a delayed write', async () => {
+    using clock = deadlineClock();
+    const { history, stored } = fixture();
+    history.observe(first, Date.now(), 'relay');
+    for (const replacement of [next, { ...first, admission: 'other' }, { ...first, networkId: 'other' }, { ...first, ownerKey: 'other' }]) {
+        expect(history.recent(replacement, 0)).toBeUndefined();
+    }
+    stored[0].admission = 'other';
+    await Promise.resolve();
+    expect(stored[0].lastConnection).toBeUndefined();
+    clock.advance(1);
+    history.observe(stored[0], Date.now(), 'direct');
+    await Promise.resolve();
+    expect(stored[0].lastConnection?.path).toBe('direct');
+    expect(history.recent(first, 0)).toBeUndefined();
+});
+
+test('a newer heartbeat with no verified path clears an old hint and ignores clocks in the future', async () => {
+    using clock = deadlineClock();
+    const { history, stored } = fixture();
+    history.observe(first, Date.now(), 'direct');
+    await Promise.resolve();
+    clock.advance(2);
+    history.observe(first, Date.now());
+    await Promise.resolve();
+    expect(stored[0].lastConnection).toBeUndefined();
+    const at = Date.now();
+    expect(history.recent({ ...second, lastSeen: at, lastConnection: { at: at + 10, path: 'relay' } }, 0)).toBeUndefined();
+    expect(history.recent({ ...second, lastSeen: at, lastConnection: { at: at - 1, path: 'relay' } }, 0)).toBeUndefined();
+});

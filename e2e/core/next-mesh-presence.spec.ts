@@ -154,3 +154,30 @@ test('an unreadable device list can be retried while the vault stays locked', as
     await expect(page.locator('.device-sync__vault, .vault-sharing')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Unlock a saved vault' })).toHaveCount(0);
 });
+
+test('manual refresh bypasses a warm device list without enabling sync or claiming a connection', async ({ page }) => {
+    await simulateOffline(page);
+    const { db, password, enabled } = await openSettings(page);
+    const { other } = await configuredDevices(page, db.getDefaultGroup().uuid.id);
+    await other.close();
+    await reopen(page, password, 'Travel');
+    await openSyncPanel(page, 'Devices');
+    const members = await expectOfflineDevices(page);
+    await expect(enabled).not.toBeChecked();
+    const reads = await page.evaluateHandle(() => {
+        let count = 0;
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (key) {
+            if (Array.isArray(key) && key[0] === 'device-sync-devices') count++;
+            return get.call(this, key);
+        };
+        return () => count;
+    });
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    await refresh.click();
+    await expect.poll(() => reads.evaluate(count => count())).toBeGreaterThan(0);
+    await expect(refresh).toBeEnabled();
+    await expect(enabled).not.toBeChecked();
+    await expect(members).toContainText('0 of 2 online');
+    await expect(members.getByText('Studio', { exact: true })).toBeVisible();
+});

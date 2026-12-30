@@ -32,6 +32,7 @@ export function normalizeDeviceVersion(value: unknown): string | undefined {
 }
 
 export interface Session {
+    readonly connectionPath?: Channel['connectionPath'];
     readonly pendingLocalOffer?: boolean;
     readonly liveCatalog?: boolean;
     readonly interactiveCatalog?: boolean;
@@ -224,6 +225,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     }
     let queue = Promise.resolve();
     const session: Session = {
+        get connectionPath() { return established && !closed ? channel.connectionPath : undefined; },
         get pendingLocalOffer() { return !closed && !local && channel.pendingLocalOffer === true; },
         get liveCatalog() { return liveCatalog && established && !closed && channel.liveCatalog === true; },
         get interactiveCatalog() {

@@ -53,7 +53,17 @@ interface Entry<Member, Link> {
     retryDelay: ReturnType<typeof createPeerRetry>;
     lastWakeRestart?: number;
     lastManualRetry?: number;
+    unconfirmed?: boolean;
     attempt?: Attempt<Link>;
+}
+
+interface ManualRefresh {
+    promise: Promise<void>;
+    resolve(): void;
+    timer: ReturnType<typeof setTimeout>;
+    // The slot survives retries and renames but changes on re-pairing.
+    waiting: Set<number>;
+    scanned: boolean;
 }
 
 const scanDelay = 5000;
@@ -66,6 +76,7 @@ const manualRetryInterval = 15_000;
  */
 export class PeerRoster<Member extends { key: string }, Link extends PeerLink = PeerLink> {
     private entries = new Map<string, Entry<Member, Link>>();
+    private refreshing?: ManualRefresh;
     private holds = new Map<string, number>();
     private scan?: { started: number };
     private nextScan = 0;
@@ -138,12 +149,61 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         }
     }
 
+    // Manual refresh should never replace a live channel or an outstanding
+    // offer. Reuse the same per-peer retry budget as the individual button.
+    refresh(canRetry: (key: string) => boolean, timeoutMs: number): Promise<void> {
+        if (this.refreshing) return this.refreshing.promise;
+        let resolve!: () => void;
+        const promise = new Promise<void>(done => { resolve = done; });
+        const waiting = new Set(Array.from(this.entries.values(), entry => entry.peerSlot));
+        const timer = setTimeout(() => {
+            if (this.refreshing?.promise !== promise) return;
+            // This is a display deadline. Leave the authenticated session
+            // and its independent heartbeat timeout intact.
+            for (const entry of this.entries.values()) {
+                if (waiting.has(entry.peerSlot)) entry.unconfirmed = true;
+            }
+            this.cancelRefresh();
+            if (waiting.size) this.options.changed();
+        }, timeoutMs);
+        this.refreshing = { promise, resolve, timer, waiting, scanned: false };
+        this.rescan();
+        for (const [key, entry] of this.entries) {
+            if (this.refreshing?.promise !== promise) break;
+            if (entry.attempt?.seen !== undefined) entry.attempt.link?.probe();
+            else if (canRetry(key)) this.retry(key);
+        }
+        return promise;
+    }
+
+    unconfirmed(key: string) { return this.entries.get(key)?.unconfirmed === true; }
+
+    cancelRefresh() {
+        const refresh = this.refreshing;
+        if (!refresh) return;
+        this.refreshing = undefined;
+        clearTimeout(refresh.timer);
+        refresh.resolve();
+    }
+
+    private finishIfConfirmed() {
+        if (this.refreshing?.scanned && !this.refreshing.waiting.size) this.cancelRefresh();
+    }
+
+    private confirm(entry: Entry<Member, Link>) {
+        entry.unconfirmed = false;
+        this.refreshing?.waiting.delete(entry.peerSlot);
+        this.finishIfConfirmed();
+    }
+
     rescan() {
+        if (this.refreshing) this.refreshing.scanned = false;
         this.scan = undefined;
         this.nextScan = 0;
     }
 
     reset() {
+        this.cancelRefresh();
         this.rescan();
         this.nextForegroundScan = 0;
         this.lastTick = undefined;
@@ -154,7 +214,10 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
     invalidate(key: string) {
         this.rescan();
         const entry = this.entries.get(key);
-        if (entry) this.stop(entry);
+        if (entry) {
+            this.refreshing?.waiting.delete(entry.peerSlot);
+            this.stop(entry);
+        }
         this.entries.delete(key);
     }
 
@@ -218,11 +281,14 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             }
             changed = true;
             this.entries.delete(key);
+            this.refreshing?.waiting.delete(entry.peerSlot);
             removed?.(key);
             this.stop(entry);
         }
         for (const [key, member] of additions) {
-            this.entries.set(key, { member, peerSlot: ++this.nextPeerSlot, failures: 0, retryAt: 0,
+            const peerSlot = ++this.nextPeerSlot;
+            this.refreshing?.waiting.add(peerSlot);
+            this.entries.set(key, { member, peerSlot, failures: 0, retryAt: 0,
                 retryDelay: createPeerRetry(), recovery: { silentAttempts: 0 } });
         }
         if (changed || additions.size) this.options.changed();
@@ -247,6 +313,12 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
             this.reconcile(list, removed);
             if (this.scan !== scan) return;
             this.nextScan = Infinity;
+            // A cold roster can be empty until the async read adds peers.
+            // Also retire removed pairings before accepting an all-clear.
+            if (this.refreshing) {
+                this.refreshing.scanned = true;
+                this.finishIfConfirmed();
+            }
             connect();
         }).catch(() => {
             if (this.scan === scan) this.nextScan = this.now() + scanDelay;
@@ -288,6 +360,7 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
                     attempt.negotiating = false;
                     attempt.seen = this.now();
                     entry.failures = 0;
+                    this.confirm(entry);
                     this.options.seen?.(entry.member, attempt.seen);
                     this.options.connected?.(key);
                     this.options.changed();
@@ -295,10 +368,11 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
                 heartbeat: event => {
                     if (!current() || attempt.seen === undefined) return;
                     if (event === 'ack') {
-                        const wasOnline = this.status(key) === 'online';
+                        const notify = entry.unconfirmed || this.status(key) !== 'online';
                         attempt.seen = this.now();
+                        this.confirm(entry);
                         this.options.seen?.(entry.member, attempt.seen);
-                        if (!wasOnline) this.options.changed();
+                        if (notify) this.options.changed();
                     } else if (event === 'sleep_gap') this.options.changed();
                 }
             });

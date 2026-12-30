@@ -96,6 +96,8 @@ export function validateCatalogCopy(bytes: ArrayBuffer) {
 export async function catalog(transport: PairTransport, me: Identity, network: Network, peer: Pair,
     events: DeviceNameEvents & PeerSessionEvents & {
         current(): boolean;
+        /** This peer recently used a verified relay on this device. */
+        recentRelay?: () => boolean;
         /** The host validates membership and supplies snapshots only for opted-in pairings. */
         roster?: CatalogRoster;
         vaultReports?: VaultReportEvents;
@@ -114,6 +116,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
         closed(): void;
     }) {
     const address = await route(peer.secret, network, 'catalog');
+    if (events.recentRelay && address.relayRoute) address.recentRelay = events.recentRelay;
     let active = true;
     const guard = () => check(active && events.current(), 'inactive');
     guard();
@@ -436,11 +439,13 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     });
     lifecycle.watchDiscovery(transport.discovery, session);
     return {
+        get connectionPath() { return lifecycle.ready && events.current() ? session.connectionPath : undefined; },
         get waitingForPeer() { return lifecycle.waitingForPeer; },
         get pendingLocalOffer() { return session.pendingLocalOffer === true; },
         get streaming() { return active && live(); },
         get canWithdraw() { return active && revocable; },
         get canTransferOwnership() { return canTransferOwnership(); },
+        pause: lifecycle.pause,
         probe: lifecycle.probe,
         async rename(name: string) {
             guard();

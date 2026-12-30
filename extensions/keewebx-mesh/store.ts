@@ -150,6 +150,8 @@ export async function update(id: string, edit: VaultEdit, expected?: ArrayBuffer
 
 export interface Device extends Pair, DeviceNames {
     lastSeen?: number;
+    /** Local UI and reconnect hint only. Never part of an invitation or roster. */
+    lastConnection?: import('./connection-cache').PathHint;
     reportedVersion?: string;
     reportedMeshVersion?: string;
     /** Display hint from this peer only. Never a device role or a local override. */

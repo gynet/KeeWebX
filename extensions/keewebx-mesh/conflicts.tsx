@@ -5,7 +5,7 @@ import { check } from '@keewebx/crypto';
 import { VaultConflicts, type VaultConflict } from 'app/vault-conflicts';
 import { clean, eligible, vaultHost } from './host';
 import { devices, state, type Device } from './store';
-import { deviceName } from './vault-status';
+import { deviceName } from './member-presence';
 import { memberName } from './member-state';
 import { runtime } from './runtime';
 import { download } from './download';

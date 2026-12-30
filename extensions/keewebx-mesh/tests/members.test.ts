@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { AppModel } from 'models/app-model';
+import { deadlineClock } from '../../../scripts/tests/deadline-clock';
+import { connectionCacheMs, type ConnectionPath, type PathHint } from '../connection-cache';
+import type { Presence } from '../member-state';
 import type { Device } from '../store';
 import { container } from './mesh-dom';
 
@@ -11,6 +14,10 @@ const laptop: Device = { ...membership, key: 'two', admission: 'b', name: 'Lapto
 const backup: Device = { key: 'three', name: 'Mini', secret: 'third', kind: 'headless' };
 const linked: Device = { key: 'four', name: 'Tablet', secret: 'fourth', kind: 'mobile' };
 const online = new Set<string>();
+const states = new Map<string, Presence>();
+const paths = new Map<Device, ConnectionPath>();
+const hints = new Map<Device, PathHint>();
+const unconfirmed = new Set<string>();
 const unsubscribe = mock(() => {});
 const ownership = {
     canOffer: (device: Device) => device === laptop && online.has(device.key),
@@ -21,18 +28,17 @@ const ownership = {
 };
 const sightings = new Map<string, number>();
 const revoke = mock(async (_device: Device) => {});
-const sync = { revoke, retryDevice: mock((_key: string) => true), peerSessions: {
+const sync = { config: { enabled: true }, revoke, retryDevice: mock((_key: string) => true), peerSessions: {
+    status: (key: string) => states.get(key) ?? (online.has(key) ? 'online' : 'disconnected'),
     pendingConnections: mock((_device: Device) => false),
+    connectionPath: (device: Device) => paths.get(device),
+    recentPath: (device: Device) => hints.get(device),
+    unconfirmed: (key: string) => unconfirmed.has(key),
     lastSeen: (device: Device) => sightings.get(device.key),
     onLastSeen: () => unsubscribe,
     ownership
 } };
 mock.module('../runtime', () => ({ runtime: () => sync }));
-mock.module('../vault-status', () => ({
-    nodePresence: (_: AppModel, key: string) => online.has(key) ? 'online' : 'disconnected',
-    statusLabel: (value: string) => value,
-    deviceName: (device: Device) => device.name
-}));
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text),
@@ -73,6 +79,10 @@ function memberList(label = 'Mesh members') {
 beforeEach(() => {
     root = container();
     online.clear();
+    states.clear();
+    paths.clear();
+    hints.clear();
+    unconfirmed.clear();
     sightings.clear();
     unsubscribe.mockClear();
     revoke.mockClear();
@@ -81,6 +91,91 @@ beforeEach(() => {
     for (const action of [ownership.offer, ownership.accept, ownership.cancel, ownership.dismiss]) action.mockClear();
 });
 afterEach(() => act(() => render(null, root)));
+
+function meta() {
+    return Array.from(memberList().getElementsByTagName('span'))
+        .filter(el => el.getAttribute('class') === 'mesh-member-meta').map(el => el.textContent);
+}
+
+test('each online member displays its own live route, never an earlier path', async () => {
+    online.add(node.key);
+    online.add(laptop.key);
+    paths.set(node, 'direct');
+    paths.set(laptop, 'relay');
+    hints.set(laptop, { at: Date.now(), path: 'direct' });
+    await show();
+    expect(meta()[0]).toContain('Direct');
+    expect(meta()[0]).not.toContain('Relay');
+    expect(meta()[1]).toContain('Relay');
+    expect(meta()[1]).not.toContain('Direct');
+    paths.delete(laptop);
+    await show();
+    expect(meta()[1]).not.toMatch(/Direct|Relay/);
+    expect(toggle().textContent).toContain('2 of 2 online');
+});
+
+test('recent paths expire at the original deadline while reconnecting without proving presence', async () => {
+    using clock = deadlineClock();
+    hints.set(node, { at: Date.now() - 1000, path: 'relay' });
+    hints.set(laptop, { at: Date.now(), path: 'direct' });
+    states.set(laptop.key, 'discovering');
+    await show();
+    expect(meta()[0]).toContain('Last connection · Relay');
+    expect(meta()[1]).toContain('Last connection · Direct');
+    expect(toggle().textContent).toContain('0 of 2 online');
+    clock.advance(connectionCacheMs - 1001);
+    states.set(node.key, 'connecting');
+    await show();
+    expect(meta()[0]).toContain('Last connection · Relay');
+    await act(() => clock.advance(1));
+    expect(meta()[0]).not.toContain('Relay');
+    expect(meta()[1]).toContain('Last connection · Direct');
+    await act(() => clock.advance(1000));
+    expect(memberList().textContent).not.toContain('Last connection');
+    expect(toggle().textContent).toContain('0 of 2 online');
+});
+
+test('a missed manual reply removes the online indicator and route until a late acknowledgement', async () => {
+    online.add(node.key);
+    online.add(laptop.key);
+    paths.set(node, 'relay');
+    paths.set(laptop, 'direct');
+    hints.set(node, { at: Date.now(), path: 'direct' });
+    unconfirmed.add(node.key);
+    const indicators = () => Array.from(memberList().getElementsByTagName('small'))
+        .map(el => el.getAttribute('data-presence'));
+    await show();
+    expect(toggle().textContent).toContain('1 of 2 online');
+    expect(indicators()).toEqual(['unconfirmed', 'online']);
+    expect(memberList().textContent).toContain('No reply yet');
+    expect(meta()[0]).not.toMatch(/Direct|Relay/);
+    expect(meta()[1]).toContain('Direct');
+    unconfirmed.clear();
+    await show();
+    expect(toggle().textContent).toContain('2 of 2 online');
+    expect(indicators()).toEqual(['online', 'online']);
+    expect(memberList().textContent).not.toContain('No reply yet');
+    expect(meta()[0]).toContain('Relay');
+});
+
+test('paused, offline and failed states never reveal cached or active paths', async () => {
+    for (const device of [node, laptop]) {
+        unconfirmed.add(device.key);
+        paths.set(device, 'direct');
+        hints.set(device, { at: Date.now(), path: 'relay' });
+    }
+    states.set(node.key, 'offline');
+    states.set(laptop.key, 'paused');
+    await show();
+    expect(memberList().textContent).toContain('offline');
+    expect(memberList().textContent).toContain('paused');
+    expect(memberList().textContent).not.toMatch(/No reply yet|Direct|Relay/);
+    unconfirmed.clear();
+    states.set(node.key, 'failed');
+    await show();
+    expect(memberList().textContent).not.toMatch(/Direct|Relay/);
+    expect(toggle().textContent).toContain('0 of 2 online');
+});
 
 test('the network owner sees pending Headless delivery separately from online status', async () => {
     const hint = 'Keep Mesh open until this device receives the new member connections.';
@@ -101,6 +196,7 @@ test('the network owner sees pending Headless delivery separately from online st
 });
 
 test('a member can retry only the unavailable node without managing the network', async () => {
+    unconfirmed.add(node.key);
     await show({ owner: false, ownerKey: laptop.key });
     await click('Device options for Archive');
     await click('Retry connection');

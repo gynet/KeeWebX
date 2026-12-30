@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 import { PeerRoster, type PeerAttempt } from '../src/peer-roster';
 
 interface Member {
@@ -256,6 +256,154 @@ test('long idle windows do not stack new service backoff on top of discovery ren
         expect(roster.link(first.key)).toBeDefined();
     }
     expect(sessions[1].stop).not.toHaveBeenCalled();
+});
+
+describe('manual roster refresh', () => {
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    test('coalesces requests until every current peer acknowledges or becomes ready', async () => {
+        const { roster, sessions, tick, read } = fixture();
+        await tick();
+        const [a, b] = sessions;
+        a.events.ready();
+        b.events.negotiating();
+        const pending = roster.refresh(() => true, 5000);
+        expect(roster.refresh(() => true, 100)).toBe(pending);
+        expect(a.probe).toHaveBeenCalledTimes(1);
+        expect(b.probe).not.toHaveBeenCalled();
+        const done = mock(() => {});
+        void pending.then(done);
+        await tick();
+        expect(read).toHaveBeenCalledTimes(2);
+        a.events.ready();
+        a.events.heartbeat('sent');
+        b.events.ready();
+        jest.advanceTimersByTime(4999);
+        await Promise.resolve();
+        expect(done).not.toHaveBeenCalled();
+        a.events.heartbeat('ack');
+        expect(jest.getTimerCount()).toBe(0);
+        await pending;
+        expect(done).toHaveBeenCalledTimes(1);
+        expect(sessions).toHaveLength(2);
+        expect(roster.unconfirmed(first.key)).toBe(false);
+    });
+
+    test('the deadline only marks missing responses, and a late ack restores an online row once', async () => {
+        const { roster, sessions, tick, changed } = fixture();
+        await tick();
+        const [a, b] = sessions;
+        a.events.ready();
+        b.events.ready();
+        const pending = roster.refresh(() => true, 5000);
+        a.events.heartbeat('ack'); // A synchronous reply can beat the membership read.
+        await tick();
+        changed.mockClear();
+        jest.advanceTimersByTime(5000);
+        await pending;
+        expect(changed).toHaveBeenCalledTimes(1);
+        expect(roster.status(second.key)).toBe('online');
+        expect(roster.unconfirmed(first.key)).toBe(false);
+        expect(roster.unconfirmed(second.key)).toBe(true);
+        expect(b.stop).not.toHaveBeenCalled();
+        b.events.heartbeat('sent');
+        expect(roster.unconfirmed(second.key)).toBe(true);
+        b.events.heartbeat('ack');
+        b.events.heartbeat('ack');
+        expect(roster.unconfirmed(second.key)).toBe(false);
+        expect(changed).toHaveBeenCalledTimes(2);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('cold refresh waits for a real scan, tracks additions and drops removed and replaced pairings', async () => {
+        const { roster, sessions, tick, read } = fixture();
+        const list = Promise.withResolvers<Member[]>();
+        read.mockReturnValueOnce(list.promise);
+        const pending = roster.refresh(() => false, 5000);
+        await tick();
+        expect(jest.getTimerCount()).toBe(1);
+        list.resolve([first, second]);
+        await tick();
+        const [a, b] = sessions;
+        a.events.ready();
+        expect(jest.getTimerCount()).toBe(1);
+        read.mockResolvedValueOnce([{ ...first, revision: 2 }]);
+        roster.rescan();
+        await tick();
+        a.events.heartbeat('ack');
+        b.events.ready();
+        expect(jest.getTimerCount()).toBe(1);
+        sessions[2].events.ready();
+        expect(jest.getTimerCount()).toBe(0);
+        await pending;
+        expect(roster.unconfirmed(second.key)).toBe(false);
+    });
+
+    test('an empty scan settles immediately and an unavailable scan is bounded', async () => {
+        const { roster, tick, read } = fixture();
+        read.mockResolvedValueOnce([]);
+        const empty = roster.refresh(() => false, 5000);
+        await tick();
+        expect(jest.getTimerCount()).toBe(0);
+        await empty;
+        read.mockRejectedValueOnce(Error('unavailable'));
+        const unavailable = roster.refresh(() => false, 5000);
+        await tick();
+        jest.advanceTimersByTime(5000);
+        await unavailable;
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('cancellation and reset release waiters without marking a timeout or leaking timers', async () => {
+        const { roster, tick, sessions } = fixture();
+        await tick();
+        const beforeHide = roster.refresh(() => false, 5000);
+        roster.cancelRefresh();
+        expect(jest.getTimerCount()).toBe(0);
+        await beforeHide;
+        expect(sessions[0].stop).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(4000);
+        const resumed = roster.refresh(() => false, 5000);
+        expect(resumed).not.toBe(beforeHide);
+        await tick();
+        jest.advanceTimersByTime(1000);
+        expect(roster.unconfirmed(first.key)).toBe(false);
+        jest.advanceTimersByTime(4000);
+        await resumed;
+        expect(roster.unconfirmed(first.key)).toBe(true);
+        sessions[0].events.ready();
+        expect(roster.unconfirmed(first.key)).toBe(false);
+        const last = roster.refresh(() => false, 5000);
+        roster.reset();
+        await last;
+        expect(jest.getTimerCount()).toBe(0);
+        expect(roster.unconfirmed(second.key)).toBe(false);
+    });
+
+    test('only silent peers without pending offers can retry, with the per-peer cooldown intact', async () => {
+        const { roster, tick, sessions } = fixture();
+        await tick();
+        await tick(5000);
+        const [idle, gathering] = sessions;
+        const canRetry = (key: string) => key !== second.key;
+        const pending = roster.refresh(canRetry, 5000);
+        await tick();
+        expect(idle.stop).toHaveBeenCalledTimes(1);
+        expect(gathering.stop).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(5000);
+        await pending;
+        await tick(5000);
+        const next = roster.refresh(canRetry, 5000);
+        await tick();
+        expect(sessions).toHaveLength(3);
+        idle.events.ready();
+        gathering.events.ready();
+        expect(jest.getTimerCount()).toBe(1);
+        sessions[2].events.ready();
+        await next;
+        expect(jest.getTimerCount()).toBe(0);
+    });
 });
 
 test('manual retry renews just one idle peer, preserving other sessions and the negotiation window', async () => {

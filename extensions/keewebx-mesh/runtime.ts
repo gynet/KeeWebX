@@ -28,6 +28,7 @@ import { saveJoinRequest } from './join-store';
 import { vaultAudience } from './vault-audience';
 import { VaultReports } from './vault-reports';
 import { PeerCatalogs } from './peer-catalogs';
+import { connectionCacheMs } from './connection-cache';
 import { connectionLog } from './connection-log';
 import { beginLeave, finishLeave, createDeviceNetwork, createMeshWithBackup, deviceDirectory, type DeviceDirectory,
     addDevice, assertDeviceLinks, findDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
@@ -205,6 +206,14 @@ class Runtime {
         this.tick();
         this.notify();
     }
+    refreshDevices(): Promise<void> {
+        if (this.stopped || this.exiting || this.withdrawals || !this.config.enabled || !this.foreground() ||
+            navigator.onLine === false || !canAccessDevices(this.model)) return Promise.resolve();
+        const replies = this.peerSessions.refresh(!this.transport.discovery?.cooldownMs(this.config.network.relays));
+        this.tick();
+        this.notify();
+        return replies;
+    }
     retryDevice(key: string) {
         if (this.stopped || this.exiting || this.withdrawals || !this.config.enabled || document.hidden ||
             navigator.onLine === false || !canAccessDevices(this.model) ||
@@ -283,8 +292,9 @@ class Runtime {
             this.refresh();
         }
     }
+    private foreground() { return !document.hidden && !this.switching; }
     active(file: FileModel) {
-        return !this.stopped && this.config.enabled && !document.hidden && navigator.onLine !== false &&
+        return !this.stopped && this.config.enabled && this.foreground() && navigator.onLine !== false &&
             eligible(this.model, file);
     }
     async manageNetwork(onSkippedVault?: () => void) {
@@ -446,7 +456,54 @@ class Runtime {
         this.cancelPairing?.();
         this.suspendTransfers(resetNotices);
     }
+    private switching?: { since: number; timer: number };
+    private clearSwitch() {
+        if (!this.switching) return;
+        clearTimeout(this.switching.timer);
+        this.switching = undefined;
+    }
+    // Re-read grants on resume. Each editor stops independently of the
+    // other editors and the node's versioned backup receipt.
+    private parkEditor(link: Link) {
+        this.loaded.delete(link.file);
+        this.stopLink(link);
+    }
+    private parkConnections() {
+        if (this.switching) return;
+        const since = Date.now();
+        const timer = window.setTimeout(() => {
+            if (this.switching?.timer !== timer) return;
+            this.suspendTransfers();
+            this.notify();
+        }, connectionCacheMs);
+        this.switching = { since, timer };
+        // Guards stay closed while hidden. Preserve discovery and idle links,
+        // never a pending import, active exchange or privileged operation.
+        this.peerSessions.pause();
+        this.memberBackups.pause();
+        this.joinRequests.reset();
+        this.managementRequest++;
+        this.networkManagement?.close();
+        this.networkManagement = undefined;
+        this.removals.reset();
+        this.historyReads.abort();
+        this.historyReads = new AbortController();
+        this.checkedHistory = new WeakMap();
+        this.catalogEpoch++;
+        this.loading.clear();
+        for (const link of this.links.values()) {
+            if (link.status !== 'confirmed' || link.stamp !== link.file.editSeq || link.savingReview) {
+                this.parkEditor(link);
+            }
+        }
+        for (const [file, outbox] of this.outboxes) {
+            outbox.abort();
+            this.loaded.delete(file);
+        }
+        this.outboxes.clear();
+    }
     private suspendTransfers(resetNotices = true) {
+        this.clearSwitch();
         this.memberBackups.reset();
         this.joinRequests.reset();
         this.generation++;
@@ -925,6 +982,10 @@ class Runtime {
         const guard = this.permissions.grant(file.id, peer.key, ['announce', 'send', 'receive', 'apply']);
         const verify = () => { check(!link.savingReview && current(), 'inactive'); guard('announce'); };
         const fail = () => {
+            if (this.switching && this.links.get(key) === link) {
+                this.parkEditor(link);
+                return;
+            }
             if (!current() || link.status === 'failed') return;
             this.permissions.revoke(file.id, peer.key);
             clearTimeout(link.timer);
@@ -987,6 +1048,7 @@ class Runtime {
             if (peer.confirmed && !peer.awaitingConsent) link.checkAfter = Date.now() + 10000;
             const config = await route(peer.secret, this.config.network, 'sync');
             verify();
+            if (config.relayRoute) config.recentRelay = () => this.peerSessions.recentPath(device)?.path === 'relay';
             const source = this.model.fileInfos.get(file.id)?.shareSource;
             const history = activityPort({
                 fileId: file.id, root: vaultRoot(file), vaultId: vault, device, link: peer, source: source ?? undefined,
@@ -1051,7 +1113,7 @@ class Runtime {
         await recoverStagedParents(db, { fileId, vaultId, current }, signal);
     }
     private tick = () => {
-        if (!this.config.enabled || this.stopped || this.exiting) return;
+        if (!this.config.enabled || this.stopped || this.exiting || this.switching) return;
         this.joinRequests.tick();
         if (!this.stopMonitoring && this.transport === browserTransport && !document.hidden &&
             navigator.onLine !== false && canAccessDevices(this.model)) {
@@ -1068,7 +1130,7 @@ class Runtime {
                 this.detachVault(file);
             }
         }
-        const deliver = () => !document.hidden && navigator.onLine !== false && canAccessDevices(this.model);
+        const deliver = () => this.foreground() && navigator.onLine !== false && canAccessDevices(this.model);
         // A catalog spans multiple vaults. Do not reopen a room against the
         // previous grant while a device or sharing removal is still committing.
         this.peerSessions.tick(this.model, this.transport, this.config.network, () =>
@@ -1178,22 +1240,45 @@ class Runtime {
     attach() {
         this.stopped = false;
         const stopRequests = this.joinRequests.watch();
-        const suspend = () => { this.reset(); this.notify(); };
+        let resumedAt = -Infinity;
+        const suspend = () => { resumedAt = -Infinity; this.reset(); this.notify(); };
         const resume = (event: Event) => {
             if (this.stopMonitoring && event.type === 'visibilitychange') {
                 connectionLog.record(document.hidden ? 'web.hidden' : 'web.visible');
             }
             if (this.stopMonitoring && event.type === 'online') connectionLog.record('web.online');
             if (document.hidden) {
-                this.suspendTransfers();
+                if (event.type === 'visibilitychange' && canAccessDevices(this.model) &&
+                    navigator.onLine !== false && !this.exiting && !this.withdrawals) this.parkConnections();
+                else if (!this.switching) this.suspendTransfers();
                 this.notify();
                 return;
             }
+            if (this.switching) {
+                // Background timers can be deferred until after visibilitychange.
+                const elapsed = Date.now() - this.switching.since;
+                this.clearSwitch();
+                if (elapsed >= 0 && elapsed < connectionCacheMs && canAccessDevices(this.model) &&
+                    navigator.onLine !== false && !this.exiting && !this.withdrawals) {
+                    resumedAt = Date.now();
+                    this.peerSessions.resume();
+                    this.tick();
+                    this.notify();
+                    return;
+                }
+                this.suspendTransfers();
+                resumedAt = -Infinity;
+            }
+            // Some browsers deliver a focus/pageshow burst around visibilitychange.
+            const since = Date.now() - resumedAt;
+            if (event.type !== 'online' && since >= 0 && since < 250) return;
             this.peerSessions.wake(false, event.type === 'focus');
             this.tick();
         };
         const network = (navigator as Navigator & { connection?: EventTarget }).connection;
         const changed = () => {
+            this.peerSessions.invalidateHints();
+            if (this.switching) suspend();
             if (document.hidden || navigator.onLine === false) return;
             if (this.stopMonitoring) connectionLog.record('web.network_changed');
             // A network switch can leave failed channels dormant without firing online.
@@ -1202,7 +1287,12 @@ class Runtime {
             this.tick();
         };
         network?.addEventListener('change', changed);
-        const invalidate = () => { this.forgetTurn(); suspend(); };
+        const invalidate = () => { this.peerSessions.invalidateHints(); this.forgetTurn(); suspend(); };
+        const pageHide = () => {
+            if (!this.switching) this.peerSessions.pause();
+            this.forgetTurn();
+            suspend();
+        };
         const unsubscribe = getSessionAccess(this.model).subscribeInvalidation(invalidate);
         let permitted = allowed(this.model);
         const policyChanged = () => {
@@ -1213,12 +1303,13 @@ class Runtime {
             else this.refresh();
         };
         this.model.settings.on('change', policyChanged);
-        window.addEventListener('pagehide', invalidate);
+        window.addEventListener('pagehide', pageHide);
         window.addEventListener('pageshow', resume);
         window.addEventListener('focus', resume);
         document.addEventListener('freeze', suspend);
         document.addEventListener('resume', resume);
         const offline = () => {
+            this.peerSessions.invalidateHints();
             if (this.stopMonitoring) connectionLog.record('web.offline');
             suspend();
         };
@@ -1238,7 +1329,7 @@ class Runtime {
             network?.removeEventListener('change', changed);
             unsubscribe();
             this.model.settings.off('change', policyChanged);
-            window.removeEventListener('pagehide', invalidate);
+            window.removeEventListener('pagehide', pageHide);
             window.removeEventListener('pageshow', resume);
             window.removeEventListener('focus', resume);
             document.removeEventListener('freeze', suspend);

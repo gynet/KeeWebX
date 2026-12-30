@@ -17,6 +17,7 @@ const shared = { node: node.publicKey, roster: roster.signature, head, networkId
 const grant = await signOfflineGrant(owner, { ...shared, id, recipient: browser.key }, true);
 const other = await signOfflineGrant(owner, { ...shared, id: nonce(), recipient: author.key }, true);
 const branch = await signMemberEdit(writer, other, head, theirs);
+const storedTip: MemberTip = { grant, author: grant, edit: await signMemberEdit(reader, grant, head, mine) };
 const merged = nonce();
 const open = mock(), permissions = mock(), consume = mock(), state = mock();
 mock.module('../member-sync', () => ({ openMemberSync: open }));
@@ -49,7 +50,7 @@ function fixture(originalDevice = false) {
     const jobs = new MemberBackups(model, vaults as unknown as OfflineVaults, notify, changed);
     const tick = () => jobs.tick(file, () => true);
     const status = () => link.receipts.get(id)?.status;
-    return { channel, changed, jobs, tick, file, access, status, local, receipts: link.receipts };
+    return { channel, changed, jobs, tick, file, access, status, local, receipts: link.receipts, route };
 }
 
 async function until(condition: () => boolean) {
@@ -105,6 +106,92 @@ test('a durable receipt alone cannot advance a checkpoint after a competing writ
     await until(() => changed.mock.calls.length === 1);
     expect(local.merge).toHaveBeenCalledWith({ head: branch.head, base: head, bytes: theirs });
     expect(channel.put).toHaveBeenCalledTimes(1);
+});
+
+async function polling() {
+    const context = fixture();
+    const { channel, tick, status } = context;
+    channel.tip.mockResolvedValue(storedTip);
+    tick();
+    await until(() => status() === 'stored');
+    setSystemTime(Date.now() + 16_000);
+    const delayed = Promise.withResolvers<MemberTip | undefined>();
+    channel.tip.mockReturnValueOnce(delayed.promise);
+    tick();
+    expect(channel.tip).toHaveBeenCalledTimes(2);
+    return { ...context, delayed };
+}
+
+test('a brief pause keeps the stored receipt and drains an interrupted poll before probing again', async () => {
+    const { channel, receipts, jobs, tick, delayed } = await polling();
+    jobs.pause();
+    jobs.pause();
+    tick();
+    expect(channel.tip).toHaveBeenCalledTimes(2);
+    expect(receipts.get(id)).toEqual({ head: saved, status: 'stored' });
+    // A superseded "gone" response cannot erase a valid receipt.
+    delayed.resolve(undefined);
+    await Bun.sleep(2);
+    expect(receipts.get(id)).toEqual({ head: saved, status: 'stored' });
+    channel.tip.mockResolvedValueOnce(undefined);
+    tick();
+    await until(() => !receipts.has(id));
+    expect(channel.tip).toHaveBeenCalledTimes(3);
+});
+
+test('a pause during readback keeps the durable write but cannot checkpoint its late response', async () => {
+    const { channel, local, status, jobs, tick } = fixture();
+    const delayed = Promise.withResolvers<MemberTip>();
+    channel.tip.mockResolvedValueOnce({ grant }).mockReturnValueOnce(delayed.promise).mockResolvedValue(storedTip);
+    tick();
+    await until(() => status() === 'stored' && channel.tip.mock.calls.length === 2);
+    jobs.pause();
+    delayed.resolve(storedTip);
+    await Bun.sleep(2);
+    expect(status()).toBe('stored');
+    expect(local.remember).not.toHaveBeenCalled();
+    tick();
+    await until(() => local.remember.mock.calls.length === 1);
+    expect(channel.put).toHaveBeenCalledTimes(1);
+});
+
+test('interrupted polls cannot carry a receipt across a reset, file replacement, edit or grant change', async () => {
+    for (const change of ['reset', 'replace', 'edit', 'grant', 'downgrade']) {
+        const { channel, file, status, jobs, route, delayed, local } = await polling();
+        const signal: AbortSignal = channel.tip.mock.calls[1][1];
+        jobs.pause();
+        if (change === 'reset') jobs.reset();
+        else {
+            if (change === 'replace') file.db = {} as FileModel['db'];
+            if (change === 'edit') file.editSeq++;
+            if (change === 'grant') route.offer!.grant = await signOfflineGrant(owner,
+                { ...shared, name: 'Renamed', id, recipient: browser.key }, true);
+            if (change === 'downgrade') {
+                route.offer!.grant = { ...grant };
+                delete route.offer!.grant.edits;
+            }
+            jobs.tick(file, () => false);
+        }
+        expect(signal.aborted).toBe(true);
+        expect(status()).toBeUndefined();
+        delayed.resolve({ grant, author: other, edit: branch });
+        await Bun.sleep(2);
+        expect(local.merge).not.toHaveBeenCalled();
+        expect(status()).toBeUndefined();
+    }
+});
+
+test('pausing an upload still aborts it and ignores its late success', async () => {
+    const { channel, jobs, tick, status } = fixture();
+    const delayed = Promise.withResolvers<void>();
+    channel.put.mockReturnValue(delayed.promise);
+    tick();
+    await until(() => status() === 'sending');
+    jobs.pause();
+    expect(channel.put.mock.calls[0][3].aborted).toBe(true);
+    delayed.resolve();
+    await Bun.sleep(2);
+    expect(status()).toBeUndefined();
 });
 
 test('closing the vault while sending cancels the upload and discards delayed success', async () => {

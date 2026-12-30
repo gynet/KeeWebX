@@ -3,7 +3,7 @@ import { t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import type { runtime } from './runtime';
 import type { Device } from './store';
-import { deviceName } from './vault-status';
+import { deviceName } from './member-presence';
 
 type Ownership = Pick<ReturnType<typeof runtime>['peerSessions']['ownership'], 'state' | 'accept' | 'cancel' | 'dismiss'>;
 

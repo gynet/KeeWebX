@@ -14,7 +14,7 @@ import { readInvitation } from './invitation';
 import { parseNetworkInvitation } from './network/pair';
 import { runtime } from './runtime';
 import type { Device } from './store';
-import { deviceName } from './vault-status';
+import { deviceName } from './member-presence';
 
 interface Props {
     model: AppModel;

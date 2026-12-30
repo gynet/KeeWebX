@@ -135,6 +135,42 @@ test('stopping during negotiation suppresses both timeout and late activation', 
     expect(jest.getTimerCount()).toBe(0);
 });
 
+test.each(['reply', 'rejection'])('pause drops queued probes and ignores an old %s after resume', async outcome => {
+    const stale = Promise.withResolvers<number>(), fresh = Promise.withResolvers<number>();
+    const ping = mock(() => fresh.promise).mockImplementationOnce(() => stale.promise);
+    const closed = mock(() => {});
+    const replies: number[] = [];
+    const session = peerSession(network, {
+        role: 'browser', heartbeat(event, ms) { if (event === 'ack') replies.push(ms!); }
+    }, closed);
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+    try {
+        session.negotiating();
+        session.listed(ping);
+        session.probe();
+        session.pause();
+        await settle();
+        expect(ping).not.toHaveBeenCalled();
+        session.probe();
+        await settle();
+        expect(ping).toHaveBeenCalledTimes(1);
+        session.pause();
+        expect(jest.getTimerCount()).toBe(0);
+        session.probe();
+        await settle();
+        expect(ping).toHaveBeenCalledTimes(2);
+        if (outcome === 'reply') stale.resolve(99);
+        else stale.reject(Error('before pause'));
+        await settle();
+        expect(replies).toEqual([]);
+        fresh.resolve(7);
+        await settle();
+        expect(replies).toEqual([7]);
+        expect(closed).not.toHaveBeenCalled();
+        expect(jest.getTimerCount()).toBe(1);
+    } finally { session.stop(); }
+});
+
 test('a timed-out neighbor and its late reply do not disturb another peer or its replacement', async () => {
     const late = Promise.withResolvers<number>();
     const closed = mock(() => {});

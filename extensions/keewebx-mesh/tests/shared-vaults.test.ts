@@ -26,7 +26,7 @@ mock.module('app/vault-sync-host', () => ({ vaultRoot: (file: FileModel) => file
 mock.module('app/vault-location', () => ({ vaultDisplayName: () => 'Work' }));
 mock.module('comp/app/session-access', () => ({ getSessionAccess: mock() }));
 mock.module('ui-kit/components', () => ({ IconTile: () => null }));
-mock.module('../vault-status', () => ({ deviceName: (device: Device) => device.name }));
+mock.module('../member-presence', () => ({ deviceName: (device: Device) => device.name }));
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text)
 }));

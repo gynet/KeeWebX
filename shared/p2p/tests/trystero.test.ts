@@ -855,10 +855,13 @@ test('polling detects a silent switch, drops stale samples and stops when the ro
         finish(stats('relay'));
         await flush();
         expect(rtcDiagnostics.snapshot().route).toBe('direct');
+        expect(channel.connectionPath).toBe('direct');
+        expect(calls).toBe(1);
         latest.connection.getStats = async () => { calls++; return stats('host', 'relay'); };
         jest.advanceTimersByTime(2100);
         await flush();
         expect(rtcDiagnostics.snapshot().route).toBe('relay');
+        expect(channel.connectionPath).toBeUndefined();
         await channel.close();
         const count = calls;
         latest.ice.dispatchEvent(new Event('selectedcandidatepairchange'));
@@ -1062,6 +1065,7 @@ test('a hosted relay requires a verified local relay candidate, including during
             const channel = await joined(report, {}, turn, transport);
             try {
                 expect(latest.config.rtcConfig.iceTransportPolicy).toBe('relay');
+                expect(channel.connectionPath).toBeUndefined();
                 await expect(channel.send(['hello', 'key', 'challenge'])).rejects.toThrow('verified route');
                 expect(latest.sent).toHaveLength(0);
             } finally { await channel.close(); }
@@ -1167,17 +1171,21 @@ test('both custom TURN grant kinds add one server and allow direct or fully iden
                 expect(servers[1].credential === btoa('abcdefghijklmnopqrst')).toBe(true);
                 expect(latest.config.rtcConfig.iceTransportPolicy).toBeUndefined();
                 expect(rtcDiagnostics.snapshot().relayAllowed).toBe(false);
+                expect(channel.connectionPath).toBe('direct');
                 await channel.send(copy, payload);
                 for (const [local, remote] of [['host', 'relay'], ['relay', 'srflx'], ['relay', 'relay']]) {
                     latest.connection.getStats = async () => stats(local, remote);
                     latest.ice.dispatchEvent(new Event('selectedcandidatepairchange'));
+                    expect(channel.connectionPath).toBeUndefined();
                     await channel.send(copy, payload);
+                    expect(channel.connectionPath).toBe('relay');
                     expect(await latest.receive({ byteLength: payload.length, metadata: copy })).toBe(true);
                     expect(rtcDiagnostics.snapshot()).toMatchObject({ route: 'relay', local, remote, relayAllowed: true });
                 }
                 latest.connection.getStats = async () => stats();
                 await channel.send(copy, payload);
                 expect(rtcDiagnostics.snapshot()).toMatchObject({ route: 'direct', relayAllowed: false });
+                expect(channel.connectionPath).toBe('direct');
                 expect(latest.sent).toHaveLength(5);
             } finally { await channel.close(); turn.revoke(); }
         }
@@ -1244,9 +1252,14 @@ test('diagnostics distinguish concurrent direct and authorized TURN paths from p
             const pending = await joined(new Map(), {}, turn);
             try {
                 expect(rtcDiagnostics.snapshot()).toMatchObject({ route: 'mixed', relayAllowed: true, hasUnverifiedPath: true });
+                expect(direct.connectionPath).toBe('direct');
+                expect(relayed.connectionPath).toBe('relay');
+                expect(pending.connectionPath).toBeUndefined();
             } finally { await pending.close(); }
             expect(rtcDiagnostics.snapshot().hasUnverifiedPath).toBe(false);
         } finally { await relayed.close(); }
+        expect(relayed.connectionPath).toBeUndefined();
+        expect(direct.connectionPath).toBe('direct');
         expect(rtcDiagnostics.snapshot().route).toBe('direct');
     } finally { turn.revoke(); await direct.close(); }
 });
@@ -1261,6 +1274,7 @@ test('a grant cannot authorize another room and mixed relay diagnostics stay con
         expect(rtcDiagnostics.snapshot().relayAllowed).toBe(true);
         await first.send(copy, payload);
         turn.revoke();
+        expect(first.connectionPath).toBeUndefined();
         expect(rtcDiagnostics.snapshot()).toMatchObject({ route: 'idle', relayAllowed: false });
     } finally { turn.revoke(); await first.close(); await other.close(); }
 });

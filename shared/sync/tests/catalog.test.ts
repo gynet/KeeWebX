@@ -511,6 +511,84 @@ test.each([false, true])('a slow direct answer survives early discovery refresh 
     }
 });
 
+test('a recent relay does not change a direct-only catalog or report a path before listing', async () => {
+    const wire = link(), secret = nonce();
+    const [a, b] = await Promise.all([me(), me()]);
+    const browser = await catalog(wire.transport, a, network, { key: b.publicKey, secret }, {
+        ...catalogHost(), role: 'browser', recentRelay: () => true
+    });
+    try {
+        expect(wire.endpoints[0].address).toEqual(await route(secret, network, 'catalog'));
+        expect(browser.connectionPath).toBeUndefined();
+    } finally { browser.stop(); }
+});
+
+test('a recent relay shortens only this catalog negotiation and stays out of discovery', async () => {
+    jest.useFakeTimers();
+    const wire = link();
+    const requestRelay = mock(async () => { throw Error('test relay unavailable'); });
+    const config = { ...network, requestRelay };
+    const meHere = await me();
+    const open = async (recentRelay: () => boolean) =>
+        catalog(wire.transport, meHere, config, { key: (await me()).publicKey, secret: nonce() }, {
+            ...catalogHost(), role: 'browser', interactive: true, recentRelay
+        });
+    let valid = true;
+    const first = await open(() => true), second = await open(() => valid);
+    try {
+        jest.advanceTimersByTime(5000);
+        expect(requestRelay).not.toHaveBeenCalled();
+        valid = false; // Second path expired before discovery completed.
+        for (const side of wire.endpoints) {
+            expect(side.address.recentRelay).toBeUndefined();
+            side.events.negotiating?.();
+        }
+        jest.advanceTimersByTime(1499);
+        expect(requestRelay).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(requestRelay).toHaveBeenCalledTimes(1);
+        expect(wire.endpoints.map(side => side.closed)).toEqual([true, false]);
+        expect(first.connectionPath).toBeUndefined();
+    } finally { first.stop(); second.stop(); jest.useRealTimers(); }
+});
+
+test('catalog path is local to the current peer and visible only after its authenticated listing', async () => {
+    const wire = link(), secret = nonce();
+    const [a, b] = await Promise.all([me(), me()]);
+    let path: 'direct' | 'relay' | undefined = 'direct';
+    let current = true;
+    const transport: PairTransport = {
+        open(...args) {
+            return { ...wire.transport.open(...args), get connectionPath() { return path; } };
+        }
+    };
+    const browser = await catalog(transport, a, network, { key: b.publicKey, secret }, {
+        ...catalogHost(), role: 'browser', current: () => current,
+        async list() {
+            expect(browser.connectionPath).toBeUndefined();
+            return [];
+        }
+    });
+    const node = await catalog(wire.transport, b, network, { key: a.publicKey, secret }, {
+        ...catalogHost(), role: 'headless'
+    });
+    try {
+        await wire.handshake();
+        expect(browser.connectionPath).toBe('direct');
+        expect(node.connectionPath).toBeUndefined();
+        path = undefined;
+        expect(browser.connectionPath).toBeUndefined();
+        path = 'relay';
+        expect(browser.connectionPath).toBe('relay');
+        current = false;
+        expect(browser.connectionPath).toBeUndefined();
+        current = true;
+        browser.stop();
+        expect(browser.connectionPath).toBeUndefined();
+        expect(wire.queue).toEqual([]);
+    } finally { browser.stop(); node.stop(); }
+});
+
 test('catalog heartbeat runs on the existing channel at the selected cadence without a live listing', async () => {
     jest.useFakeTimers();
     const wire = link(), secret = nonce();
@@ -538,6 +616,16 @@ test('catalog heartbeat runs on the existing channel at the selected cadence wit
         jest.advanceTimersByTime(10_000);
         await new Promise<void>(resolve => setImmediate(resolve));
         expect(pings[0]).toHaveBeenCalledTimes(1);
+        expect(pings[1]).toHaveBeenCalledTimes(1);
+        browser.pause();
+        node.pause();
+        jest.advanceTimersByTime(25_000);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(pings[0]).toHaveBeenCalledTimes(1);
+        expect(pings[1]).toHaveBeenCalledTimes(1);
+        browser.probe();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(pings[0]).toHaveBeenCalledTimes(2);
         expect(pings[1]).toHaveBeenCalledTimes(1);
         expect(wire.queue).toEqual([]);
         expect(wire.endpoints).toHaveLength(2);

@@ -15,7 +15,8 @@ import { t } from 'app/i18n';
 import { PauseVaultSync } from './vault-sync-method';
 import { hasPendingDrafts } from 'app/pending-drafts';
 import { hasSavedVersion, eligible, ownsVault, recoveryGuard } from './host';
-import { memberIcon, presence, type Presence } from './member-state';
+import { memberIcon, type DisplayPresence } from './member-state';
+import { deviceName, nodePresence, sessionPresence, statusLabel } from './member-presence';
 import {
     backupConfirmed, backupState, confirmationDate, progressFor, receivedBackups, receivedBackupState,
     receivedMembers, vaultDeviceProgress,
@@ -60,10 +61,6 @@ interface Report {
         targets?: Map<string, StorageTarget>;
     };
     error?: 'missing' | 'unavailable';
-}
-
-export function deviceName(device: Pick<Receipt, 'name' | 'key'>) {
-    return device.name || t('Device {}', device.key.slice(-6));
 }
 
 type ShareMode = 'copy' | 'sync';
@@ -285,11 +282,11 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         record.directoryVersion === directoryVersion && sync.config.enabled) {
         const { owner, directory } = incoming;
         const backups = receivedBackups(received.id, owner, directory, sync.offlineVaults.backups());
-        const online = nodePresence(model, owner.key) === 'online';
+        const online = sessionPresence(model, owner.key) === 'online';
         const reports = sync.peerSessions.vaultReports.members(received.id, owner, directory);
         if (!online && !reports.length) {
             for (const device of directory) {
-                if (device.kind === 'headless' && nodePresence(model, device.key) === 'online' &&
+                if (device.kind === 'headless' && sessionPresence(model, device.key) === 'online' &&
                     sync.offlineVaults.reportedNode(owner, received.id, device)) reports.push({ device });
             }
         }
@@ -300,13 +297,13 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         presenceOnly = online ? shared.presenceOnly : [...shared.members, ...shared.presenceOnly];
         // An independently connected node can be shown without a receipt.
         // Keep the original editor link and its history intact for reconnect.
-        if (!online && (backups.length || shared.nodes.some(({ node }) => nodePresence(model, node.key) === 'online')) &&
+        if (!online && (backups.length || shared.nodes.some(({ node }) => sessionPresence(model, node.key) === 'online')) &&
             !progress.review) {
             inactiveOwner = progress.selected.find(peer => peer.key === owner.key);
         }
         for (const { node, head } of shared.nodes) {
             const status = nodePresence(model, node.key);
-            const backup = receivedBackupState(ready, status, currentHead, head,
+            const backup = receivedBackupState(ready, sessionPresence(model, node.key), currentHead, head,
                 () => sync.offlineVaults.memberStatus(node.key, received.id, currentHead));
             nodes.push({ key: node.key, name: deviceName(node), status, backup });
         }
@@ -335,23 +332,6 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     };
 }
 
-export function nodePresence(model: AppModel, key: string): Presence {
-    const sync = runtime(model);
-    return presence(sync.config.enabled, navigator.onLine === false, sync.peerSessions.status(key, true));
-}
-
-export function statusLabel(status: Presence) {
-    switch (status) {
-        case 'online': return t('Online');
-        case 'discovering': return t('Discovering…');
-        case 'connecting': return t('Connecting…');
-        case 'failed': return t('Connection failed');
-        case 'offline': return t('This browser is offline');
-        case 'paused': return t('Sync paused');
-        case 'disconnected': return t('Not connected');
-    }
-}
-
 function backupLabel(state: BackupReceipt['backup']) {
     switch (state) {
         case 'unsaved': return t('Unsaved changes');
@@ -365,7 +345,7 @@ function backupLabel(state: BackupReceipt['backup']) {
 }
 
 function DeviceRow({ compact, status, name, icon, receipt, message, backup, children }: {
-    compact: boolean; status: Presence; name: string; icon: string; receipt: ConnectionState;
+    compact: boolean; status: DisplayPresence; name: string; icon: string; receipt: ConnectionState;
     message: string; backup?: BackupReceipt['backup']; children: ComponentChildren;
 }) {
     const row = {

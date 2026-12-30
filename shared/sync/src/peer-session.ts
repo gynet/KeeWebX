@@ -121,6 +121,7 @@ export function peerSession(network: Network, events: PeerSessionEvents, interru
         get waitingForPeer() { return phase === 'waiting'; },
         get ready() { return phase === 'ready'; },
         watchDiscovery, negotiating, listed, stop,
+        pause() { monitor?.pause(); },
         probe() { monitor?.probe(); }
     };
 }

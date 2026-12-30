@@ -25,12 +25,10 @@ interface Attempt {
 export function openChannel(transport: PairTransport, route: Route, events: ChannelEvents,
     mode: DiscoveryMode | undefined, attempt: Attempt): Channel {
     if (!route.relayRoute || route.turn) return transport.open(route, events, mode);
-    const { relayRoute, ...direct } = route;
+    const { relayRoute, recentRelay, ...direct } = route;
     // Only the paired browser ↔ Headless backup catalog uses this flag
     // outside pairing. Interactive catalogs and vault sync keep their budget.
     const backupCatalog = !attempt.pairing && events.liveCatalog && !events.interactiveCatalog;
-    const fastDirect = attempt.pairing || backupCatalog;
-
     const controller = new AbortController();
     const { signal } = controller;
     let active: Channel | undefined;
@@ -114,6 +112,11 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 }
                 if (matched) return;
                 matched = true;
+                // Only consult the local hint after matching. Long discovery,
+                // a network change or manual refresh can invalidate it.
+                const expedited = !attempt.pairing && recentRelay?.() === true;
+                const fastDirect = attempt.pairing || backupCatalog || expedited;
+                const directWindow = expedited ? 1500 : fastDirect ? pairingDirectMs : directMs;
                 if (fastDirect && localAnswer) {
                     // The offerer cannot start its direct window until we send the answer.
                     let waiting = true;
@@ -121,11 +124,11 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                         if (!waiting || !current() || connected) return;
                         waiting = false;
                         clearTimeout(timer);
-                        timer = setTimeout(fallback, pairingDirectMs);
+                        timer = setTimeout(fallback, directWindow);
                     }
                     timer = setTimeout(startDirect, answerMs);
                     void localAnswer.then(startDirect, startDirect);
-                } else timer = setTimeout(fallback, fastDirect ? pairingDirectMs : directMs);
+                } else timer = setTimeout(fallback, directWindow);
                 events.negotiating?.();
             },
             unreachable(reason) {
@@ -169,6 +172,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     }
     open(direct, false);
     return {
+        get connectionPath() { return connected ? active?.connectionPath : undefined; },
         get pendingLocalOffer() { return !matched && !connected && active?.pendingLocalOffer === true; },
         get liveCatalog() { return connected && active?.liveCatalog === true; },
         get interactiveCatalog() { return connected && active?.interactiveCatalog === true; },

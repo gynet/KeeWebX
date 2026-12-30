@@ -34,7 +34,8 @@ import { JoinRequests, joinRequestView } from './join-requests';
 import { MeshTabs, type MeshTab } from './mesh-tabs';
 import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
 import { selfName } from './device-name';
-import { deviceName, DeviceReceipt, VaultDeviceRows, useStorageTargets, useVaultReport } from './vault-status';
+import { deviceName } from './member-presence';
+import { DeviceReceipt, VaultDeviceRows, useStorageTargets, useVaultReport } from './vault-status';
 import { PauseVaultSync } from './vault-sync-method';
 import type { StorageTarget } from './revisions/destinations';
 import './settings.css';
@@ -262,14 +263,16 @@ function LegacyDevices({ directory, enabled, draft, create }: {
     </div>;
 }
 
-function DeviceListHelp({ retry }: { retry(): void }) {
+function DeviceListHelp({ retry, refreshing }: { retry(): Promise<void>; refreshing: boolean }) {
     return <Card class="device-sync__empty">
         <small class="muted" role="status">{t('No other devices in this browser profile.')}</small>
         <details class="device-sync__help">
             <summary>{t('Missing a device?')}<Icon name="chevron" /></summary>
             {location.host && <p>{isStandalone() ? t('Installed app on {}', location.host) : t('Browser tab on {}', location.host)}</p>}
             <p>{t('Use the same site and browser profile where you added your devices. A Home Screen app can keep a separate device list.')}</p>
-            <button class="pill" type="button" onClick={retry}>{t('Check saved devices again')}</button>
+            <button class="pill" type="button" onClick={retry} disabled={refreshing}>
+                {refreshing ? t('Refreshing…') : t('Check saved devices again')}
+            </button>
         </details>
     </Card>;
 }
@@ -288,7 +291,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
     const sync = runtime(model);
     const openVault = useContext(OpenVault);
     const { canManageDevices, lastAdded, added, removed, list, failed, loading, retry, network: membership,
-        rosterVersion, pendingOwnership } = useDeviceDirectory(model);
+        rosterVersion, pendingOwnership, refreshing } = useDeviceDirectory(model);
     const [, repaint] = useState(0);
     const { register, selectedVaults } = useStorageTargets();
     const [offline, setOffline] = useState(navigator.onLine === false);
@@ -356,11 +359,17 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
         {requests && !loading && !failed && <JoinRequests view={requests} list={list} />}
         <Card class="device-sync__summary">
             {failed ? <p role="alert">{t('Could not read the device list from browser storage.')}
-                {' '}<button class="link" type="button" onClick={retry}>{t('Try again')}</button>
+                {' '}<button class="link" type="button" onClick={retry} disabled={refreshing}>
+                    {refreshing ? t('Refreshing…') : t('Try again')}
+                </button>
             </p> : !membership && (loading || list.length > 0) ? <small role="status">{t('Loading…')}</small> :
                 legacy ? showSetup && <LegacyDevices directory={{ network: membership, devices: list }} enabled={enabled}
                     draft={!!draft} create={() => sync.createNetwork({ network: membership, devices: list })} /> :
                 membership?.phase === 'joined' && <NetworkOwner owner={owner} device={networkOwner} enabled={enabled} />}
+            {list.length > 0 && !failed && <button type="button" class="pill" title={t('Check saved devices again')}
+                disabled={setupBusy || refreshing} aria-busy={refreshing} onClick={retry}>
+                <Icon name="sync-alt" size={16} /> {refreshing ? t('Refreshing…') : t('Refresh')}
+            </button>}
             {enabled && draft && canSetup &&
                 <small role="status">{t('Save your changes in Settings before adding a device.')}</small>}
             {enabled && !draft && (sync.deviceSetupActive || canSetup) &&
@@ -408,7 +417,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target }:
             {t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}
         </p>}
         {devices}
-        {canManageDevices && showSetup && !list.length && <DeviceListHelp retry={retry} />}
+        {canManageDevices && showSetup && !list.length && <DeviceListHelp retry={retry} refreshing={refreshing} />}
         {!canManageDevices && <p>{t('Device setup is unavailable in this session.')}</p>}
     </>;
     const settings = <>

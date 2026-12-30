@@ -30,7 +30,7 @@ const setup = mock(async (_text: string | undefined, callbacks: DevicePairingEve
 const sync = { config: { network: { relays: [], stun: [] } as Network }, startDeviceSetup: setup };
 mock.module('../runtime', () => ({ runtime: () => sync }));
 mock.module('comp/app/session-access', () => ({ getSessionAccess: () => ({ subscribeInvalidation: () => () => {} }) }));
-mock.module('../vault-status', () => ({ deviceName: (device: Device) => device.name || 'Unknown device' }));
+mock.module('../member-presence', () => ({ deviceName: (device: Device) => device.name || 'Unknown device' }));
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 mock.module('app/i18n', () => ({
     t: (text: string, value: string) => text.replace('{}', value),

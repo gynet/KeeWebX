@@ -1,4 +1,5 @@
 import { receiveRoster as applyRoster, type DeviceRoster } from '@keewebx/mesh';
+import { sameLink } from './device-groups';
 import { deviceNames, memberAlias } from './member-state';
 import type { Device } from './store';
 
@@ -11,11 +12,11 @@ export async function receiveRoster(pin: Pick<DeviceRoster, 'networkId' | 'owner
     const result = await applyRoster(pin, localKey, from, list, previous, message);
     if (!result) return;
     const devices = result.devices.map((peer): Device => {
-        const known = list.find(device => device.key === peer.key && device.secret === peer.secret &&
-            device.admission === peer.admission);
+        const known = list.find(device => sameLink(device, peer));
         if (known && peer.key === pin.ownerKey) return known;
         const names = deviceNames(known ? memberAlias(known) : '', peer.proposedName);
-        return { ...peer, ...names, ...(known?.lastSeen !== undefined && { lastSeen: known.lastSeen }) };
+        return { ...peer, ...names, ...(known?.lastSeen !== undefined && { lastSeen: known.lastSeen }),
+            ...(known?.lastConnection && { lastConnection: known.lastConnection }) };
     });
     return { ...result, devices };
 }

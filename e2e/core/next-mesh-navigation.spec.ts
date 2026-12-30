@@ -420,8 +420,10 @@ test('an owner sees both invitation actions above Mesh members without opening a
     await expect(invite).toBeVisible();
     await expect(headless).toBeVisible();
 
-    // A foreground refresh can lose access to membership while the last good
-    // roster is still on screen. Restore reads on the manual retry click.
+    // Return after the five-second directory cache expires. This refresh
+    // must reread membership even if the browser deferred its expiry timer.
+    await page.clock.setFixedTime(await page.evaluate(() => Date.now() + 5001));
+    // Restore reads on the manual retry click.
     await page.evaluate(() => {
         const get = IDBObjectStore.prototype.get;
         IDBObjectStore.prototype.get = function (key) {

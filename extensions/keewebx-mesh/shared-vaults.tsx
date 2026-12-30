@@ -17,7 +17,8 @@ import { vaultDisplayName } from 'app/vault-location';
 import { canAccessDevices, clean, eligible, ownsVault } from './host';
 import { runtime } from './runtime';
 import type { Device } from './store';
-import { deviceName, type useVaultReport } from './vault-status';
+import { deviceName } from './member-presence';
+import type { useVaultReport } from './vault-status';
 
 interface DeviceListing {
     device: Device;
