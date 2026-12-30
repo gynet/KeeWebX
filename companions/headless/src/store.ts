@@ -11,7 +11,7 @@ import {
 } from './history';
 import { StorageError, storageError } from './errors';
 import {
-    acknowledgeMemberEdit, indexMemberEdit, inspectMemberIndex, markMemberReady, memberRecord, memberTip, pendingMemberChanges,
+    acknowledgeMemberEdit, indexMemberEdit, inspectMemberIndex, markMemberReady, memberRecord, memberTip,
     type AppliedSnapshot, type MemberOrigin, type MemberRecord, type MemberWrite
 } from './member-index';
 import { openDirectory, prepareDirectory, publishExport, storeRoots, type StoreLocation } from './files';
@@ -24,13 +24,10 @@ import {
 } from './sqlite';
 
 export interface HeadlessStore extends RevisionStore {
-    /** A synchronous fence around asynchronous verification. Unsupported stores cannot pin a read. */
-    pinChanges?(): () => void;
     readonly memberEdits?: {
         read(vaultId: string, revisionId: string): Promise<RevisionSnapshot | undefined>;
         lookup(vaultId: string, head?: string): MemberRecord | undefined;
         tip(source: MemberOrigin, root: string): MemberRecord | undefined;
-        pending(source: MemberOrigin, head: string): boolean;
         append(snapshot: RevisionSnapshot, member: MemberWrite, guard: () => void): Promise<void>;
         ready(vaultId: string, ordinal: number, guard: () => void): void;
         acknowledge(vaultId: string, entry: MemberRecord, guard: () => void, applied?: AppliedSnapshot): void;
@@ -237,21 +234,6 @@ function adapter({ db, assertCurrent, checkSchema }: ReturnType<typeof open>,
     }
 
     return {
-        pinChanges() {
-            const external = stableReader({ db: current(), assertCurrent: current });
-            // data_version omits this connection's own commits. A rollback can
-            // also advance total_changes, which conservatively retires the pin.
-            const changes = () => {
-                const n = db.query<{ n: number }, []>('SELECT total_changes() AS n').get()?.n;
-                if (!Number.isSafeInteger(n)) throw new StorageError('io');
-                return n;
-            };
-            const before = changes();
-            return () => {
-                external();
-                if (changes() !== before) throw new StorageError('busy');
-            };
-        },
         putIfAbsent(input, guard) { return put(input, guard); },
         memberEdits: purpose ? undefined : {
             read: readForConfirmation,
@@ -261,10 +243,6 @@ function adapter({ db, assertCurrent, checkSchema }: ReturnType<typeof open>,
             },
             tip(source, root) {
                 try { return memberTip(current(), source, root); }
-                catch (error) { throw storageError(error); }
-            },
-            pending(source, head) {
-                try { return pendingMemberChanges(current(), source, head); }
                 catch (error) { throw storageError(error); }
             },
             append(snapshot, member, guard) { return put(snapshot, guard, member); },
