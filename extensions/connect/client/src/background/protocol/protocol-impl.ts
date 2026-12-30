@@ -31,6 +31,20 @@ export type {
     ProtocolRuntimeAdapter
 } from './connect-protocol';
 
+declare global {
+    interface Window {
+        logDecryptedPayload: boolean;
+    }
+}
+
+function debugPayload(label: string, payload: unknown): void {
+    if ((typeof window !== 'undefined' && window.logDecryptedPayload) ||
+        (typeof self !== 'undefined' && self.logDecryptedPayload)) {
+        // eslint-disable-next-line no-console
+        console.log(label, payload);
+    }
+}
+
 /** Keep legacy extension commands out of the userscript bundle. */
 class ProtocolImpl extends ConnectProtocol {
     constructor(
@@ -40,7 +54,12 @@ class ProtocolImpl extends ConnectProtocol {
             getMessage: (key) => chrome.i18n.getMessage(key)
         }
     ) {
-        super(transport, runtime);
+        super(transport, {
+            getVersion: () => runtime.getVersion(),
+            getMessage: key => runtime.getMessage(key),
+            allowDebug: runtime.allowDebug,
+            debugPayload: runtime.debugPayload ?? debugPayload
+        });
     }
 
     async getDatabaseHash(): Promise<string | undefined> {

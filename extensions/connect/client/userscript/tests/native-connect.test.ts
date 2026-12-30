@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { sign } from 'tweetnacl';
 import { AppBridge } from '../src/app-bridge';
-import { toBase64 } from '../../src/background/utils';
+import { toBase64 } from '@keewebx/connect-sdk/legacy';
 import { watchTransport } from '../src/transport-events';
 
 const endpoint = new URL('https://keewebx.app/app');

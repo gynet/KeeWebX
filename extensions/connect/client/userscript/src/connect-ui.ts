@@ -2,7 +2,7 @@ import { h, render, Fragment, type CSSProperties } from 'preact';
 import { mountAppSettings, AppSettings, supportsInlineSettings } from './app-settings';
 import { ConnectPanel, connectStyles } from 'ui-kit/connect';
 import type { ActionState, ConnectAction, ConnectMode, ConnectTab, ConnectViewState } from 'ui-kit/connect';
-import type { BackendConnectionState } from '../../src/common/backend-connection-state';
+import type { BackendConnectionState } from '@keewebx/connect-sdk/legacy';
 import { CONNECT_VERSION } from './version';
 import { ConnectLauncherDrag } from './connect-drag';
 import { LocalConnectLog } from './local-connect-log';

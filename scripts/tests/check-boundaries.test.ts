@@ -115,6 +115,86 @@ test('a parent cannot lend its permissions to a nested workspace', () => {
     ].sort());
 });
 
+test('Connect clients share autofill and use narrow SDK entries without loading App or provider code', () => {
+    const { errors, checked } = check({
+        'extensions/connect/app/mesh/approval.ts': "import '@keewebx/connect-sdk/mesh/provider'",
+        'extensions/connect/server/index.ts': "import type { Request } from '@keewebx/connect-sdk/legacy/contract'",
+        'extensions/connect/client/src/index.ts': "import '@keewebx/connect-sdk/legacy'; import '../autofill'",
+        'extensions/connect/client/mesh/index.ts': "import '@keewebx/connect-sdk/mesh/client'",
+        'extensions/connect/client/userscript/src/index.ts': "import '@keewebx/connect-sdk/legacy'; import '../../autofill'",
+        'extensions/connect/client/mesh/handoff.ts': '',
+        'extensions/connect/client/userscript/mesh/index.ts': "import '../../autofill'; import '../../mesh/handoff'",
+        'extensions/connect/client/autofill/index.ts': "export * from './helper'",
+        'extensions/connect/client/autofill/helper.ts': '',
+        'shared/connect/src/legacy/index.ts': "import 'tweetnacl'",
+        'shared/connect/src/mesh/index.ts': "export * from './client'; export * from './provider'",
+        'shared/connect/src/mesh/client.ts': "import '@keewebx/crypto'; import '@keewebx/p2p/session'"
+    });
+    expect(errors).toEqual([]);
+    expect(checked).toBe(15);
+});
+
+test('Connect rejects cross-client imports, provider access, and App or vault dependencies from clients', () => {
+    const client = 'extensions/connect/client/';
+    const { errors } = check({
+        'extensions/connect/app/ui.ts': '',
+        [client + 'src/index.ts']: [
+            "import '../../app/ui';", "import '../../../../core/vault/src';",
+            "import '@keewebx/connect-sdk/mesh/provider';", "import '@keewebx/connect-sdk/mesh';",
+            "import '../../../../shared/connect/src/mesh/client';"
+        ].join('\n'),
+        [client + 'mesh/index.ts']: "import '@keewebx/connect/server'",
+        [client + 'mesh/handoff.ts']: "import './index'",
+        [client + 'userscript/src/index.ts']: "import '../../src'",
+        [client + 'userscript/mesh/index.ts']: "import '@keewebx/connect-sdk/mesh/client'",
+        [client + 'autofill/index.ts']: "import '../userscript/src'"
+    });
+    expect(errors.sort()).toEqual([
+        'src/index.ts:1: Use the public extension package entry point (../../app/ui)',
+        'src/index.ts:2: client-extension must not import vault (../../../../core/vault/src)',
+        'src/index.ts:3: Connect clients may only import legacy or Mesh client SDK entries (@keewebx/connect-sdk/mesh/provider)',
+        'src/index.ts:4: Connect clients may only import legacy or Mesh client SDK entries (@keewebx/connect-sdk/mesh)',
+        'src/index.ts:5: Use a public Connect SDK subpath (../../../../shared/connect/src/mesh/client)',
+        'mesh/index.ts:1: Only the Connect frontend may import the Connect server (@keewebx/connect/server)',
+        'mesh/handoff.ts:1: The Mesh handoff constants must have no dependencies (./index)',
+        'userscript/src/index.ts:1: Share code between Connect clients through autofill or the SDK (../../src)',
+        'userscript/mesh/index.ts:1: Keep the Mesh userscript and autofill helpers self-contained (@keewebx/connect-sdk/mesh/client)',
+        'autofill/index.ts:1: Share code between Connect clients through autofill or the SDK (../userscript/src)'
+    ].map(message => client + message).sort());
+});
+
+test('shipped Connect entry points stay separate from the local Mesh prototype', () => {
+    const { errors } = check({
+        'extensions/connect/index.ts': "import './app/mesh/approval'",
+        'extensions/connect/app/mesh/approval.ts': '',
+        'extensions/connect/client/userscript/src/index.ts': "import '@keewebx/connect-sdk/mesh/client'",
+        'extensions/connect/client/mesh/companion.ts': "import '@keewebx/connect-sdk/legacy'"
+    });
+    expect(errors.sort()).toEqual([
+        'extensions/connect/index.ts:1: Keep the Mesh prototype out of the shipped Connect App (./app/mesh/approval)',
+        'extensions/connect/client/userscript/src/index.ts:1: Keep legacy and Mesh Connect adapters on their own SDK entries (@keewebx/connect-sdk/mesh/client)',
+        'extensions/connect/client/mesh/companion.ts:1: Keep legacy and Mesh Connect adapters on their own SDK entries (@keewebx/connect-sdk/legacy)'
+    ].sort());
+});
+
+test('Connect protocols stay portable and cannot re-export provider capabilities to clients', () => {
+    const { errors } = check({
+        'extensions/connect/server/index.ts': "import '@keewebx/connect-sdk/legacy/contract'",
+        'shared/connect/src/mesh/client.ts': "import './helper'; import '../legacy'",
+        'shared/connect/src/mesh/helper.ts': "export * from './provider'; import '@keewebx/p2p/browser'",
+        'shared/connect/src/mesh/provider.ts': "import 'preact'; import '../../../../core/db/lib'; import 'node:fs'"
+    });
+    expect(errors.sort()).toEqual([
+        'extensions/connect/server/index.ts:1: Connect server may only import legacy contract types from the SDK (@keewebx/connect-sdk/legacy/contract)',
+        'shared/connect/src/mesh/client.ts:1: Keep legacy and Mesh Connect protocols separate (../legacy)',
+        'shared/connect/src/mesh/helper.ts:1: Keep provider exports out of the Connect client dependency tree (./provider)',
+        'shared/connect/src/mesh/helper.ts:1: Only KeeWebX Mesh may use the browser transport (@keewebx/p2p/browser)',
+        'shared/connect/src/mesh/provider.ts:1: Expected a local or shared import (preact)',
+        'shared/connect/src/mesh/provider.ts:1: connect-sdk must not import db (../../../../core/db/lib)',
+        'shared/connect/src/mesh/provider.ts:1: Expected a local or shared import (node:fs)'
+    ].sort());
+});
+
 test('shared services stay independent and Mesh grants cannot enter Sync at runtime', () => {
     const { errors } = check({
         'shared/sync/src/index.ts': [

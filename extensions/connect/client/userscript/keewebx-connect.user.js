@@ -20,7 +20,7 @@
 
 // Source and build instructions: https://github.com/gynet/KeeWebX/tree/master/extensions/connect/client/userscript
 // Start at src/simple-connect.ts for website actions and src/app-authorization.ts for App permissions.
-// src/native-connect.ts handles signed requests. src/form-targets.ts checks the target before filling.
+// src/native-connect.ts handles signed requests. ../autofill/form-targets.ts checks the target before filling.
 /*! KeeWebX license:
 MIT License
 
@@ -134,6 +134,13 @@ SOFTWARE.
       });
   };
   var __esm = (fn, res) => () => (fn && (res = fn(fn = 0)), res);
+  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+  }) : x)(function(x) {
+    if (typeof require !== "undefined")
+      return require.apply(this, arguments);
+    throw Error('Dynamic require of "' + x + '" is not supported');
+  });
 
   // browser-only:crypto
   var exports_crypto = {};
@@ -2529,7 +2536,7 @@ SOFTWARE.
     }
   }
 
-  // extensions/connect/client/src/background/utils.ts
+  // shared/connect/src/legacy/utils.ts
   function toBase64(bytes) {
     return btoa(String.fromCharCode(...bytes));
   }
@@ -2549,10 +2556,10 @@ SOFTWARE.
     return toBase64(randomBytes(byteLength));
   }
 
-  // extensions/connect/client/src/background/protocol/connect-protocol.ts
+  // shared/connect/src/legacy/connect-protocol.ts
   var import_tweetnacl = __toESM(require_nacl_fast(), 1);
 
-  // extensions/connect/client/src/background/protocol/protocol-error.ts
+  // shared/connect/src/legacy/protocol-error.ts
   class ProtocolError extends Error {
     code;
     constructor(message, code) {
@@ -2561,7 +2568,7 @@ SOFTWARE.
     }
   }
 
-  // extensions/connect/client/src/background/protocol/connect-protocol.ts
+  // shared/connect/src/legacy/connect-protocol.ts
   class ConnectProtocol {
     _keySize = 24;
     _clientId;
@@ -2580,9 +2587,8 @@ SOFTWARE.
       return randomBytes(this._keySize);
     }
     makeEncryptedRequest(payload) {
-      if (this._runtime.allowDebug !== false && (typeof window !== "undefined" && window.logDecryptedPayload || typeof self !== "undefined" && self.logDecryptedPayload)) {
-        console.log("Request payload", payload);
-      }
+      if (this._runtime.allowDebug !== false)
+        this._runtime.debugPayload?.("Request payload", payload);
       const json = JSON.stringify(payload);
       const data = utf8Bytes(json);
       const nonce = this.generateNonce();
@@ -2623,9 +2629,8 @@ SOFTWARE.
       }
       const json = new TextDecoder().decode(data);
       const payload = JSON.parse(json);
-      if (this._runtime.allowDebug !== false && (typeof window !== "undefined" && window.logDecryptedPayload || typeof self !== "undefined" && self.logDecryptedPayload)) {
-        console.log("Response payload", payload);
-      }
+      if (this._runtime.allowDebug !== false)
+        this._runtime.debugPayload?.("Response payload", payload);
       if (!payload) {
         throw new Error("Empty response payload");
       }
@@ -2662,7 +2667,7 @@ SOFTWARE.
           if (response.errorCode) {
             const errCodeStr = `[code=${response.errorCode}] `;
             const resErr = `${errCodeStr}${response.error}`;
-            throw new ProtocolError(`${locErr}: ${resErr}`, response.errorCode);
+            throw new ProtocolError(`${locErr}: ${resErr}`, String(response.errorCode));
           } else {
             throw new Error(`${locErr}: ${response.error}`);
           }
@@ -2733,7 +2738,6 @@ SOFTWARE.
       return payload.values;
     }
   }
-
   // extensions/connect/client/userscript/src/message-utils.ts
   var SESSION_TTL = 120000;
   var uuid = () => crypto.randomUUID();
@@ -7819,7 +7823,7 @@ App page receiver (local only)
     }
   }
 
-  // extensions/connect/client/src/content/form-fill.ts
+  // extensions/connect/client/autofill/form-fill.ts
   function isVisible(el) {
     return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   }
@@ -7888,8 +7892,7 @@ App page receiver (local only)
     }
     return;
   }
-
-  // extensions/connect/client/userscript/src/form-targets.ts
+  // extensions/connect/client/autofill/form-targets.ts
   function eligible(input) {
     return input instanceof HTMLInputElement && input.ownerDocument === document && input.isConnected && !input.matches(":disabled") && !input.readOnly && !input.closest('[inert],[aria-hidden="true"]') && isVisible(input) && ["password", "text", "email", "tel"].includes(input.type) && !/(?:^|\s)(?:new-password|one-time-code)(?:\s|$)/i.test(input.autocomplete);
   }
@@ -7935,7 +7938,12 @@ App page receiver (local only)
       setInputText(target.password, values.password);
     }
   }
-
+  // extensions/connect/client/autofill/connect-preferences.ts
+  var defaultConnectPreferences = { autoFillSingle: false };
+  function parseConnectPreferences(value) {
+    const stored = value;
+    return { autoFillSingle: stored?.autoFillSingle === true };
+  }
   // extensions/connect/client/userscript/src/login-fields.ts
   var username = /(?:^|\s)username(?:\s|$)/i;
   var loginContext = /(?:^|[^a-z])(?:log[\s_-]?in|sign[\s_-]?in|authenticate|authentication)(?:$|[^a-z])/i;
@@ -8078,13 +8086,6 @@ App page receiver (local only)
       throw error;
     }
     return stop;
-  }
-
-  // extensions/connect/client/src/common/connect-preferences.ts
-  var defaultConnectPreferences = { autoFillSingle: false };
-  function parseConnectPreferences(value) {
-    const stored = value;
-    return { autoFillSingle: stored?.autoFillSingle === true };
   }
 
   // extensions/connect/client/userscript/src/preferences.ts

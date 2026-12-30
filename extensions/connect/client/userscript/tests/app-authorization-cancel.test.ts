@@ -3,9 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolveAppEndpoint, loadEndpoint, saveEndpoint, watchEndpoint } from '../src/settings';
 import { connectInstallerUrl } from '../../../../../core/ui-kit/src/connect/app-server';
 import { sign } from 'tweetnacl';
-import { toBase64 } from '../../src/background/utils';
+import { toBase64, BackendConnectionState as State } from '@keewebx/connect-sdk/legacy';
 import { AppBridge, appReceiptsSupported } from '../src/app-bridge';
-import { BackendConnectionState as State } from '../../src/common/backend-connection-state';
 
 // NativeRpc installs an unrelated website listener at import time. These tests
 // exercise the App closure in isolation and restore every global they replace.

@@ -1,7 +1,7 @@
 import type { PanelContribution } from 'app/extension-host/panel-contribution';
 import { t } from 'app/i18n';
-import { coreConnectExtension } from './connect';
-import { CoreConnectSettings } from './connect-settings';
+import { coreConnectExtension } from './app/connect';
+import { CoreConnectSettings } from './app/connect-settings';
 
 declare const __KW_NEW_EXTENSION__: boolean;
 
@@ -15,6 +15,6 @@ export const connectPanel = {
 } as const satisfies PanelContribution<Parameters<typeof CoreConnectSettings>[0]>;
 
 export { coreConnectExtension, CoreConnectSettings };
-export { useCoreConnect, type BrowserConnectionControl } from './connect';
-export { NewProtocolUiHost } from './connect-prompts';
-export type { ExtensionSessionsApi } from './connect-sessions';
+export { useCoreConnect, type BrowserConnectionControl } from './app/connect';
+export { NewProtocolUiHost } from './app/connect-prompts';
+export type { ExtensionSessionsApi } from './app/connect-sessions';

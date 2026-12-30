@@ -43,6 +43,7 @@
     "webpack-cli": "^5.1.4"
   },
   "dependencies": {
+    "@keewebx/connect-sdk": "workspace:*",
     "preact": "^11.3.0",
     "tiny-typed-emitter": "^2.1.0",
     "tweetnacl": "^1.0.3"

@@ -185,8 +185,9 @@ This observer never consumes, starts, closes or replies on connection ports.
 The [installer](keewebx-connect.user.js) keeps function names and file headings.
 For the original TypeScript, start with [website actions](src/simple-connect.ts),
 [App authorization](src/app-authorization.ts), [settings](src/app-settings.tsx)
-and [form filling](src/form-targets.ts). Both builds bundle their dependencies
-locally and request the same permissions.
+and [form filling](../autofill/form-targets.ts). The extension and userscript share
+the [legacy protocol](../../../../shared/connect/src/legacy/connect-protocol.ts).
+Both installer builds bundle their dependencies locally and request the same permissions.
 
 The default build updates the readable installer. For a smaller file, run
 `bun extensions/connect/client/userscript/build-connect.ts --compact` from the

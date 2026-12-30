@@ -4,7 +4,7 @@ import { AppSetupTimeoutError, AppPortReceiver, SitePortLink } from './direct-po
 import { signPortReady } from './port-auth';
 import { ReplyReceipt, type ReceiptBinding } from './reply-receipt';
 import { sign } from 'tweetnacl';
-import { fromBase64, toBase64, utf8Bytes } from '../../src/background/utils';
+import { fromBase64, toBase64, utf8Bytes } from '@keewebx/connect-sdk/legacy';
 import { AppBridge, appReceiptsSupported } from './app-bridge';
 import { identity } from './identity';
 import { fromThisWindow, isId, object, SESSION_TTL, uuid } from './message-utils';

@@ -1,5 +1,5 @@
 import { sign } from 'tweetnacl';
-import { fromBase64, toBase64, utf8Bytes } from '../../src/background/utils';
+import { fromBase64, toBase64, utf8Bytes } from '@keewebx/connect-sdk/legacy';
 import { AppBridge } from './app-bridge';
 import { identity } from './identity';
 import { watchManagerStorage } from './manager-events';

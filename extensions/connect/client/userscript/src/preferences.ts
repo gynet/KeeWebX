@@ -1,4 +1,4 @@
-import { defaultConnectPreferences, parseConnectPreferences, type ConnectPreferenceStore } from '../../src/common/connect-preferences';
+import { defaultConnectPreferences, parseConnectPreferences, type ConnectPreferenceStore } from '../../autofill';
 import { managerCall } from './native-connect';
 
 declare const GM: { getValue(key: string): Promise<unknown>; setValue(key: string, value: unknown): Promise<void> };

@@ -68,12 +68,24 @@ test('bundled adapters keep the host and their consumers without building the da
 test('the standalone Connect client keeps browser integration but its bundled userscript also needs web tests', () => {
     const paths = ['extensions/connect/client/src/background/identity.ts'];
     expect(testPlan(paths)).toEqual({
-        tests: ['connect', 'diagnostics', 'client-extension', 'ui', 'vault'],
+        tests: ['connect-sdk', 'connect', 'diagnostics', 'client-extension', 'ui', 'vault'],
         web: false, core: true, connect: true, client: true
     });
     for (const path of ['extensions/connect/client/userscript/src/settings.ts', 'extensions/webdav/address.ts']) {
         expect(testPlan([...paths, path])).toMatchObject({ web: true, core: true, connect: true, client: true });
     }
+});
+
+test('Connect SDK, app, shared autofill and userscript changes select both consumers', () => {
+    for (const file of ['shared/connect/src/legacy/contract.ts', 'shared/connect/src/mesh/client.ts',
+        'shared/connect/tests/approval.test.ts', 'extensions/connect/app/mesh/approval.ts',
+        'extensions/connect/client/autofill/form-fill.ts', 'extensions/connect/client/userscript/mesh/index.ts']) {
+        expect(testPlan([file]), file).toEqual({
+            tests: ['connect-sdk', 'connect', 'diagnostics', 'client-extension', 'ui', 'vault'],
+            web: true, core: true, connect: true, client: true
+        });
+    }
+    expect(testPlan(['shared/connect/package.json']).tests).toEqual(['*']);
 });
 
 test('CI keeps required checks unconditional and reads only known browser flags', () => {

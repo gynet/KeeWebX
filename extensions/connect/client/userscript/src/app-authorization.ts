@@ -1,5 +1,4 @@
-import { ConnectProtocol as ProtocolImpl, type ProtocolRuntimeAdapter } from '../../src/background/protocol/connect-protocol';
-import { BackendConnectionState as State } from '../../src/common/backend-connection-state';
+import { ConnectProtocol as ProtocolImpl, type ProtocolRuntimeAdapter, BackendConnectionState as State } from '@keewebx/connect-sdk/legacy';
 import { AppBridge, appReceiptsSupported, watchAppLockState } from './app-bridge';
 import type { ConnectUI } from './connect-ui';
 import { NativeHost, managerCall } from './native-connect';

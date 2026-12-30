@@ -18,6 +18,7 @@ const packages = [
     { name: 'db', dir: 'core/db' },
     { name: 'crypto', dir: 'shared/crypto' },
     { name: 'p2p', dir: 'shared/p2p' },
+    { name: 'connect-sdk', dir: 'shared/connect' },
     { name: 'sync', dir: 'shared/sync' },
     { name: 'mesh', dir: 'shared/mesh' },
     { name: 'backup', dir: 'shared/backup' },
@@ -59,9 +60,10 @@ const allowed: Record<Name, readonly Name[]> = {
     ui: ['vault', 'ui-kit', 'db', 'crypto', 'extension-contract'],
     vault: ['db', 'crypto'],
     'ui-kit': [], db: [], 'extension-contract': [], sdk: ['extension-contract'],
-    'client-extension': ['ui-kit', 'diagnostics', 'extension-contract'],
+    'connect-sdk': ['crypto', 'p2p'],
+    'client-extension': ['ui-kit', 'diagnostics', 'extension-contract', 'connect-sdk'],
     diagnostics: [],
-    connect: ['ui', 'vault', 'ui-kit', 'db'],
+    connect: ['ui', 'vault', 'ui-kit', 'db', 'connect-sdk'],
     'mesh-extension': ['ui', 'vault', 'ui-kit', 'crypto', 'p2p', 'sync', 'mesh'],
     'backup-history': ['ui', 'vault', 'ui-kit', 'db', 'backup'],
     'browser-auth': ['vault'],
@@ -85,6 +87,21 @@ const internalAliases = new Set([
 ]);
 const syncHost = 'core/ui/src/extension-host/vault-sync.ts';
 const server = 'extensions/connect/server/';
+const meshApp = 'extensions/connect/app/mesh/';
+const client = 'extensions/connect/client/';
+const autofill = client + 'autofill/';
+const meshClient = client + 'mesh/';
+const meshScript = client + 'userscript/mesh/';
+const handoff = meshClient + 'handoff.ts';
+const clientSources = [client + 'src/', meshClient, client + 'userscript/src/', meshScript, autofill];
+const sdk = 'shared/connect/src/';
+const legacy = sdk + 'legacy/';
+const providerExports = new Set([sdk + 'index.ts', sdk + 'mesh/index.ts', sdk + 'mesh/provider.ts']);
+const clientSdk = new Map([
+    ['@keewebx/connect-sdk/legacy', legacy + 'index.ts'],
+    ['@keewebx/connect-sdk/legacy/contract', legacy + 'contract.ts'],
+    ['@keewebx/connect-sdk/mesh/client', sdk + 'mesh/client.ts']
+]);
 const transport = 'shared/p2p/src/browser/';
 const ignored = new Set(['node_modules', 'tests', 'test', '__tests__']);
 const code = /\.[cm]?[jt]sx?$/;
@@ -184,11 +201,38 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
         return 'Only KeeWebX Mesh may use the browser transport';
     }
     if (source === target) {
+        if (to.startsWith(meshApp) && !from.startsWith(meshApp)) return 'Keep the Mesh prototype out of the shipped Connect App';
+        if (source.name === 'client-extension') {
+            const surface = clientSources.find(dir => from.startsWith(dir));
+            // The lab script shares the message names, never a trusted client session.
+            if (surface === meshScript && to === handoff) return;
+            if (!to.startsWith(autofill) && !(surface && to.startsWith(surface))) {
+                return 'Share code between Connect clients through autofill or the SDK';
+            }
+        }
+        if (source.name === 'connect-sdk') {
+            if (from.startsWith(legacy) !== to.startsWith(legacy)) return 'Keep legacy and Mesh Connect protocols separate';
+            if (providerExports.has(to) && !providerExports.has(from)) {
+                return 'Keep provider exports out of the Connect client dependency tree';
+            }
+        }
         if (from.startsWith(server) && !to.startsWith(server)) return 'Connect server must not import the frontend';
         if (to.startsWith(server) && !from.startsWith(server) && to !== server + 'index.ts') {
             return 'Import the Connect server through server/index.ts';
         }
         return;
+    }
+    if (target.name === 'connect-sdk') {
+        if (!request.startsWith('@keewebx/connect-sdk/')) return 'Use a public Connect SDK subpath';
+        if (source.name === 'client-extension' && clientSdk.get(request) !== to) {
+            return 'Connect clients may only import legacy or Mesh client SDK entries';
+        }
+        if (from.startsWith(server) && (request !== '@keewebx/connect-sdk/legacy/contract' || !typeOnly(node))) {
+            return 'Connect server may only import legacy contract types from the SDK';
+        }
+        if ((from.startsWith(meshApp) || from.startsWith(meshClient)) !== to.startsWith(sdk + 'mesh/')) {
+            return 'Keep legacy and Mesh Connect adapters on their own SDK entries';
+        }
     }
     if (target.entries) {
         const entry = entries.get(to);
@@ -258,10 +302,9 @@ export function checkBoundaries(directory: string) {
     }
     const resolveExtension = resolver(root, compilerOptions(path.join(root, 'extensions')));
 
-    function scan(source: Workspace, dir: string) {
-        const base = source.entries ? dir : dir + (source.name === 'db' ? '/lib' : '/src');
+    function scan(source: Workspace, dir: string, base = source.entries ? dir : dir + (source.name === 'db' ? '/lib' : '/src')) {
         const resolve = source.entries ? resolveExtension : resolver(root,
-            source.name === 'ui-kit' || source.name === 'diagnostics'
+            source.name === 'ui-kit' || source.name === 'diagnostics' || source.name === 'connect-sdk'
                 ? { moduleResolution: ts.ModuleResolutionKind.Bundler }
                 : compilerOptions(path.join(root, dir)));
         for (const from of files(root, base)) {
@@ -279,19 +322,25 @@ export function checkBoundaries(directory: string) {
                 const specifier = expression.text;
                 const request = specifier.slice(specifier.lastIndexOf('!') + 1).split('?')[0];
                 const fail = (reason: string) => errors.push(`${location}: ${reason} (${specifier})`);
+                if (from === handoff) return fail('The Mesh handoff constants must have no dependencies');
+                const isolatedClient = from.startsWith(autofill) || from.startsWith(meshScript);
                 if (isBuiltin(request) || request.startsWith('bun:')) {
-                    if (source.name === 'mesh' || source.name === 'backup') return fail('Expected a local or shared import');
+                    if (isolatedClient || ['mesh', 'backup', 'connect-sdk'].includes(source.name)) {
+                        return fail('Expected a local or shared import');
+                    }
                     return;
                 }
                 const to = resolve(file, request);
                 const target = owner(to);
+                if (isolatedClient && source !== target) return fail('Keep the Mesh userscript and autofill helpers self-contained');
                 if (request.startsWith('@keewebx/') && request.split('/')[1] !== target?.name) {
                     return fail('Unresolved or mismatched workspace import');
                 }
                 if (!target && (internalAliases.has(request.split('/')[0]) || (request.startsWith('.') && !to))) {
                     return fail('Unresolved internal import');
                 }
-                if (!target && ['headless', 'mesh', 'backup'].includes(source.name)) {
+                if (!target && ['headless', 'mesh', 'backup', 'connect-sdk'].includes(source.name) &&
+                    !(from.startsWith(legacy) && request === 'tweetnacl')) {
                     return fail('Expected a local or shared import');
                 }
                 if (target) {
@@ -319,8 +368,16 @@ export function checkBoundaries(directory: string) {
     }
 
     for (const pkg of workspaces) {
-        scan(pkg, pkg.dir);
-        if (pkg.name === 'client-extension') scan(pkg, pkg.dir + '/userscript');
+        if (pkg.name !== 'client-extension') {
+            scan(pkg, pkg.dir);
+            continue;
+        }
+        for (const source of clientSources) {
+            const base = source.slice(0, -1);
+            if (existsSync(path.join(root, base))) {
+                scan(pkg, source.startsWith(client + 'userscript/') ? pkg.dir + '/userscript' : pkg.dir, base);
+            }
+        }
     }
     for (const file of adapters) {
         const error = uiImports.get(file);

@@ -92,6 +92,13 @@ To refresh translations, set `ONESKY_KEYS_FILE` to a JSON file outside the repos
 
 KeeWebX implements [keepassxc-protocol](https://github.com/keepassxreboot/keepassxc-browser/blob/develop/keepassxc-protocol.md) with modifications listed in [docs/keeweb-connect-protocol.md](docs/keeweb-connect-protocol.md).
 
+The App and Client use one [wire contract](../../../shared/connect/src/legacy/contract.ts).
+The browser extension and userscript share the
+[protocol client](../../../shared/connect/src/legacy/connect-protocol.ts)
+and [autofill helpers](autofill/index.ts). Each host supplies its own transport,
+runtime and preferences storage. The [App server](../server/index.ts) checks
+access to the vault.
+
 ## Privacy
 
 No data collection. No analytics. No telemetry. See [PRIVACY.md](PRIVACY.md).

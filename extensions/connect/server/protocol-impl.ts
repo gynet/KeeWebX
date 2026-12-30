@@ -1,3 +1,4 @@
+import type { ProtocolRequest, ProtocolResponse } from '@keewebx/connect-sdk/legacy/contract';
 import * as kdbxweb from 'kdbxweb';
 import { Events } from 'framework/events';
 import { box as tweetnaclBox, sign as tweetnaclSign } from 'tweetnacl';
@@ -24,6 +25,8 @@ import { entryMatchesWebsite, listWebsiteEntries, validWebsiteOrigin } from './w
 
 // === Public types shared with browser-extension-connector ===
 
+export type { ProtocolRequest, ProtocolResponse };
+
 export interface ConnectionInfo {
     connectionId: number;
     extensionName: string;
@@ -31,26 +34,6 @@ export interface ConnectionInfo {
     supportsNotifications?: boolean;
     /** Pinned by the local app bridge for the lifetime of a website connection. */
     websiteOrigin?: string;
-}
-
-export interface ProtocolRequest {
-    action: string;
-    clientID?: string;
-    nonce?: string;
-    message?: string;
-    publicKey?: string;
-    version?: string;
-    triggerUnlock?: boolean;
-    kwConnect?: string;
-    [key: string]: unknown;
-}
-
-export interface ProtocolResponse {
-    action?: string;
-    kwConnect?: string;
-    error?: string;
-    errorCode?: number | string;
-    [key: string]: unknown;
 }
 
 export interface SaveToConfig {
@@ -118,7 +101,7 @@ interface ErrorDef {
 
 // Error with optional protocol error code attached
 interface CodedError extends Error {
-    code?: string | number;
+    code?: ProtocolResponse['errorCode'];
 }
 
 export interface ProtocolInitVars {

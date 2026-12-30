@@ -1,20 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-
-// Inline from src/background/protocol/protocol-error.ts
-class ProtocolError extends Error {
-    readonly code: string;
-
-    constructor(message: string, code: string) {
-        super(message);
-        this.code = code;
-    }
-}
-
-enum ProtocolErrorCode {
-    DatabaseNotOpened = '1',
-    UserRejected = '6',
-    NoMatches = '15'
-}
+import { ProtocolError, ProtocolErrorCode } from '../src/background/protocol/protocol-error';
 
 describe('ProtocolError', () => {
     test('stores message and code', () => {

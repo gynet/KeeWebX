@@ -10,6 +10,9 @@
     "baseUrl": "src",
     "noEmitOnError": true,
     "paths": {
+      "@keewebx/connect-sdk/legacy": ["../../../../shared/connect/src/legacy/index.ts"],
+      "@keewebx/connect-sdk/legacy/contract": ["../../../../shared/connect/src/legacy/contract.ts"],
+      "@keewebx/connect-sdk/mesh/client": ["../../../../shared/connect/src/mesh/client.ts"],
       "ui-kit/*": ["../../../../core/ui-kit/src/*"]
     }
   },

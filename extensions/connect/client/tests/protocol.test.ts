@@ -1,20 +1,12 @@
 import { describe, test, expect } from 'bun:test';
 import { box, randomBytes } from 'tweetnacl';
+import { toBase64, fromBase64 } from '../src/background/utils';
 
 /**
  * Tests for the NaCl box encryption used in the extension <-> app protocol.
  * The protocol uses tweetnacl's box (x25519-xsalsa20-poly1305) for
  * authenticated encryption between the extension and the web app.
  */
-
-// Helpers (mirror src/background/utils.ts)
-function toBase64(bytes: Uint8Array): string {
-    return btoa(String.fromCharCode(...bytes));
-}
-
-function fromBase64(str: string): Uint8Array {
-    return Uint8Array.from(atob(str), (ch) => ch.charCodeAt(0));
-}
 
 // Nonce increment (mirrors protocol-impl.ts validateNonce, from libsodium)
 function incrementNonce(nonce: Uint8Array): Uint8Array {

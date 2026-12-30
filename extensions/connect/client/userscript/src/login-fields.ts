@@ -1,4 +1,4 @@
-import { eligible, targets } from './form-targets';
+import { eligible, targets } from '../../autofill';
 
 const username = /(?:^|\s)username(?:\s|$)/i;
 const loginContext = /(?:^|[^a-z])(?:log[\s_-]?in|sign[\s_-]?in|authenticate|authentication)(?:$|[^a-z])/i;

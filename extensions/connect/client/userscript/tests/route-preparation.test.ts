@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { sign } from 'tweetnacl';
 import { SitePortLink } from '../src/direct-ports';
-import { toBase64 } from '../../src/background/utils';
+import { toBase64 } from '@keewebx/connect-sdk/legacy';
 
 const originals = new Map<string, PropertyDescriptor | undefined>();
 function replace(name: string, value: unknown) {

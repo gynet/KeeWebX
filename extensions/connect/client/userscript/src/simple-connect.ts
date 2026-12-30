@@ -1,13 +1,12 @@
 import { CONNECT_VERSION } from './version';
 import { Operation } from './operation';
-import { ConnectProtocol as ProtocolImpl, type KeeWebXEntry } from '../../src/background/protocol/connect-protocol';
-import { BackendConnectionState as State } from '../../src/common/backend-connection-state';
+import { ConnectProtocol as ProtocolImpl, type KeeWebXEntry, BackendConnectionState as State } from '@keewebx/connect-sdk/legacy';
 import { startAppAuthorization } from './app-authorization';
 import { ConnectUI } from './connect-ui';
 import { approvedRoute, NativeRpc, managerCall, openConnector, startConnector, connectorTabId, registerConnector, forgetDirect, prepareDirect, openDirect, directCredentials, watchApprovedRoute, isIOSUserscripts } from './native-connect';
 import { identity } from './identity';
 import { DEFAULT_ENDPOINT, loadEndpoint, resolveAppEndpoint, saveEndpoint, watchEndpoint } from './settings';
-import { targets, assertTargets, fill, type Targets } from './form-targets';
+import { targets, assertTargets, fill, type Targets } from '../../autofill';
 import { isLoginField, watchLoginFields } from './login-fields';
 import { userscriptPreferences } from './preferences';
 import { claimRuntime } from './runtime-owner';

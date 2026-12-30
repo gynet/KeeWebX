@@ -18,7 +18,8 @@ assert(engines.every(name => ['chromium', 'webkit'].includes(name)), 'Use chromi
 const inputs = [
     'extensions/connect/client/userscript/src/login-fields.ts',
     'extensions/connect/client/userscript/src/form-targets.ts',
-    'extensions/connect/client/src/content/form-fill.ts'
+    'extensions/connect/client/autofill/form-targets.ts',
+    'extensions/connect/client/autofill/form-fill.ts'
 ];
 const hashes = async () => Object.fromEntries(await Promise.all(inputs.map(async file => [
     file, createHash('sha256').update(await readFile(path.join(repo, file))).digest('hex')

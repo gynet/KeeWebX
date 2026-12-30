@@ -18,12 +18,15 @@ test('the App connector and handoff worker have no support event hooks', () => {
     }
 });
 
-test('the reviewable installer excludes unused extension commands and the legacy window broker', () => {
+test('the regular installer uses shared autofill and the legacy SDK without browser or Mesh transport code', () => {
     const installer = readFileSync(new URL('../keewebx-connect.user.js', import.meta.url), 'utf8');
     expect(installer).toContain('src/app-authorization.ts');
+    expect(installer).toContain('shared/connect/src/legacy/connect-protocol.ts');
+    expect(installer).toContain('extensions/connect/client/autofill/form-targets.ts');
     expect(installer).toContain('class ConnectProtocol');
     expect(installer).toContain('function startAppAuthorization(');
-    for (const name of ['class AppBroker', 'async getDatabaseHash(', 'async generatePassword(',
+    for (const name of ['extensions/connect/client/src/', 'shared/connect/src/mesh/', 'shared/p2p/',
+        'logDecryptedPayload', 'class AppBroker', 'async getDatabaseHash(', 'async generatePassword(',
         'async getLogins(', 'async lockDatabase(', 'async getTotp(', 'async getAnyField(']) {
         expect(installer).not.toContain(name);
     }

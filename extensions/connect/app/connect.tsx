@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AppModel } from 'models/app-model';
 import { getSessionAccess } from 'comp/app/session-access';
-import { createExtensionSessionsApi, startConnectServer } from './server';
+import { createExtensionSessionsApi, startConnectServer } from '../server';
 import type { PackagedExtension } from 'vault/extension-host/registry';
 import { Events } from 'framework/events';
 import { SettingsStore } from 'comp/settings/settings-store';
@@ -9,7 +9,7 @@ import { storageKey } from 'comp/settings/storage-namespace';
 import { t } from 'app/i18n';
 import { createNewProtocolUi } from './connect-ui';
 import { startConnectReceiverObserver } from './connect-receiver-observer';
-import manifest from './package.json';
+import manifest from '../package.json';
 
 declare const __KW_NEW_EXTENSION__: boolean;
 

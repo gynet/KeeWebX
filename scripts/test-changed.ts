@@ -12,7 +12,7 @@ const workspaces = {
     languages: ['languages'],
     themes: ['themes'],
     webdav: ['webdav', 'browser-auth'],
-    connect: ['connect', 'diagnostics', 'client-extension']
+    connect: ['connect-sdk', 'connect', 'diagnostics', 'client-extension']
 };
 
 export function testPlan(files: string[]) {
@@ -34,8 +34,11 @@ export function testPlan(files: string[]) {
             tests.add('mesh-extension');
             continue;
         }
-        const [, name] = /^extensions\/([^/]+)\//.exec(file) ?? [];
-        if (!Object.hasOwn(workspaces, name)) return full;
+        // The Connect SDK and shared autofill helpers feed both the bundled
+        // userscript and the standalone browser extension.
+        const name = /^shared\/connect\/(?:src|tests)\//.test(file)
+            ? 'connect' : /^extensions\/([^/]+)\//.exec(file)?.[1];
+        if (!name || !Object.hasOwn(workspaces, name)) return full;
         if (name === 'connect') client = true;
         // The userscript installer is bundled into the web build.
         if (!/^extensions\/connect\/client\/(?:src|tests|e2e)\//.test(file)) web = true;

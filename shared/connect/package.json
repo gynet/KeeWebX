@@ -1,0 +1,20 @@
+{
+  "name": "@keewebx/connect-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "sideEffects": false,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./legacy": "./src/legacy/index.ts",
+    "./legacy/contract": "./src/legacy/contract.ts"
+  },
+  "dependencies": {
+    "@keewebx/crypto": "workspace:*",
+    "@keewebx/p2p": "workspace:*",
+    "tweetnacl": "^1.0.3"
+  },
+  "scripts": {
+    "test": "bun ../../scripts/test-isolated.ts"
+  }
+}

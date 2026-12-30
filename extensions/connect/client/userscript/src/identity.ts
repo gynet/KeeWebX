@@ -1,5 +1,5 @@
 import { sign } from 'tweetnacl';
-import { fromBase64, toBase64 } from '../../src/background/utils';
+import { fromBase64, toBase64 } from '@keewebx/connect-sdk/legacy';
 
 declare const GM: { getValue(key: string): Promise<any>; setValue(key: string, value: any): Promise<void> };
 const KEY = 'keewebx-userscript-connect-identity-v1';

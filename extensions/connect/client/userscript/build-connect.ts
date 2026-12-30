@@ -1,5 +1,5 @@
 import { CONNECT_VERSION } from './src/version';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 // Keep the reviewed installer readable. The optional compact build uses
@@ -44,13 +44,19 @@ const metadata = `// ==UserScript==
 
 // Source and build instructions: https://github.com/gynet/KeeWebX/tree/master/extensions/connect/client/userscript
 // Start at src/simple-connect.ts for website actions and src/app-authorization.ts for App permissions.
-// src/native-connect.ts handles signed requests. src/form-targets.ts checks the target before filling.
+// src/native-connect.ts handles signed requests. ../autofill/form-targets.ts checks the target before filling.
 /*! KeeWebX license:\n${license}\nPreact license:\n${preactLicense}\n*/
 `;
 const directory = compact
     ? path.resolve(import.meta.dir, 'dist/compact')
     : import.meta.dir;
-const script = (await result.outputs[0].text()).trimEnd();
+let script = (await result.outputs[0].text()).trimEnd();
+// A symlinked Bun store otherwise puts its machine-specific path in module headings.
+const store = await realpath('node_modules/.bun').catch(() => undefined);
+if (store) {
+    const prefix = path.relative(process.cwd(), store).split(path.sep).join('/');
+    script = script.replaceAll(`// ${prefix}/`, '// node_modules/.bun/');
+}
 const output = `${metadata}\n${script}\n`;
 await mkdir(directory, { recursive: true });
 const file = path.join(directory, 'keewebx-connect.user.js');

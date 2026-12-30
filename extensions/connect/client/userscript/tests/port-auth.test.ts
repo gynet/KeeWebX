@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { runInNewContext } from 'node:vm';
 import { sign } from 'tweetnacl';
-import { toBase64 } from '../../src/background/utils';
+import { toBase64 } from '@keewebx/connect-sdk/legacy';
 import { signPortReady, verifyPortReady } from '../src/port-auth';
 import { AppSetupTimeoutError, PORT_MARK, SitePortLink } from '../src/direct-ports';
 import { watchTransport } from '../src/transport-events';

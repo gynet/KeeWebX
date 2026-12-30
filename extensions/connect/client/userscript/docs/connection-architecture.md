@@ -146,11 +146,11 @@ test can displace another website's idle account selection. There is no independ
 reply; it does not run the full account protocol or verify current listing permissions.
 Its Connected status is a **last-check snapshot**, not a liveness lease or promise that the next lookup succeeds.
 
-Account lookup separately creates the client [ProtocolImpl](../../src/background/protocol/protocol-impl.ts),
+Account lookup separately creates the client [ConnectProtocol](../../../../../shared/connect/src/legacy/connect-protocol.ts),
 performs key exchange/pairing, and requires `website-matching-v1`, the expected origin, unlocked state,
 pairing and listing access. It displays at most ten suggestions; optional automatic selection applies
 only when the full suggested list has exactly one entry. [choose/fill](../src/simple-connect.ts#L155)
-rechecks access, App selection and [target identity](../src/form-targets.ts) around field retrieval.
+rechecks access, App selection and [target identity](../../autofill/form-targets.ts) around field retrieval.
 Filling dispatches input/change events and rechecks after writing the username before writing the password.
 Connect never calls form submission; website event handlers can react to those events.
 

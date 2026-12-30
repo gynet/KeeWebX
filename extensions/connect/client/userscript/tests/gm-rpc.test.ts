@@ -5,7 +5,7 @@ import { AppBridge } from '../src/app-bridge';
 import { GmHost, GmRpc } from '../src/gm-rpc';
 import { identity } from '../src/identity';
 import { watchManagerStorage } from '../src/manager-events';
-import { toBase64 } from '../../src/background/utils';
+import { toBase64 } from '@keewebx/connect-sdk/legacy';
 
 const endpoint = new URL('https://keewebx.app/app');
 const site = 'https://first.example';

@@ -134,6 +134,7 @@
       "name": "@keewebx/connect",
       "version": "0.1.0",
       "dependencies": {
+        "@keewebx/connect-sdk": "workspace:*",
         "@keewebx/ui-kit": "workspace:*",
         "kdbxweb": "workspace:@keewebx/db@*",
         "preact": "^11.3.0",
@@ -144,6 +145,7 @@
       "name": "@keewebx/client-extension",
       "version": "1.0.5",
       "dependencies": {
+        "@keewebx/connect-sdk": "workspace:*",
         "preact": "^11.3.0",
         "tiny-typed-emitter": "^2.1.0",
         "tweetnacl": "^1.0.3",
@@ -239,6 +241,15 @@
       "version": "0.1.0",
       "dependencies": {
         "@keewebx/crypto": "workspace:*",
+      },
+    },
+    "shared/connect": {
+      "name": "@keewebx/connect-sdk",
+      "version": "0.1.0",
+      "dependencies": {
+        "@keewebx/crypto": "workspace:*",
+        "@keewebx/p2p": "workspace:*",
+        "tweetnacl": "^1.0.3",
       },
     },
     "shared/crypto": {
@@ -380,6 +391,8 @@
     "@keewebx/client-extension": ["@keewebx/client-extension@workspace:extensions/connect/client"],
 
     "@keewebx/connect": ["@keewebx/connect@workspace:extensions/connect"],
+
+    "@keewebx/connect-sdk": ["@keewebx/connect-sdk@workspace:shared/connect"],
 
     "@keewebx/crypto": ["@keewebx/crypto@workspace:shared/crypto"],
 
