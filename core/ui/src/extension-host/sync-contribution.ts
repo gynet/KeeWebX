@@ -4,7 +4,10 @@ import type { FileModel } from 'models/file-model';
 import { defineCoreExtensions, type CoreExtension, type PackagedExtension } from 'vault/extension-host/registry';
 import type { SyncStatus } from 'ui-kit/sync-status';
 import type { SyncDependencyState } from './dependency-contract';
+import type { ConnectVaultBinding } from './connect-host';
 import type { PanelContribution } from './panel-contribution';
+
+export type { ConnectVaultBinding } from './connect-host';
 
 export interface ReceivedVault {
     source: { id: string; owner: string };
@@ -69,6 +72,9 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
     /** Older sync contributions may omit both dependency hooks. */
     useDependency?(model: AppModel): SyncDependencyState;
     readDependency?(model: AppModel): SyncDependencyState;
+    /** Internal bundled Connect adapter. Opt in per unlocked vault and session. */
+    listConnectVaults?(model: AppModel): readonly FileModel[];
+    openConnect?(model: AppModel, file: FileModel, signal: AbortSignal): Promise<ConnectVaultBinding>;
     /** Access to the directory is independent of vault locks and invitation rights. */
     canAccessDevices(model: AppModel): boolean;
     refresh(model: AppModel): void;
@@ -100,6 +106,11 @@ export function registerSyncContribution<Id extends CoreExtension['id']>(
     }
     if (provider.useDependency !== undefined || provider.readDependency !== undefined) {
         for (const slot of ['useDependency', 'readDependency'] as const) {
+            if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);
+        }
+    }
+    if (provider.openConnect !== undefined || provider.listConnectVaults !== undefined) {
+        for (const slot of ['openConnect', 'listConnectVaults'] as const) {
             if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);
         }
     }

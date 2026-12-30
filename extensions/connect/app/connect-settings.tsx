@@ -1,4 +1,5 @@
 import type { AppModel } from 'models/app-model';
+import type { SyncContribution } from 'app/extension-host/sync-contribution';
 import { CONNECT_SETTINGS_ID } from 'ui-kit/connect/app-server';
 import { t } from 'app/i18n';
 import type { ConnectMeshAccess } from './mesh-dependency';
@@ -7,6 +8,8 @@ import { ExtensionPreferences } from './connect-preferences';
 import { ExtensionSessions, type ExtensionSessionsApi } from './connect-sessions';
 
 declare const __KW_NEW_EXTENSION__: boolean;
+declare const __KW_CONNECT_MESH_BETA__: boolean;
+declare function require(module: './mesh/settings'): typeof import('./mesh/settings');
 
 function meshHelp(status: ConnectMeshAccess['status']) {
     switch (status) {
@@ -20,13 +23,18 @@ function meshHelp(status: ConnectMeshAccess['status']) {
     }
 }
 
-export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh }: {
+export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh, access, sync }: {
     model: AppModel;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
     mesh: ConnectMeshAccess['status'];
+    access?: ConnectMeshAccess;
+    sync?: Pick<SyncContribution, 'listConnectVaults' | 'openConnect'>;
     onOpenMesh?: (trigger: HTMLButtonElement) => void;
 }) {
+    const Approval = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
+        location.origin === 'https://beta.keewebx.app' && window.top === window
+        ? require('./mesh/settings').MeshApprovalSettings : undefined;
     return <>
         {__KW_NEW_EXTENSION__ && <div class="cardlist">
             <label class="cardlist__row">
@@ -57,6 +65,8 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
                     </div>}
             </div>
         </section>}
+        {Approval && control.enabled && mesh === 'ready' && access && sync &&
+            <Approval model={model} mesh={access} sync={sync} />}
         <ExtensionPreferences enabled={__KW_NEW_EXTENSION__} />
         {sessions && <ExtensionSessions model={model} api={sessions} />}
     </>;

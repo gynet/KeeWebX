@@ -1,6 +1,8 @@
 import { bindSyncSelection, hasSyncRecord, useReservedStorage } from './sync-history';
 import { registerSyncContribution, type SyncContribution } from './sync-contribution';
 
+export type { ConnectNetwork, ConnectTransport } from '@keewebx/mesh-extension';
+
 declare const __KW_DEVICE_SYNC__: boolean;
 declare function require(module: '@keewebx/mesh-extension'): typeof import('@keewebx/mesh-extension');
 

@@ -1,64 +1,9 @@
-import { joinConnect, openConnectClient, receiveClientGrant, type ClientNetwork, type ConnectProfile, type FillGrant }
+import { joinConnect, openConnectClient, receiveClientGrant, type ClientNetwork }
     from '@keewebx/connect-sdk/mesh/client';
 import { companion, login, pinned } from './handoff';
 import { startCompanion } from './companion';
 import { forgetProfile, loadProfile, saveProfile } from './profile-store';
-
-// This channel is confined to the dedicated trusted companion origin. Only the
-// signed, short-lived scope can cross it. The private key stays in IndexedDB.
-const channelName = (profile: ConnectProfile) => 'connect/one/' + profile.link.admission;
-
-export class PendingGrant {
-    private readonly channel: BroadcastChannel;
-    private readonly timer: ReturnType<typeof setTimeout>;
-
-    constructor(profile: ConnectProfile, grant: FillGrant, private readonly report: (status: string) => void) {
-        if (profile.link.clientKey !== grant.clientKey || profile.link.admission !== grant.admission ||
-            grant.issued > Date.now() || grant.expires <= Date.now()) throw Error('Invalid authorization');
-        this.channel = new BroadcastChannel(channelName(profile));
-        this.timer = setTimeout(() => {
-            this.close();
-            report('Authorization expired');
-        }, grant.expires - Date.now());
-        this.channel.onmessage = event => {
-            const { id } = event.data ?? {};
-            if (typeof id !== 'string' || id.length !== 36 || Date.now() < grant.issued || Date.now() >= grant.expires) return;
-            // Retire before a concurrent popup can claim the same grant.
-            this.channel.onmessage = null;
-            this.channel.postMessage({ id, grant });
-            this.close();
-            report('Request sent for approval');
-        };
-    }
-
-    close() {
-        clearTimeout(this.timer);
-        this.channel.onmessage = null;
-        this.channel.close();
-    }
-}
-
-export function takeGrant(profile: ConnectProfile, signal: AbortSignal): Promise<FillGrant> {
-    return new Promise((resolve, reject) => {
-        signal.throwIfAborted();
-        const id = crypto.randomUUID();
-        const channel = new BroadcastChannel(channelName(profile));
-        function finish(grant?: FillGrant) {
-            clearTimeout(timer);
-            signal.removeEventListener('abort', stop);
-            channel.close();
-            if (grant && !signal.aborted) resolve(grant);
-            else reject(Error('No pending authorization'));
-        }
-        const stop = () => finish();
-        const timer = setTimeout(stop, 3500);
-        signal.addEventListener('abort', stop, { once: true });
-        channel.onmessage = event => {
-            if (event.data?.id === id && event.data.grant) finish(event.data.grant);
-        };
-        channel.postMessage({ id });
-    });
-}
+import { PendingGrant, takeGrant } from './pending-grant';
 
 export function mountClient(network: ClientNetwork, allowDirectLab = false) {
     if (!pinned || window.top !== window || location.origin !== companion || !isSecureContext) return;
@@ -156,7 +101,9 @@ export function mountClient(network: ClientNetwork, allowDirectLab = false) {
             const profile = await loadProfile(login);
             const grant = await receiveClientGrant(network, profile, signal);
             signal.throwIfAborted();
-            pending = new PendingGrant(profile, grant, report);
+            pending = new PendingGrant(profile, grant, message => {
+                report(message + (direct ? '' : '. Pair again for a new request.'));
+            });
             report('Ready for one fill');
         } catch {
             if (signal.aborted) return;

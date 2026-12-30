@@ -192,6 +192,21 @@ function typeOnly(node: Node): boolean {
     return false;
 }
 
+function requiresConnectBeta(condition: Node): boolean {
+    if (ts.isIdentifier(condition)) return condition.text === '__KW_CONNECT_MESH_BETA__';
+    if (ts.isParenthesizedExpression(condition)) return requiresConnectBeta(condition.expression);
+    return ts.isBinaryExpression(condition) && condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        (requiresConnectBeta(condition.left) || requiresConnectBeta(condition.right));
+}
+
+function isBetaPanelImport(node: Node) {
+    if (typeOnly(node)) return true;
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.parent)) return false;
+    const branch = node.parent.parent;
+    return ts.isConditionalExpression(branch) && branch.whenTrue === node.parent &&
+        requiresConnectBeta(branch.condition);
+}
+
 function boundaryError(source: Workspace, from: string, target: Workspace, to: string, request: string, node: Node) {
     if (to === transport + 'headless.d.ts' || to === transport + 'headless.ts') {
         if (source.name === 'headless' && request === '@keewebx/p2p/headless') return;
@@ -201,7 +216,11 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
         return 'Only KeeWebX Mesh may use the browser transport';
     }
     if (source === target) {
-        if (to.startsWith(meshApp) && !from.startsWith(meshApp)) return 'Keep the Mesh prototype out of the shipped Connect App';
+        if (to.startsWith(meshApp) && !from.startsWith(meshApp)) {
+            if (from === 'extensions/connect/app/connect-settings.tsx' && to === meshApp + 'settings.tsx' &&
+                request === './mesh/settings' && isBetaPanelImport(node)) return;
+            return 'Keep the Mesh prototype out of the shipped Connect App';
+        }
         if (source.name === 'client-extension') {
             const surface = clientSources.find(dir => from.startsWith(dir));
             // The lab script shares the message names, never a trusted client session.

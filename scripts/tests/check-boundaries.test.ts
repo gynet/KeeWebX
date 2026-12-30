@@ -313,3 +313,17 @@ test('the Headless relay imports only the restricted Connect forwarding entry po
         'companions/headless/src/store.ts:1: Headless may only use the sealed Connect query adapter (@keewebx/connect-sdk/mesh/provider)'
     ]);
 });
+
+test('only the opt-in Connect settings panel can load the Mesh preview', () => {
+    const panel = 'extensions/connect/app/connect-settings.tsx';
+    const checkPanel = (condition: string) => check({
+        [panel]: `const Approval = ${condition} ? require('./mesh/settings').MeshApprovalSettings : undefined;`,
+        'extensions/connect/app/mesh/settings.tsx': 'export const MeshApprovalSettings = () => null'
+    });
+    expect(checkPanel('__KW_CONNECT_MESH_BETA__ && trusted').errors).toEqual([]);
+    for (const condition of ['!__KW_CONNECT_MESH_BETA__', '__KW_CONNECT_MESH_BETA__ || true', 'trusted']) {
+        expect(checkPanel(condition).errors).toEqual([
+            panel + ':1: Keep the Mesh prototype out of the shipped Connect App (./mesh/settings)'
+        ]);
+    }
+});

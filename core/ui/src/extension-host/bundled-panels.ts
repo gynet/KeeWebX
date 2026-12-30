@@ -48,7 +48,9 @@ export const bundledPanels = createPanelRegistry([
         model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
     }))] : []),
     bind(connectPanel, ({ model, sessions, control, runtime, onOpenMesh }) => ({
-        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh
+        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh,
+        access: runtime.connectMesh,
+        sync: sync?.openConnect && { openConnect: sync.openConnect, listConnectVaults: sync.listConnectVaults }
     })),
     bind(themesPanel, ({ onBrowse }) => ({ onBrowse })),
     bind({ ...languagesPanel, getSettings: () => LanguagePreference }, () => ({ id: 'extension-locale' }))

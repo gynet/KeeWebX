@@ -1,6 +1,7 @@
 import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFromLegacy, finishNetworkExit,
     joinDeviceNetwork, newerRoster, readDeviceNetwork, applyOwnerTransfer, verifyTransfer,
-    type DeviceNetwork, type OwnerTransfer } from '@keewebx/mesh';
+    type DeviceNetwork, type OwnerTransfer, type MembershipCheckpoint, type SignedMembership } from '@keewebx/mesh';
+import { membershipRecords } from './membership/records';
 import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
 import type { EditorPolicy } from './editor-policy';
@@ -377,6 +378,46 @@ export function assertEditorRoster(store: IDBObjectStore, read: Operation<void>[
 
 export async function storedRoster() {
     return transaction<StoredRoster | undefined>(publishedKey);
+}
+
+export interface ConnectSnapshot {
+    network: DeviceNetwork;
+    devices: Device[];
+    roster: StoredRoster['roster'];
+    identity: Identity;
+    record: VaultState;
+    head?: { checkpoint: MembershipCheckpoint; list: SignedMembership };
+}
+
+// Read the committed authority in one transaction anchored to the selected
+// file. Unlike normal setup, Connect cannot create a device key, adopt a legacy
+// directory, publish a roster or write a credential to the profile.
+export async function readConnectSnapshot(db: IDBDatabase, id: string, source: ShareSource | undefined,
+    current: () => void): Promise<ConnectSnapshot> {
+    const membership = membershipRecords(id);
+    const snapshot = await fileTransaction<Omit<ConnectSnapshot, 'identity'> & { keys: CryptoKeyPair }>(
+        db, id, 'readonly', current, ({ store, read, finish }) => {
+            const network = store.get(membershipKey);
+            const roster = store.get(publishedKey);
+            const keys = store.get(deviceKey());
+            const record = store.get(vaultStateKey(id));
+            const head = store.get(membership.head);
+            const withdrawn = store.getKey(membership.withdrawn);
+            const stopped = source && store.get(receivedStatusKey(id, source));
+            read(store.get(devicesKey), (list: Device[] = []) => {
+                validateDeviceList(list);
+                const snapshot: StoredRoster | undefined = roster.result;
+                check(snapshot?.roster && !snapshot.pendingOffer && !snapshot.awaitingReceipt &&
+                    keys.result && withdrawn.result === undefined &&
+                    (stopped?.result === undefined || stopped.result === false), 'Connect profile unavailable');
+                finish({ network: directoryNetwork(network.result, list), devices: list, roster: snapshot.roster,
+                    keys: keys.result, record: record.result ?? { peers: [] }, head: head.result });
+            });
+        });
+    const { keys, ...profile } = snapshot;
+    const local = await identity(keys);
+    current();
+    return { ...profile, identity: local };
 }
 
 /** Record consent before sending it. Recovery on a new link can either
