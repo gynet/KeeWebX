@@ -57,7 +57,7 @@ async function fixture() {
     const grant = await signOfflineGrant(owner, body);
     const sender = client(owner), receiver = client(phone), other = client(tablet);
     return { sender, receiver, other, owner, node, phone, tablet, otherNode, grant, body, store, index, append,
-        service, controller, admit, bytes };
+        service, controller, admit, bytes, client };
 }
 
 test('the issuer must authorize the exact stored bytes, recipient, node, source and live roster', async () => {
@@ -111,6 +111,23 @@ test('an early withdrawal is applied before publishing restored offers, never be
     await admit();
     expect(receiver.lists).toEqual([[]]);
     expect(index.read()).toEqual([]);
+});
+
+test('closing an older session preserves the replacement’s pending withdrawal', async () => {
+    const { owner, grant, sender, receiver, index, append, admit, client } = await fixture();
+    await append();
+    index.write([grant]);
+    await sender.retain([grant.id]);
+    const replacement = client(owner);
+    await replacement.retain([]);
+    sender.close();
+    await admit();
+    expect(sender.lists).toEqual([]);
+    expect(replacement.lists).toEqual([[]]);
+    expect(receiver.lists).toEqual([[]]);
+    expect(index.read()).toEqual([]);
+    await replacement.access([grant]);
+    expect(receiver.lists).toEqual([[], [grant]]);
 });
 
 test.each(['revoke', 'disconnect', 'stop'])('a blocked SQLite read cannot outlive %s', async reason => {

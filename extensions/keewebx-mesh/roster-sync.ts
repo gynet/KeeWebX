@@ -118,33 +118,44 @@ class HeadlessDelivery {
     retry(signature: string) { return this.retried === signature || undefined; }
 }
 
-export function rosterSync(me: Identity, link: Device, current: () => boolean,
-    changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void,
-    rosterSent?: (signature: string) => void, pendingConnections?: (waiting: boolean) => void) {
-    if (!link.roster) return;
-    const joins = joinForwarding(me.publicKey, current);
-    const delivery = link.kind === 'headless' && pendingConnections ?
-        new HeadlessDelivery(current, refresh, pendingConnections) : undefined;
-    let remote: Cursor | undefined;
-    let withdrawn: string | undefined;
-    let outgoingRoster: string | undefined;
-    let introductions = false;
-    function ownerLink(network: DeviceDirectory['network'], peer: Device) {
-        return network.role === 'owner' && me.publicKey === network.ownerKey &&
-            peer.kind === 'headless' && peer.admission === link.admission;
+// Each authenticated link has its own cursor and pending dispatch. The queue
+// stays shared because every link edits the same directory in this tab.
+class RosterChannel {
+    private readonly joins: ReturnType<typeof joinForwarding>;
+    private readonly delivery?: HeadlessDelivery;
+    private remote?: Cursor;
+    private withdrawn?: string;
+    private outgoing?: { signature: string; introductions: boolean };
+
+    constructor(private readonly me: Identity, private readonly link: Device, private readonly current: () => boolean,
+        private readonly changed: RosterChanged, private readonly ownership?: OwnershipExchange,
+        private readonly refresh?: () => void, private readonly rosterSent?: (signature: string) => void,
+        pendingConnections?: (waiting: boolean) => void) {
+        this.joins = joinForwarding(me.publicKey, current);
+        if (link.kind === 'headless' && pendingConnections) {
+            this.delivery = new HeadlessDelivery(current, refresh, pendingConnections);
+        }
     }
-    async function read(): Promise<Pinned> {
+
+    private ownerLink(network: DeviceDirectory['network'], peer: Device) {
+        return network.role === 'owner' && this.me.publicKey === network.ownerKey &&
+            peer.kind === 'headless' && peer.admission === this.link.admission;
+    }
+
+    private async read(): Promise<Pinned> {
+        const { link, current, delivery } = this;
         const { network, devices } = await deviceDirectory();
         // Role changes preserve the session. Resolve its current directory
         // record instead of trusting the owner at the time the link opened.
         const peer = devices.find(d => d.key === link.key && d.secret === link.secret);
         check(current() && network.phase === 'joined' && network.ownerKey && peer?.roster &&
             network.networkId === link.networkId && network.ownerKey === peer.ownerKey, 'stale membership');
-        if (delivery && !ownerLink(network, peer)) delivery.clear();
+        if (delivery && !this.ownerLink(network, peer)) delivery.clear();
         return { devices, peer, network: { ...network, ownerKey: network.ownerKey } };
     }
 
-    async function snapshotFor(directory: Pinned) {
+    private async snapshotFor(directory: Pinned) {
+        const { me, current } = this;
         const { network, devices } = directory;
         let snapshot = await storedRoster();
         if (network.role === 'owner') {
@@ -161,166 +172,190 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
         return snapshot;
     }
 
+    // The catalog serializes sends and skips duplicate envelopes. Only
+    // a dispatched roster can precede grants for its new membership.
+    sent() {
+        const { outgoing, current, rosterSent } = this;
+        this.outgoing = undefined;
+        if (!outgoing?.signature || !current()) return;
+        this.delivery?.sent(outgoing.introductions ? outgoing.signature : undefined);
+        rosterSent?.(outgoing.signature);
+    }
+
+    async send(supported: boolean) {
+        this.outgoing = undefined;
+        const directory = await this.read();
+        const { peer, network } = directory;
+        const snapshot = await this.snapshotFor(directory);
+        const { me, current, remote, delivery } = this;
+        const ownership = supported ? this.ownership : undefined;
+        const resolving = network.role === 'member' ? snapshot?.pendingOffer : undefined;
+        if (ownership) {
+            ownership.reconcile(snapshot);
+            if (snapshot?.awaitingReceipt) ownership.waitForReceipt(network.ownerKey, snapshot.awaitingReceipt);
+            if (resolving) ownership.waitForCommit(resolving.peerKey, resolving.id);
+        }
+        if (ownership && remote && snapshot && remote.ownerKey !== network.ownerKey) {
+            const commit = catchUp(snapshot, remote, peer, me.publicKey);
+            if (commit) return commit;
+        }
+        if (ownership && snapshot && remote?.ownerKey === network.ownerKey) {
+            if (this.withdrawn) {
+                const id = this.withdrawn;
+                this.withdrawn = undefined;
+                return JSON.stringify({ ownership: 'withdrawn', id });
+            }
+            const control = await ownership.outgoing(me, peer, directory, snapshot.roster, (offer, live) =>
+                updatePendingOffer(directory, snapshot, peer, offer.id, 'record', () => current() && live(), offer.expiresAt));
+            if (control?.ownership === 'decline' && network.role === 'owner') {
+                await updatePendingOffer(directory, snapshot, peer, control.id, 'withdraw', current);
+            }
+            if (control) return JSON.stringify(control);
+        }
+        // A newly connected device may still know the previous owner.
+        // Exchange cursors before forwarding a list from a changed pin.
+        let message: string | undefined;
+        const latest = snapshot?.transfers?.at(-1)?.transfer;
+        const admittedSince = !ownership && network.role === 'owner' &&
+            !latest?.next.members.some(item => item.admission === peer.admission);
+        if (snapshot && (!latest || admittedSince || remote?.ownerKey === network.ownerKey)) {
+            let introductions = false;
+            if (network.role === 'owner') {
+                message = rosterMessage(snapshot, peer);
+                introductions = !!(delivery && ownership && this.ownerLink(network, peer) &&
+                    snapshot.roster.members.some(member => member.kind !== 'headless'));
+            } else if (peer.key !== network.ownerKey) message = JSON.stringify({ roster: snapshot.roster });
+            if (message) this.outgoing = { signature: snapshot.roster.signature, introductions };
+        }
+        if (!ownership) return message;
+        const receipt = latest?.offer.from === peer.key && network.role === 'owner' ? latest.offer.id : undefined;
+        // The catalog coalesces identical messages. A query at the
+        // deadline must still follow an early query from a second tab.
+        const query = resolving?.peerKey === peer.key ? resolving : undefined;
+        const forwarding = !remote || remote.ownerKey === network.ownerKey ? await this.joins.send(directory) : undefined;
+        const retry = this.outgoing?.introductions && this.outgoing.signature;
+        return JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey, form: browserForm(),
+            version: snapshot?.roster.version ?? 0, receipt, message,
+            retryIntroductions: retry ? delivery?.retry(retry) : undefined,
+            resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding });
+    }
+
+    private receiveCursor({ network, peer }: Pinned, previous: StoredRoster | undefined,
+        packet: Cursor & { form?: unknown; installedRoster?: unknown }) {
+        const { current, changed, delivery } = this;
+        check(typeof packet.ownerKey === 'string' && Number.isSafeInteger(packet.version) &&
+            packet.version >= 0, 'invalid membership cursor');
+        reportForm(peer, packet.form, current, changed);
+        const moved = this.remote?.ownerKey !== packet.ownerKey || this.remote?.version !== packet.version;
+        const remote = { ownerKey: packet.ownerKey, version: packet.version };
+        this.remote = remote;
+        if (delivery && this.ownerLink(network, peer) && remote.ownerKey === network.ownerKey &&
+            remote.version <= network.revision) {
+            const expected = previous?.roster;
+            delivery.received(packet.installedRoster, remote.version === network.revision &&
+                expected?.version === network.revision && expected.ownerKey === network.ownerKey &&
+                expected.networkId === network.networkId ? expected.signature : undefined);
+        }
+        return { moved, remote };
+    }
+
+    async receive(message: string, supported: boolean) {
+        const { me, current, changed, ownership, refresh } = this;
+        const directory = await this.read();
+        const { peer, network } = directory;
+        const previous = await storedRoster();
+        if (supported && ownership) {
+            const packet = JSON.parse(message);
+            const apply = async (transfer: OwnerTransfer, guard: () => boolean,
+                introductions?: { key: string; secret: string }[]) => {
+                const result = await commitOwnership(directory, previous, me.publicKey, transfer,
+                    () => current() && guard(), introductions);
+                if (!result) return;
+                // A sender forwarding a durable handoff has already
+                // crossed this boundary. Do not echo its own commit in
+                // place of the successor's installation receipt.
+                if (packet.ownership === 'commit') {
+                    this.remote = { ownerKey: transfer.next.ownerKey, version: transfer.next.version };
+                }
+                ownership.committed(transfer, me.publicKey);
+                changed(result.revoked, result.removed);
+            };
+            if (packet.ownership === 'commit') {
+                check(network.role === 'member' && (peer.key === network.ownerKey ||
+                    packet.introductions === undefined), 'invalid ownership delivery');
+                if (previous && packet.transfer?.next?.version <= previous.roster.version) return;
+                await apply(packet.transfer, current, packet.introductions);
+                return;
+            }
+            if (packet.ownership === 'withdrawn') {
+                if (network.role !== 'member' || network.ownerKey !== peer.key ||
+                    !previous?.pendingOffer || packet.id !== previous.pendingOffer.id) return;
+                await updatePendingOffer(directory, previous, peer, packet.id, 'withdraw', current);
+                ownership.withdrawn(peer.key, packet.id);
+                changed([], false);
+                return;
+            }
+            if (packet.ownership !== 'sync') {
+                check(previous, 'missing member list');
+                if (packet.ownership === 'decline' && network.role === 'owner' &&
+                    previous.pendingOffer?.id === packet.id && previous.pendingOffer?.peerKey === peer.key) {
+                    await updatePendingOffer(directory, previous, peer, packet.id, 'withdraw', current);
+                }
+                await ownership.receive(me, peer, directory, previous.roster, packet, apply);
+                return;
+            }
+            const { remote, moved } = this.receiveCursor(directory, previous, packet);
+            if (packet.resolving !== undefined && network.role === 'owner' &&
+                remote.ownerKey === network.ownerKey && previous) {
+                // A replay after demotion goes through catchUp. Still the
+                // owner? Retire this attempt before allowing a peer to exit.
+                check(isDigest(packet.resolving), 'invalid pending offer');
+                // A second tab may reconnect before the accepting tab's
+                // response arrives. Do not turn that query into a veto.
+                const active = previous.pendingOffer;
+                if (!active || active.id !== packet.resolving || active.expiresAt <= Date.now()) {
+                    await updatePendingOffer(directory, previous, peer, packet.resolving, 'withdraw', current);
+                    ownership.withdrawn(peer.key, packet.resolving);
+                    this.withdrawn = packet.resolving;
+                }
+            }
+            const respond = remote.ownerKey === network.ownerKey && await this.joins.receive(directory, packet);
+            if (moved || this.withdrawn || respond) refresh?.();
+            if (previous?.awaitingReceipt && peer.key === network.ownerKey && remote.ownerKey === peer.key &&
+                remote.version >= previous.roster.version && packet.receipt === previous.awaitingReceipt &&
+                await acknowledgeOwnership(peer, packet.receipt, current)) {
+                ownership.acknowledged(peer.key, packet.receipt);
+                changed([], false);
+            }
+            if (remote.ownerKey !== network.ownerKey || packet.message === undefined) return;
+            check(typeof packet.message === 'string', 'invalid roster');
+            message = packet.message;
+        }
+        check(network.role === 'member', 'owner does not accept roster updates');
+        const members = networkDevices(directory.devices);
+        const result = await receiveRoster(network, me.publicKey, peer, members,
+            previous?.roster, message);
+        if (!result) return;
+        const snapshot = { roster: result.roster, tickets: [] };
+        check(await storeRoster(directory, previous, snapshot, current, result), 'concurrent roster edit');
+        if (previous?.pendingOffer && previous.roster.signature !== result.roster.signature) {
+            ownership?.withdrawn(previous.pendingOffer.peerKey, previous.pendingOffer.id);
+        }
+        const revoked = members.filter(old => !result.devices.some(d =>
+            d.key === old.key && d.secret === old.secret));
+        changed(revoked.map(device => device.key), result.removed);
+    }
+}
+
+export function rosterSync(me: Identity, link: Device, current: () => boolean,
+    changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void,
+    rosterSent?: (signature: string) => void, pendingConnections?: (waiting: boolean) => void) {
+    if (!link.roster) return;
+    const channel = new RosterChannel(me, link, current, changed, ownership, refresh, rosterSent, pendingConnections);
     return {
         ownerTransfer: !!ownership,
-        // The catalog serializes sends and skips duplicate envelopes. Only
-        // a dispatched roster can precede grants for its new membership.
-        sent() {
-            const signature = outgoingRoster;
-            outgoingRoster = undefined;
-            if (signature && current()) {
-                delivery?.sent(introductions ? signature : undefined);
-                rosterSent?.(signature);
-            }
-        },
-        send: (supported: boolean) => serialized(async () => {
-            outgoingRoster = undefined;
-            introductions = false;
-            const directory = await read();
-            const { peer, network } = directory;
-            const snapshot = await snapshotFor(directory);
-            const capable = supported && ownership;
-            if (capable) ownership.reconcile(snapshot);
-            if (capable && snapshot?.awaitingReceipt) ownership.waitForReceipt(network.ownerKey, snapshot.awaitingReceipt);
-            const resolving = network.role === 'member' ? snapshot?.pendingOffer : undefined;
-            if (capable && resolving) ownership.waitForCommit(resolving.peerKey, resolving.id);
-            if (capable && remote && snapshot && remote.ownerKey !== network.ownerKey) {
-                const commit = catchUp(snapshot, remote, peer, me.publicKey);
-                if (commit) return commit;
-            }
-            if (capable && snapshot && remote?.ownerKey === network.ownerKey) {
-                if (withdrawn) {
-                    const id = withdrawn;
-                    withdrawn = undefined;
-                    return JSON.stringify({ ownership: 'withdrawn', id });
-                }
-                const control = await ownership.outgoing(me, peer, directory, snapshot.roster, (offer, live) =>
-                    updatePendingOffer(directory, snapshot, peer, offer.id, 'record', () => current() && live(), offer.expiresAt));
-                if (control?.ownership === 'decline' && network.role === 'owner') {
-                    await updatePendingOffer(directory, snapshot, peer, control.id, 'withdraw', current);
-                }
-                if (control) return JSON.stringify(control);
-            }
-            // A newly connected device may still know the previous owner.
-            // Exchange cursors before forwarding a list from a changed pin.
-            let message: string | undefined;
-            const latest = snapshot?.transfers?.at(-1)?.transfer;
-            const admittedSince = !capable && network.role === 'owner' &&
-                !latest?.next.members.some(item => item.admission === peer.admission);
-            if (snapshot && (!latest || admittedSince || remote?.ownerKey === network.ownerKey)) {
-                if (network.role === 'owner') {
-                    message = rosterMessage(snapshot, peer);
-                    introductions = !!(delivery && capable && ownerLink(network, peer) &&
-                        snapshot.roster.members.some(member => member.kind !== 'headless'));
-                } else if (peer.key !== network.ownerKey) message = JSON.stringify({ roster: snapshot.roster });
-                if (message) outgoingRoster = snapshot.roster.signature;
-            }
-            if (!capable) return message;
-            const receipt = latest?.offer.from === peer.key && network.role === 'owner' ? latest.offer.id : undefined;
-            // The catalog coalesces identical messages. A query at the
-            // deadline must still follow an early query from a second tab.
-            const query = resolving?.peerKey === peer.key ? resolving : undefined;
-            const forwarding = !remote || remote.ownerKey === network.ownerKey ? await joins.send(directory) : undefined;
-            return JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey, form: browserForm(),
-                version: snapshot?.roster.version ?? 0, receipt, message,
-                retryIntroductions: introductions && outgoingRoster ? delivery?.retry(outgoingRoster) : undefined,
-                resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding });
-        }),
-        receive: (message: string, supported: boolean) => serialized(async () => {
-            const directory = await read();
-            const { peer, network } = directory;
-            const previous = await storedRoster();
-            if (supported && ownership) {
-                const packet = JSON.parse(message);
-                const apply = async (transfer: OwnerTransfer, guard: () => boolean,
-                    introductions?: { key: string; secret: string }[]) => {
-                    const result = await commitOwnership(directory, previous, me.publicKey, transfer,
-                        () => current() && guard(), introductions);
-                    if (!result) return;
-                    // A sender forwarding a durable handoff has already
-                    // crossed this boundary. Do not echo its own commit in
-                    // place of the successor's installation receipt.
-                    if (packet.ownership === 'commit') {
-                        remote = { ownerKey: transfer.next.ownerKey, version: transfer.next.version };
-                    }
-                    ownership.committed(transfer, me.publicKey);
-                    changed(result.revoked, result.removed);
-                };
-                if (packet.ownership === 'commit') {
-                    check(network.role === 'member' && (peer.key === network.ownerKey ||
-                        packet.introductions === undefined), 'invalid ownership delivery');
-                    if (previous && packet.transfer?.next?.version <= previous.roster.version) return;
-                    await apply(packet.transfer, current, packet.introductions);
-                    return;
-                }
-                if (packet.ownership === 'withdrawn') {
-                    if (network.role !== 'member' || network.ownerKey !== peer.key ||
-                        !previous?.pendingOffer || packet.id !== previous.pendingOffer.id) return;
-                    await updatePendingOffer(directory, previous, peer, packet.id, 'withdraw', current);
-                    ownership.withdrawn(peer.key, packet.id);
-                    changed([], false);
-                    return;
-                }
-                if (packet.ownership !== 'sync') {
-                    check(previous, 'missing member list');
-                    if (packet.ownership === 'decline' && network.role === 'owner' &&
-                        previous.pendingOffer?.id === packet.id && previous.pendingOffer?.peerKey === peer.key) {
-                        await updatePendingOffer(directory, previous, peer, packet.id, 'withdraw', current);
-                    }
-                    await ownership.receive(me, peer, directory, previous.roster, packet, apply);
-                    return;
-                }
-                check(typeof packet.ownerKey === 'string' && Number.isSafeInteger(packet.version) &&
-                    packet.version >= 0, 'invalid membership cursor');
-                reportForm(peer, packet.form, current, changed);
-                const moved = remote?.ownerKey !== packet.ownerKey || remote?.version !== packet.version;
-                remote = { ownerKey: packet.ownerKey, version: packet.version };
-                if (delivery && ownerLink(network, peer) && remote.ownerKey === network.ownerKey &&
-                    remote.version <= network.revision) {
-                    const expected = previous?.roster;
-                    delivery.received(packet.installedRoster, remote.version === network.revision &&
-                        expected?.version === network.revision && expected.ownerKey === network.ownerKey &&
-                        expected.networkId === network.networkId ? expected.signature : undefined);
-                }
-                if (packet.resolving !== undefined && network.role === 'owner' &&
-                    remote.ownerKey === network.ownerKey && previous) {
-                    // A replay after demotion goes through catchUp. Still the
-                    // owner? Retire this attempt before allowing a peer to exit.
-                    check(isDigest(packet.resolving), 'invalid pending offer');
-                    // A second tab may reconnect before the accepting tab's
-                    // response arrives. Do not turn that query into a veto.
-                    const active = previous.pendingOffer;
-                    if (!active || active.id !== packet.resolving || active.expiresAt <= Date.now()) {
-                        await updatePendingOffer(directory, previous, peer, packet.resolving, 'withdraw', current);
-                        ownership.withdrawn(peer.key, packet.resolving);
-                        withdrawn = packet.resolving;
-                    }
-                }
-                const respond = remote.ownerKey === network.ownerKey && await joins.receive(directory, packet);
-                if (moved || withdrawn || respond) refresh?.();
-                if (previous?.awaitingReceipt && peer.key === network.ownerKey && remote.ownerKey === peer.key &&
-                    remote.version >= previous.roster.version && packet.receipt === previous.awaitingReceipt &&
-                    await acknowledgeOwnership(peer, packet.receipt, current)) {
-                    ownership.acknowledged(peer.key, packet.receipt);
-                    changed([], false);
-                }
-                if (remote.ownerKey !== network.ownerKey || packet.message === undefined) return;
-                check(typeof packet.message === 'string', 'invalid roster');
-                message = packet.message;
-            }
-            check(network.role === 'member', 'owner does not accept roster updates');
-            const members = networkDevices(directory.devices);
-            const result = await receiveRoster(network, me.publicKey, peer, members,
-                previous?.roster, message);
-            if (!result) return;
-            const snapshot = { roster: result.roster, tickets: [] };
-            check(await storeRoster(directory, previous, snapshot, current, result), 'concurrent roster edit');
-            if (previous?.pendingOffer && previous.roster.signature !== result.roster.signature) {
-                ownership?.withdrawn(previous.pendingOffer.peerKey, previous.pendingOffer.id);
-            }
-            const revoked = members.filter(old => !result.devices.some(d =>
-                d.key === old.key && d.secret === old.secret));
-            changed(revoked.map(device => device.key), result.removed);
-        })
+        sent() { channel.sent(); },
+        send: (supported: boolean) => serialized(() => channel.send(supported)),
+        receive: (message: string, supported: boolean) => serialized(() => channel.receive(message, supported))
     };
 }

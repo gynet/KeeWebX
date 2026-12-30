@@ -112,6 +112,31 @@ test('older clients exchange the original roster without requests or invitation 
     expect(read).not.toHaveBeenCalled();
 });
 
+test('detached catalog callbacks share the roster queue and a stale link cannot block the next reply', async () => {
+    roster = await publishRoster(owner, pin.networkId, network.revision, [phone]);
+    directory = { network: toMember.network, devices: [phone] };
+    const ownership = new OwnershipExchange(current, () => {}, () => {});
+    let active = true;
+    const stale = rosterSync(owner, phone, () => active, () => {}, ownership)!;
+    const dispatched = mock((_signature: string) => {});
+    const { send, receive, sent } = rosterSync(owner, phone, current, () => {}, ownership,
+        () => { active = false; }, dispatched)!;
+    const request = invite();
+    const packet = { ownership: 'sync', ...pin, version: network.revision, joinRequests: [request] };
+
+    // Finishing the first delivery retires the old link before its queued send can run.
+    const [, , reply] = await Promise.all([
+        receive(JSON.stringify(packet), true),
+        expect(stale.send(true)).rejects.toThrow('stale membership'),
+        send(true)
+    ]);
+    expect(JSON.parse(reply!).joinReceipts).toEqual([{ secret: request.secret, status: 'delivered' }]);
+    expect(dispatched).not.toHaveBeenCalled();
+    sent();
+    sent();
+    expect(dispatched.mock.calls).toEqual([[roster.roster.signature]]);
+});
+
 test('the inviter still learns a decline delivered to the applicant before the next roster refresh', async () => {
     const request = invite();
     const ownerLink = joinForwarding(host.key, current);
