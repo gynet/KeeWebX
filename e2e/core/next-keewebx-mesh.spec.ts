@@ -189,9 +189,28 @@ async function inviteMember(a: Page, b: Page, { beforeConfirm, viaFile }: {
     await approvePair(a, b, beforeConfirm);
 }
 
+// The Firefox/WebKit fixture uses direct ICE with a local STUN server. Allow
+// discovery (12s), direct negotiation (25s), the single bundled ICE retry
+// (45s) and the authenticated handshake (15s). Stop on a terminal error.
+const comparisonMs = 20_000;
+const crossBrowserComparisonMs = 100_000;
+const crossBrowserExtraMs = crossBrowserComparisonMs - comparisonMs;
+
 async function approvePair(a: Page, b: Page, beforeConfirm?: () => Promise<void>) {
-    await Promise.all([a, b].map(p => expect(p.locator('.device-sync__code')).toBeVisible({ timeout: 20000 })));
-    expect(await a.locator('.device-sync__code').textContent()).toEqual(await b.locator('.device-sync__code').textContent());
+    const engine = (page: Page) => page.context().browser()?.browserType().name();
+    const timeout = engine(a) === engine(b) ? comparisonMs : crossBrowserComparisonMs;
+    await test.step('Wait for both comparison codes and verify they match', async () => {
+        const codes = await Promise.all([a, b].map(async (page, index) => {
+            const code = page.locator('.device-sync__code');
+            const error = page.locator('.device-sync__setup').getByRole('alert');
+            const side = index ? 'Joining device' : 'Inviting device';
+            await expect(code.or(error), side + ' must reach comparison or report a failure').toBeVisible({ timeout });
+            if (await error.isVisible()) throw Error(side + ' failed to pair. ' + (await error.innerText()));
+            return code.innerText();
+        }));
+        // Never put either code in a failed equality assertion.
+        expect(codes[0] === codes[1] && /^[A-F0-9]{5} [A-F0-9]{5}$/.test(codes[0]), 'Matching comparison codes').toBe(true);
+    });
     await expect(button(b, 'Codes match. Connect')).toHaveCount(0);
     await expect(b.getByText('If the codes match, confirm on the other device.')).toBeVisible();
     await expect(button(b, 'Remove device')).toHaveCount(0);
@@ -819,6 +838,46 @@ test('a lost offer recovers with bundled ICE on the same invitation and still re
         expect([...server.addresses]).toEqual(['wss://relay.example.test/']);
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
+
+test('Firefox and WebKit can pair when discovery loses separate ICE candidates', { tag: '@pair-retry' },
+    async ({ browser, baseURL, playwright }) => {
+        test.skip(!test.info().project.metadata.webkitReceiver, 'Requires the Firefox to mobile WebKit fixture.');
+        test.setTimeout(60_000 + crossBrowserComparisonMs);
+        let dropped = 0;
+        const server = relay(content => {
+            if (!JSON.parse(content).candidate) return false;
+            dropped++;
+            return true;
+        });
+        const stun = await startLoopbackStun();
+        let phone: Browser | undefined;
+        const contexts: BrowserContext[] = [];
+        try {
+            phone = await playwright.webkit.launch({ headless: true });
+            const pages: Page[] = [];
+            for (const engine of [browser, phone]) {
+                const context = await engine.newContext({
+                    ...(engine === phone ? playwright.devices['iPhone 13'] : {}), baseURL, serviceWorkers: 'block'
+                });
+                contexts.push(context);
+                await server.install(context);
+                const page = await context.newPage();
+                await visitApp(page);
+                await configure(page, engine === phone ? 'Phone' : 'Laptop', true, stun.url);
+                pages.push(page);
+            }
+            const [owner, member] = pages;
+            await createNetwork(owner);
+            // Keep the same invitation, the real ICE timers and manual approval.
+            await inviteMember(owner, member, { viaFile: true });
+            expect(dropped).toBeGreaterThan(0);
+            await expectMembers(member, ['Laptop']);
+        } finally {
+            stun.close();
+            await Promise.all(contexts.map(context => context.close()));
+            await phone?.close();
+        }
+    });
 
 test('a new import keeps the device list without exposing the locked vault', async ({ browser, baseURL }) => {
     test.setTimeout(90000);
@@ -1751,16 +1810,20 @@ async function receiveTravel(page: Page) {
     await button(page, 'Open shared vault').click({ timeout: 30000 });
     await page.locator('#password').fill(password);
     await page.locator('#unlock').click();
-    await expect(row(page, 'Travel Maps')).toBeVisible();
+    const opened = row(page, 'Travel Maps');
+    const error = page.locator('#unlock-error');
+    await expect(opened.or(error)).toBeVisible();
+    if (await error.isVisible()) throw Error('Shared vault failed to open. ' + (await error.innerText()));
+    await expect(opened).toBeVisible();
 }
 
 test('two recipients sync edits and resolve conflicts without the owner or Headless', { tag: '@member-sync' }, async ({ browser, baseURL, playwright }) => {
-    test.setTimeout(180000);
+    const mixed = test.info().project.metadata.webkitReceiver;
+    test.setTimeout(180_000 + (mixed ? crossBrowserExtraMs : 0));
     const server = relay();
     const stun = await startLoopbackStun();
     const names = ['Laptop', 'Phone', 'Tablet'];
     const contexts: BrowserContext[] = [];
-    const mixed = test.info().project.metadata.webkitReceiver;
     let tabletBrowser: Browser | undefined;
     try {
         if (mixed) tabletBrowser = await playwright.webkit.launch({ headless: true });
@@ -2168,7 +2231,7 @@ test('withdrawing an unopened share removes the offer and stops owner sync', asy
 });
 
 test('first sync includes owner changes made while the shared copy waits for unlock', { tag: '@first-sync' }, async ({ browser, baseURL, playwright }) => {
-    test.setTimeout(120000);
+    test.setTimeout(120_000 + (test.info().project.metadata.webkitReceiver ? crossBrowserExtraMs : 0));
     const server = relay();
     const phone = test.info().project.metadata.webkitReceiver ? await playwright.webkit.launch() : undefined;
     const contexts: BrowserContext[] = [];

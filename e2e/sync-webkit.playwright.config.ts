@@ -7,7 +7,7 @@ export default defineConfig({
     projects: [{
         name: 'firefox-to-mobile-webkit',
         testMatch: ['**/next-keewebx-mesh.spec.ts', '**/next-revision-transfer.spec.ts', '**/next-network-admission.spec.ts'],
-        grep: /@first-sync|@membership-transfer|@member-sync/,
+        grep: /@first-sync|@membership-transfer|@member-sync|@pair-retry/,
         metadata: { webkitReceiver: true },
         use: {
             ...devices['Desktop Firefox'],

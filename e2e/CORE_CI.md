@@ -38,6 +38,13 @@ The temporary Firefox profile allows loopback ICE candidates. Both browsers keep
 host address masking enabled and exchange encrypted KDBX files over real WebRTC.
 Mobile WebKit emulation does not cover physical iPhone or iPad behavior.
 
+Use `--project=firefox-to-mobile-webkit --grep @pair-retry` to drop separate
+ICE candidates while delivering offers and answers. Both browsers must show
+matching codes on the original invitation and complete pairing after approval.
+The comparison check allows the direct attempt and one retry with candidates
+bundled into the offer and answer. A reported pairing failure ends the check
+immediately.
+
 Use `--project=firefox-to-mobile-webkit --grep @member-sync` to run just the
 two-recipient case. A third browser context owns the network and the test
 vault. Once both recipients have the vault, the owner closes and stays offline.
