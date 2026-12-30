@@ -23,3 +23,8 @@ export type { LanguagePack } from '../../extension-contract/src/language-pack.js
 
 export { parseOfficialPack, verifyOfficialCatalog, verifyOfficialPack } from '../../extension-contract/src/official.js';
 export type { OfficialEntry, OfficialPack, VerifiedCatalog } from '../../extension-contract/src/official.js';
+
+export { dependencyMetadata, resolveDependencies } from '../../extension-contract/src/dependencies.js';
+export type {
+    DependencyResolution, DependencyStatus, ExtensionDependencies, ExtensionDescriptor
+} from '../../extension-contract/src/dependencies.js';

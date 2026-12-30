@@ -26,7 +26,7 @@ test('offline CLI stages only valid official packs and can sign an independent u
         const text = await readFile(join(work, 'release/catalog.json'), 'utf8');
         const catalog = await verifyOfficialCatalog(text, roots);
         expect(catalog.entries.map(entry => entry.kind)).toEqual(['language', 'theme']);
-        expect(await readdir(join(work, 'release'))).toEqual(['catalog.json', 'packages']);
+        expect((await readdir(join(work, 'release'))).sort()).toEqual(['catalog.json', 'packages']);
         for (const entry of catalog.entries) {
             const bytes = new Uint8Array(await readFile(join(work, 'release/packages', entry.sha256 + '.kwx.json')));
             expect((await verifyOfficialPack(bytes, entry, catalog)).id).toBe(entry.id);
