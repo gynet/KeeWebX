@@ -23,6 +23,10 @@ test('existing directories allow fallback by default and settings can opt out', 
     try {
         expect(nodeConfig(['--dir', directory]).relay).toBe(true);
         expect(read({ dir: '.' }).relay).toBe(true);
+        expect(nodeConfig(['--dir', directory]).connectQuery).toBe(false);
+        expect(read({}).connectQuery).toBe(false);
+        expect(read({ connectQuery: true }).connectQuery).toBe(true);
+        expect(() => read({ connectQuery: 'true' })).toThrow();
         expect(read({ relay: false, stun: [] })).toMatchObject({ relay: false, stun: [] });
         for (const relay of [null, 'false', 1, {}]) expect(() => read({ relay })).toThrow();
         for (const stun of [null, 'stun:host', [12], ['turn:host'], ['stun:host:65536']]) {

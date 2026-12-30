@@ -1,39 +1,33 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateIdentity, hash, identity, nonce, type Identity } from '@keewebx/crypto';
-import { publishRoster, type RosterPeer } from '@keewebx/mesh';
-import { saveCatalogCopy } from '../src/catalog-backup';
+import { generateIdentity, identity, nonce } from '@keewebx/crypto';
+import { publishRoster, receiveRoster, rosterMessage, type RosterPeer } from '@keewebx/mesh';
 import { openProfile } from '../src/profile';
-import { initStore, openStore, type HeadlessStore } from '../src/store';
 
-/** Isolated local owner pairing, signed roster and disposable SQLite backup. */
-export async function createConnectFixture(bytes: ArrayBuffer, issuer?: Identity, networkId = nonce()) {
+/** A disposable Headless pairing and a browser introduced by the Network Owner. */
+export async function createConnectFixture() {
     const root = mkdtempSync(join(realpathSync(tmpdir()), 'headless-connect-'));
-    const profileDir = join(root, 'profile');
-    const directory = join(root, 'store');
-    let store: HeadlessStore | undefined;
-    function close() {
-        try { store?.close(); }
-        finally { rmSync(root, { recursive: true, force: true }); }
-    }
+    const close = () => rmSync(root, { recursive: true, force: true });
     try {
-        issuer ??= await identity(await generateIdentity());
-        const profile = await openProfile(profileDir, true);
+        const issuer = await identity(await generateIdentity());
+        const approver = await identity(await generateIdentity());
+        const profile = await openProfile(join(root, 'profile'), true);
         const { local } = profile;
-        const key = issuer.publicKey;
-        const pin = { networkId, ownerKey: key, roster: true, secret: nonce() } as const;
-        await profile.save({ ...pin, key }, () => true);
+        const pin = { networkId: nonce(), ownerKey: issuer.publicKey, roster: true } as const;
+        await profile.save({ ...pin, key: issuer.publicKey, secret: nonce() }, () => true);
         const [{ peer, current, remove }] = await profile.pairedDevices();
         const owner: RosterPeer = peer;
-        const node: RosterPeer = { ...pin, key: local.publicKey, admission: nonce(), kind: 'headless' };
-        const { roster } = await publishRoster(issuer, networkId, 1, [node]);
-        initStore(directory);
-        store = openStore(directory);
-        const target = { networkId, sourceId: nonce(), head: await hash(bytes) };
-        await saveCatalogCopy(store, local, owner, { id: target.sourceId, name: 'Demo' }, bytes, current);
-        return { store, local, owner, issuer, roster, target, node, current,
-            close, [Symbol.dispose]: close, unpair: remove, directory, profileDir };
+        const node = { ...pin, key: local.publicKey, secret: owner.secret, admission: nonce(), kind: 'headless' } as const;
+        const browser = { ...pin, key: approver.publicKey, secret: nonce(), admission: nonce(), kind: 'mobile' } as const;
+        const published = await publishRoster(issuer, pin.networkId, 1, [node, browser]);
+        // Only the owner pairing is persisted. The node learns the browser's
+        // separate rendezvous secret through the authenticated roster update.
+        const installed = await receiveRoster(pin, node.key, owner, [owner], undefined, rosterMessage(published, node));
+        const member = installed?.devices.find(device => device.key === browser.key);
+        if (!installed || !member || member.kind !== 'mobile') throw Error('Missing browser introduction');
+        return { local, owner, issuer, roster: installed.roster, node, member, approver, current,
+            close, [Symbol.dispose]: close, unpair: remove };
     } catch (error) {
         close();
         throw error;

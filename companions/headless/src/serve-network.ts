@@ -1,5 +1,6 @@
 import { check } from '@keewebx/crypto';
 import { applyOwnerTransfer, receiveRoster, verifyTransfer, type DeviceRoster, type RosterPeer } from '@keewebx/mesh';
+import { ConnectQueryService } from './connect-query';
 import { storageError } from './errors';
 import { offlineIndex } from './offline-index';
 import { offlineVaults } from './offline-vaults';
@@ -9,7 +10,7 @@ import { servePeer, type PeerOptions } from './serve';
 
 export class RemovedFromNetwork extends Error {}
 
-type NetworkOptions = PeerOptions & { directory: string };
+type NetworkOptions = PeerOptions & { directory: string; connectQuery?: boolean };
 type RosterCheckpoint = Awaited<ReturnType<typeof rosterCheckpoint>>;
 
 /** Follow committed rosters only. Headless never initiates or accepts ownership. */
@@ -37,6 +38,7 @@ class NetworkService {
     private readonly changes = new EventTarget();
     private readonly sessions = new Map<string, { peer: RosterPeer; controller: AbortController }>();
     private readonly tasks = new Set<Promise<void>>();
+    private queries?: AbortController;
     private notices?: AbortController;
     private queue = Promise.resolve();
 
@@ -131,9 +133,11 @@ class NetworkService {
             // private introductions. Acknowledge only durable, exact bindings.
             this.installedRoster = members.every(member => member.kind === 'headless' || browsers.some(device =>
                 device.key === member.key && device.admission === member.admission)) ? signature : '';
+            const refreshQueries = this.roster?.signature !== signature || !this.queries;
             this.roster = next.roster;
             this.devices = next.devices;
             this.owner = nextOwner;
+            if (refreshQueries && this.options.connectQuery === true) this.bindQueries(next.roster);
             void this.offline?.admitted(this.roster, this.devices)?.catch(error => {
                 this.options.diagnostic?.('storage.failed', { reason: storageError(error).code });
             });
@@ -145,6 +149,23 @@ class NetworkService {
             this.stop.abort(error);
             throw error;
         }
+    }
+
+    // A roster change cancels every in-flight query. Never resume consent from a checkpoint.
+    private bindQueries(roster: DeviceRoster) {
+        this.queries?.abort();
+        this.queries = undefined;
+        const { network, local, transport, current } = this.options;
+        if (!network || !this.installedRoster) return;
+        const active = this.queries = new AbortController();
+        const signal = AbortSignal.any([this.lifetime, active.signal]);
+        void ConnectQueryService.start({
+            network, local, transport, current, roster, devices: this.devices, owner: this.owner, signal
+        }).catch(() => {
+            // Optional query setup must fail closed without stopping unrelated backups.
+            active.abort();
+            if (this.queries === active) this.queries = undefined;
+        });
     }
 
     private catalogFor(key: string, active: AbortSignal): NonNullable<PeerOptions['roster']> {

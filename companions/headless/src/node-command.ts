@@ -47,6 +47,7 @@ function claimProfile(directory: string) {
 
 interface Listener {
     directory: string;
+    connectQuery: boolean;
     backup?: KdbxBackup;
     transport: PairTransport;
     network: Network;
@@ -135,7 +136,7 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
             console.log('Device paired.');
         }
         await listen(profile, devices, store, signal, {
-            directory: paths.profile, transport, network, diagnostic, deviceName: paths.name,
+            directory: paths.profile, transport, network, diagnostic, deviceName: paths.name, connectQuery: paths.connectQuery,
             backup: paths.backups ? kdbxBackups(paths.backups, paths.profile, paths.store, diagnostic) : undefined
         });
         return 0;

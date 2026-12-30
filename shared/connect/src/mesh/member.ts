@@ -6,8 +6,10 @@ import type { MeshFillEndpoint } from './session';
 import type { MeshFillApproval, MeshFillRequest } from './approval-types';
 
 export async function serveMemberFill(endpoint: MeshFillEndpoint, input: FillGrant, origin: string,
-    approve: (request: MeshFillRequest, signal: AbortSignal) => Promise<MeshFillApproval | null>) {
-    const grant = await verifyFillGrant(input, { networkId: input.networkId, ownerKey: input.ownerKey });
+    approve: (request: MeshFillRequest, signal: AbortSignal) => Promise<MeshFillApproval | null>,
+    trusted: Pick<FillGrant, 'networkId' | 'ownerKey' | 'vaultId' | 'rosterSignature'>) {
+    const grant = await verifyFillGrant(input, trusted);
+    check(grant.vaultId === trusted.vaultId && grant.rosterSignature === trusted.rosterSignature, 'stale grant');
     check(grant.memberKey === endpoint.identity.publicKey && grant.nodeKey === endpoint.peerKey &&
         grant.site === await siteTag(grant.id, origin), 'wrong member or site');
     const live = validUntil(grant.expires);

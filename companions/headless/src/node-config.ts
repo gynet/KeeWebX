@@ -18,6 +18,7 @@ interface Settings {
     invitationFile?: string;
     identitySecretFile?: string;
     relay?: boolean;
+    connectQuery?: boolean;
     diagnostics?: boolean;
     kdbxBackups?: boolean;
     stun?: string[];
@@ -35,7 +36,7 @@ function readSettings(file?: string): Settings {
         if (key === 'name') {
             if (typeof value !== 'string') throw Error('Invalid device name');
             settings.name = normalizeDeviceName(value);
-        } else if (key === 'relay' || key === 'diagnostics' || key === 'kdbxBackups') {
+        } else if (key === 'connectQuery' || key === 'relay' || key === 'diagnostics' || key === 'kdbxBackups') {
             if (typeof value !== 'boolean') throw Error('Expected a boolean setting');
             settings[key] = value;
         } else if (key === 'stun') {
@@ -71,6 +72,7 @@ export function nodeConfig(args: string[] = []) {
     return {
         dir, profile, store, invitationFile, identitySecretFile, name: paths.name ?? 'Headless', diagnostics: paths.diagnostics ?? true,
         backups: paths.kdbxBackups === false ? undefined : backups,
+        connectQuery: paths.connectQuery === true,
         relay: paths.relay ?? true, stun: paths.stun ?? pairingNetwork().stun
     };
 }
