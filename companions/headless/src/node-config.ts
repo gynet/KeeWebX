@@ -16,6 +16,7 @@ interface Settings {
     profile?: string;
     store?: string;
     invitationFile?: string;
+    identitySecretFile?: string;
     relay?: boolean;
     diagnostics?: boolean;
     kdbxBackups?: boolean;
@@ -40,7 +41,7 @@ function readSettings(file?: string): Settings {
         } else if (key === 'stun') {
             if (!Array.isArray(value)) throw Error('Invalid STUN servers');
             settings.stun = validateNetwork({ ...pairingNetwork(), stun: value }).stun;
-        } else if (key === 'dir' || key === 'profile' || key === 'store' || key === 'invitationFile') {
+        } else if (key === 'dir' || key === 'profile' || key === 'store' || key === 'invitationFile' || key === 'identitySecretFile') {
             settings[key] = settingPath(dirname(path), value);
         } else throw Error('Unknown setting');
     }
@@ -53,7 +54,7 @@ export function nodeConfig(args: string[] = []) {
     }
     // An explicit directory is self-contained, even when a home config exists.
     const paths: Settings = args[0] === '--dir' ? { dir: settingPath(process.cwd(), args[1]) } : readSettings(args[1]);
-    const { dir, invitationFile } = paths;
+    const { dir, invitationFile, identitySecretFile } = paths;
     if (dir && (paths.profile || paths.store)) throw Error('Ambiguous directory settings');
     const profile = dir ? join(dir, 'profile') : paths.profile ?? join(homedir(), '.keewebx-headless');
     const store = dir ? join(dir, 'store') : paths.store ?? join(homedir(), '.keewebx-headless-store');
@@ -65,8 +66,10 @@ export function nodeConfig(args: string[] = []) {
     // as the SQLite store. Never put user-facing files inside that store.
     const backups = [join(root, 'backups'), root + '-backups'].find(separate);
     if (paths.kdbxBackups !== false && !backups) throw Error('No separate backup directory');
+    if (identitySecretFile && (!separate(identitySecretFile) || (backups && overlaps(identitySecretFile, backups)) ||
+        identitySecretFile === invitationFile)) throw Error('Use a separate identity secret');
     return {
-        dir, profile, store, invitationFile, name: paths.name ?? 'Headless', diagnostics: paths.diagnostics ?? true,
+        dir, profile, store, invitationFile, identitySecretFile, name: paths.name ?? 'Headless', diagnostics: paths.diagnostics ?? true,
         backups: paths.kdbxBackups === false ? undefined : backups,
         relay: paths.relay ?? true, stun: paths.stun ?? pairingNetwork().stun
     };

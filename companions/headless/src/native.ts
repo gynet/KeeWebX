@@ -14,11 +14,12 @@ async function run(args: string[]) {
     }
     // Keep the read-only Beta 1 diagnostic for existing scripts.
     if (command === 'devices') {
-        if (rest.length && (rest.length !== 2 || rest[0] !== '--profile' || !rest[1].trim())) return 2;
+        if (rest.length && (rest.length !== 2 || !['--profile', '--config'].includes(rest[0]) || !rest[1].trim())) return 2;
         try {
             const { openProfile } = await import('./profile');
             const { nodeConfig } = await import('./node-config');
-            const profile = await openProfile(rest[1] ?? nodeConfig().profile);
+            const settings = rest[0] === '--profile' ? { profile: rest[1], identitySecretFile: undefined } : nodeConfig(rest);
+            const profile = await openProfile(settings.profile, false, settings.identitySecretFile);
             console.log('Saved devices: %d.', (await profile.devices()).length);
             return 0;
         } catch {

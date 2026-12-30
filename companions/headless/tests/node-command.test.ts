@@ -284,3 +284,41 @@ test.each(['start', 'unpair'])('%s rejects bad configuration without falling bac
     expect((await device.devices()).length).toBe(1);
     expect(existsSync(store)).toBe(false);
 }, 15000);
+
+test('external identity secret applies to start, devices and unpair without exposing it', async () => {
+    const config = join(root, 'private.json');
+    const secret = join(root, 'identity-secret');
+    const token = nonce();
+    writeFileSync(secret, token + '\n', { mode: 0o600 });
+    writeFileSync(config, JSON.stringify({ dir: 'private', identitySecretFile: 'identity-secret' }));
+    const args = ['--config', config];
+    const selected = nodeConfig(args);
+    expect(selected.identitySecretFile).toBe(secret);
+    const result = run('start', ...args);
+    expect(result.error).toContain('invitationFile');
+    const saved = await openProfile(selected.profile, false, secret);
+    await saved.save({ key: (await me()).publicKey, secret: nonce() }, () => true);
+    const connected = run('start', ...args);
+    expect(connected).toMatchObject({ status: 0, opened: 1 });
+    expect(run('devices', ...args).output).toBe('Saved devices: 1.\n');
+    writeFileSync(secret, nonce());
+    for (const command of ['start', 'unpair', 'devices']) {
+        const failed = run(command, ...args);
+        expect(failed.status).toBe(1);
+        expect(failed.opened).toBe(0);
+        expect((failed.output + failed.error).includes(secret)).toBe(false);
+    }
+    expect(await saved.devices()).toHaveLength(1);
+    writeFileSync(secret, token);
+    expect(run('unpair', ...args).status).toBe(0);
+    expect(await saved.devices()).toHaveLength(0);
+    expect((result.error + connected.output + JSON.stringify(diagnostics(selected.profile))).includes(token)).toBe(false);
+}, 30000);
+
+test('identity secrets must be separate from the profile, store and backup locations', () => {
+    const config = join(root, 'config.json');
+    for (const identitySecretFile of ['profile/key', 'store/key', 'backups/key', 'invite', '', true]) {
+        writeFileSync(config, JSON.stringify({ dir: '.', invitationFile: 'invite', identitySecretFile }));
+        expect(() => nodeConfig(['--config', config])).toThrow();
+    }
+});

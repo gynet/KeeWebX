@@ -126,7 +126,7 @@ test('a missing or replaced profile never silently changes device identity', () 
     renameSync(directory, directory + '.original');
     await openProfile(directory, true);
     expect(profile.ensureCurrent).toThrow();
-    const file = join(directory, 'device.v1');
+    const file = join(directory, 'identity.json');
     writeFileSync(file, 'invalid');
     await expect(openProfile(directory, true)).rejects.toThrow();
     expect(readFileSync(file, 'utf8')).toBe('invalid');

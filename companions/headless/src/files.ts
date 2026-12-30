@@ -1,6 +1,6 @@
 import {
     closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-    readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats, type Stats
+    readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats, type Stats
 } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -244,65 +244,116 @@ function readConfig(config: string) {
     finally { closeSync(fd); }
 }
 
+// Open first, then validate the actual descriptor before reading any secret.
+// A replaced record invalidates this session even if its name is restored.
+function readProfileFile(path: string) {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const info = fstatSync(fd);
+        requirePrivate(info);
+        if (!info.size || info.size > 16384) throw new StorageError('unsafe-path');
+        const pinned = fstatSync(fd, { bigint: true });
+        const current = () => matchingStat(path, pinned)?.ctimeNs === pinned.ctimeNs;
+        const bytes = readFileSync(fd);
+        if (!current() || bytes.length !== info.size) throw new StorageError('store-changed');
+        return { bytes, current };
+    } finally { closeSync(fd); }
+}
+
 /** Immutable records for a device profile, outside the revision database. */
-export function profileFiles(directory: string, create: boolean) {
-    const root = rootPath(directory);
-    if (realpathSync(dirname(root)) !== dirname(root)) throw new StorageError('unsafe-path');
-    if (create && !lstatSync(root, { throwIfNoEntry: false })) {
-        mkdirSync(root, { mode: 0o700 });
-        flushDirectory(dirname(root));
+export class ProfileFiles {
+    readonly root: string;
+    private readonly legacy: string;
+    private readonly manifest: string;
+    private readonly key: string;
+    private readonly sameRoot: () => boolean;
+    private readonly current: () => void;
+
+    constructor(directory: string, create: boolean) {
+        const root = rootPath(directory);
+        this.root = root;
+        if (realpathSync(dirname(root)) !== dirname(root)) throw new StorageError('unsafe-path');
+        if (create && !lstatSync(root, { throwIfNoEntry: false })) {
+            mkdirSync(root, { mode: 0o700 });
+            flushDirectory(dirname(root));
+        }
+        requirePrivate(lstatSync(root), true);
+        const sameDirectory = trackPath(root);
+        this.sameRoot = () => {
+            if (!sameDirectory()) return false;
+            requirePrivate(lstatSync(root), true);
+            return true;
+        };
+        this.current = trackFiles(this.sameRoot);
+        this.legacy = join(root, 'device.v1');
+        this.manifest = join(root, 'identity.json');
+        this.key = join(root, 'identity.key');
     }
-    requirePrivate(lstatSync(root), true);
-    const current = trackFiles(trackPath(root));
-    const device = join(root, 'device.v1');
-    function publish(path: string, data: Uint8Array, guard: () => void) {
+
+    private publish(path: string, data: Uint8Array, guard: () => void) {
         guard();
         const written = publishFile(path + '.pending', path, data, guard);
-        flushDirectory(root);
+        flushDirectory(this.root);
         guard();
         assertFile(path, written);
+        return written;
     }
-    return {
-        create(data: Uint8Array) { publish(device, data, current); },
-        open() {
-            current();
-            const stat = lstatSync(device, { throwIfNoEntry: false });
-            if (!stat) return;
-            requirePrivate(stat);
-            if (stat.size > 16384) throw new StorageError('unsafe-path');
-            const check = trackFiles(trackPath(device, true));
-            const bytes = readConfig(device);
-            function ensureCurrent() { current(); check(); }
-            ensureCurrent();
-            return {
-                bytes, ensureCurrent,
-                read(id: string) {
-                    if (!isDigest(id)) throw new StorageError('unsafe-path');
-                    ensureCurrent();
-                    const file = join(root, id + '.peer');
-                    const info = lstatSync(file);
-                    requirePrivate(info);
-                    if (info.size > 16384) throw new StorageError('unsafe-path');
-                    const checkPeer = trackFiles(trackPath(file, true));
-                    const result = readConfig(file);
-                    const current = () => { ensureCurrent(); checkPeer(); };
-                    current();
-                    return {
-                        bytes: result, current,
-                        remove() {
-                            current();
-                            unlinkSync(file);
-                            flushDirectory(root);
-                        }
-                    };
-                },
-                add(id: string, data: Uint8Array) {
-                    if (!isDigest(id)) throw new StorageError('unsafe-path');
-                    publish(join(root, id + '.peer'), data, ensureCurrent);
-                }
-            };
+
+    create(metadata: Buffer, key: Buffer) {
+        this.current();
+        if (readdirSync(this.root).length) throw new StorageError('already-exists');
+        // Publish the manifest last. A partial or competing initialization
+        // must never overwrite an existing key or become a fresh pairing.
+        const written = this.publish(this.key, key, this.current);
+        this.publish(this.manifest, metadata, () => {
+            this.current();
+            assertFile(this.key, written);
+        });
+    }
+
+    open() {
+        this.current();
+        const missing = (file: string) => !lstatSync(file, { throwIfNoEntry: false });
+        if (!missing(this.legacy)) {
+            const onlyLegacy = () => missing(this.manifest) && missing(this.key);
+            if (!onlyLegacy()) throw new StorageError('ambiguous');
+            const record = readProfileFile(this.legacy);
+            const ensureCurrent = trackFiles(this.sameRoot, onlyLegacy, record.current);
+            return { version: 1 as const, key: record.bytes, ensureCurrent };
         }
-    };
+        if (missing(this.manifest) && missing(this.key)) return;
+        if (missing(this.manifest) || missing(this.key)) throw new StorageError('incomplete');
+        const metadata = readProfileFile(this.manifest);
+        const key = readProfileFile(this.key);
+        const ensureCurrent = trackFiles(this.sameRoot, () => missing(this.legacy), metadata.current, key.current);
+        return { version: 2 as const, metadata: metadata.bytes, key: key.bytes, ensureCurrent };
+    }
+
+    private peerFile(id: string) {
+        if (!isDigest(id)) throw new StorageError('unsafe-path');
+        return join(this.root, id + '.peer');
+    }
+
+    read(id: string, ensureCurrent: () => void) {
+        ensureCurrent();
+        const path = this.peerFile(id);
+        const record = readProfileFile(path);
+        const checkPeer = trackFiles(record.current);
+        const current = () => { ensureCurrent(); checkPeer(); };
+        current();
+        return {
+            bytes: record.bytes, current,
+            remove: () => {
+                current();
+                unlinkSync(path);
+                flushDirectory(this.root);
+            }
+        };
+    }
+
+    add(id: string, data: Uint8Array, ensureCurrent: () => void) {
+        this.publish(this.peerFile(id), data, ensureCurrent);
+    }
 }
 
 export function openDirectory(directory: StoreLocation) {

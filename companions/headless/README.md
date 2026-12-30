@@ -264,6 +264,7 @@ to reuse a profile created with a custom path in Beta 1, use
 | `dir` | Omitted | Common parent for `profile/`, `store/` and `backups/`. Omit `profile` and `store` when using this option. |
 | `name` | `Headless` | Suggested device name, 1 to 50 characters |
 | `profile` | `~/.keewebx-headless` | Device identity and saved pairings |
+| `identitySecretFile` | Omitted | External secret for a new profile's encrypted signing key. Set before first start. |
 | `store` | `~/.keewebx-headless-store` | Encrypted snapshots and local history |
 | `kdbxBackups` | `true` | Set to `false` and restart to stop updating standalone files. SQLite history continues and existing files stay in place. |
 | `invitationFile` | Omitted | Also write the first invitation to a new file for import |
@@ -275,6 +276,39 @@ Use separate directories for the profile and the store. The parent directories
 must already exist. Both commands accept `--config <file>`. Relative paths
 are resolved from that file's directory. For an invitation file, choose a new
 name and delete it after use. Keep invitations and the profile private.
+
+### Keep the same device when upgrading (source build)
+
+Stop Headless and back up the complete profile and store before upgrading.
+Restart with the same account and the same `--dir` or `--config`. A legacy
+profile keeps its `device.v1` identity and existing `.peer` records in place.
+There is no migration prompt or new pairing step. If a paired node unexpectedly
+shows an invitation, stop it and check the profile path before continuing.
+
+Only a new, empty profile gets `identity.json` (public metadata),
+`identity.key` (PKCS#8 DER) and JSON pairing records. Earlier binaries that
+expect `device.v1` cannot use this format. Protect the entire folder. The
+default key and the pairing secrets are readable by the account running
+Headless. Keep the directory at mode `0700` and its files at `0600`.
+
+To encrypt a **new** signing key, generate 32 random bytes as 64 hexadecimal
+characters with `openssl rand -hex 32` and save them privately in a separate
+regular file (mode `0400` or `0600`, no links). Keep it outside the profile,
+store and backups. Supply its path in your settings before first start.
+
+```json
+{ "dir": "./node", "identitySecretFile": "/run/secrets/keewebx-identity" }
+```
+
+Use the same `--config` for `start`, `devices` and `unpair`. The `--dir` option
+ignores the settings file. Back up the secret separately. This setting covers
+only the signing key. It cannot convert existing identities or encrypt pairing
+records. Keep your KDBX password and any key file separately as well.
+
+If identity files are missing, inconsistent or unreadable, restore the complete
+matching profile and its original secret if configured. Avoid deleting individual
+files or starting a second node with the same profile. A KDBX backup alone
+cannot restore a device pairing.
 
 ## Local diagnostics
 
@@ -302,3 +336,12 @@ To build locally, use Bun 1.3.11. Run `bun install --frozen-lockfile` at the
 repository root. From `companions/headless`, run `bun run build:cli`,
 `bun run build:native` and `bun run package:native`. The package appears
 in `dist/`.
+
+For a local compatibility check, pass the Headless directory from a trusted
+legacy checkout and the absolute paths to your Bun executables. The first
+runtime creates the legacy fixture. Each runtime then opens both the original
+and a restored copy of every fixture in separate processes.
+
+```sh
+bun tests/profile-upgrade.ts /old/companions/headless /bin/bun-1.3.11 /bin/bun-1.4.5 /bin/bun-1.5.0
+```

@@ -164,7 +164,7 @@ export async function nodeCommand(command: 'start' | 'unpair', args: string[]) {
     try {
         if (command === 'unpair') {
             if (!lstatSync(config.profile, { throwIfNoEntry: false })) return unpair([]);
-            const profile = await openProfile(config.profile);
+            const profile = await openProfile(config.profile, false, config.identitySecretFile);
             diagnostic = nodeDiagnostics(config.profile, config.diagnostics, profile.ensureCurrent);
             unpair(await profile.pairedDevices());
             diagnostic('profile.unpaired');
@@ -175,14 +175,14 @@ export async function nodeCommand(command: 'start' | 'unpair', args: string[]) {
             if (config.dir && !lstatSync(config.dir, { throwIfNoEntry: false })) {
                 mkdirSync(config.dir, { mode: 0o700 });
             }
-            const profile = await openProfile(config.profile, true);
+            const profile = await openProfile(config.profile, true, config.identitySecretFile);
             diagnostic = nodeDiagnostics(config.profile, config.diagnostics, profile.ensureCurrent);
             diagnostic('node.started');
             status = await start(config, profile, diagnostic, signal);
         });
         return status;
     } catch (error) {
-        let reason = 'check the profile and store';
+        let reason = config.identitySecretFile ? 'check the profile, identity secret and store' : 'check the profile and store';
         if (error instanceof StorageError && storageErrorCodes.includes(error.code)) {
             diagnostic('storage.failed', { reason: error.code });
             reason = error.code === 'busy' ? 'profile or store already in use' : error.code;
