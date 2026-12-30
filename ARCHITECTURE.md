@@ -17,6 +17,7 @@ The browser app and the headless tool share TypeScript libraries. Only the brows
 
 | Workspace | Responsibility |
 | --- | --- |
+| [connect](shared/connect) | Connect wire contracts, legacy client SDK and separate experimental Mesh fill endpoints |
 | [crypto](shared/crypto/src) | Device identities, signatures and hashes |
 | [p2p](shared/p2p/src) | Discovery, pairing, transport interfaces, authenticated sessions and the browser WebRTC adapter |
 | [mesh](shared/mesh/src) | Device membership, ownership transfer, per-vault permissions and revocation |
@@ -31,7 +32,7 @@ The app owns navigation, vault access, save decisions and permissions. Each buil
 
 - [Linked Local File](extensions/linked-local-file) owns file selection, access checks and writes to a linked file.
 - [WebDAV](extensions/webdav) owns remote file requests and connection screens. [Browser authentication](extensions/webdav/browser-auth) holds the optional sign-in policy.
-- [Connect](extensions/connect) includes the [app server](extensions/connect/server), the [handoff page and worker](extensions/connect/bridge), the [browser extension and userscript](extensions/connect/client) and [diagnostic event definitions](extensions/connect/diagnostics).
+- [Connect](extensions/connect) separates the [App controls](extensions/connect/app), the [app server](extensions/connect/server), the [handoff page and worker](extensions/connect/bridge), the [browser extension and userscript](extensions/connect/client), [shared autofill](extensions/connect/client/autofill) and [diagnostic event definitions](extensions/connect/diagnostics).
 - [Languages](extensions/languages) supplies reviewed text catalogs and the language selector. The app resolves the locale and stores the preference.
 - [Themes](extensions/themes) owns the Light and Dark palettes, system mode and workspace theme selection. Additional official palettes ship as signed data packs.
 - [KeeWebX Mesh](extensions/keewebx-mesh) manages devices, network settings, per-vault sync, conflict review and browser persistence. [Backup history](extensions/keewebx-mesh/backup) has its own entry point so the host can enable it independently.

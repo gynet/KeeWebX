@@ -59,6 +59,16 @@ async function main() {
             await driver.wait(async () => (await element.getText()) === expected, 12000)
                 .catch(async () => { throw Error('Expected ' + expected + ', observed ' + await element.getText()); });
         }
+        // A cross-origin destination must not even open the companion.
+        await switchTo(form);
+        await driver.get(login);
+        const initial = await driver.getAllWindowHandles();
+        const button = await find('button');
+        await driver.executeScript("document.querySelector('form').action = 'https://different.example/'");
+        await button.click();
+        await expectStatus('button', 'Not filled');
+        assert.equal((await driver.getAllWindowHandles()).length, initial.length);
+        console.log('PASS Firefox + Violentmonkey: reject a different form origin');
         async function attempt(name) {
             await switchTo(form);
             const app = await newTab(provider);
@@ -114,8 +124,7 @@ async function main() {
         }
         for (const name of ['allow', 'deny', 'lock', 'edit', 'replace', 'navigate']) await attempt(name);
     } finally {
-        if (driver) await driver.quit();
-        lab.kill();
+        try { if (driver) await driver.quit(); } finally { lab.kill(); }
     }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

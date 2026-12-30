@@ -1,8 +1,8 @@
 # Connect Mesh local prototype
 
 This fixture exercises the [Connect SDK](../../shared/connect), App approval adapter and a separate,
-synthetic-only userscript. It never opens a real vault. The distributed Connect installer is unchanged
-by this experiment. Keep the lab isolated from any real login and do not broaden its match patterns.
+synthetic-only userscript. It never opens a real vault. The distributed Connect installer excludes
+this experiment. Keep the lab isolated from any real login and do not broaden its match patterns.
 
 ## Run locally
 
@@ -23,9 +23,11 @@ accepts the temporary local certificate in that profile, blocks external HTTP tr
 proxy and installs the test script through the manager's own confirmation UI. No existing profile,
 API token, public signaling service or TURN grant is needed.
 
-The test covers explicit approval, denial, lock during approval, an edited entry, replacement of the
-password input during the username event and a reload during approval. It checks the signed transport
-receipt separately from the values in the actual DOM. A synthetic click cannot start a request.
+The seven scenarios cover a cross-origin form action, approval, denial, lock during approval,
+an edited entry, replacement of the password input during the username event and a reload during
+approval. The test checks the signed transport receipt separately from the values in the actual DOM.
+A synthetic click cannot start a request. The script stays inactive unless the manager reports
+content-world execution via `GM_info.injectInto`.
 
 ## What this proves
 

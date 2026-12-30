@@ -1,6 +1,7 @@
 import { assertTargets, fill, targets, type Targets } from '../../autofill';
 import { accepted, attach, cancel, companion, login, ready, timeoutMs } from '../../mesh/handoff';
 
+declare const GM_info: { injectInto?: string };
 declare const GM: {
     setValue(key: string, value: unknown): Promise<void>;
     getValue(key: string): Promise<unknown>;
@@ -11,7 +12,7 @@ declare const GM: {
 // A login page has the same postMessage origin as its userscript. Never
 // authenticate it just by comparing event.origin, event.source or a URL.
 const ticketKey = (id: string) => 'connect-lab-' + id;
-const idPattern = /^[0-9a-f-]{36}$/;
+const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function receiveTicket() {
     const opener = window.opener;
@@ -46,7 +47,9 @@ function safeForm(target: Targets) {
 }
 
 class FillAttempt {
-    private readonly deadline = Date.now() + timeoutMs;
+    private readonly started = Date.now();
+    private readonly deadline = this.started + timeoutMs;
+    private readonly maxTime = performance.now() + timeoutMs;
     private readonly channel = new MessageChannel();
     private readonly id = crypto.randomUUID();
     private readonly proof = crypto.randomUUID();
@@ -58,7 +61,11 @@ class FillAttempt {
     private popup: Window | null = null;
     private sent = false;
 
-    constructor(private readonly target: Targets, private readonly button: HTMLButtonElement) {}
+    constructor(
+        private readonly target: Targets,
+        private readonly button: HTMLButtonElement,
+        private readonly complete: () => void
+    ) {}
 
     async start() {
         const { signal } = this.lifetime;
@@ -84,14 +91,18 @@ class FillAttempt {
             this.popup = window.open('about:blank', '_blank');
             this.check();
             await GM.setValue(ticketKey(this.id), { proof: this.proof, until: this.deadline });
-            if (signal.aborted) return void GM.deleteValue(ticketKey(this.id)).catch(() => {});
+            if (signal.aborted) {
+                await GM.deleteValue(ticketKey(this.id));
+                return;
+            }
             this.check();
             this.popup!.location.replace(companion + '/');
         } catch { this.finish(false); }
     }
 
     private check() {
-        if (this.lifetime.signal.aborted || Date.now() >= this.deadline || !this.popup || this.popup.closed) {
+        if (this.lifetime.signal.aborted || Date.now() < this.started || Date.now() >= this.deadline ||
+            performance.now() >= this.maxTime || !this.popup || this.popup.closed) {
             throw Error('Expired request');
         }
         safeForm(this.target);
@@ -119,21 +130,30 @@ class FillAttempt {
         void GM.deleteValue(ticketKey(this.id)).catch(() => {});
         this.button.textContent = filled ? 'Demo filled' : 'Not filled';
         this.button.disabled = filled;
+        this.complete();
     }
 }
 
 function install() {
-    if (window !== window.top || !window.isSecureContext || typeof GM === 'undefined' ||
+    // This lab supports only a manager reporting content-world execution.
+    // Metadata is an additional guard, never evidence against a compromised manager.
+    if (window !== window.top || !window.isSecureContext || typeof GM_info === 'undefined' ||
+        GM_info.injectInto !== 'content' || typeof GM === 'undefined' ||
         typeof GM.getValue !== 'function' || typeof GM.setValue !== 'function' || typeof GM.deleteValue !== 'function') return;
     if (location.href === companion + '/') return receiveTicket();
     if (location.href !== login + '/') return;
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = 'Fill with KeeWebX Demo';
+    // The page can change button.disabled, so keep the in-flight guard private.
+    let pending = false;
     button.addEventListener('click', event => {
-        if (!event.isTrusted || button.disabled || location.href !== login + '/') return;
-        try { void new FillAttempt(targets(), button).start(); }
-        catch { button.textContent = 'Not filled'; }
+        if (!event.isTrusted || pending || button.disabled || location.href !== login + '/') return;
+        try {
+            const attempt = new FillAttempt(targets(), button, () => { pending = false; });
+            pending = true;
+            void attempt.start();
+        } catch { button.textContent = 'Not filled'; }
     });
     document.body.append(button);
 }
