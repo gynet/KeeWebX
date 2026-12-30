@@ -14,6 +14,9 @@ class Link implements PairTransport {
     readonly endpoints: ChannelEvents[] = [];
     readonly sent: string[] = [];
     beforeSend?: (kind: string) => void;
+    afterDispatch?: (kind: string) => Promise<void> | void;
+    afterDelivery?: (kind: string) => void;
+    afterClose?: () => void;
     drop?: string;
     firstClose?: { side: number; lastFrame: string };
     request?: { frame: string[]; payload: Uint8Array | undefined };
@@ -41,12 +44,16 @@ class Link implements PairTransport {
                     this.request = packet;
                     if (this.replay) packet = this.replay;
                 }
-                this.enqueue(1 - side, e => e.message(packet.frame, packet.payload));
+                this.enqueue(1 - side, async e => {
+                    await e.message(packet.frame, packet.payload);
+                    this.afterDelivery?.(kind);
+                });
+                await this.afterDispatch?.(kind);
             },
             close: async () => {
                 this.firstClose ??= { side, lastFrame: this.sent[this.sent.length - 1] };
                 this.closed.add(side);
-                this.enqueue(1 - side, async e => e.closed());
+                this.enqueue(1 - side, async e => { e.closed(); this.afterClose?.(); });
             }
         };
     }
@@ -190,8 +197,8 @@ test('extra fields and provider errors are never sent to the client or exposed i
     }
 });
 
-test('signed but malformed, unsupported, or duplicated requests fail closed', async () => {
-    for (const kind of ['catalog', 'backup', 'list', 'fields', 'bad-site', 'duplicate']) {
+test('malformed requests, duplicates, and signed ACKs before approval fail closed', async () => {
+    for (const kind of ['catalog', 'backup', 'list', 'fields', 'bad-site', 'duplicate', 'early-ack']) {
         const { client, provider, transport, scope } = await pair();
         let attempts = 0;
         provider.approve = async (_, signal) => {
@@ -204,15 +211,17 @@ test('signed but malformed, unsupported, or duplicated requests fail closed', as
             check() {}, closed() {}, async message() {},
             async ready() {
                 const id = nonce();
-                const operation = ['fields', 'bad-site', 'duplicate'].includes(kind) ? 'request' : kind;
+                const operation = ['fields', 'bad-site', 'duplicate', 'early-ack'].includes(kind) ? 'request' : kind;
                 const body = kind === 'fields' ? [origin, 'otp'] : [kind === 'bad-site' ? origin + '/' : origin];
                 await session.send([protocol, operation, id], encodeBody(body));
                 if (kind === 'duplicate') await session.send([protocol, operation, id], encodeBody(body));
+                if (kind === 'early-ack') await session.send([protocol, 'ack', id]);
             }
         });
         await expect(result).rejects.toThrow();
-        expect(attempts).toBe(kind === 'duplicate' ? 1 : 0);
+        expect(attempts).toBe(kind === 'duplicate' || kind === 'early-ack' ? 1 : 0);
         expect(transport.sent).not.toContain('fill');
+        expect(transport.sent).not.toContain('done');
         await session.close();
     }
 });
@@ -274,6 +283,68 @@ test('an ACK lost before delivery cannot confirm a receipt or release a fill on 
     const results = await Promise.allSettled([serveMeshFill(provider), requestMeshFill(client)]);
     expect(transport.sent.slice(4)).toEqual(['request', 'fill', 'ack']);
     expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+});
+
+test('a verified ACK can arrive before the response send settles, but cannot mask a failed send', async () => {
+    for (const kind of ['fill', 'denied', 'failed', 'slow-done']) {
+        const { client, provider, transport } = await pair();
+        if (kind === 'denied') provider.approve = async () => null;
+        let release!: () => void;
+        const ackDelivered = new Promise<void>(resolve => { release = resolve; });
+        const closed = new Promise<void>(resolve => { transport.afterClose = resolve; });
+        let earlyAck = false, settled = false;
+        transport.afterDispatch = async operation => {
+            if (operation === 'done' && kind === 'slow-done') return closed;
+            if (operation !== 'fill' && operation !== 'denied') return;
+            await ackDelivered;
+            settled = true;
+            if (kind === 'failed') throw Error('send failed');
+        };
+        transport.afterDelivery = operation => {
+            if (operation !== 'ack') return;
+            earlyAck = !settled && !transport.sent.includes('done');
+            release();
+        };
+        const results = await Promise.allSettled([requestMeshFill(client), serveMeshFill(provider)]);
+        expect(earlyAck).toBe(true);
+        if (kind === 'failed') {
+            expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+            expect(transport.sent).not.toContain('done');
+        } else {
+            expect(results).toEqual([
+                { status: 'fulfilled', value: kind === 'denied' ? null : sample },
+                { status: 'fulfilled', value: kind === 'denied' ? 'denied' : 'sent' }
+            ]);
+            expect(transport.sent.slice(4)).toEqual(['request', kind === 'denied' ? 'denied' : 'fill', 'ack', 'done']);
+        }
+    }
+});
+
+test('a second signed ACK while delivery is pending invalidates the exchange', async () => {
+    const { client, provider, transport, scope } = await pair();
+    const result = serveMeshFill(provider);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    transport.afterDispatch = kind => kind === 'fill' ? pending : undefined;
+    let receipts = 0;
+    transport.afterDelivery = kind => { if (kind === 'ack' && ++receipts === 2) release(); };
+    const session = connect(transport, client.route, client.identity, scope, client.peerKey, {
+        check() {}, closed() {},
+        async ready() {
+            await session.send([protocol, 'request', nonce()], encodeBody([origin]));
+        },
+        async message([, , id]) {
+            await session.send([protocol, 'ack', id]);
+            await session.send([protocol, 'ack', id]);
+        }
+    });
+    try {
+        await expect(result).rejects.toThrow();
+        expect(transport.sent.slice(4)).toEqual(['request', 'fill', 'ack', 'ack']);
+    } finally {
+        release();
+        await session.close();
+    }
 });
 
 test('a verified ACK is not sufficient if a permission changes before final release', async () => {

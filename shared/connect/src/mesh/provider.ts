@@ -30,7 +30,8 @@ class Provider extends FillSession<Outcome> {
     private request?: MeshFillRequest;
     private outcome?: Outcome;
     private recheck?: () => void;
-    private awaitingClose = false;
+    private receipt?: 'expected' | 'received';
+    private completion?: Promise<void>;
 
     constructor(private readonly host: MeshFillProvider) {
         super(host, 'provider');
@@ -41,13 +42,10 @@ class Provider extends FillSession<Outcome> {
     protected async message(fields: string[], bytes?: ArrayBuffer) {
         const { operation, id } = readHeader(fields);
         if (this.request) {
-            check(this.outcome && !this.awaitingClose && operation === 'ack' && id === this.request.id &&
+            check(this.receipt === 'expected' && operation === 'ack' && id === this.request.id &&
                 !bytes, 'unexpected receipt');
-            this.recheck?.();
-            await this.send('done', id, undefined, this.recheck);
-            // The client closes after verifying done. A local close could overtake it.
-            this.awaitingClose = true;
-            return;
+            this.receipt = 'received';
+            return this.confirm(id);
         }
         check(operation === 'request', 'unexpected request');
         const [origin] = readBody(bytes, 1);
@@ -58,26 +56,43 @@ class Provider extends FillSession<Outcome> {
     }
 
     protected override eof() {
-        check(this.awaitingClose && this.outcome, 'missing receipt');
-        this.finish(this.outcome);
+        const { completion, outcome } = this;
+        check(completion && outcome, 'missing receipt');
+        // The client can verify done and close before its send settles here.
+        void completion.then(() => this.finish(outcome)).catch(this.fail);
+    }
+
+    private async confirm(id: string) {
+        // A signed receipt can arrive before the local send settles. Neither
+        // event alone proves success, and a failed send must never release done.
+        if (this.receipt !== 'received' || !this.outcome) return;
+        this.guard();
+        this.recheck?.();
+        this.completion = this.send('done', id, undefined, this.recheck);
+        await this.completion;
     }
 
     private async decide(request: MeshFillRequest) {
         const { id, origin } = request;
         const approval = this.host.allowOrigin(origin) === true && await this.host.approve(request, this.signal);
         this.guard();
-        if (!approval) {
-            await this.send('denied', id);
-            this.outcome = 'denied';
-            return;
+        let body: string[] | undefined;
+        if (approval) {
+            this.recheck = () => {
+                check(this.host.allowOrigin(origin) === true && approval.current() === true, 'grant expired');
+            };
+            this.recheck();
+            const { username, password } = values(approval.read());
+            body = [origin, username, password];
         }
-        this.recheck = () => {
-            check(this.host.allowOrigin(origin) === true && approval.current() === true, 'grant expired');
-        };
-        this.recheck();
-        const { username, password } = values(approval.read());
-        await this.send('fill', id, [origin, username, password], this.recheck);
-        this.outcome = 'sent';
+        await this.send(approval ? 'fill' : 'denied', id, body, () => {
+            // A buffering transport can repeat this check before dispatch.
+            check(!this.receipt || this.receipt === 'expected', 'premature receipt');
+            this.recheck?.();
+            this.receipt = 'expected';
+        });
+        this.outcome = approval ? 'sent' : 'denied';
+        await this.confirm(id);
     }
 }
 
