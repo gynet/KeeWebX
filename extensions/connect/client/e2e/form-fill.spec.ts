@@ -5,21 +5,21 @@ import * as ts from 'typescript';
 
 declare global {
     interface Window {
-        formFill: typeof import('../src/content/form-fill');
+        formFill: typeof import('../autofill/form-fill');
         desktopFormTarget: typeof import('../src/content/desktop-form-target');
     }
 }
 
 // Exercise the actual shared module in a browser, without installing the extension.
 function compile(file: string): string {
-    return ts.transpileModule(readFileSync(resolve(__dirname, '../src/content', file), 'utf8'), {
+    return ts.transpileModule(readFileSync(resolve(__dirname, '..', file), 'utf8'), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
     }).outputText;
 }
 
-const helpers = compile('form-fill.ts');
-const desktopTargets = compile('desktop-form-target.ts');
-const contentPage = compile('content-page.ts');
+const helpers = compile('autofill/form-fill.ts');
+const desktopTargets = compile('src/content/desktop-form-target.ts');
+const contentPage = compile('src/content/content-page.ts');
 
 test.beforeEach(async ({ page }) => {
     await page.setContent('<!doctype html><html><body></body></html>');

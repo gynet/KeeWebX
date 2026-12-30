@@ -38,19 +38,24 @@ const header = `// ==UserScript==
 // ==/UserScript==
 `;
 
+const styles = readFileSync(join(import.meta.dir, 'lab.css'), 'utf8');
+const titles = { [login]: 'Demo login', [client]: 'Connect client', [provider]: 'App approval' };
 const pages = {
-    [login]: `<form method="post"><label>Username<input autocomplete="username"></label>
+    [login]: `<p>Leave both fields empty. Request the demo account and approve it in the App approval tab.</p>
+        <form method="post"><label>Username<input autocomplete="username"></label>
         <label>Password<input type="password" autocomplete="current-password"></label></form>`,
-    [client]: '<h2>Connect client</h2><output>Checking request</output>',
-    [provider]: `<h2>App approval</h2><output>Listening</output>
-        <section hidden>Share username and password with <strong></strong>?
+    [client]: '<output>Checking request</output><p>Switch to App approval to review the request. Return to Demo login to check the fields.</p>',
+    [provider]: `<output>Listening</output>
+        <section hidden><p>Share this username and password once with <strong></strong>?</p>
         <p>Account <span></span></p><button id="allow">Allow once</button><button id="deny">Deny</button></section>
-        <hr><button id="lock">Lock</button><button id="edit">Change revision</button>`
+        <hr><p>Test controls</p><button id="lock">Lock</button><button id="edit">Change revision</button>`
 };
 
 function page(host: string) {
-    return `<!doctype html><html lang="en"><meta charset="utf-8"><title>KeeWebX Connect Lab</title>
-    <body><main><h1>KeeWebX Connect</h1><p>Local prototype · Synthetic data only</p>
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${titles[host]} · KeeWebX</title>
+    <link rel="stylesheet" href="/lab.css">
+    <body><main><header>KeeWebX Connect · Local lab</header><h1>${titles[host]}</h1>
+    <small>Synthetic data only. Never enter a real password.</small>
     ${pages[host]}</main>${host === login ? '' : '<script src="/bundle.js"></script>'}</body></html>`;
 }
 
@@ -63,11 +68,12 @@ const server = Bun.serve<Map<string, Filter>>({
         if (!hosts.includes(host) || request.headers.get('host') !== host + ':' + server.port) return new Response(null, { status: 403 });
         const response = (body: string, type = 'text/html') => new Response(body, { headers: {
             'Cache-Control': 'no-store', 'Content-Type': type + '; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self' wss://" +
+            'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' wss://" +
                 host + ":" + server.port + "; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
         } });
         if (request.method === 'GET') {
             if (path === '/') return response(page(host));
+            if (path === '/lab.css') return response(styles, 'text/css');
             if (host === login && path === '/install') return response('<a href="/demo.user.js">Install lab</a>');
             if (host === login && path === '/demo.user.js') return response(builds.get(login)!, 'application/javascript');
             if (host !== login && path === '/bundle.js') return response(builds.get(host)!, 'application/javascript');

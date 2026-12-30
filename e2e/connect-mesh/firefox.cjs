@@ -17,13 +17,16 @@ async function main() {
         const lines = createInterface({ input: lab.stdout });
         const [line] = await Promise.race([once(lines, 'line'), once(lab, 'exit').then(() => { throw Error('Lab stopped'); })]);
         const { login, provider, client, hosts } = JSON.parse(line);
-        const options = new firefox.Options().setBinary(KX_FIREFOX).addArguments('-headless')
+        const interactive = process.argv.includes('--demo');
+        const options = new firefox.Options().setBinary(KX_FIREFOX)
             .setAcceptInsecureCerts(true).setPageLoadStrategy('eager')
             .setPreference('intl.locale.requested', 'en-US').setPreference('network.dns.localDomains', hosts.join(','))
             .setPreference('network.proxy.type', 1).setPreference('network.proxy.http', '127.0.0.1')
             .setPreference('network.proxy.http_port', 1).setPreference('network.proxy.ssl', '127.0.0.1')
             .setPreference('network.proxy.ssl_port', 1).setPreference('network.proxy.no_proxies_on', hosts.join(','))
-            .setPreference('extensions.update.enabled', false);
+            .setPreference('extensions.update.enabled', false)
+            .setPreference('signon.rememberSignons', false);
+        if (!interactive) options.addArguments('-headless');
         const service = new firefox.ServiceBuilder(KX_GECKODRIVER);
         driver = await new Builder().forBrowser('firefox').setFirefoxOptions(options).setFirefoxService(service).build();
         await driver.manage().setTimeouts({ pageLoad: 12000, script: 5000 });
@@ -54,6 +57,26 @@ async function main() {
         await install.click();
         await driver.wait(async () => (await driver.findElement(By.css('body')).getText()).includes('Script installed'), 6000);
         console.log('Installed local lab userscript');
+        if (interactive) {
+            await switchTo(form);
+            await newTab(provider);
+            await switchTo(form);
+            await driver.get(login);
+            await find('button');
+            console.log('Click Fill with KeeWebX Demo, switch to App approval, then return to Demo login.');
+            console.log('Press Enter to close the temporary profile. It closes automatically in two minutes.');
+            const terminal = createInterface({ input: process.stdin });
+            const limit = setTimeout(() => terminal.close(), 120000);
+            terminal.once('line', () => terminal.close());
+            try {
+                await once(terminal, 'close');
+            } finally {
+                clearTimeout(limit);
+                // A still-open parent pipe must not hold this CLI open after Enter.
+                process.stdin.destroy();
+            }
+            return;
+        }
         async function expectStatus(css, expected) {
             const element = await find(css);
             await driver.wait(async () => (await element.getText()) === expected, 12000)

@@ -23,6 +23,12 @@ accepts the temporary local certificate in that profile, blocks external HTTP tr
 proxy and installs the test script through the manager's own confirmation UI. No existing profile,
 API token, public signaling service or TURN grant is needed.
 
+For a single interactive request, append `--demo` to the command above on a desktop with a display.
+Click **Fill with KeeWebX Demo**, review the site and account in **App approval**, and choose
+**Allow once** or **Deny**. Check **Demo login** for the result. Start within a minute of launch
+and decide within 45 seconds of clicking. Press Enter in the terminal to close the temporary profile.
+Each run starts fresh. The fixture never submits the form.
+
 The eight scenarios cover a cross-origin form action, approval, denial, lock during approval,
 an edited entry, password input replacement, account substitution during input and a reload during
 approval. The test checks the signed transport receipt separately from the values in the actual DOM.
