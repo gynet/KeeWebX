@@ -37,7 +37,7 @@ export function LanguagePreference({ id = 'setting-locale', packs }: { id?: stri
         {packs.pending ? <div class="cardlist__row muted" role="status">{packs.pending} · {t('Loading…')}</div>
             : packs.error && <div class="cardlist__row">
                 <span role="alert">{packs.error}</span>
-                <button class="pill" type="button" disabled={packs.busy} onClick={packs.refresh}>{t('Check for updates')}</button>
+                <button class="pill" type="button" disabled={packs.busy} onClick={packs.refresh}>{t('Check for pack updates')}</button>
             </div>}
     </div>;
 }

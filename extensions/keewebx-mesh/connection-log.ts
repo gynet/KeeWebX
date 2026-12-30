@@ -19,7 +19,8 @@ const events = [
     'pair.failed.create-first', 'pair.failed.duplicate', 'pair.failed.changed', 'pair.failed.read-failed',
     'pair.failed.save-failed', 'pair.failed.unconfirmed',
     'peer.headless', 'peer.online', 'peer.disconnected', 'peer.interrupted', 'peer.sleep_gap',
-    'heartbeat.sent', 'heartbeat.ack', 'heartbeat.failed', 'heartbeat.timeout', 'snapshot.confirmed'
+    'heartbeat.sent', 'heartbeat.ack', 'heartbeat.failed', 'heartbeat.timeout',
+    'snapshot.requested', 'snapshot.deferred', 'snapshot.confirmed'
 ] as const;
 
 type EventName = typeof events[number];

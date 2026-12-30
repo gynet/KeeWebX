@@ -129,6 +129,55 @@ test('a silent startup renews discovery, then backs off without reporting fake c
     }
 });
 
+test('a long-idle node refreshes a silent room every 90 seconds until its browser returns', async () => {
+    using clock = deadlineClock();
+    const server = await fixture();
+    try {
+        await server.listening;
+        for (const delay of [30_000, 90_000, 90_000]) {
+            const count = server.endpoints.length;
+            const room = server.endpoints.at(-1)!;
+            clock.advance(delay - 1);
+            expect(room.closed).toBe(false);
+            clock.advance(1);
+            expect(room.closed).toBe(true);
+            await server.pump(() => server.endpoints.length === count + 1);
+        }
+        expect(server.logs).toEqual([]);
+        await server.connect([], async () => { throw Error('unexpected read'); });
+        clock.advance(180_000);
+        expect(server.endpoints).toHaveLength(5);
+        expect(server.logs).toEqual(['Peer online.']);
+    } finally { await server.stop(); }
+});
+
+test.each([3000, 30_000])('a network change during backoff discards the previous %i ms discovery window', async delay => {
+    using clock = deadlineClock();
+    const connectivity = new EventTarget();
+    let changed = false;
+    const server = await fixture({
+        connectivity,
+        discovery: { cooldownMs: () => 0, reserveEarlyRefresh: () => delay === 3000 && !changed },
+        diagnostic(event) {
+            if (event === 'discovery.retry' && !changed) {
+                changed = true;
+                connectivity.dispatchEvent(new Event('change'));
+            }
+        }
+    });
+    try {
+        await server.listening;
+        clock.advance(delay);
+        await server.pump(() => server.endpoints.length === 2);
+        const room = server.endpoints[1];
+        clock.advance(29_999);
+        expect(room.closed).toBe(false);
+        clock.advance(1);
+        expect(room.closed).toBe(true);
+        await server.pump(() => server.endpoints.length === 3);
+    } finally { await server.stop(); }
+});
+
 test('a stalled negotiation and a discovery outage trigger independent retries', async () => {
     jest.useFakeTimers();
     const events: string[] = [];

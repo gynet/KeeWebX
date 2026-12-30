@@ -29,26 +29,29 @@ function item(entry?: OfficialEntry, installed?: InstalledPack) {
 }
 type Item = ReturnType<typeof item>;
 
-function Refresh({ state, registry, onChecked }: Runtime & { onChecked?(): void }) {
-    return state.configured && <button type="button" class="pill" disabled={!state.ready || state.busy}
-        onClick={() => void registry.refresh().then(onChecked)}>
-        <Icon name="sync-alt" />{t('Check for updates')}
+function usePackRefresh({ state, registry }: Runtime) {
+    const [checked, setChecked] = useState<Date>();
+    const refresh = state.configured && <button type="button" class="pill" disabled={!state.ready || state.busy}
+        onClick={() => void registry.refresh().then(() => setChecked(registry.state.error ? undefined : new Date()))}>
+        <Icon name="sync-alt" />{t('Check for pack updates')}
     </button>;
+    const lastCheck = checked && t('Last successful check was at {}', checked.toLocaleTimeString());
+    return { refresh, lastCheck };
 }
 
 function OfficialList({ runtime, host, rows }: { runtime: Runtime; host: Host; rows: Item[] }) {
     const { state, activeId } = runtime;
     const { view, selected, open } = host;
     const installedView = view === 'installed';
-    const [checked, setChecked] = useState(false);
+    const { refresh, lastCheck } = usePackRefresh(runtime);
     const error = !selected && state.error;
     const notice = !state.ready ? t('Loading…') : state.busy ? t('Checking for updates…')
-        : !rows.length ? t('No official packs installed.')
-        : checked && !rows.some(row => row.update) ? t('No updates available.') : undefined;
+        : lastCheck && rows.length && !rows.some(row => row.update) ? t('No updates available.')
+        : lastCheck || (!rows.length ? t('No official packs installed.') : undefined);
     const list = (title: string, id: string, items: Item[]) => <section aria-labelledby={id}>
         <div class="official-summary__bar official-group">
             <h2 class="group-title" id={id}>{title}</h2>
-            {installedView && !selected && <Refresh {...runtime} onChecked={() => setChecked(true)} />}
+            {installedView && !selected && refresh}
         </div>
         {installedView && !selected && !error && notice && <p class="extensions__policy muted" role="status">{notice}</p>}
         {installedView && error && <p role="alert" class="extension-error">{errorMessage(error)}</p>}
@@ -79,13 +82,13 @@ function OfficialList({ runtime, host, rows }: { runtime: Runtime; host: Host; r
         <section class="official-summary">
             <div class="official-summary__bar">
                 <h2><Icon name="certificate" size={20} />{t('Official KeeWebX packs')}</h2>
-                {!selected && <Refresh {...runtime} />}
+                {!selected && refresh}
             </div>
             {!state.configured ? <p class="muted">{t('The official marketplace is unavailable in this build.')}</p>
                 : !error && (!selected || !rows.length) && <p class="muted" role="status">
                     {!state.ready || state.busy ? t('Checking for updates…')
-                        : rows.length ? t('Enabled packs update automatically by default.')
-                        : t('No additional extensions available.')}
+                        : lastCheck || (rows.length ? t('Enabled packs update automatically by default.')
+                        : t('No additional extensions available.'))}
                 </p>}
             {error && <p role="alert" class="extension-error">{errorMessage(error)}</p>}
         </section>
@@ -104,6 +107,8 @@ function OfficialDetail({ runtime, row, back }: { runtime: Runtime; row?: Item; 
     const installed = row?.installed;
     const active = installed?.enabled && activeId(installed.pack.kind) === installed.pack.id;
     const { busy, error } = state;
+    const { refresh, lastCheck } = usePackRefresh(runtime);
+    const checkStatus = !busy && !error && lastCheck && <p role="status" class="muted">{lastCheck}</p>;
     useLayoutEffect(() => {
         // Keep focus in the panel when installing or updating replaces the primary action.
         if (removing && !installed) back();
@@ -112,7 +117,8 @@ function OfficialDetail({ runtime, row, back }: { runtime: Runtime; row?: Item; 
     if (!row) return <>
         <h2 id={headingId}>{t('Unavailable')}</h2>
         {error && <p role="alert" class="extension-error">{errorMessage(error)}</p>}
-        <Refresh {...runtime} />
+        {refresh}
+        {checkStatus}
     </>;
     const { info, icon, entry, update, incompatible } = row;
     const { id, kind } = info;
@@ -162,13 +168,14 @@ function OfficialDetail({ runtime, row, back }: { runtime: Runtime; row?: Item; 
                 {t('Rolling back turns off automatic updates for this pack.')}
             </p>}
         <div class="extensions__actions official-maintenance">
-            <Refresh {...runtime} />
+            {refresh}
             {installed?.canRollback && <button type="button" class="pill" disabled={busy}
                 aria-describedby={installed.autoUpdate ? 'official-rollback-policy' : undefined}
                 onClick={() => void registry.rollback(id)}>{t('Roll back')}</button>}
             {installed && <button type="button" class="pill pill--danger" disabled={busy}
                 onClick={() => setRemoving(true)}>{t('Uninstall')}</button>}
         </div>
+        {checkStatus}
         {removing && installed && <PromptDialog title={t('Uninstall pack?')} icon="trash" confirmLabel={t('Uninstall')}
             disabled={busy} cancelDisabled={busy} cancel={() => setRemoving(false)}
             confirm={() => void registry.uninstall(id)}>
@@ -195,7 +202,7 @@ export function useOfficialPanels(host: Host) {
     return {
         first: host.view === 'installed' && local.length > 0,
         count: local.filter(row => row.update).length,
-        list: <OfficialList runtime={runtime} host={host} rows={rows} />,
+        list: <OfficialList key={host.view} runtime={runtime} host={host} rows={rows} />,
         detail: id ? { headingId, content: <OfficialDetail key={id} row={row} runtime={runtime} back={host.back} /> } : undefined
     };
 }

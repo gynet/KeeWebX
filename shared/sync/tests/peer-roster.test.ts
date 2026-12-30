@@ -164,6 +164,61 @@ test('a failed read waits for retry and a blocked runtime cannot reopen a device
     expect(sessions).toHaveLength(4);
 });
 
+test('a stalled local open is superseded without replacing a healthy link or a negotiating peer', async () => {
+    const { roster, opening, sessions, tick } = fixture();
+    const blocked = Promise.withResolvers<void>();
+    opening.mockReturnValueOnce(blocked.promise);
+    await tick();
+    const [old, healthy] = sessions;
+    healthy.events.ready();
+    for (let i = 0; i < 4; i++) await tick(10_000);
+    expect(sessions).toHaveLength(2);
+    await tick(5000);
+    expect(sessions).toHaveLength(3);
+    const current = sessions[2];
+    current.events.ready();
+    blocked.resolve();
+    await tick();
+    expect(old.stop).toHaveBeenCalledTimes(1);
+    expect(roster.link(first.key)).toBe(current);
+    expect(roster.status(first.key)).toBe('online');
+    expect(healthy.stop).not.toHaveBeenCalled();
+});
+
+test('a network change during backoff resets stale discovery deadlines without skipping backoff', async () => {
+    const { roster, sessions, tick } = fixture();
+    await tick();
+    const [old] = sessions;
+    Object.assign(old.events.recovery, { silentAttempts: 3, firstDeadline: 20 });
+    old.events.failed();
+    roster.wake(true);
+    await tick(2500);
+    expect(sessions.filter(s => s.member.key === first.key)).toHaveLength(1);
+    await tick(2500);
+    const retry = sessions.find(s => s !== old && s.member.key === first.key)!;
+    expect(retry.events.recovery.silentAttempts).toBe(0);
+    expect(retry.events.recovery.firstDeadline).toBeUndefined();
+});
+
+test('a negotiation begun while parked is retained but cannot establish presence in the background', async () => {
+    const { roster, sessions, tick, permit, changed, seen } = fixture();
+    await tick();
+    const [peer] = sessions;
+    permit(false);
+    changed.mockClear();
+    peer.events.negotiating();
+    peer.events.ready();
+    expect(seen).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    permit(true);
+    expect(roster.activity(first.key)).toBe('connecting');
+    await tick(10000);
+    roster.wake();
+    expect(peer.stop).not.toHaveBeenCalled();
+    peer.events.ready();
+    expect(roster.activity(first.key)).toBe('online');
+});
+
 test('a late open owns only its own link and cannot evict its replacement', async () => {
     const { roster, opening, tick, sessions, stopped } = fixture();
     const blocked = Promise.withResolvers<void>();

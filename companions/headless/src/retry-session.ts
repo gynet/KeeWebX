@@ -6,6 +6,7 @@ interface RetryOptions {
     connectivity?: EventTarget;
     diagnostic?: Diagnostic;
     current(): void;
+    onRestart?(): void;
 }
 
 // Independent sessions share backoff and wake handling, never their counters.
@@ -40,6 +41,9 @@ export async function retrySession(options: RetryOptions, event: 'discovery.retr
                 connectivity?.removeEventListener('change', restart);
             }
         }
-        if (retry.signal.aborted) failures = 0;
+        if (retry.signal.aborted) {
+            failures = 0;
+            options.onRestart?.();
+        }
     }
 }

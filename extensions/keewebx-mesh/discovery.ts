@@ -47,6 +47,8 @@ export async function listShared(model: AppModel, peer: Device) {
     return { files, offers, duplicates, deferred };
 }
 
+type DeferBackup = (stage: 'request' | 'receipt') => void;
+
 export async function openCatalog(model: AppModel, transport: PairTransport, network: Network, device: Device, hooks: {
     current(): boolean;
     rosterChanged?: RosterChanged;
@@ -65,7 +67,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     heartbeat?(event: HeartbeatEvent, durationMs?: number): void;
     named?(name: string): Promise<void>;
     versioned?(version: string, meshVersion?: string): void;
-    reading?(id: string, file: FileModel): void;
+    reading?(id: string, file: FileModel): DeferBackup | undefined;
     stored?(file: FileModel, head: string): void;
     listing(): void;
     deferred(ids: Set<string>): void;
@@ -82,7 +84,7 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
     const me = await deviceIdentity();
     const { matches: local } = await matchOpenVaults(model, device);
     const offline = hooks.offlineVaults?.session(device, me, current);
-    const sent = new Map<string, { file: FileModel; head: string; validate(): void }>();
+    const sent = new Map<string, { file: FileModel; head: string; validate(): void; defer?: DeferBackup }>();
     check(current(), 'inactive');
     return catalog(transport, me, network, device, {
         current, closed: hooks.closed, role: 'browser', interactive: device.kind !== 'headless',
@@ -99,14 +101,20 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
         stored: hooks.stored && ((offer, head) => {
             const copy = sent.get(offer.id);
             sent.delete(offer.id);
-            if (!copy || copy.head !== head || !current()) return;
-            // An edit, relock or grant change can overtake the remote write.
-            try { copy.validate(); } catch { return; }
+            if (!copy || copy.head !== head) return;
+            // A draft or brief pause can outlive the receipt. Request fresh
+            // proof when eligible again, never accept an invalidated receipt.
+            const valid = () => {
+                if (current()) {
+                    try { copy.validate(); return true; } catch { /* Recheck below. */ }
+                }
+                if (!current() || !clean(model, copy.file)) copy.defer?.('receipt');
+                return false;
+            };
+            if (!valid()) return;
             const sentAccess = offline?.backedUp(offer.id, { fileId: copy.file.id, name: offer.name, head });
             const confirm = () => {
-                if (!current()) return;
-                try { copy.validate(); } catch { return; }
-                hooks.stored?.(copy.file, head);
+                if (valid()) hooks.stored?.(copy.file, head);
             };
             // Send the current sharing choice before the user sees the
             // receipt and can close the original browser. A storage receipt
@@ -133,28 +141,33 @@ export async function openCatalog(model: AppModel, transport: PairTransport, net
             check(file, 'inactive');
             // The request is already in flight. Grant restoration may finish
             // during the peer lookup, before any bytes have been read.
-            hooks.reading?.(offer.id, file);
-            await verifyPeer();
-            check(local.get(offer.id) === file && clean(model, file), 'inactive');
-            const { bytes: snapshot, head, validate } = await readSharedCopy(model, file, () => {
-                check(current() && ownsVault(model, file) && file.name.replace(/\.kdbx$/i, '') === offer.name, 'no longer shared');
-            });
-            const id = await offerId(device, vaultRoot(file));
-            const grant = await syncGrant(file, device);
-            // Pin the exact bytes that leave the owner, even if the owner
-            // edits again before the other device gets around to unlocking.
-            await update(file.id, record => {
+            const defer = hooks.reading?.(offer.id, file);
+            try {
+                await verifyPeer();
+                check(local.get(offer.id) === file && clean(model, file), 'inactive');
+                const { bytes: snapshot, head, validate } = await readSharedCopy(model, file, () => {
+                    check(current() && ownsVault(model, file) && file.name.replace(/\.kdbx$/i, '') === offer.name, 'no longer shared');
+                });
+                const id = await offerId(device, vaultRoot(file));
+                const grant = await syncGrant(file, device);
+                // Pin the exact bytes that leave the owner, even if the owner
+                // edits again before the other device gets around to unlocking.
+                await update(file.id, record => {
+                    validate();
+                    const permission = record.copyGrants?.find(g => g.key === device.key && g.id === id);
+                    check(permission && id === offer.id, 'no longer shared');
+                    if (!permission.sync) return;
+                    const peer = record.peers.find(p => p.key === device.key && p.secret === grant.secret);
+                    check(peer, 'not selected');
+                    seedBase(peer, snapshot, head);
+                }, snapshot, undefined, validate);
                 validate();
-                const permission = record.copyGrants?.find(g => g.key === device.key && g.id === id);
-                check(permission && id === offer.id, 'no longer shared');
-                if (!permission.sync) return;
-                const peer = record.peers.find(p => p.key === device.key && p.secret === grant.secret);
-                check(peer, 'not selected');
-                seedBase(peer, snapshot, head);
-            }, snapshot, undefined, validate);
-            validate();
-            if (hooks.stored) sent.set(id, { file, head, validate });
-            return snapshot;
+                if (hooks.stored) sent.set(id, { file, head, validate, defer });
+                return snapshot;
+            } catch (error) {
+                if (current() && local.get(offer.id) === file && !clean(model, file)) defer?.('request');
+                throw error;
+            }
         },
         changed: hooks.changed,
         received(offer, bytes) {

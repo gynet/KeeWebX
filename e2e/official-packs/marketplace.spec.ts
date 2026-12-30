@@ -75,8 +75,13 @@ for (const width of [1280, 320]) test('signed updates, opt-out, rollback and fal
     await button('Marketplace').click();
     await expect(button('Tide')).toBeVisible();
     expect(requests).toEqual(['/official-packs/catalog.json']);
+    await button('Check for pack updates').click();
+    await expect(page.locator('.official-summary').getByRole('status')).toContainText('Last successful check');
+    expect(requests).toEqual(['/official-packs/catalog.json', '/official-packs/catalog.json']);
     await screenshot('marketplace-' + width);
     await open('Tide');
+    await detail.getByRole('button', { name: 'Check for pack updates', exact: true }).click();
+    await expect(detail).toContainText('Last successful check');
     await install();
     await button('Apply theme').click();
     await expect(detail.getByText('Applied', { exact: true })).toBeVisible();
@@ -100,7 +105,7 @@ for (const width of [1280, 320]) test('signed updates, opt-out, rollback and fal
     await expect(page.locator('#extension-update-count')).toHaveText('1');
     await expect(button('Updates')).toHaveCount(0);
     await expect(button('Installed')).toHaveAttribute('aria-pressed', 'true');
-    await expect(button('Check for updates')).toBeVisible();
+    await expect(button('Check for pack updates')).toBeVisible();
     await screenshot('installed-' + width);
     await open('Tide');
     await expect(detail).toContainText('v1.0.0');
@@ -296,7 +301,7 @@ test('Appearance keeps the current language when the catalog is unreachable or i
     await expect(selector).toHaveValue('en-US');
     offline = false;
     revision = 3;
-    await button('Check for updates').click();
+    await button('Check for pack updates').click();
     const option = selector.locator('option[value="it-IT"]');
     await expect(option).toHaveText('Italiano · Requires an app update');
     await expect(option).toHaveJSProperty('disabled', true);

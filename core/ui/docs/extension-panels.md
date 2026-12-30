@@ -58,8 +58,12 @@ when the build includes trusted keys and runs on HTTPS or localhost. The
 packs by default. Disable a pack to stop using it, or turn off **Automatic updates**
 to keep using the installed version.
 
-**Extensions → Installed** shows available updates. **Check for updates**
-refreshes the signed catalog. **Update** installs a compatible release.
+**Extensions → Installed** shows available updates. **Check for pack updates**
+refreshes the signed language and theme catalog. To check the installed
+KeeWebX web app itself on the official site, open **Settings → Appearance**
+and choose **Check for app updates**.
+
+**Update** installs a compatible pack release.
 **Roll back** restores the previous verified copy and turns off automatic
 updates for that pack.
 

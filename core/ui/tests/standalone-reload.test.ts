@@ -23,3 +23,18 @@ test('cancel, detached controls and session changes during confirmation cannot r
         expect(count).toBe(outcome === 'reload' ? 1 : 0);
     }
 });
+
+test('delayed app activation revalidates the mounted control, vaults, drafts and session', () => {
+    const state: ReloadSnapshot = { standalone: true, openVaults: false, drafts: false, phase: 'closed', epoch: 2 };
+    let mounted = true, canApply = () => false;
+    requestStandaloneReload(() => ({ ...state }), () => mounted, () => true, allowed => { canApply = allowed; });
+    expect(canApply()).toBe(true);
+    mounted = false;
+    expect(canApply()).toBe(false);
+    mounted = true; state.openVaults = true;
+    expect(canApply()).toBe(false);
+    state.openVaults = false; state.drafts = true;
+    expect(canApply()).toBe(false);
+    state.drafts = false; state.epoch++;
+    expect(canApply()).toBe(false);
+});

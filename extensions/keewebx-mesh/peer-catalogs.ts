@@ -30,7 +30,7 @@ interface CatalogLink extends PeerLink {
     readonly pendingConnections: boolean;
     channel: Channel;
     reads: Map<string, { file: FileModel; database: FileModel['db']; stamp: number }>;
-    deferred?: Set<string>;
+    deferred: Set<string>;
     awaitingUnlock?: string;
     refresh(id: string): void;
     withdraw(id: string): void;
@@ -270,7 +270,7 @@ export class PeerCatalogs {
             // offer it even if cancelling the draft left the version unchanged.
             if (!link) continue;
             if (renamed) this.replaceOffer(link, id);
-            else if (link.deferred?.delete(id) || (edited && link.device.kind === 'headless')) link.refresh(id);
+            else if (link.deferred.delete(id) || (edited && link.device.kind === 'headless')) link.refresh(id);
         }
     }
 
@@ -296,6 +296,7 @@ export class PeerCatalogs {
         let importTimeout: number | undefined;
         const queued = new Set<string>();
         const reads: CatalogLink['reads'] = new Map();
+        const deferred = new Set<string>();
         const refresh = (id: string) => {
             if (!current() || !link || (!listed && !link.channel.canWithdraw)) return;
             const { channel } = link;
@@ -339,11 +340,29 @@ export class PeerCatalogs {
             named: name => this.named(device, name, current),
             versioned: (version, meshVersion) => this.versions.reported(device, version, current, meshVersion),
             listing() { if (current()) listed = true; },
-            deferred(ids) { if (current() && link) link.deferred = ids; },
+            deferred(ids) {
+                // A refresh enumerates all vaults but publishes just one.
+                // Keep other outstanding offers until each is retried or withdrawn.
+                if (current()) for (const id of ids) deferred.add(id);
+            },
             reading: device.kind === 'headless' ? (id, file) => {
                 if (!current()) return;
                 queued.delete(id);
-                reads.set(id, { file, database: file.db, stamp: file.editSeq });
+                deferred.delete(id);
+                const read = { file, database: file.db, stamp: file.editSeq };
+                reads.set(id, read);
+                connectionLog.record('snapshot.requested', { peerSlot });
+                return stage => {
+                    if (!link || this.roster.link(key) !== link || reads.get(id) !== read) return;
+                    if (stage === 'request') {
+                        // Cancel just this read before its rejection can tear
+                        // down the authenticated channel and unrelated vaults.
+                        if (!current() || !link.channel.canWithdraw || !link.channel.streaming) return;
+                        void link.channel.withdraw(id).catch(failed);
+                    } else if (read.database !== file.db || read.stamp !== file.editSeq) return;
+                    deferred.add(id);
+                    connectionLog.record('snapshot.deferred', { peerSlot });
+                };
             } : undefined,
             stored: device.kind === 'headless' ? (file, head) => {
                 if (!current()) return;
@@ -389,12 +408,12 @@ export class PeerCatalogs {
             }
         });
         link = {
-            device, channel, refresh, reads,
+            device, channel, refresh, reads, deferred,
             get pendingConnections() { return pendingConnections; },
             withdraw(id) {
                 reads.delete(id);
                 queued.delete(id);
-                link?.deferred?.delete(id);
+                deferred.delete(id);
                 void channel.withdraw(id).catch(failed);
             },
             probe: () => channel.probe(),

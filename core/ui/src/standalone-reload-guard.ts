@@ -3,9 +3,12 @@ export function reloadAllowed(state: ReloadSnapshot): boolean {
     return state.standalone && !state.openVaults && !state.drafts && (state.phase === 'open' || state.phase === 'closed');
 }
 /** Confirmation can run application callbacks; recheck both access and mounted state afterward. */
-export function requestStandaloneReload(read: () => ReloadSnapshot, current: () => boolean, confirm: () => boolean, reload: () => void): void {
+export function requestStandaloneReload(read: () => ReloadSnapshot, current: () => boolean, confirm: () => boolean, reload: (stillAllowed: () => boolean) => void): void {
     const before = read();
     if (!current() || !reloadAllowed(before) || !confirm()) return;
-    const after = read();
-    if (current() && reloadAllowed(after) && before.epoch === after.epoch) reload();
+    const stillAllowed = () => {
+        const after = read();
+        return current() && reloadAllowed(after) && before.epoch === after.epoch;
+    };
+    if (stillAllowed()) reload(stillAllowed);
 }

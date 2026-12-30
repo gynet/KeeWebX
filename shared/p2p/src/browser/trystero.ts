@@ -127,8 +127,12 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const relays = services.map(url => new URL(url).href);
         stopDiscovery = watchDiscovery(relays, onDiscovery, route.relays.map(url => new URL(url).href));
         abort.signal.addEventListener('abort', discovered, { once: true });
-        const online = () => Object.values(getRelaySockets()).some(socket =>
-            socket.readyState === 1 && relays.includes(socket.url));
+        const online = () => Object.values(getRelaySockets()).some(socket => {
+            if (socket.readyState !== 1) return false;
+            // Native sockets may omit the trailing slash on bare hosts.
+            try { return relays.includes(new URL(socket.url).href); }
+            catch { return false; }
+        });
         const diagnostics = monitor.open(online, abort.signal);
         function configurationCurrent() {
             if (abort.signal.aborted) return false;

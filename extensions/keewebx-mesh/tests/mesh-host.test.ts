@@ -3,13 +3,14 @@ import EventEmitter from 'node:events';
 import { Kdbx, Credentials, ProtectedValue } from 'kdbxweb';
 import type { FileModel } from 'models/file-model';
 import type { VaultState } from '../store';
-import { offerId } from '@keewebx/sync/catalog';
+import { catalog, offerId, type CatalogState, type Offer } from '@keewebx/sync/catalog';
+import { link, me, network } from '../../../shared/p2p/tests/link';
 import { nonce, hash } from '@keewebx/crypto';
 import { installVaultFixtures, modelFixture } from './vault-fixture';
 
 let draft = '', disk: ArrayBuffer, record: VaultState;
 let beforeCommit: () => void, afterCommit: () => void;
-const { browser, cache, access, session, preferences } = installVaultFixtures(() => ({
+const { browser, cache, access, session, preferences, devices, deviceIdentity } = installVaultFixtures(() => ({
     disk, record,
     commit(staged, next) {
         record = staged;
@@ -83,6 +84,82 @@ test('a closed vault with a copy grant keeps devices available but cannot be off
     expect((await listShared(model, device)).offers).toEqual([]);
     files.push(file);
     expect((await listShared(model, device)).offers).toEqual([{ id, name: 'Personal' }]);
+});
+
+// Use the authenticated catalog and actual encrypted KDBX. Only discovery
+// and the browser profile are simulated. The node never needs the password.
+test.each(['request', 'receipt'] as const)('a busy vault during a Headless %s recovers on the same connection', async phase => {
+    const { PeerCatalogs } = await import('../peer-catalogs');
+    const { VaultReports } = await import('../vault-reports');
+    const { file, model, device, id } = await sharedFixture();
+    disk = await file.db.save();
+    const head = await hash(disk);
+    const [phone, node] = await Promise.all([me(), me()]);
+    const mini = { ...device, roster: true as const, kind: 'headless' as const, key: node.publicKey };
+    record.copyGrants = [{ key: mini.key, id }];
+    devices.mockResolvedValue([mini]);
+    deviceIdentity.mockResolvedValue(phone);
+    const wire = link();
+    const sessions = new PeerCatalogs(() => {}, () => {}, async () => {},
+        new VaultReports(async () => [], () => {}, () => false));
+    let listing: CatalogState = { ready: false, available: [] };
+    const fresh: Offer[] = [];
+    const received: { offer: Offer; bytes: ArrayBuffer }[] = [];
+    const transport = { open(...args: Parameters<typeof wire.transport.open>) {
+        return { ...wire.transport.open(...args), liveCatalog: true };
+    } };
+    const backup = await catalog(transport, node, network, { key: phone.publicKey, secret: mini.secret, roster: true }, {
+        role: 'headless', current: () => true, async list() { return []; }, async read() { throw Error('unexpected read'); },
+        changed(state) { listing = state; }, closed() {}, offered(offer) { fresh.push(offer); },
+        received(offer, bytes) { received.push({ offer, bytes }); }
+    });
+    try {
+        sessions.track(file, record.copyGrants);
+        sessions.tick(model, transport, network, () => true);
+        const deadline = performance.now() + 2000;
+        while (wire.endpoints.length < 2 && performance.now() < deadline) await Bun.sleep(1);
+        expect(wire.endpoints).toHaveLength(2);
+        await wire.handshake();
+        expect(sessions.status(mini.key)).toBe('online');
+        expect(listing.available).toHaveLength(1);
+        await backup.request(listing.available[0]);
+        if (phase === 'receipt') {
+            await wire.drain();
+            const [item] = received;
+            await backup.confirm(item.offer, item.bytes);
+        }
+        draft = file.id;
+        await wire.drain();
+        // A cancellation stops the host read synchronously. Its signed
+        // withdrawal can still be in flight after the read returns.
+        if (phase === 'request') {
+            const until = performance.now() + 2000;
+            while (!wire.queue.length && listing.requested && performance.now() < until) await Bun.sleep(1);
+            await wire.drain();
+        }
+        expect(sessions.confirmed(mini.key, file, head)).toBe(false);
+        expect(listing.requested).toBeUndefined();
+        expect(received).toHaveLength(phase === 'request' ? 0 : 1);
+        draft = '';
+        sessions.savedVersion(file);
+        sessions.savedVersion(file);
+        const until = performance.now() + 2000;
+        while (!wire.queue.length && performance.now() < until) await Bun.sleep(1);
+        await wire.drain();
+        expect(fresh).toHaveLength(1);
+        await backup.request(fresh[0]);
+        await wire.drain();
+        const retry = received.at(-1)!;
+        expect(await hash(retry.bytes)).toBe(head);
+        await backup.confirm(retry.offer, retry.bytes);
+        await wire.drain();
+        expect(sessions.confirmed(mini.key, file, head)).toBe(true);
+        expect(sessions.status(mini.key)).toBe('online');
+        expect(wire.endpoints).toHaveLength(2);
+    } finally {
+        sessions.reset();
+        backup.stop();
+    }
 });
 
 test('disabled offline storage blocks discovery and device management, even on a blank profile', async () => {

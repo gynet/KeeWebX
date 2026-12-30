@@ -10,6 +10,20 @@ const logger = new Logger('service-worker');
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 const FOREGROUND_CHECK_INTERVAL = 15 * 60 * 1000;
 const UPDATE_ACTIVATION_TIMEOUT = 2500;
+const MANUAL_CHECK_TIMEOUT = 15000;
+const checks = new WeakMap<ServiceWorkerRegistration, Promise<ServiceWorkerRegistration>>();
+
+// A manual check bypasses the foreground cooldown, but shares any in-flight fetch.
+function checkRegistration(registration: ServiceWorkerRegistration) {
+    const pending = checks.get(registration);
+    if (pending) return pending;
+    const request = registration.update().finally(() => {
+        if (checks.get(registration) === request) checks.delete(registration);
+    });
+    checks.set(registration, request);
+    return request;
+}
+
 let cancelUpdate: (() => void) | undefined;
 
 function supported(): boolean {
@@ -69,18 +83,15 @@ const ServiceWorkerClient = {
                 // focus, visibility and network events when it comes back. Only
                 // fetch a candidate here. Activation belongs to startup or a click.
                 let lastCheck = navigator.onLine === false || document.hidden ? -Infinity : Date.now();
-                let checking = false;
                 const check = async () => {
                     if (document.hidden || !canUseAppUpdates() || this.registration !== registration) return;
                     this.updateReady();
-                    if (checking || navigator.onLine === false || registration.installing || registration.waiting ||
+                    if (checks.has(registration) || navigator.onLine === false || registration.installing || registration.waiting ||
                         registration.active?.scriptURL !== scriptURL) return;
                     const now = Date.now();
                     if (now >= lastCheck && now - lastCheck < FOREGROUND_CHECK_INTERVAL) return;
-                    checking = true;
                     lastCheck = now;
-                    try { await registration.update(); } catch { /* Keep the current shell on network failure. */ }
-                    finally { checking = false; }
+                    try { await checkRegistration(registration); } catch { /* Keep the current shell on network failure. */ }
                 };
                 document.addEventListener('visibilitychange', check);
                 document.addEventListener('resume', check);
@@ -93,6 +104,55 @@ const ServiceWorkerClient = {
                 setInterval(check, UPDATE_CHECK_INTERVAL);
             })
             .catch((err: unknown) => { this.initialized = false; logger.warn('Registration failed', err); });
+    },
+
+    // Check only. A successful fetch does not prove the running shell is current.
+    async checkForUpdates(): Promise<'ready' | 'checked' | 'failed'> {
+        const registration = this.registration;
+        if (!canUseAppUpdates() || document.hidden || !registration) return 'failed';
+        const scriptURL = new URL('service-worker.js', document.baseURI).href;
+        if (registration.scope !== new URL('.', scriptURL).href || registration.active?.scriptURL !== scriptURL) return 'failed';
+        this.updateReady();
+        if (UpdateModel.updateStatus === 'ready') return 'ready';
+        if (navigator.onLine === false || registration.waiting) return 'failed';
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let unwatch: (() => void) | undefined;
+        try {
+            const request = registration.installing ? undefined : checkRegistration(registration);
+            const deadline = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    // Allow an explicit retry even if the worker check never settles.
+                    if (request && checks.get(registration) === request) checks.delete(registration);
+                    reject();
+                }, MANUAL_CHECK_TIMEOUT);
+            });
+            if (request) await Promise.race([request, deadline]);
+            // update() may resolve before the shell has finished downloading.
+            // A failed integrity check makes the candidate redundant.
+            const candidate = registration.installing;
+            if (candidate) {
+                if (candidate.scriptURL !== scriptURL) return 'failed';
+                const installed = new Promise<void>((resolve, reject) => {
+                    const changed = () => {
+                        if (candidate.state === 'redundant') reject();
+                        else if (candidate.state !== 'installing') resolve();
+                    };
+                    candidate.addEventListener('statechange', changed);
+                    unwatch = () => candidate.removeEventListener('statechange', changed);
+                    changed();
+                });
+                await Promise.race([installed, deadline]);
+            }
+            if (this.registration !== registration || !canUseAppUpdates()) return 'failed';
+            this.updateReady();
+            if (UpdateModel.updateStatus === 'ready') return 'ready';
+            return registration.waiting ? 'failed' : 'checked';
+        } catch {
+            return 'failed';
+        } finally {
+            unwatch?.();
+            clearTimeout(timer);
+        }
     },
 
     // Activation may finish after the startup deadline, or while another

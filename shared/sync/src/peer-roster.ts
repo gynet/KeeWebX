@@ -128,7 +128,15 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         }
         for (const [key, entry] of this.entries) {
             const { attempt } = entry;
-            if (!attempt) continue; // Keep the failure backoff.
+            if (!attempt) {
+                // Keep the retry budget. A deadline calculated on the previous
+                // network must not shorten or lengthen the next subscription.
+                if (slept || networkChanged) {
+                    entry.recovery.silentAttempts = 0;
+                    entry.recovery.firstDeadline = undefined;
+                }
+                continue;
+            }
             if (attempt.seen !== undefined) {
                 attempt.link?.probe();
                 continue;
@@ -301,6 +309,11 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
         this.lastTick = now;
         const connect = () => {
             for (const entry of this.entries.values()) {
+                // Before open() returns there may be no channel and hence no
+                // discovery timer, e.g. a suspended browser storage read.
+                const pending = entry.attempt;
+                if (pending && !pending.link && !pending.negotiating && pending.seen === undefined &&
+                    this.now() - pending.openedAt >= this.staleAfter) this.stop(entry);
                 if (entry.attempt || this.holds.has(entry.member.key) || entry.retryAt > this.now()) continue;
                 void this.start(entry, allowed, open);
             }
@@ -351,9 +364,11 @@ export class PeerRoster<Member extends { key: string }, Link extends PeerLink = 
                 current, failed, recovery: entry.recovery, peerSlot: entry.peerSlot,
                 idle: () => { idle = true; },
                 negotiating: () => {
-                    if (!current() || attempt.negotiating || attempt.seen !== undefined) return;
+                    // A parked page can miss this one-shot transition. Keep
+                    // the attempt phase, never grant presence while suspended.
+                    if (entry.attempt !== attempt || attempt.negotiating || attempt.seen !== undefined) return;
                     attempt.negotiating = true;
-                    this.options.changed();
+                    if (current()) this.options.changed();
                 },
                 ready: () => {
                     if (!current() || attempt.seen !== undefined) return;

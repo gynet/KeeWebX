@@ -39,9 +39,11 @@ export function installVaultFixtures(lookup: (id: string) => Volume,
     mock.module('storage', () => ({ Storage: { cache } }));
     mock.module('comp/app/session-access', () => ({ getSessionAccess: () => access }));
     mock.module('app/pending-drafts', () => ({ blocksVaultReplacement: blocked }));
+    const devices = mock<typeof import('../store').devices>();
+    const deviceIdentity = mock<typeof import('../store').deviceIdentity>();
     mock.module('../store', () => ({
         cacheDb: mock(), joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(), deviceDirectory: mock(),
-        devices: mock(), recordDeviceActivity: mock(async () => {}), grantSecret: mock(), removalId: mock(), deviceIdentity: mock(),
+        offlinePermissions: mock(), devices, recordDeviceActivity: mock(async () => {}), grantSecret: mock(), removalId: mock(), deviceIdentity,
         withdrawals: mock(), withdrawalKey: mock(),
         state: async (id: string) => structuredClone(lookup(id).record),
         saved: async (id: string) => lookup(id).disk.slice(0),
@@ -71,7 +73,7 @@ export function installVaultFixtures(lookup: (id: string) => Volume,
             volume.commit(staged, next?.slice(0));
         }
     }));
-    return { browser, cache, access, session, preferences };
+    return { browser, cache, access, session, preferences, devices, deviceIdentity };
 }
 
 export function modelFixture(id = 'personal') {

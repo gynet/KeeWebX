@@ -262,3 +262,85 @@ test('init reuses the startup registration and observes an already installing up
     expect(updateModel.updateStatus).toBe('ready'); f.activate(); expect(updateModel.updateStatus).toBeNull();
     expect(f.reloads()).toBe(0);
 });
+
+test('manual checks bypass the foreground cooldown, coalesce and never apply a worker', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    ServiceWorkerClient.init(); await settle();
+    const check = () => ServiceWorkerClient.checkForUpdates();
+    expect(await Promise.all([check(), check()])).toEqual(['checked', 'checked']);
+    expect(f.updates()).toBe(1);
+    f.registration.waiting = f.waiting;
+    expect(await check()).toBe('ready');
+    expect(updateModel.updateStatus).toBe('ready');
+    expect(f.updates()).toBe(1);
+    expect(f.waiting.posts).toEqual([]);
+    expect(f.reloads()).toBe(0);
+});
+
+test('manual checks fail safely on unavailable, offline, unrelated and non-hosted registrations', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    const check = () => ServiceWorkerClient.checkForUpdates();
+    Object.assign(navigator, { onLine: false });
+    expect(await check()).toBe('failed');
+    Object.assign(navigator, { onLine: true });
+    f.registration.scope += 'other/';
+    expect(await check()).toBe('failed');
+    f.registration.scope = 'https://keewebx.app/';
+    Object.defineProperty(globalThis, '__KEEWEBX_HOSTED_APP_UPDATES__', { configurable: true, value: false });
+    expect(await check()).toBe('failed');
+    Object.defineProperty(globalThis, '__KEEWEBX_HOSTED_APP_UPDATES__', { configurable: true, value: true });
+    ServiceWorkerClient.registration = null;
+    expect(await check()).toBe('failed');
+    expect(f.updates()).toBe(0);
+    expect(f.reloads()).toBe(0);
+});
+
+test('a failed or stalled manual check returns control without claiming an update', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    f.registration.update = async () => { throw new Error('network error'); };
+    expect(await ServiceWorkerClient.checkForUpdates()).toBe('failed');
+    f.registration.update = () => new Promise<void>(() => {});
+    const check = ServiceWorkerClient.checkForUpdates();
+    jest.advanceTimersByTime(15_000);
+    expect(await check).toBe('failed');
+    f.registration.update = async () => {};
+    expect(await ServiceWorkerClient.checkForUpdates()).toBe('checked');
+    expect(updateModel.updateStatus).toBeNull();
+    expect(f.reloads()).toBe(0);
+});
+
+test('a hosted PWA without service workers can show the version and a failed manual check', async () => {
+    const f = fixture();
+    const { isHostedApp } = await import('comp/browser/app-update-policy');
+    Reflect.deleteProperty(navigator, 'serviceWorker');
+    expect(isHostedApp()).toBe(true);
+    expect(await ServiceWorkerClient.checkForUpdates()).toBe('failed');
+    expect(f.updates()).toBe(0);
+    expect(f.reloads()).toBe(0);
+});
+
+test('an installing shell must finish before a manual check reports success', async () => {
+    const f = fixture();
+    f.registration.waiting = null;
+    f.registration.installing = f.waiting;
+    f.waiting.state = 'installing';
+    const first = ServiceWorkerClient.checkForUpdates();
+    await settle();
+    f.waiting.state = 'redundant';
+    f.waiting.dispatchEvent(new Event('statechange'));
+    expect(await first).toBe('failed');
+    const next = f.registration.installing = new f.Worker();
+    next.state = 'installing';
+    const retry = ServiceWorkerClient.checkForUpdates();
+    await settle();
+    f.registration.installing = null;
+    f.registration.waiting = next;
+    next.state = 'installed';
+    next.dispatchEvent(new Event('statechange'));
+    expect(await retry).toBe('ready');
+    expect(next.posts).toEqual([]);
+    expect(f.reloads()).toBe(0);
+});

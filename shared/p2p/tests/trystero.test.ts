@@ -177,6 +177,29 @@ test('wait for the configured relay to recover and ignore late failures after ca
     } finally { await channel.close(); sockets = {}; jest.useRealTimers(); }
 });
 
+test('a failed relay cannot mask a working native socket with a bare host URL', async () => {
+    jest.useFakeTimers();
+    const unreachable = mock(() => {});
+    const channel = trystero.open({ ...address, relays: ['wss://stalled.example', 'wss://working.example'] },
+        { ...events, unreachable });
+    try {
+        sockets = {
+            stalled: { url: 'wss://stalled.example/', readyState: 0 },
+            invalid: { url: 'malformed', readyState: 1 },
+            working: { url: 'wss://working.example', readyState: 1 }
+        };
+        latest.fail('relay-failed');
+        jest.advanceTimersByTime(5000);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        expect(unreachable).not.toHaveBeenCalled();
+        sockets.working.readyState = 3;
+        latest.fail('relay-failed');
+        jest.advanceTimersByTime(5000);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        expect(unreachable.mock.calls).toEqual([['relay']]);
+    } finally { await channel.close(); sockets = {}; jest.useRealTimers(); }
+});
+
 test('repeated discovery failures cannot keep postponing an offline diagnosis', async () => {
     jest.useFakeTimers();
     const unreachable = mock(() => {});

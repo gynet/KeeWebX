@@ -11,8 +11,19 @@ export function idleWorkspace(model: AppModel) {
         !model.files.some(file => file.active || file.dirty || file.modified || file.syncing);
 }
 
-export function UpdateNotice({ model }: { model: AppModel }) {
+export function useUpdateReady() {
     const [ready, setReady] = useState(UpdateModel.updateStatus === 'ready');
+    useEffect(() => {
+        const changed = () => setReady(UpdateModel.updateStatus === 'ready');
+        UpdateModel.on('change:updateStatus', changed);
+        changed();
+        return () => UpdateModel.off('change:updateStatus', changed);
+    }, []);
+    return ready;
+}
+
+export function UpdateNotice({ model }: { model: AppModel }) {
+    const ready = useUpdateReady();
     const cancelUpdate = useRef<(() => void) | undefined>(undefined);
     const apply = useCallback(() => {
         const epoch = getSessionAccess(model).epoch;
@@ -38,12 +49,6 @@ export function UpdateNotice({ model }: { model: AppModel }) {
             cancelUpdate.current?.();
         };
     }, [apply]);
-    useEffect(() => {
-        const changed = () => setReady(UpdateModel.updateStatus === 'ready');
-        UpdateModel.on('change:updateStatus', changed);
-        changed();
-        return () => UpdateModel.off('change:updateStatus', changed);
-    }, []);
     if (!ready) return null;
     return <aside class="start__update" aria-label={t('App update')}>
         <span role="status">{t('An update is ready.')}</span>

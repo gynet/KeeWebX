@@ -283,12 +283,12 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await expect(backup).toContainText('Backup confirmed for this version');
         await expect(page.getByText('Waiting for the other device')).toHaveCount(0);
     }
-    async function confirmedAtHome(initial = false) {
+    async function confirmedAtHome() {
         await expect(vaultSummary(page)).toHaveAttribute('title', 'Mesh · Backups 1 of 1', { timeout: 30_000 });
         await expect(page.locator('.side :is(.vault-headless, .vault-share, .vault-p2p)')).toHaveCount(0);
-        if (initial) await expect(panelStatus).toBeHidden();
         if (!await panelStatus.isVisible()) await openVaultReceipts(page);
         await confirmed(homeBackup);
+        await expect(homeBackup.locator('.vault-receipts__presence')).toHaveText('Online');
         await expect(panelStatus.locator('.vault-device-row strong')).toHaveText([deviceName]);
     }
     async function online(node: ReturnType<typeof startNode>) {
@@ -358,11 +358,11 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         return node;
     }
     return { devices, member, status, meshBackup, homeBackup, backupOnly, confirmed, confirmedAtHome,
-        online, pair, expectLockedProfile };
+        online, pair, setHidden, expectLockedProfile };
 }
 
 test('start pairs once and stays online, restart reuses the pairing and unpair keeps the backup', async ({ page, cli }) => {
-    const { devices, member, status, meshBackup, homeBackup, backupOnly, confirmed, confirmedAtHome, online, pair } =
+    const { devices, member, status, meshBackup, homeBackup, backupOnly, confirmed, confirmedAtHome, online, pair, setHidden } =
         meshPanel(page, cli);
     // The same start process must pair, stay alive and accept the browser's first catalog.
     const first = await pair('new');
@@ -425,7 +425,9 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     }).toPass({ timeout: 45_000 });
     await expect(devices.getByText('0 of 1 online', { exact: true })).toBeVisible();
 
-    // A fresh app session must resume the saved grant before Mesh is ever opened.
+    // Reopen the saved vault in a phone-sized Home Screen session without visiting Mesh.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
     await page.reload();
     await page.locator('#password').fill(password);
     await page.locator('#unlock').click();
@@ -433,14 +435,21 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const localSave = page.locator('#sync-state');
     await expect(localSave).toHaveText('Saved in browser', { timeout: 30_000 });
     await expect(devices).toHaveCount(0);
+    await expect(page.locator('html')).toHaveAttribute('data-standalone', '');
+    await expect(page.getByRole('button', { name: 'Browse vault', exact: true })).toBeVisible();
+    // Keep the pending row mounted through a brief app switch and the live
+    // handshake. Reopening the dialog could hide a stale Connecting label.
+    await openVaultReceipts(page);
+    await expect(homeBackup).toHaveAttribute('data-presence', unavailablePeer);
+    await setHidden(true);
+    await setHidden(false);
     const invitationStamp = () => statSync(cli.invitationFile, { throwIfNoEntry: false })?.ctimeMs;
     const before = invitationStamp();
     const second = cli.start();
     await second.online();
     await second.snapshot('unchanged');
-    // The active vault exposes backup receipts with the phone drawer closed.
-    const mobile = await page.getByRole('button', { name: 'Browse vault', exact: true }).isVisible();
-    await confirmedAtHome(true);
+    await expect(homeBackup).toBeVisible();
+    await confirmedAtHome();
     checkInitialExport();
     cli.checkBackup();
 
@@ -468,7 +477,7 @@ test('start pairs once and stays online, restart reuses the pairing and unpair k
     const title = 'Saved with Mesh closed';
     await editor.getByLabel('Title', { exact: true }).fill(title);
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
-    if (mobile) await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('.entry-row').filter({ hasText: title })).toBeVisible();
     await expect(localSave).toHaveText('Saved in browser', { timeout: 30_000 });
     await second.snapshot('saved');

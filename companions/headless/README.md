@@ -167,9 +167,10 @@ again after a long pause or a network change.
 
 When discovery goes quiet, a paired device can refresh its subscription
 after 3 seconds. All peers in the same running client share one early
-refresh per discovery service per minute. The ordinary renewal still runs
-around 30 seconds from the start, then after 90 seconds, 4 minutes and
-at most every 10 minutes. An explicit rate limit pauses renewals and
+refresh per discovery service per minute. Headless and the browser renew
+silent subscriptions to one another around 30 seconds from the start
+and every 90 seconds afterward. An answer in progress can extend that
+window. An explicit rate limit pauses renewals and
 disables the early refresh for 15 minutes. A working session keeps its path.
 
 Both devices need a common discovery service that forwards their messages.

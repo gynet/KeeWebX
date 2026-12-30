@@ -1068,6 +1068,8 @@ test('an existing browser grant omitted during a draft is offered once when the 
         clock.advance(4000);
         expect(refresh).not.toHaveBeenCalled();
         pendingDraft = undefined;
+        // A refresh for another vault can complete before this vault's next tick.
+        hooks.deferred(new Set([nonce()]));
         clock.advance(2000);
         expect(refresh).toHaveBeenCalledWith(id);
         file.editSeq = 1;
@@ -1897,6 +1899,40 @@ function hidePage(value: boolean) {
     Object.defineProperty(document, 'hidden', { configurable: true, value });
     document.dispatchEvent(new Event('visibilitychange'));
 }
+
+test('one fresh proof after a paused receipt, never after a newer read or withdrawal', async () => {
+    using clock = deadlineClock();
+    streaming = true;
+    installed = [{ ...device, kind: 'headless', roster: true }];
+    const sync = profile([]);
+    const detach = sync.attach();
+    try {
+        await waitForCatalog();
+        const { hooks, refresh, withdraw, stop } = catalogs[0];
+        ready(hooks);
+        const file = files[0];
+        const grants = records.get(file.id)!.copyGrants!;
+        const { id } = grants[0];
+        const defer = hooks.reading!(id, file)!;
+        sync.peerSessions.track(file, grants);
+        hidePage(true);
+        defer('receipt');
+        expect(refresh).not.toHaveBeenCalled();
+        hidePage(false);
+        sync.peerSessions.savedVersion(file);
+        sync.peerSessions.savedVersion(file);
+        expect(refresh.mock.calls).toEqual([[id]]);
+        const newer = hooks.reading!(id, file)!;
+        defer('receipt');
+        sync.peerSessions.savedVersion(file);
+        sync.peerSessions.closedVault(file);
+        newer('receipt');
+        sync.peerSessions.savedVersion(file);
+        expect(withdraw.mock.calls).toEqual([[id]]);
+        expect(refresh.mock.calls).toEqual([[id]]);
+        expect(stop).not.toHaveBeenCalled();
+    } finally { detach(); }
+});
 
 test('a brief tab switch retains the authenticated node, its backup and other discovery in progress', async () => {
     using clock = deadlineClock();

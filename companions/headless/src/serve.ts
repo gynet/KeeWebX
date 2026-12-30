@@ -66,8 +66,6 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         // sockets bound to an old network need a new subscription.
         if (online) channel?.probe();
         else {
-            recovery.silentAttempts = 0;
-            recovery.firstDeadline = undefined;
             restart();
             stop();
         }
@@ -92,6 +90,10 @@ async function session({ transport, network = pairingNetwork(), local, peer, sig
         try {
             channel = await catalog(transport, local, network, peer, {
                 role: 'headless', current: available, deviceName, deviceVersion: version, roster, recovery,
+                // Match the browser's Headless discovery cap. A silent
+                // subscription may have stopped forwarding while the phone
+                // was away. Active handshakes and relay cooldowns are separate.
+                maxDiscoveryMs: 90_000,
                 offline: roster && offline?.session(peer.key, available, diagnostic),
                 negotiating() {
                     diagnostic?.('discovery.negotiating', { durationMs: elapsed() });
@@ -235,7 +237,14 @@ export function servePeer(options: PeerOptions, wait?: typeof waitForRetry) {
         const peerSlot = ++nextPeerSlot;
         options = { ...options, diagnostic: (event, details) => diagnostic(event, { ...details, peerSlot }) };
     }
-    const recovery = { silentAttempts: 0, wasOnline: false };
+    const recovery: DiscoveryRecovery & { wasOnline: boolean } = { silentAttempts: 0, wasOnline: false };
     const deferred = new Set<string>();
-    return retrySession(options, 'discovery.retry', restart => session(options, restart, recovery, deferred), wait);
+    // Wake can arrive in the room or between two attempts. Neither an old
+    // network's idle delay nor its early-refresh deadline applies afterward.
+    function onRestart() {
+        recovery.silentAttempts = 0;
+        recovery.firstDeadline = undefined;
+    }
+    return retrySession({ ...options, onRestart }, 'discovery.retry',
+        restart => session(options, restart, recovery, deferred), wait);
 }
