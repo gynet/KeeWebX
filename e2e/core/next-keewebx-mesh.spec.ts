@@ -84,7 +84,7 @@ async function linkCopies(page: Page, vault = 'Travel') {
     return panel;
 }
 
-async function expectBrowserReceipts(page: Page, names: string[], message: string, vault = 'Travel') {
+async function expectBrowserReceipts(page: Page, names: string[], message: string, vault = 'Travel', timeout = 30_000) {
     const panel = await expandVaultDetails(page, vault);
     const rows = panel.locator('.vault-device-row:not(.vault-headless)');
     await expect(rows).toHaveCount(names.length);
@@ -92,7 +92,7 @@ async function expectBrowserReceipts(page: Page, names: string[], message: strin
         const receipt = rows.filter({ has: page.getByText(name, { exact: true }) });
         await expect(receipt.locator('strong')).toBeVisible();
         await expect(receipt).toHaveAttribute('data-presence', 'online', { timeout: 30000 });
-        await expect(receipt.getByText(message, { exact: true })).toBeVisible({ timeout: 30000 });
+        await expect(receipt.getByText(message, { exact: true })).toBeVisible({ timeout });
     }
     return panel;
 }
@@ -164,6 +164,13 @@ async function expectMembers(page: Page, names: string[]) {
     const labels = page.locator('.device-sync__member-name strong');
     await expect(labels).toHaveCount(names.length, { timeout: 35000 });
     await expect.poll(async () => (await labels.allTextContents()).sort(), { timeout: 30000 }).toEqual([...names].sort());
+}
+
+async function expectThreeConnected(pages: Page[], names: string[], timeout = 35_000) {
+    await Promise.all(pages.map(async (page, index) => {
+        await expectMembers(page, names.filter((_, other) => index !== other));
+        await expect(page.getByText('2 of 2 online', { exact: true })).toBeVisible({ timeout });
+    }));
 }
 
 async function pair(a: Page, b: Page, beforeConfirm?: () => Promise<void>) {
@@ -986,11 +993,8 @@ test('all three browsers discover each other after owner invitations and only th
 
         // Only the owner exchanged invitations. The other two browsers must
         // discover each other and establish their own live session.
-        await Promise.all(pages.map(async (page, index) => {
-            await expectMembers(page, names.filter((_, other) => index !== other));
-            await expect(page.getByText('2 of 2 online', { exact: true })).toBeVisible({ timeout: 35000 });
-            if (page !== owner) await expectMemberControls(page);
-        }));
+        await expectThreeConnected(pages, names);
+        await Promise.all([phone, tablet].map(page => expectMemberControls(page)));
         for (const name of ['Phone', 'Tablet']) {
             await expandDeviceOptions(owner, name);
             await expect(button(owner, 'Remove device')).toBeVisible();
@@ -1849,6 +1853,8 @@ test('two recipients sync edits and resolve conflicts without the owner or Headl
         }
         await createNetwork(owner);
         for (const member of members) await inviteMember(owner, member, { viaFile: true });
+        await test.step('Wait for all three devices to discover one another', () =>
+            expectThreeConnected(pages, names, mixed ? 60_000 : 35_000));
         await selectMeshTab(owner, 'Vaults');
         await shareAll(owner).click();
         await expect(shareAll(owner)).toBeChecked();
@@ -1856,10 +1862,17 @@ test('two recipients sync edits and resolve conflicts without the owner or Headl
             await member.bringToFront();
             await receiveTravel(member);
         }
-        await expectBrowserReceipts(owner, ['Phone', 'Tablet'], 'Confirmed');
-        for (const member of members) {
-            await expect(vaultSummary(member)).toHaveAttribute('title', 'Mesh · 2 of 2 confirmed', { timeout: 30000 });
-        }
+        await test.step('Confirm the shared version on all three devices before taking the owner offline', async () => {
+            // Device presence and vault replication have separate channels.
+            // A silent vault link can take 60s to expire, then back off for
+            // 3–5s before the next tick. Give both receivers one shared window.
+            const timeout = mixed ? 90_000 : 30_000;
+            await Promise.all([
+                expectBrowserReceipts(owner, ['Phone', 'Tablet'], 'Confirmed', 'Travel', timeout),
+                ...members.map(member =>
+                    expect(vaultSummary(member)).toHaveAttribute('title', 'Mesh · 2 of 2 confirmed', { timeout }))
+            ]);
+        });
         await contexts[0].close();
 
         await phone.bringToFront();
