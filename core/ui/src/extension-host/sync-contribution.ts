@@ -49,6 +49,14 @@ export interface SyncSelectionSource {
     subscribe(model: AppModel, refresh: () => void): () => void;
 }
 
+/** Live provider generation. It never conveys a vault permission or a device key. */
+export interface SyncDependencyState {
+    readonly enabled: boolean;
+    readonly joined: boolean;
+    readonly checking?: boolean;
+    readonly signal?: AbortSignal;
+}
+
 export type BindSyncSelection = (source: SyncSelectionSource) => SyncContribution['useSelection'];
 
 // Internal contract for trusted, bundled UI. The public SDK never receives app models.
@@ -65,6 +73,9 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
     useLifecycle(model: AppModel): boolean;
     /** Observe the enabled flag without starting another runtime. */
     useEnabled(model: AppModel): boolean;
+    /** Older sync contributions may omit both dependency hooks. */
+    useDependency?(model: AppModel): SyncDependencyState;
+    readDependency?(model: AppModel): SyncDependencyState;
     /** Access to the directory is independent of vault locks and invitation rights. */
     canAccessDevices(model: AppModel): boolean;
     refresh(model: AppModel): void;
@@ -93,6 +104,11 @@ export function registerSyncContribution<Id extends CoreExtension['id']>(
     }
     if (provider.LegacyEntry !== undefined && typeof provider.LegacyEntry !== 'function') {
         throw Error('Invalid sync contribution slot: LegacyEntry');
+    }
+    if (provider.useDependency !== undefined || provider.readDependency !== undefined) {
+        for (const slot of ['useDependency', 'readDependency'] as const) {
+            if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);
+        }
     }
     for (const slot of slots) {
         if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);

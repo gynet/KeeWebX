@@ -1,8 +1,12 @@
 import { h, type ComponentChildren, type ComponentType } from 'preact';
+import {
+    dependencyMetadata, resolveDependencies, type ExtensionDependencies, type DependencyResolution
+} from 'extension-contract/dependencies';
 import { versionString } from 'extension-contract/versions';
 import type { AppModel } from 'models/app-model';
 import { coreExtensionKinds, defineCoreExtensions, type PackagedExtension } from 'vault/extension-host/registry';
 
+export type { DependencyResolution, ExtensionDependencies };
 const panelApiVersion = 1;
 const shortcutSections = ['saving', 'security'] as const;
 export type ShortcutSection = typeof shortcutSections[number];
@@ -14,7 +18,7 @@ interface Shortcut {
 /** Trusted bundled UI only. Data-only community packages never receive these callbacks. */
 export interface PanelContribution<Props extends object, Extension extends PackagedExtension = PackagedExtension> {
     readonly apiVersion: typeof panelApiVersion;
-    readonly extension: Extension;
+    readonly extension: Extension & ExtensionDependencies;
     /** Optional localized title for the extension directory. Toolbars keep the short name. */
     readonly listingTitle?: string;
     /** Page panels use the same workspace for shortcuts and directory launches. */
@@ -50,6 +54,7 @@ export function bindPanel<Context>() {
 
         let component: ComponentType<Props> | undefined;
         return Object.freeze({
+            ...dependencyMetadata(extension),
             id: extension.id as Extension['id'],
             kind: extension.kind,
             name: extension.name,
@@ -70,7 +75,7 @@ export function bindPanel<Context>() {
     };
 }
 
-interface BoundPanel extends PackagedExtension {
+interface BoundPanel extends PackagedExtension, ExtensionDependencies {
     readonly presentation: 'inline' | 'page';
     readonly icon: string;
     readonly shortcut?: Shortcut;
@@ -83,11 +88,20 @@ export function createPanelRegistry<const Panels extends readonly BoundPanel[]>(
     const entries = defineCoreExtensions([...panels]);
     const index = new Map<string, Panels[number]>();
     for (const panel of entries) index.set(panel.id, panel);
+    const initial = resolveDependencies(entries);
+    // A paused provider still needs its own settings so users can enable it.
+    // Never instantiate a panel whose required providers are unavailable.
+    const get = (id: string, graph: DependencyResolution = initial) => {
+        const panel = index.get(id);
+        if (panel && Object.keys(panel.dependencies ?? {}).every(key => graph.status(id, key) === 'available')) {
+            return panel;
+        }
+    };
     return Object.freeze({
-        entries,
-        get: (id: string) => index.get(id),
-        page(id: string) {
-            const panel = index.get(id);
+        entries, get,
+        resolve: (enabled?: (id: string) => boolean) => enabled ? resolveDependencies(entries, enabled) : initial,
+        page(id: string, graph?: DependencyResolution) {
+            const panel = get(id, graph);
             return panel?.presentation === 'page' ? panel : undefined;
         }
     });

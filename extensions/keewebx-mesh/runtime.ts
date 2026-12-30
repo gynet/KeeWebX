@@ -17,6 +17,7 @@ import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 import { replicate, retryDelay, type Replication } from '@keewebx/sync/replication';
 import { route } from '@keewebx/p2p/pairing';
 import { allowed, canAccessDevices, clean, eligible, memberReviewStatus, ownsVault, recoveryGuard, vaultHost, reviewPlan } from './host';
+import { MeshDependency } from './dependency';
 import { MemberBackups } from './member-backups';
 import { browserMembership } from './membership/registry';
 import type { StorageTarget } from './revisions/destinations';
@@ -31,7 +32,7 @@ import { EditorLinks, editorSecret } from './editor-links';
 import { PeerCatalogs } from './peer-catalogs';
 import { connectionCacheMs } from './connection-cache';
 import { connectionLog } from './connection-log';
-import { beginLeave, finishLeave, createDeviceNetwork, createMeshWithBackup, deviceDirectory, type DeviceDirectory,
+import { beginLeave, finishLeave, hasMeshMembership, createDeviceNetwork, createMeshWithBackup, deviceDirectory, type DeviceDirectory,
     addDevice, assertDeviceLinks, findDevice, saveDeviceLabel, saveProposedName, cacheDb, Device, devices, removeDevice,
     deviceIdentity, Peer, grantSecret, state, stopGrants, update } from './store';
 import type { networkSession } from './network/host';
@@ -95,7 +96,7 @@ class Runtime {
             }
             if (removed) {
                 this.peerSessions.forgetActivity();
-                this.informOtherTabs();
+                this.profileChanged();
                 this.reset(false);
                 this.tick();
                 this.notify();
@@ -108,7 +109,7 @@ class Runtime {
             this.directoryRevision++;
             this.offlineVaults.changed();
             void this.joinRequests.reload();
-            this.informOtherTabs();
+            this.profileChanged();
             this.peerSessions.rescan();
             this.editors.refresh();
             this.peerSessions.broadcastRoster();
@@ -142,6 +143,10 @@ class Runtime {
     }
     private listeners = new Set<() => void>();
     private stopped = false;
+    readonly dependency = new MeshDependency(
+        () => this.config.enabled && !this.stopped && !this.exiting && canAccessDevices(this.model),
+        () => hasMeshMembership()
+    );
     private loading = new Map<FileModel, symbol>();
     private loaded = new Set<FileModel>();
     private readonly editors = new EditorLinks(
@@ -546,6 +551,7 @@ class Runtime {
         this.loading.clear();
     }
     refresh() {
+        this.dependency.refresh();
         this.reset();
         this.tick();
         this.notify();
@@ -553,7 +559,8 @@ class Runtime {
     private nameRevision = 0;
     private directoryRevision = 0;
     private exiting = false;
-    private informOtherTabs() {
+    private profileChanged() {
+        this.dependency.refresh();
         // A signal only. Other tabs must re-read their own committed profile.
         try { localStorage.setItem(rosterChange, nonce()); } catch { /* Rescan on focus. */ }
     }
@@ -569,31 +576,32 @@ class Runtime {
             this.directoryRevision++;
             this.offlineVaults.changed();
             void this.joinRequests.reload();
-            this.informOtherTabs();
+            this.profileChanged();
             this.peerSessions.rescan();
             this.notify();
         } else {
             await createDeviceNetwork(current);
-            this.informOtherTabs();
+            this.profileChanged();
             this.refresh();
         }
     }
     async leaveNetwork(directory: DeviceDirectory, cleanup: () => Promise<void>, cleaned: () => void) {
         check(!this.exiting && canAccessDevices(this.model), 'exit unavailable');
         this.exiting = true;
+        this.dependency.refresh();
         this.reset();
         const generation = this.generation;
         const current = () => canAccessDevices(this.model) && generation === this.generation;
         try {
             const pending = await beginLeave(directory, current);
             this.peerSessions.forgetActivity();
-            this.informOtherTabs();
+            this.profileChanged();
             check(current(), 'exit interrupted');
             await cleanup();
             await finishLeave(pending, current, cleaned);
         } finally {
             this.exiting = false;
-            this.informOtherTabs();
+            this.profileChanged();
             this.refresh();
         }
     }
@@ -649,7 +657,7 @@ class Runtime {
         this.peerSessions.relabel(key);
         this.directoryRevision++;
         void this.joinRequests.reload();
-        this.informOtherTabs();
+        this.profileChanged();
         this.peerSessions.broadcastRoster();
         this.removals.wake();
     }
@@ -899,7 +907,7 @@ class Runtime {
     }
     private deviceInstalled(key: string) {
         this.directoryRevision++;
-        this.informOtherTabs();
+        this.profileChanged();
         this.peerSessions.relabel(key);
         this.peerSessions.rescan();
         this.peerSessions.broadcastRoster();
@@ -1170,7 +1178,7 @@ class Runtime {
                 this.memberLeft(device.key, false);
             } else {
                 this.peerSessions.forgetActivity(device.ownerKey ? undefined : device.key);
-                this.informOtherTabs();
+                this.profileChanged();
                 this.reset(false);
             }
             this.disconnects.forEach(listener => listener(device, id));
@@ -1262,6 +1270,7 @@ class Runtime {
     private stopMonitoring?: () => void;
     attach() {
         this.stopped = false;
+        this.dependency.refresh();
         const stopRequests = this.joinRequests.watch();
         let resumedAt = -Infinity;
         const suspend = () => { resumedAt = -Infinity; this.reset(); this.notify(); };
@@ -1310,7 +1319,12 @@ class Runtime {
             this.tick();
         };
         network?.addEventListener('change', changed);
-        const invalidate = () => { this.peerSessions.invalidateHints(); this.forgetTurn(); suspend(); };
+        const invalidate = () => {
+            this.dependency.refresh();
+            this.peerSessions.invalidateHints();
+            this.forgetTurn();
+            suspend();
+        };
         const pageHide = () => {
             if (!this.switching) this.peerSessions.pause();
             this.forgetTurn();
@@ -1343,6 +1357,7 @@ class Runtime {
         this.tick();
         return () => {
             this.stopped = true;
+            this.dependency.refresh();
             stopRequests();
             this.stopMonitoring?.();
             this.stopMonitoring = undefined;
@@ -1367,6 +1382,15 @@ const installations = new WeakMap<AppModel, Runtime>();
 export function runtime(model: AppModel) {
     if (!installations.has(model)) installations.set(model, new Runtime(model, browserTransport));
     return installations.get(model)!;
+}
+export function readMeshDependency(model: AppModel) {
+    return installations.get(model)?.dependency.read() ?? { enabled: false, joined: false };
+}
+export function useMeshDependency(model: AppModel) {
+    const { dependency } = runtime(model);
+    const [, refresh] = useState(0);
+    useEffect(() => dependency.subscribe(() => refresh(n => n + 1)), [dependency]);
+    return dependency.read();
 }
 export function useMeshEnabled(model: AppModel) {
     const sync = runtime(model);

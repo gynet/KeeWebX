@@ -142,7 +142,9 @@ const saveDeviceLabel = mock(async (_device: Device, _label: MemberLabel, curren
 });
 const saveProposedName = mock(async (_device: Device, _name: string, _current: () => boolean) => false);
 const scan = mock(async () => [...pending]);
+const hasMeshMembership = mock(async () => true);
 mock.module('../store', () => ({
+    hasMeshMembership,
     offlinePermissions: mock(), joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(),
     createDeviceNetwork: mock(), createMeshWithBackup: mock(), beginLeave: mock(), finishLeave: mock(), recordDeviceActivity: mock(async () => {}),
     deviceDirectory: async () => ({ network: { phase: 'joined', revision: 1, networkId: nonce(), ownerKey: identity.publicKey, role: 'owner' }, devices: [] }),
@@ -207,6 +209,7 @@ beforeEach(async () => {
     pendingLocalOffer = false;
     cooldownMs.mockReset();
     pendingDraft = undefined;
+    hasMeshMembership.mockReset().mockResolvedValue(true);
     readDevices.mockClear();
     installed = [device];
     catalogs.length = 0;
@@ -258,6 +261,70 @@ function ready(hooks: Hooks) {
 function unshareAll() {
     for (const file of files) records.set(file.id, { peers: [], copyGrants: [] });
 }
+
+const settleDependency = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('dependency readiness follows the local profile, independently of peer presence and permission to sync', async () => {
+    unshareAll();
+    const sync = profile();
+    const detach = sync.attach();
+    const stop = sync.dependency.subscribe(() => {});
+    try {
+        await waitForCatalog();
+        await settleDependency();
+        const first = sync.dependency.read();
+        expect(Object.keys(first).sort()).toEqual(['enabled', 'joined', 'signal']);
+        expect(first.signal!.aborted).toBe(false);
+        ready(catalogs[0].hooks);
+        browser.dispatchEvent(new Event('offline'));
+        browser.dispatchEvent(new Event('online'));
+        expect(sync.dependency.read()).toBe(first);
+        expect(hasMeshMembership).toHaveBeenCalledTimes(1);
+        settings.disableOfflineStorage = true;
+        settings.emit('change');
+        expect(first.signal!.aborted).toBe(true);
+        expect(sync.dependency.read().joined).toBe(false);
+        settings.disableOfflineStorage = false;
+        settings.emit('change');
+        await settleDependency();
+        const restored = sync.dependency.read().signal!;
+        expect(restored.aborted).toBe(false);
+        invalidate!();
+        expect(restored.aborted).toBe(true);
+        await settleDependency();
+        const last = sync.dependency.read().signal!;
+        sync.configure(false, network);
+        expect(last.aborted).toBe(true);
+        expect(sync.dependency.read()).toEqual({ enabled: false, joined: false });
+    } finally { stop(); detach(); }
+});
+
+test('leaving synchronously cancels dependency jobs and a new join never revives an old lease', async () => {
+    installed = [];
+    const sync = profile();
+    const detach = sync.attach();
+    const stop = sync.dependency.subscribe(() => {});
+    try {
+        await settleDependency();
+        const initial = sync.dependency.read().signal!;
+        hasMeshMembership.mockResolvedValue(false);
+        const leaving = sync.leaveNetwork({ devices: [], network: {
+            phase: 'joined', role: 'member', revision: 1, networkId: nonce(), ownerKey: identity.publicKey
+        } }, async () => {}, () => {});
+        expect(initial.aborted).toBe(true);
+        expect(sync.dependency.read().joined).toBe(false);
+        await leaving;
+        await settleDependency();
+        expect(sync.dependency.read()).toEqual({ enabled: true, joined: false });
+        hasMeshMembership.mockResolvedValue(true);
+        await sync.createNetwork();
+        await settleDependency();
+        const fresh = sync.dependency.read().signal!;
+        expect(fresh).not.toBe(initial);
+        expect(fresh.aborted).toBe(false);
+        expect(initial.aborted).toBe(true);
+    } finally { stop(); detach(); }
+});
 
 test('without any shared vault the app maintains one session per paired device, even with settings closed', async () => {
     unshareAll();
@@ -493,7 +560,8 @@ test('returning to the foreground finds a pairing added after an empty scan with
     const detach = sync.attach();
     try {
         await Bun.sleep(0);
-        readDevices.mockClear();
+        hasMeshMembership.mockReset().mockResolvedValue(true);
+    readDevices.mockClear();
         installed = [{ ...device, kind: 'headless' }];
         for (let i = 0; i < 12; i++) {
             clock.advance(5000);
@@ -523,7 +591,8 @@ test('a manual rescan connects newly saved devices and keeps a live channel inta
         await waitForCatalog();
         ready(catalogs[0].hooks);
         installed = [additional, { ...device, kind: 'headless' }];
-        readDevices.mockClear();
+        hasMeshMembership.mockReset().mockResolvedValue(true);
+    readDevices.mockClear();
         sync.peerSessions.rescan();
         clock.advance(2000);
         await waitForCatalog(2);
@@ -546,7 +615,8 @@ test('a sleep gap supersedes a stuck device scan and ignores its late result', a
     try {
         await Bun.sleep(0);
         expect(catalogs).toHaveLength(0);
-        readDevices.mockClear();
+        hasMeshMembership.mockReset().mockResolvedValue(true);
+    readDevices.mockClear();
         clock.sleep(46_000);
         clock.advance(0);
         expect(readDevices).toHaveBeenCalledTimes(1);

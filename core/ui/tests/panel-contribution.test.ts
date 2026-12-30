@@ -109,3 +109,32 @@ test('an invalid settings export is rejected on first use and does not poison th
     expect(() => panel.render(context)).toThrow('core.example');
     expect(panel.render(context).type).toBe(Settings);
 });
+
+test('required providers gate settings before loading, optional providers only gate the feature', () => {
+    const consumer = example('core.consumer');
+    const must = { 'core.provider': '>=2.0.0' };
+    const services = ['mesh.transport'];
+    const required = bind({ ...consumer, extension: { ...consumer.extension, dependencies: must } }, select);
+    const optional = example('core.optional');
+    const legacy = bind({ ...optional, extension: { ...optional.extension, optionalDependencies: must } }, select);
+    const missing = createPanelRegistry([required, legacy]);
+    expect(missing.get(required.id)).toBeUndefined();
+    expect(missing.get(legacy.id)).toBe(legacy);
+    expect(consumer.getSettings).not.toHaveBeenCalled();
+
+    const source = example('core.provider');
+    const provider = bind({ ...source, extension: { ...source.extension, provides: services } }, select);
+    must['core.provider'] = '>=9.0.0';
+    services[0] = 'vault.read';
+    const registry = createPanelRegistry([required, legacy, provider]);
+    const graph = registry.resolve();
+    expect(registry.get(required.id)).toBe(required);
+    expect(graph.provides(required.id, provider.id, 'mesh.transport')).toBe(true);
+    expect(graph.provides(legacy.id, provider.id, 'vault.read')).toBe(false);
+    const paused = registry.resolve(id => id !== provider.id);
+    expect(registry.get(required.id, paused)).toBeUndefined();
+    expect(registry.get(legacy.id, paused)).toBe(legacy);
+    expect(registry.get(provider.id, paused)).toBe(provider);
+    expect(graph.active(required.id)).toBe(true);
+    expect(consumer.getSettings).not.toHaveBeenCalled();
+});

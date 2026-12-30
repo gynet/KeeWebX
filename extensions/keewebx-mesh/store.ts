@@ -255,6 +255,13 @@ function directoryNetwork(value: unknown, list: Device[]) {
     return network;
 }
 
+// Read only the committed network marker. Never adopt a legacy profile or
+// load credentials, paired peers or vault records when checking a dependency.
+export async function hasMeshMembership() {
+    const network = readDeviceNetwork(await transaction(membershipKey));
+    return network.phase === 'joined' && network.role !== 'legacy';
+}
+
 // Listing extensions must not adopt a pre-Mesh directory, create an identity
 // or expose peer names and secrets to the host.
 export async function hasLegacyLinks() {

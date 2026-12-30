@@ -19,7 +19,7 @@ mock.module('storage', () => ({ Storage: { cache: { io } } }));
 const { addDevice, devices, findDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
     clearRemoval, deviceDirectory, grantSecret, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
     storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity,
-    canCreateMeshWithBackup, createMeshWithBackup, hasLegacyLinks } = await import('../store');
+    canCreateMeshWithBackup, createMeshWithBackup, hasLegacyLinks, hasMeshMembership } = await import('../store');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
 const { rosterSync } = await import('../roster-sync');
 const { acknowledgeJoinRequest, admitApplicant, cancelJoin, decideJoin, deliveredJoin, readJoinEntries,
@@ -349,6 +349,27 @@ test('only the stored owner role permits removing a member, even for a peer with
     await expect(withdraw({ ...otherMember, ownerKey: otherMember.key }, '', current)).rejects.toThrow('owner required');
     expect(await deviceDirectory()).toEqual({ network, devices: [owner, otherMember] });
     expect(db.notices()).toEqual([]);
+});
+
+test('dependency readiness reads only committed modern membership and never adopts legacy devices', async () => {
+    const fresh = profile();
+    expect(await hasMeshMembership()).toBe(false);
+    expect(fresh.writes()).toBe(0);
+    const old = profile(peer);
+    expect(await hasMeshMembership()).toBe(false);
+    expect(old.writes()).toBe(0);
+    await deviceDirectory();
+    const writes = old.writes();
+    expect(await hasMeshMembership()).toBe(false);
+    expect(old.writes()).toBe(writes);
+    for (const role of ['owner', 'member'] as const) {
+        const modern = profile();
+        modern.join(role, owner.key);
+        expect(await hasMeshMembership()).toBe(true);
+        expect(modern.writes()).toBe(0);
+        await beginLeave(await deviceDirectory(), current);
+        expect(await hasMeshMembership()).toBe(false);
+    }
 });
 
 test('the deprecated shortcut only appears for an existing legacy directory and never writes', async () => {

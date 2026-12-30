@@ -54,3 +54,13 @@ test('the host rejects incompatible versions, mismatched routes and incomplete p
         if (typeof value === 'function') expect(() => register({ [name]: undefined })).toThrow(name);
     }
 });
+
+test('legacy sync providers may omit both access hooks but never one or a non-function', () => {
+    const register = (changes: Record<string, unknown>) => registerSyncContribution(
+        host.syncExtensionId, { ...provider, ...changes } as SyncContribution<typeof host.syncExtensionId>
+    );
+    expect(register({ useDependency: undefined, readDependency: undefined }).useDependency).toBeUndefined();
+    expect(() => register({ useDependency: true })).toThrow('useDependency');
+    expect(() => register({ readDependency: false })).toThrow('readDependency');
+    expect(provider.extension.provides).toEqual(['mesh.identity', 'mesh.transport', 'mesh.membership']);
+});

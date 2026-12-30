@@ -1,6 +1,6 @@
 import type { BindSyncSelection, SyncContribution } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
-import { runtime, useMesh, useMeshEnabled } from './runtime';
+import { runtime, useMesh, useMeshEnabled, useMeshDependency, readMeshDependency } from './runtime';
 import { useWithdrawnCopies } from './withdrawn-copies';
 import { canAccessDevices } from './host';
 import { queueRemovals } from './store';
@@ -14,7 +14,10 @@ import manifest from './package.json';
 declare function require(module: './settings'): typeof import('./settings');
 export const createContribution = (bindSelection: BindSyncSelection) => ({
     apiVersion: 1,
-    extension: { id: 'core.mesh', name: 'Mesh', kind: 'sync', packageVersion: manifest.version },
+    extension: {
+        id: 'core.mesh', name: 'Mesh', kind: 'sync', packageVersion: manifest.version,
+        provides: ['mesh.identity', 'mesh.transport', 'mesh.membership']
+    },
     icon: 'sync-alt',
     listingTitle: 'Mesh (Beta)',
     presentation: 'page',
@@ -27,6 +30,8 @@ export const createContribution = (bindSelection: BindSyncSelection) => ({
     Pause: PauseVaultSync,
     useLifecycle: useMesh,
     useEnabled: useMeshEnabled,
+    useDependency: useMeshDependency,
+    readDependency: readMeshDependency,
     canAccessDevices,
     refresh: model => runtime(model).refresh(),
     acceptCopy: (model, file, source, bytes) => runtime(model).acceptCopy(file, source, bytes),
