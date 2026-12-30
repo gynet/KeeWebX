@@ -5,7 +5,7 @@
   "id": "official.language.de-de",
   "name": "Deutsch",
   "version": "1.0.4",
-  "notes": "German interface translations. Includes settings, vault navigation, editing and Mesh.",
+  "notes": "German interface translations. Adds Mesh availability and setup guidance to Connect settings.",
   "permissions": [],
   "data": {
     "schemaVersion": 1,

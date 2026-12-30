@@ -5,7 +5,7 @@
   "id": "official.language.fr-fr",
   "name": "Français",
   "version": "1.0.4",
-  "notes": "French interface translations. Includes settings, vault navigation, editing and Mesh.",
+  "notes": "French interface translations. Adds Mesh availability and setup guidance to Connect settings.",
   "permissions": [],
   "data": {
     "schemaVersion": 1,

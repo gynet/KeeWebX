@@ -5,7 +5,7 @@
   "id": "official.language.es-es",
   "name": "Español (España)",
   "version": "1.0.4",
-  "notes": "Spanish interface translations. Includes settings, vault navigation, editing and Mesh.",
+  "notes": "Spanish interface translations. Adds Mesh availability and setup guidance to Connect settings.",
   "permissions": [],
   "data": {
     "schemaVersion": 1,

@@ -30,6 +30,22 @@ share the SDK and autofill helpers rather than importing each other's internals.
 
 ## Experimental Mesh fill
 
+Connect lists `core.mesh` as an optional bundled dependency. The shared `@keewebx/mesh`
+library supplies protocol code to the prototype at build time. The existing browser connection
+switch, saved choices and Legacy protocol work with Mesh disabled or absent. Opening Connect
+never starts device sync or joins a network. No extra Marketplace package is required.
+
+The settings panel checks Mesh 0.2.0 or later, its identity, transport and membership
+capabilities, and this device's saved membership. If the profile cannot be read, access stays
+blocked until a successful check. Bringing the window back into focus retries a failed check.
+Joining Mesh does not authorize a password request. The experimental fill flow remains confined
+to the lab.
+
+Each provider binds a session to its own device's Mesh lifetime. Disabling Mesh, leaving the
+network or losing local permission cancels pending approvals on that device. Rejoining requires
+a fresh session. An offline owner does not interrupt an already authorized independent Member.
+Use the signed withdrawal flow to revoke a delegation on other devices.
+
 The [local browser lab](../../e2e/connect-mesh) uses three separate HTTPS origins. It exercises
 Mesh pairing over WebRTC and a synthetic encrypted KDBX 4 database. Keep real credentials and
 personal Mesh profiles out of the lab. The regular installers and Web App startup exclude this

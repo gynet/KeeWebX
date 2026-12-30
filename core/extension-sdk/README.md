@@ -59,6 +59,42 @@ Treat the author field in a local file as a label. Theme files cannot request pe
 
 On a host below a saved theme’s minimum version, KeeWebX uses the built-in palette and retains the installed package. A compatible host can use it again. Built-in extensions version with the app. Official marketplace packs have their own release versions. The separately packaged browser clients retain their release versions.
 
+## Resolve dependencies between bundled extensions
+
+Trusted bundled extensions declare providers by their stable `core.*` IDs. Each requirement
+accepts an exact package version or an inclusive minimum such as `>=0.2.0`. The resolver uses
+SemVer precedence and ignores build metadata. These fields belong to the bundled descriptor.
+Downloadable themes and languages keep their data-only schemas and cannot request services.
+
+```js
+import { resolveDependencies } from '@keewebx/sdk';
+
+const connect = {
+  id: 'core.connect', packageVersion: '0.1.0',
+  optionalDependencies: { 'core.mesh': '>=0.2.0' }
+};
+const mesh = {
+  id: 'core.mesh', packageVersion: '0.2.0',
+  provides: ['mesh.identity', 'mesh.transport', 'mesh.membership']
+};
+const paused = new Set(['core.mesh']);
+const graph = resolveDependencies([connect, mesh], id => !paused.has(id));
+graph.active('core.connect');                             // true
+graph.status('core.connect', 'core.mesh');               // 'disabled'
+graph.provides('core.connect', 'core.mesh', 'mesh.transport'); // false
+```
+
+Use `dependencies` for required providers. Missing, disabled, incompatible or transitively
+blocked providers prevent startup, as do required cycles. Use `optionalDependencies` when
+the rest of the extension can operate independently. A provider may appear in only one map.
+`graph.order` lists active IDs with required providers first. Optional cycles use registration
+order to break ties. `graph.status` also reports `undeclared` for an unknown relationship.
+
+Recompute the immutable snapshot when packages or enablement change. Resolution never installs
+or enables providers. A capability declaration only describes availability. Check the live
+provider session and the user's permission for each operation. Discard a canceled session even
+if the same provider becomes available again.
+
 ## Serve a signed theme directory
 
 Generate an entry for each reviewed package with `kwx directory-entry <theme.kwx.json> <publisher>`. Collect the entries in a JSON document with `schemaVersion` set to `1`, an increasing integer `sequence`, `publishedAt` and `expiresAt` in Unix milliseconds, an `entries` array, and a `withdrawn` array of package SHA-256 digests.

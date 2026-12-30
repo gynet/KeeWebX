@@ -45,13 +45,17 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
             </p>}
             {control.error && <p class="extension-error" role="alert">{control.error}</p>}
         </div>}
-        {__KW_NEW_EXTENSION__ && <section class="cardlist">
-            <h3>{t('Mesh connection (Experimental)')}</h3>
-            <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>
-            {onOpenMesh && (mesh === 'disabled' || mesh === 'not-joined' || mesh === 'ready') &&
-                <button type="button" class="link" onClick={event => onOpenMesh(event.currentTarget)}>
-                    {t('Open Mesh settings')}
-                </button>}
+        {__KW_NEW_EXTENSION__ && <section class="app-preferences">
+            <h3 class="group-title">{t('Mesh connection (Experimental)')}</h3>
+            <div class="cardlist">
+                <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>
+                {onOpenMesh && (mesh === 'disabled' || mesh === 'not-joined' || mesh === 'ready') &&
+                    <div class="cardlist__row">
+                        <button type="button" class="link" onClick={event => onOpenMesh(event.currentTarget)}>
+                            {t('Open Mesh settings')}
+                        </button>
+                    </div>}
+            </div>
         </section>}
         <ExtensionPreferences enabled={__KW_NEW_EXTENSION__} />
         {sessions && <ExtensionSessions model={model} api={sessions} />}
