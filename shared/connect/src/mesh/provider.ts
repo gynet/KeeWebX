@@ -85,3 +85,6 @@ class Provider extends FillSession<Outcome> {
 export async function serveMeshFill(options: MeshFillProvider): Promise<Outcome> {
     return new Provider(options).run();
 }
+
+export { pairConnect, connectRoute, type ConnectLink } from './pair';
+export type { Network, PairTransport } from '@keewebx/p2p/transport';

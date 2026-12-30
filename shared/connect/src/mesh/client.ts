@@ -54,3 +54,5 @@ class Client extends FillSession<MeshFillValues | null> {
 export async function requestMeshFill(options: MeshFillClient): Promise<MeshFillValues | null> {
     return new Client(options).run();
 }
+
+export { joinConnect, openConnectClient, type ConnectProfile, type ClientNetwork } from './profile';

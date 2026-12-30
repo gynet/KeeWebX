@@ -1,0 +1,141 @@
+import { expect, test } from 'bun:test';
+import { generateIdentity, identity, nonce } from '@keewebx/crypto';
+import { pair, route } from '@keewebx/p2p/pairing';
+import { wire } from './pair-wire';
+import { connectRoute, pairConnect, type ConnectLink } from '../src/mesh/pair';
+
+const origin = 'https://login.example.test:8443';
+const network = { relays: [], stun: [] };
+const newIdentity = () => generateIdentity().then(identity);
+const consent = async () => true;
+
+async function setup() {
+    const channel = wire();
+    const owner = await newIdentity(), client = await newIdentity();
+    const networkId = nonce();
+    const cancel = new AbortController();
+    const common = { transport: channel.transport, network, signal: cancel.signal, origin, confirm: consent };
+    let invite!: (text: string) => void;
+    const invitation = new Promise<string>(resolve => { invite = resolve; });
+    return { ...channel, cancel, networkId, invitation,
+        issuer: { ...common, identity: owner, intent: { networkId }, invite },
+        scanner: { ...common, identity: client, invite() { throw Error('scanner cannot invite'); } } };
+}
+
+async function denied(a: Promise<ConnectLink>, b: Promise<ConnectLink>) {
+    const results = await Promise.allSettled([a, b]);
+    for (const result of results) {
+        expect(result.status).toBe('rejected');
+        if (result.status === 'rejected') expect(result.reason.message).toBe('Connect pairing unavailable');
+    }
+}
+
+test('pairing pins both keys, shows matching codes and enables no device capabilities', async () => {
+    const { issuer, scanner, networkId, invitation, sent, endpoints } = await setup();
+    const codes: string[] = [];
+    async function confirm(code: string) { codes.push(code); return true; }
+    const owner = pairConnect({ ...issuer, confirm });
+    const text = await invitation;
+    const [link, client] = await Promise.all([owner, pairConnect({ ...scanner, confirm, intent: { invitation: text } })]);
+    expect(client).toEqual(link);
+    expect(Object.isFrozen(link)).toBe(true);
+    expect(link).toEqual({ networkId, ownerKey: issuer.identity.publicKey, clientKey: scanner.identity.publicKey,
+        origin, admission: expect.stringMatching(/^[a-f0-9]{64}$/), secret: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    for (const sensitive of [origin, link.ownerKey, link.clientKey, link.secret]) expect(text).not.toContain(sensitive);
+    expect(codes).toEqual([expect.stringMatching(/^[0-9A-F]{10}$/), codes[0]]);
+    expect(sent.slice(-4)).toEqual(['approve', 'join', 'saved', 'saved']);
+    expect(endpoints.every(e => e.closed && !e.events.liveCatalog && !e.events.ownerTransfer &&
+        !e.events.interactiveCatalog && !e.events.offlineVaults && !e.events.vaultReports)).toBe(true);
+    const address = await connectRoute(link, network);
+    expect(await connectRoute(client, network)).toEqual(address);
+    for (const purpose of ['pair', 'sync', 'catalog', 'admit', 'enroll'] as const) {
+        expect((await route(link.secret, network, purpose)).room).not.toBe(address.room);
+    }
+    for (const delta of [{ networkId: nonce() }, { admission: nonce() }, { origin: 'https://example.test' },
+        { ownerKey: link.clientKey, clientKey: link.ownerKey }]) {
+        expect((await connectRoute({ ...link, ...delta }, network)).room).not.toBe(address.room);
+    }
+});
+
+test('both sides must approve and a comparison error is never disclosed', async () => {
+    for (const side of ['owner', 'client', 'error']) {
+        const { issuer, scanner, invitation, sent } = await setup();
+        const owner = pairConnect({ ...issuer, confirm: async () => side !== 'owner' });
+        const client = pairConnect({ ...scanner, intent: { invitation: await invitation }, confirm: async () => {
+            if (side === 'error') throw Error('private detail');
+            return side !== 'client';
+        } });
+        await denied(owner, client);
+        expect(sent).not.toContain('join');
+    }
+});
+
+test('a changed origin, network or admission invalidates the signed comparison', async () => {
+    for (const field of [0, 1, 2]) {
+        const { issuer, scanner, invitation, sent } = await setup();
+        let prompts = 0;
+        async function confirm() { prompts++; return true; }
+        const owner = pairConnect({ ...issuer, confirm });
+        const tuple = JSON.parse(await invitation);
+        if (field) tuple[field] = nonce();
+        await denied(owner, pairConnect({ ...scanner, confirm, origin: field ? origin : 'https://login.example.test',
+            intent: { invitation: JSON.stringify(tuple) } }));
+        expect(prompts).toBe(0);
+        expect(sent).not.toContain('approve');
+    }
+});
+
+test('copied invitations cannot turn a second scanner into the issuer', async () => {
+    const { issuer, scanner, invitation, cancel } = await setup();
+    const issuing = pairConnect(issuer);
+    const intent = { invitation: await invitation };
+    cancel.abort();
+    await expect(issuing).rejects.toThrow();
+    const { transport } = wire();
+    let prompts = 0;
+    const options = { ...scanner, intent, transport, signal: new AbortController().signal,
+        confirm: async () => { prompts++; return true; } };
+    await denied(pairConnect(options), pairConnect({ ...options, identity: await newIdentity() }));
+    expect(prompts).toBe(0);
+});
+
+test('a raw device pairing cannot be substituted for restricted admission', async () => {
+    const { issuer, scanner, invitation, transport, sent } = await setup();
+    const owner = pairConnect(issuer);
+    const raw = JSON.parse(await invitation)[3];
+    let reached = false;
+    const unexpected = () => { reached = true; };
+    const job = await pair(transport, scanner.identity, 'device', network, raw, {
+        current: () => true, invite: unexpected, compare: unexpected, paired: async () => unexpected(),
+        complete: unexpected, failed() {}
+    });
+    try {
+        await expect(owner).rejects.toThrow();
+        expect(reached).toBe(false);
+        expect(sent).not.toContain('approve');
+    } finally { job.stop(); }
+});
+
+test('abort during consent or before receipt cannot release an unfinished link', async () => {
+    for (const phase of ['compare', 'saved']) {
+        const { issuer, scanner, invitation, cancel, intercept, endpoints } = await setup();
+        intercept(op => { if (op === phase) cancel.abort(); });
+        const owner = pairConnect(issuer);
+        const client = pairConnect({ ...scanner, intent: { invitation: await invitation },
+            confirm: async () => { if (phase === 'compare') cancel.abort(); return true; } });
+        await denied(owner, client);
+        expect(endpoints.every(e => e.closed)).toBe(true);
+    }
+});
+
+test('invalid or expired envelopes and noncanonical sites never start discovery', async () => {
+    const { scanner, endpoints } = await setup();
+    const stale = JSON.stringify(['kwx2', Date.now() - 1, nonce(), nonce()]);
+    for (const invitation of ['', '[', 'x'.repeat(520), stale, JSON.stringify(['kwx/connect-pair/1', nonce(), nonce(), stale])]) {
+        await expect(pairConnect({ ...scanner, intent: { invitation } })).rejects.toThrow('Connect pairing unavailable');
+    }
+    for (const invalid of ['https://example.test/', 'http://example.test']) {
+        await expect(pairConnect({ ...scanner, intent: { networkId: nonce() }, origin: invalid })).rejects.toThrow();
+    }
+    expect(endpoints).toHaveLength(0);
+});
