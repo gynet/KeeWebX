@@ -54,6 +54,7 @@ function command(bytes?: ArrayBuffer): Command {
 class Request<T> extends FillSession<T> {
     private readonly id = nonce();
     private answered = false;
+    private checked = false;
 
     constructor(endpoint: MeshFillEndpoint, private readonly operation: Purpose,
         private readonly payload: Command | LiveRequest, private readonly read: (body?: ArrayBuffer) => T) {
@@ -65,17 +66,27 @@ class Request<T> extends FillSession<T> {
     }
 
     protected async message(fields: string[], bytes?: ArrayBuffer) {
-        check(!this.answered && fields.length === 2 && fields[0] === 'ok' && fields[1] === this.id, 'unexpected reply');
+        check(!this.answered && fields.length === 2 && fields[1] === this.id, 'unexpected reply');
+        if (this.operation === 'approve' && !this.checked) {
+            check(fields[0] === 'check' && !bytes, 'expected authorization check');
+            this.checked = true;
+            // sendFrame revalidates the live pairing, roster and grant before dispatch.
+            return this.sendFrame(['current', this.id]);
+        }
+        check(fields[0] === 'ok', 'unexpected reply');
         this.answered = true;
         this.finish(this.read(bytes));
     }
 }
 
-type Reply = (signal: AbortSignal, bytes?: ArrayBuffer) => Promise<LiveReply | undefined>;
+type Revalidate = () => Promise<void>;
+type Reply = (signal: AbortSignal, revalidate: Revalidate, bytes?: ArrayBuffer) => Promise<LiveReply | undefined>;
 
 class Response extends FillSession<void> {
     private received = false;
     private delivery?: Promise<void>;
+    private pending?: { id: string; done(): void };
+    private confirmed = false;
 
     constructor(endpoint: MeshFillEndpoint, private readonly operation: Purpose,
         private readonly reply: Reply) {
@@ -86,13 +97,33 @@ class Response extends FillSession<void> {
 
     protected async message(fields: string[], bytes?: ArrayBuffer) {
         const [operation, id] = fields;
+        if (this.pending) {
+            check(fields.length === 2 && operation === 'current' && this.pending.id === id && !bytes, 'invalid check');
+            this.confirmed = true;
+            this.pending.done();
+            this.pending = undefined;
+            return;
+        }
         check(!this.received && fields.length === 2 && this.operation === operation && isDigest(id), 'unexpected query');
         this.received = true;
         void this.respond(id, bytes).catch(this.fail);
     }
 
     private async respond(id: string, bytes?: ArrayBuffer) {
-        const result = await this.reply(this.signal, bytes);
+        const revalidate = async () => {
+            this.guard();
+            check(this.operation === 'approve' && !this.pending && !this.confirmed, 'unexpected check');
+            const received = new Promise<void>(resolve => {
+                this.pending = { id, done: resolve };
+                this.signal.addEventListener('abort', () => resolve(), { once: true });
+            });
+            await this.sendFrame(['check', id]);
+            await received;
+            this.guard();
+            check(this.confirmed, 'authorization lost');
+        };
+        const result = await this.reply(this.signal, revalidate, bytes);
+        check(this.operation !== 'approve' || this.confirmed, 'missing authorization check');
         this.guard();
         this.delivery = this.sendFrame(['ok', id], result && pack(result));
         await this.delivery;
@@ -111,15 +142,15 @@ export function sendControl(endpoint: MeshFillEndpoint, request: Command) {
 }
 
 export function receiveControl(endpoint: MeshFillEndpoint, handle: (request: Command, signal: AbortSignal) => Promise<void>) {
-    return new Response(endpoint, 'control', async (signal, bytes) => {
+    return new Response(endpoint, 'control', async (signal, _check, bytes) => {
         await handle(command(bytes), signal);
         return undefined;
     }).run();
 }
 
 export function serveRequest(endpoint: MeshFillEndpoint, operation: 'query' | 'approve',
-    handle: (request: LiveRequest, signal: AbortSignal) => Promise<LiveReply>) {
-    return new Response(endpoint, operation, (signal, bytes) => handle(unpack(bytes), signal)).run();
+    handle: (request: LiveRequest, signal: AbortSignal, revalidate: Revalidate) => Promise<LiveReply>) {
+    return new Response(endpoint, operation, (signal, revalidate, bytes) => handle(unpack(bytes), signal, revalidate)).run();
 }
 
 export function forwardRequest(endpoint: MeshFillEndpoint, operation: 'query' | 'approve',

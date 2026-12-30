@@ -1,8 +1,9 @@
 import type { Kdbx } from 'kdbxweb';
 import { ConnectMembers, type ConnectDirectory, type ConnectLease, type ConnectMember } from '@keewebx/mesh/connect';
 import {
-    connectRoute, pairConnect, type ConnectLink, type MeshFillEndpoint, type Network, type PairTransport
+    connectRoute, pairConnect, controlRoute, issueFillGrant, sendControl, type FillGrant, type ConnectLink, type MeshFillEndpoint, type Network, type PairTransport
 } from '@keewebx/connect-sdk/mesh/provider';
+import { withdrawDelegation, type DelegationPolicy } from './delegation';
 import type { ApprovalHost } from './approval';
 import { KdbxFillSource } from './kdbx';
 import { serveAppFill } from './provider';
@@ -31,6 +32,7 @@ interface Registration {
     readonly lease: ConnectLease;
     readonly source: KdbxFillSource;
     busy: boolean;
+    delegated?: { grant: FillGrant; secret: string };
 }
 
 /** One owner-hosted, explicitly selected, unlocked vault. No storage or sync authority.
@@ -104,6 +106,48 @@ export class ConnectVaultOwner {
         }
     }
 
+    /** Issue a separate, short-lived authorization for one live Member decision.
+     * Only release the signed scope to the trusted clients after Headless acknowledges it.
+     */
+    async delegate(member: ConnectMember, policy: DelegationPolicy, signal: AbortSignal) {
+        const registration = this.registrations.get(member.clientKey);
+        if (!registration || registration.lease.member !== member || registration.busy ||
+            (registration.delegated && Date.now() < registration.delegated.grant.expires)) {
+            throw Error('Connect member unavailable');
+        }
+        const { lease, link } = registration;
+        const { transport, network, identity } = this.host;
+        const { nodeKey, memberKey, vaultId, rosterSignature } = policy.target;
+        const target = Object.freeze({ nodeKey, memberKey, vaultId, rosterSignature });
+        const { nodeSecret, ttlMs } = policy;
+        const active = AbortSignal.any([signal, lease.signal, this.lifetime.signal]);
+        const current = () => {
+            if (active.aborted || !this.database() || !lease.permits(link.clientKey, link.origin)) return false;
+            const { devices } = this.host.directory();
+            return [nodeKey, memberKey].every(key => devices.some(d => d.key === key)) &&
+                policy.authorized(target) === true && !active.aborted;
+        };
+        registration.busy = true;
+        try {
+            await this.revalidate(active);
+            if (!current() || await policy.confirm(member, target, ttlMs, active) !== true) {
+                throw Error('Delegation denied');
+            }
+            await this.revalidate(active);
+            if (!current()) throw Error('Delegation expired');
+            const route = await controlRoute(network, link.networkId, identity.publicKey, nodeKey, nodeSecret);
+            const grant = await issueFillGrant(identity, link, target, ttlMs);
+            const valid = () => current() && Date.now() < grant.expires;
+            await sendControl({ transport, route, identity, signal: active, peerKey: nodeKey, current: valid },
+                { op: 'authorize', grant });
+            if (!valid()) throw Error('Delegation expired');
+            registration.delegated = { grant, secret: nodeSecret };
+            return grant;
+        } finally {
+            registration.busy = false;
+        }
+    }
+
     async serve(member: ConnectMember, signal: AbortSignal): Promise<'sent' | 'denied'> {
         const registration = this.registrations.get(member.clientKey);
         if (!registration || registration.lease.member !== member || registration.busy) {
@@ -137,8 +181,24 @@ export class ConnectVaultOwner {
         }
     }
 
+    /** Direct-only callers retain the synchronous API. Delegated callers must await
+     * the remote acknowledgement and can retry withdrawDelegation if disconnected.
+     */
     revoke(member: ConnectMember) {
+        if (this.registrations.get(member.clientKey)?.delegated) throw Error('Use revokeDelegated');
         return this.members.revoke(member);
+    }
+
+    async revokeDelegated(member: ConnectMember, signal: AbortSignal) {
+        const registration = this.registrations.get(member.clientKey);
+        if (registration?.lease.member !== member || !registration.delegated) throw Error('No delegation');
+        const { grant, secret } = registration.delegated;
+        this.members.revoke(member);
+        const { network, transport, identity } = this.host;
+        await withdrawDelegation({
+            network, transport, identity, signal,
+            current: () => !this.lifetime.signal.aborted && this.members.networkId === grant.networkId
+        }, grant, secret);
     }
 
     readonly close = () => {

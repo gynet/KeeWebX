@@ -42,7 +42,7 @@ export async function serveMemberFill(endpoint: MeshFillEndpoint, input: FillGra
         trusted.networkId === grant.networkId && trusted.ownerKey === grant.ownerKey &&
         trusted.vaultId === grant.vaultId && trusted.rosterSignature === grant.rosterSignature &&
         endpoint.identity.publicKey === grant.memberKey && endpoint.peerKey === grant.nodeKey && stillApproved();
-    await serveRequest({ ...endpoint, current }, 'approve', async (request, signal) => {
+    await serveRequest({ ...endpoint, current }, 'approve', async (request, signal, revalidate) => {
         await verifyRequest(grant, request);
         requestLive = validUntil(request.expires);
         const deadline = AbortSignal.timeout(Math.max(0, Math.min(request.expires, grant.expires) - Date.now()));
@@ -52,6 +52,9 @@ export async function serveMemberFill(endpoint: MeshFillEndpoint, input: FillGra
         // prompting. Denial, cancellation and failed delivery never refund the attempt.
         attempts.consume(grant, Date.now());
         const response = await approve({ origin, id: request.id, peerKey: grant.clientKey }, active);
+        // Headless may have lost its pairing or received a withdrawal while the user decided.
+        // Perform the same round trip on decline so the node cannot infer the user's choice.
+        await revalidate();
         if (response) stillApproved = () => response.current() === true;
         check(!active.aborted && current(), 'expired approval');
         return makeReply(grant, endpoint.identity, origin, request, response ? response.read() : null);
