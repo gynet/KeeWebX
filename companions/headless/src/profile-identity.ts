@@ -66,7 +66,9 @@ async function importKeys(metadata: Buffer, key: Buffer, secret?: Buffer): Promi
     const publicKey = await crypto.subtle.importKey('raw', Buffer.from(data.publicKey, 'hex'), curve, true, ['verify']);
     const der = secret ? decryptKey(key, secret) : key;
     try {
-        const privateKey = await crypto.subtle.importKey('pkcs8', der, curve, false, ['sign']);
+        check(der.buffer instanceof ArrayBuffer, invalid);
+        const bytes = new Uint8Array(der.buffer, der.byteOffset, der.byteLength);
+        const privateKey = await crypto.subtle.importKey('pkcs8', bytes, curve, false, ['sign']);
         return { publicKey, privateKey };
     } finally { der.fill(0); }
 }
