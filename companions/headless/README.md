@@ -268,9 +268,17 @@ to reuse a profile created with a custom path in Beta 1, use
 | `store` | `~/.keewebx-headless-store` | Encrypted snapshots and local history |
 | `kdbxBackups` | `true` | Set to `false` and restart to stop updating standalone files. SQLite history continues and existing files stay in place. |
 | `invitationFile` | Omitted | Also write the first invitation to a new file for import |
+| `connectQuery` | `false` | Experimental live Connect forwarding in prototype builds. Requires a verified roster and a separate signed grant. |
 | `relay` | `true` | Set to `false` to use direct connections only |
 | `stun` | Mesh default | Optional array of STUN URLs for direct connection discovery |
 | `diagnostics` | `true` | Set to `false` to stop writing local diagnostic logs |
+
+The optional [Connect prototype](../../shared/connect#live-member-approval) runs inside the
+Mesh session. It opens no HTTP query endpoint. Headless holds pending authorizations only in
+memory and forwards a signed request to a single designated Member. That Member must be
+online, have the vault unlocked and approve the login. The reply is encrypted for the client.
+Restarting the node or replacing the signed roster drops pending authorizations. Existing
+backup and restore operations work with this option off.
 
 Use separate directories for the profile and the store. The parent directories
 must already exist. Both commands accept `--config <file>`. Relative paths

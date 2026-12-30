@@ -13,7 +13,7 @@ Use the repository's Bun and Node dependencies. Build the database workspace if
 ```sh
 bun run --filter @keewebx/db build
 bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/mesh-approval.test.ts
-bun test --cwd e2e/connect-mesh ./vault.test.ts ./permissions.test.ts
+bun test --cwd e2e/connect-mesh ./vault.test.ts ./permissions.test.ts ./headless.test.ts
 core/ui/node_modules/.bin/tsc -p e2e/connect-mesh
 ```
 
@@ -64,6 +64,12 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
   KDBX access. They attempt unauthorized operations on an authenticated connection, including
   listing, database and backup access, sync and role changes. They count protected-value reads,
   exercise revocation during approval and retry the old admission after the same key rejoins.
+* [The Headless tests](headless.test.ts) create a temporary node profile, signed roster and
+  separate Vault Owner. A native WebRTC run uses local STUN and simulated discovery, exchanges
+  the authorization through separate pairings and disconnects the owner before requesting a
+  login. It inspects the frames arriving at Headless and counts protected KDBX field reads.
+  Ordered in-memory channels cover denial, extra selectors, expired access, unpairing, cancellation
+  and signed withdrawal during approval. The test hosts simulate user decisions.
 * [The Firefox run](firefox.cjs) compares codes, checks the non-exportable client key and reuses
   the paired profile across requests. It exercises consent, refusal, cross-origin form actions,
   navigation, input replacement, account substitution, entry edits, revocation, lock and a change
@@ -76,4 +82,4 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
 The browser, manager, installed script, companion and provider must be trusted. A signature
 authenticates a peer key. It cannot attest to an active tab. Scripts on the receiving website can
 read filled values, and revocation cannot recall a delivered password. The lab does not test
-real credentials, external relays, separate physical devices, other managers or Headless serving.
+real credentials, external relays, separate physical devices, other managers or the delegated route in Firefox.

@@ -47,9 +47,24 @@ experiment.
    and origin. The client stays outside the sync device roster. Its only permission is `fill`.
    It cannot list entries, download a database or backup, sync, or admit other devices.
 
-The owner must be online with the selected vault unlocked. Revoking a member cancels its pending
-requests. Locking the vault or closing the provider ends all grants in that session. The companion
-may still have a profile, but it must pair again. Headless serving and offline fill are unsupported.
+Direct fills require the owner to be online with the selected vault unlocked. Locking that
+vault or closing the provider ends the direct session. Pair again for a fresh direct grant.
+
+### Let a trusted Member approve while the owner is offline
+
+The prototype also supports [one delegated fill](../../shared/connect#live-member-approval).
+While online, the owner selects one paired client, site, vault, forwarding node and Member.
+Both the client and the Member must be reachable during this setup. The owner can then go
+offline. Each authorization lasts at most 15 minutes and allows one attempt.
+
+The [Member](app/mesh/member.ts) needs the selected database unlocked, current read and
+forward permissions from its Vault Owner, and explicit local permission to serve this request.
+The Member reviews the site and account and approves or denies the request. The client gets
+one login only after approval. If no eligible Member responds, the request ends. Headless
+cannot unlock the database, answer from backups or save a password for the next request.
+
+The local WebRTC test exercises this route through the App and companion APIs. The Firefox
+demo below still uses direct owner approval. The shipped App has no delegation settings yet.
 
 ### Approve each fill
 

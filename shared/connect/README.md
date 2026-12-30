@@ -8,8 +8,9 @@ adapters. The Mesh prototype and the released legacy transport have separate pub
 | --- | --- | --- |
 | `/legacy/contract` | App and legacy clients | Type-only wire envelopes. Existing numeric and string error codes remain readable. |
 | `/legacy` | Browser extension and classic userscript | Existing encrypted protocol, transport and runtime interfaces, conversion helpers |
-| `/mesh/client` | Trusted companion | `joinConnect` creates a site-specific profile, `openConnectClient` checks it, and `requestMeshFill` requests one fill |
-| `/mesh/provider` | App | `pairConnect` pairs peers, `connectRoute` derives their private route, and `serveMeshFill` runs one approval exchange |
+| `/mesh/client` | Trusted companion | `joinConnect` creates a site-specific profile, `openConnectClient` checks it, and `requestMeshFill` or `requestMemberFill` requests one fill |
+| `/mesh/provider` | App | `pairConnect` pairs peers, `connectRoute` derives their private route, and `serveMeshFill` or `serveMemberFill` runs one approval exchange |
+| `/mesh/headless` | Opt-in node | Check the signed scope, forward one request and verify the encrypted response |
 
 ## Legacy compatibility
 
@@ -34,8 +35,8 @@ secret. Compare the codes and require explicit consent on both sides within two 
 Pairing establishes a private link. The [Mesh membership layer](../mesh/src/connect.ts) separately
 checks the owner and signs a session-specific `connect` membership with only the `fill` permission.
 The issuer prepares the grant before sending its saved receipt and rolls it back if the exchange
-fails. The owner keeps the grant in memory and binds it to one selected unlocked vault. A signed
-record or a saved client profile cannot restore a revoked grant. The host must invalidate grants
+fails. The owner keeps the direct grant in memory and binds it to one selected unlocked vault. A signed
+record or a saved client profile cannot restore a revoked grant. The host must invalidate direct grants
 on lock, profile change or provider shutdown. Pair again to obtain a new grant.
 
 Keep the resulting `ConnectProfile` on the trusted companion origin. It contains key handles and
@@ -45,7 +46,7 @@ a dedicated route from the link secret, network, both keys, admission ID and ori
 use the same grant with a new signed session each time. No device roster, sync, vault or backup
 access follows from the pairing.
 
-### One fill per session
+### Direct approval
 
 The `connect.fill.v2` session binds the pinned client and provider keys to their respective roles.
 The provider enforces the site grant even if a client skips its local checks. A valid signature
@@ -68,6 +69,43 @@ Pass an `AbortSignal` for lock, revocation or navigation. A generation check mus
 an invalidated session, including after unlock. Invalid operations, timeouts and interrupted
 sessions reject the request. A failed session needs a fresh user action. There is no implicit
 discovery retry, background polling or permission inheritance from sync.
+
+### Live Member approval
+
+This opt-in path uses a separate, single-use grant. The trusted hosts must supply their
+existing pairings, an independently selected vault and local authorization checks.
+
+1. During enrollment, the companion calls `receiveClientGrant`. The designated Member calls
+   `receiveMemberGrant` with locally pinned network, roster, vault, node, origin and client policy.
+   The owner calls `ConnectVaultOwner.delegate` after confirming the selection. It sends a signed
+   scope to Headless over the owner control channel, then to the Member and finally the client
+   through their own authenticated Mesh pairings. Each receiver verifies the scope. No pairing
+   secret is shared between the three recipients. Finish setup before disconnecting the owner.
+2. The trusted companion provisions `{ mode: 'member', network, profile, grant }` internally.
+   `requestMemberFill` checks the paired origin and signs a request with a disposable response
+   public key. The maximum request lifetime is 60 seconds, bounded by the grant expiry. The
+   browser handoff can expire sooner. No direct or legacy fallback follows a denial.
+3. With `connectQuery` enabled, Headless checks the pinned owner, signed roster, node and Member
+   introductions. It accepts only a single authenticated request for a pending grant. The
+   designated browser listens with `serveUnlockedMember`. Its host must pin the Vault Owner
+   independently, provide a current verified membership with both `read` and `forward`, verify
+   local consent and recheck persistent permissions. Abort on lock, role or profile change.
+4. After the live decision the Member checks the node again over the signed session and
+   rechecks the pinned entry before reading a password. The Member signs and seals a padded
+   login or denial for this request. Headless and the client check the signature, length,
+   expiry and exact fields. Only the requesting companion holds the disposable private key.
+   Headless sees routing keys, timing, an opaque vault ID, a salted site digest and padded
+   response lengths. A guessed origin can be checked against the digest.
+5. A grant expires in at most 15 minutes. Approval, denial or an interrupted accepted request
+   consumes it. The owner can leave after setup. Use `revokeDelegated` for a live registration,
+   or `withdrawDelegation` after reconnect with the original pairing and grant. Await a node
+   receipt before reporting withdrawal. A disconnected device cannot act on an unseen
+   revocation. No new fill can recover a previous login from Headless.
+
+The Member also rejects reused grants in its current JS instance. This extra replay guard
+does not span reloads or tabs. Headless keeps its pending and consumed IDs in memory, drops
+all pending work on roster changes or restart and requires a new signed control exchange.
+An owner must authorize the next attempt. Existing backups never count as fill consent.
 
 Run `bun run --filter @keewebx/connect-sdk test` from the repository root. See the
 [local synthetic browser exercise](../../e2e/connect-mesh) for an isolated example.
