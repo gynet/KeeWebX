@@ -57,6 +57,8 @@ function downloadablePacks() {
     ];
 }
 const browserConnections = process.env.KEEWEBX_NEW_EXTENSION !== '0';
+const connectMeshBeta = browserConnections && process.env.KEEWEBX_DEVICE_SYNC !== '0' &&
+    process.env.KEEWEBX_CONNECT_MESH_BETA === '1';
 const offlineEnabled = !process.env.KEEWEBX_STORAGE_NAMESPACE;
 const bridgeDir = path.resolve(rootDir, '../../extensions/connect/bridge');
 const vaultDir = path.join(rootDir, '../vault');
@@ -70,6 +72,43 @@ const gitSha = process.env.GITHUB_SHA || process.env.GIT_SHA || (() => {
     catch { return 'unknown'; }
 })();
 const buildTime = new Date().toISOString();
+
+/** Standalone assets, never part of the app entry or offline shell.
+ * @param {import("webpack").Compilation} compilation */
+function emitConnectMeshBeta(compilation) {
+    const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'keewebx-connect-beta-'));
+    try {
+        require('node:child_process').execFileSync('bun', ['scripts/connect-beta/build.ts', temp], {
+            cwd: path.resolve(rootDir, '../..')
+        });
+        const installers = fs.readdirSync(temp).filter(name =>
+            /^keewebx-connect-mesh-\d+\.\d+\.\d+-beta\.\d+\.user\.js$/.test(name));
+        if (installers.length !== 1) throw new Error('Expected a single Connect Mesh Beta installer');
+        // Preserve the inline CSP hashes and the userscript metadata byte for byte.
+        for (const [file, asset] of [
+            ['connect/demo.html', 'connect/demo.html'],
+            [installers[0], 'connect/keewebx-connect-mesh.user.js']
+        ]) {
+            const bytes = fs.readFileSync(path.join(temp, file));
+            compilation.emitAsset(asset, new webpack.sources.RawSource(bytes), { minimized: true });
+        }
+        // Cloudflare serves these two files directly. A frame policy cannot be set in HTML.
+        if (!compilation.getAsset('_headers')) {
+            compilation.emitAsset('_headers', new webpack.sources.RawSource(`/connect/demo.html
+  Cache-Control: no-store, no-transform
+  Content-Security-Policy: frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+/connect/keewebx-connect-mesh.user.js
+  Cache-Control: no-store, no-transform
+  X-Content-Type-Options: nosniff
+`));
+        }
+    } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+    }
+}
 
 /**
  * @param {unknown} env
@@ -173,8 +212,7 @@ module.exports = (env, argv) => {
             new webpack.DefinePlugin({
                 __KW_STORAGE_NAMESPACE__: JSON.stringify(process.env.KEEWEBX_STORAGE_NAMESPACE || ''),
                 __KW_NEW_EXTENSION__: browserConnections,
-                __KW_CONNECT_MESH_BETA__: browserConnections && process.env.KEEWEBX_DEVICE_SYNC !== '0' &&
-                    process.env.KEEWEBX_CONNECT_MESH_BETA === '1',
+                __KW_CONNECT_MESH_BETA__: connectMeshBeta,
                 __KW_DEVICE_SYNC__: process.env.KEEWEBX_DEVICE_SYNC !== '0',
                 __KW_BACKUP_HISTORY_PREVIEW__: process.env.KEEWEBX_BACKUP_HISTORY_PREVIEW === '1' || !!historyPreview,
                 __KW_BACKUP_HISTORY_PREVIEW_UNTIL__: JSON.stringify(historyPreviewUntil),
@@ -246,6 +284,7 @@ module.exports = (env, argv) => {
                 compiler.hooks.thisCompilation.tap('ConnectInstaller', compilation => {
                     compilation.hooks.processAssets.tap({ name: 'ConnectInstaller', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
                         compilation.emitAsset('connect-port/keewebx-connect.user.js', new webpack.sources.RawSource(connectInstaller), { minimized: true });
+                        if (connectMeshBeta) emitConnectMeshBeta(compilation);
                     });
                 });
             } },

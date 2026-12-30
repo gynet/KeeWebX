@@ -1,4 +1,5 @@
-import { assertTargets, fill, targets, type Targets } from '../../autofill';
+import { safeForm, writeLogin } from './safe-form';
+import { targets, type Targets } from '../../autofill';
 import { accepted, attach, cancel, companion, filled, liveTicket, login, pinned, ready, timeoutMs } from '../../mesh/handoff';
 
 declare const GM_info: { injectInto?: string };
@@ -52,22 +53,6 @@ function receiveTicket() {
     else window.addEventListener('load', announce, { once: true, signal });
 }
 
-function safeForm(target: Targets, user = '', password = '') {
-    assertTargets(target);
-    const form = target.userForm;
-    if (window !== window.top || location.href !== login + '/' || !target.user || !target.password ||
-        target.user.value !== user || target.password.value !== password || !form || form !== target.passwordForm ||
-        form.action !== login + '/' || form.method !== 'post' || (form.target !== '' && form.target !== '_self') ||
-        document.querySelector('base[target]')) throw Error('Login form changed');
-    // A submitter can override the form even outside it via form="...".
-    // HTMLFormElement.elements notably omits input[type=image].
-    for (const control of document.querySelectorAll('[formaction],[formmethod],[formtarget],[formenctype]')) {
-        if ((control instanceof HTMLButtonElement || control instanceof HTMLInputElement) && control.form === form) {
-            throw Error('Submit destination changed');
-        }
-    }
-}
-
 type Controls = { button: HTMLButtonElement; status: HTMLElement };
 const changed = 'Check the login form. Use an empty username and password and stay on this page.';
 const ended = 'Request ended. Check pairing and approval, then try again.';
@@ -99,7 +84,7 @@ class FillAttempt {
     async start() {
         const { signal } = this.lifetime;
         try {
-            safeForm(this.target);
+            safeForm(this.target, login + '/');
             this.controls.button.textContent = 'Cancel request';
             this.controls.status.textContent = 'Waiting for approval. Keep the login form empty.';
             window.addEventListener('pagehide', this.cancel, { signal });
@@ -145,34 +130,15 @@ class FillAttempt {
             performance.now() >= this.maxTime || !this.popup || this.popup.closed || !this.controls.button.isConnected) {
             throw Error('Expired request');
         }
-        safeForm(this.target, user, password);
+        safeForm(this.target, login + '/', user, password);
     }
 
     private apply(data: unknown) {
-        const result = data as { username?: unknown; password?: unknown } | null;
-        if (!this.sent || !result || typeof result.username !== 'string' || typeof result.password !== 'string' ||
-            result.username.length > 2048 || !result.password.length || result.password.length > 8192 ||
-            /[\r\n]/.test(result.username) || /[\r\n]/.test(result.password) ||
-            Object.keys(result).length !== 2) return this.finish(ended);
-        let writes = 0;
+        if (!this.sent) return this.finish(ended);
         try {
-            const user = result.username;
-            fill(this.target, { user, password: result.password }, () => {
-                // Input/change handlers can synchronously change the account,
-                // action, target, submitter or either field between writes.
-                this.check(writes === 0 ? '' : user);
-                writes++;
-            });
-            this.check(user, result.password);
+            writeLogin(this.target, data, (user, password) => this.check(user, password));
             this.finish('Check the login details. KeeWebX has not submitted the form.', 'filled');
-        } catch {
-            // Undo only our unchanged writes. Never clear a replacement
-            // field or an account the user or site has since entered.
-            const { user, password } = this.target;
-            if (writes === 2 && password?.value === result.password) password.value = '';
-            if (writes && user?.value === result.username) user.value = '';
-            this.finish(changed);
-        }
+        } catch { this.finish(changed); }
     }
 
     private finish(message: string, outcome: 'failed' | 'filled' | 'cancelled' = 'failed') {
@@ -216,7 +182,7 @@ function install() {
         if (location.href !== login + '/') return;
         try {
             const target = targets();
-            safeForm(target);
+            safeForm(target, login + '/');
             pending = new FillAttempt(target, { button, status }, () => { pending = undefined; });
             void pending.start();
         } catch {

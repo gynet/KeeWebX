@@ -1,49 +1,31 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { betaCompanion, betaLogin, betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
+import { betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { page } from './pages';
-
-const installerName = `keewebx-connect-mesh-${betaVersion}.user.js`;
 
 async function clientBundle() {
     const result = await Bun.build({
         entrypoints: [join(import.meta.dir, 'client.ts')],
-        target: 'browser', format: 'iife', minify: true,
-        define: {
-            __CONNECT_LAB_LOGIN__: JSON.stringify(betaLogin),
-            __CONNECT_LAB_COMPANION__: JSON.stringify(betaCompanion)
-        }
+        target: 'browser', format: 'iife', minify: true
     });
     if (!result.success || result.outputs.length !== 1) {
-        throw new AggregateError(result.logs, 'Cannot build the Connect companion');
+        throw new AggregateError(result.logs, 'Cannot build the Connect demo');
     }
-    return result.outputs[0].text();
+    const code = await result.outputs[0].text();
+    // Escape only script end tags. A vendor diagnostic contains a literal
+    // "</styles.css>" which has no effect in an HTML script element.
+    return inline(code).replace(/<\/(?=script)/gi, '<\\/');
 }
 
-function policy(companion: boolean) {
-    return [
-        "default-src 'none'", "base-uri 'none'", "form-action 'none'", "style-src 'self'", "img-src 'self'",
-        companion ? "script-src 'self'" : "script-src 'none'",
-        companion ? 'connect-src ' + defaultDiscoveryRelays().join(' ') : "connect-src 'none'"
-    ].join('; ');
+// Inline only local build artifacts. HTML parsers normalize line endings before
+// checking CSP, so hash the exact normalized text inside each element.
+function inline(text: string) {
+    return text.replace(/\r\n?/g, '\n');
 }
 
-// frame-ancestors requires an actual response header. Both origins must retain
-// their cross-origin opener for the isolated, one-use MessagePort handoff.
-function headers(csp: string) {
-    return `/*
-  Content-Security-Policy: ${csp}; frame-ancestors 'none'
-  Cross-Origin-Opener-Policy: unsafe-none
-  Cross-Origin-Resource-Policy: same-origin
-  Cache-Control: no-store
-  Referrer-Policy: no-referrer
-  X-Content-Type-Options: nosniff
-  X-Frame-Options: DENY
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
-`;
-}
+const hash = (text: string) => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'";
 
 export async function buildBeta(directory: string) {
     if (!directory?.trim()) throw Error('Usage: bun run scripts/connect-beta/build.ts <output-directory>');
@@ -53,27 +35,18 @@ export async function buildBeta(directory: string) {
         throw Error('Choose an empty output directory for the Connect Beta package.');
     }
     const [script, installer, styles, icon] = await Promise.all([
-        clientBundle(), buildInstaller(), Bun.file(join(import.meta.dir, 'styles.css')).text(),
-        Bun.file(join(import.meta.dir, 'icon.svg')).text()
+        clientBundle(), buildInstaller(), Bun.file(join(import.meta.dir, 'styles.css')).text().then(inline),
+        Bun.file(join(import.meta.dir, 'icon.svg')).arrayBuffer()
     ]);
-    const integrity = 'sha384-' + createHash('sha384').update(script).digest('base64');
-    const write = (path: string, content: string) => writeFile(join(output, path), content, { flag: 'wx' });
-    await mkdir(join(output, 'sites'));
-    for (const site of ['login', 'companion'] as const) {
-        const root = 'sites/' + site;
-        const csp = policy(site === 'companion');
-        await mkdir(join(output, root));
-        await write(root + '/_headers', headers(csp));
-        await write(root + '/styles.css', styles);
-        await write(root + '/icon.svg', icon);
-        await write(root + '/index.html', page(site, csp, integrity));
-        if (site === 'companion') {
-            // Serve join.html as /join. A redirect to /join/ invalidates the pin.
-            await write(root + '/join.html', page('join', csp, integrity));
-            await write(root + '/client.js', script);
-        }
-    }
-    await write(installerName, installer);
+    if (/<\/style/i.test(styles)) throw Error('Unexpected HTML terminator in demo stylesheet');
+    const policy = [
+        "default-src 'none'", "base-uri 'none'", "form-action 'none'", 'img-src data:',
+        'style-src ' + hash(styles), 'script-src ' + hash(script), 'connect-src ' + defaultDiscoveryRelays().join(' ')
+    ].join('; ');
+    const html = page(policy, script, styles, 'data:image/svg+xml;base64,' + Buffer.from(icon).toString('base64'));
+    await mkdir(join(output, 'connect'));
+    await writeFile(join(output, 'connect/demo.html'), html, { flag: 'wx' });
+    await writeFile(join(output, `keewebx-connect-mesh-${betaVersion}.user.js`), installer, { flag: 'wx' });
 }
 
 if (import.meta.main) {

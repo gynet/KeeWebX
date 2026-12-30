@@ -4,14 +4,15 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { betaCompanion, betaLogin, betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
+import { betaDemo, betaOrigin, betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { buildBeta } from './build';
+import { betaDemo as appDemo } from '../../extensions/connect/app/mesh/beta';
 
 let temp: string;
 let output: string;
+let html: string;
 const installer = `keewebx-connect-mesh-${betaVersion}.user.js`;
-const read = (file: string) => Bun.file(join(output, file)).text();
 
 beforeAll(async () => {
     temp = await mkdtemp(join(tmpdir(), 'connect-beta-'));
@@ -19,25 +20,27 @@ beforeAll(async () => {
     // Exercise the actual CLI in a clean Bun process, including the browser
     // resolver for nested workspace dependencies.
     execFileSync(process.execPath, ['run', join(import.meta.dir, 'build.ts'), output]);
+    html = await Bun.file(join(output, 'connect/demo.html')).text();
 }, 30_000);
 afterAll(async () => { if (temp) await rm(temp, { recursive: true, force: true }); });
 
-test('only the pinned userscript and two independent site roots ship', async () => {
+test('the package contains only the single-page demo and the exact-URL installer', async () => {
     expect(await readdir(temp)).toEqual(['package']);
-    expect((await readdir(output)).sort()).toEqual([installer, 'sites']);
-    expect((await readdir(join(output, 'sites'))).sort()).toEqual(['companion', 'login']);
-    expect((await readdir(join(output, 'sites/login'))).sort())
-        .toEqual(['_headers', 'icon.svg', 'index.html', 'styles.css']);
-    expect((await readdir(join(output, 'sites/companion'))).sort())
-        .toEqual(['_headers', 'client.js', 'icon.svg', 'index.html', 'join.html', 'styles.css']);
-    const script = await read(installer);
+    expect((await readdir(output)).sort()).toEqual(['connect', installer]);
+    expect(await readdir(join(output, 'connect'))).toEqual(['demo.html']);
+    expect(betaOrigin).toBe('https://beta.keewebx.app');
+    expect(betaDemo).toBe(betaOrigin + '/connect/demo.html');
+    expect(betaDemo).toBe(appDemo);
+    const script = await Bun.file(join(output, installer)).text();
     expect(script).toBe(await buildInstaller());
-    expect(script.match(/^\/\/ @match\s+.*$/gm)?.map(line => line.split(/\s+/).at(-1)))
-        .toEqual([betaLogin + '/', betaCompanion + '/']);
-    expect(script).not.toMatch(/\.keewebx\.test|unsafeWindow|indexedDB|connect\.fill\.v2/);
+    expect(script.match(/^\/\/ @match\s+.*$/gm)?.map(line => line.split(/\s+/).at(-1))).toEqual([betaDemo]);
+    const grants = [...script.matchAll(/^\/\/ @grant\s+(\S+)/gm)].map(match => match[1]);
+    expect(grants.filter(name => name !== 'GM_info')).toEqual([]);
+    expect(script).not.toMatch(/\.keewebx\.test|unsafeWindow|indexedDB|connect\.fill\.v2|GM\.(get|set|delete)Value/);
+    expect(html + script).not.toMatch(/(?:login|connect)-beta\.keewebx\.app|__CONNECT_LAB_/);
 });
 
-test('a nonempty directory or symlink cannot overwrite an existing build', async () => {
+test('an existing package or symlink cannot be overwritten', async () => {
     const path = join(temp, 'redirect');
     await symlink(output, path, 'dir');
     try {
@@ -49,53 +52,52 @@ test('a nonempty directory or symlink cannot overwrite an existing build', async
     await expect(buildBeta('')).rejects.toThrow('Usage');
 });
 
-test('the login page has no script or submit button and only two empty fields', async () => {
-    const page = await read('sites/login/index.html');
-    expect(page).toContain('Use synthetic data only');
-    expect(page).toContain('<form action="/" method="post"');
-    expect(page.match(/<input /g)).toHaveLength(2);
-    expect(page).toContain('type="password"');
-    expect(page).toContain(`href="${betaCompanion}/join" target="_blank" rel="noopener noreferrer"`);
-    expect(page).not.toMatch(/<script|<button|value=|on\w+=["']javascript:|formtarget=|formaction=/i);
+test('the demo has no remote assets and authorizes only the exact inline script and style', () => {
+    const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+    const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/gi)];
+    expect(scripts).toHaveLength(1);
+    expect(styles).toHaveLength(1);
+    expect(html.match(/<script\b/gi)).toHaveLength(1);
+    expect(html).toContain('<meta name="referrer" content="no-referrer">');
+    const hash = (text: string) => createHash('sha256').update(text).digest('base64');
+    expect(policy?.split('; ').sort()).toEqual([
+        "default-src 'none'", "base-uri 'none'", "form-action 'none'", 'img-src data:',
+        `style-src 'sha256-${hash(styles[0][1])}'`, `script-src 'sha256-${hash(scripts[0][1])}'`,
+        'connect-src ' + defaultDiscoveryRelays().join(' ')
+    ].sort());
+    expect(styles[0][1]).not.toMatch(/@import|url\(|@font-face/i);
+    const markup = html.replace(/<script>[\s\S]*?<\/script>/gi, '');
+    expect(markup).not.toMatch(/(?:src|href)="(?!data:image\/svg\+xml;base64,|\/connect\/keewebx-connect-mesh\.user\.js")|\son\w+=|\sstyle=/i);
+    expect(scripts[0][1]).not.toMatch(/turns?:[a-z0-9.-]+:\d+|demo-only-123|KdbxFillSource|openDemoVault|sourceMappingURL=/i);
 });
 
-test('only the companion loads the pinned local client and it supports explicit comparison, cancellation and removal', async () => {
-    const client = await read('sites/companion/client.js');
-    const integrity = createHash('sha384').update(client).digest('base64');
-    expect(client).toContain(betaCompanion);
-    expect(client).toContain(betaLogin);
-    expect(client).toContain('stun:stun.l.google.com:19302');
-    expect(client).toContain('stun:stun.cloudflare.com:3478');
-    expect(client).not.toMatch(/turns?:[a-z0-9.-]+:\d+|demo-only-123|KdbxFillSource|openDemoVault|sourceMappingURL=/i);
-    for (const name of ['join', 'index']) {
-        const page = await read('sites/companion/' + name + '.html');
-        expect(page).toContain('Use synthetic data only');
-        expect(page).toContain(betaLogin);
-        expect(page.match(/<script .*?><\/script>/g))
-            .toEqual([`<script defer src="/client.js" integrity="sha384-${integrity}"></script>`]);
-        const ids = name === 'join' ? ['join', 'compare', 'matches', 'reject', 'forget', 'receive'] : ['cancel'];
-        for (const id of ids) expect(page).toContain(`id="${id}"`);
-        if (name === 'join') {
-            expect(page).toContain('id="receive" hidden');
-            expect(page).toContain('id="compare" hidden');
-            expect(page).toContain('autocomplete="off"');
-        }
-    }
+test('the invitation, comparison and reset controls are independent of the test form', () => {
+    const body = html.split('<script>')[0];
+    expect(body).toContain('Use synthetic data only');
+    expect(body).toContain(`<bdi id="site">${betaDemo}</bdi>`);
+    expect(body).toContain('<p id="missing"><a href="/connect/keewebx-connect-mesh.user.js" target="_blank" rel="noopener noreferrer">Install the test userscript</a>');
+    expect(body).toContain('<output id="output"');
+    expect(body).toContain('id="reset"');
+    const pair = body.match(/<section id="pair">([\s\S]*?)<\/section>/)?.[1];
+    expect(pair).toContain('<textarea id="invitation"');
+    expect(pair).toContain('id="join"');
+    const compare = body.match(/<section id="compare" hidden>([\s\S]*?)<\/section>/)?.[1];
+    expect(compare).toContain('<code></code>');
+    expect(compare).toContain('id="matches"');
+    expect(compare).toContain('id="reject"');
+    expect(body.match(/<a\b/gi)).toHaveLength(1);
+    expect(body).not.toMatch(/companion/i);
 });
 
-test('policy is closed by default and both origins allow only the necessary popup handoff', async () => {
-    for (const site of ['login', 'companion']) {
-        const headers = await read('sites/' + site + '/_headers');
-        const page = await read('sites/' + site + '/index.html');
-        const csp = page.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];
-        expect(headers).toContain(`Content-Security-Policy: ${csp}; frame-ancestors 'none'`);
-        expect(headers).toContain('Cross-Origin-Opener-Policy: unsafe-none');
-        expect(headers).toContain('Cache-Control: no-store');
-        expect(headers).toContain('Referrer-Policy: no-referrer');
-        expect(csp).toContain("default-src 'none'");
-        expect(csp).toContain("form-action 'none'");
-        expect(csp).not.toMatch(/unsafe-inline|unsafe-eval|\*/);
-        expect(csp?.split('; ').find(value => value.startsWith('connect-src'))).toBe(site === 'login'
-            ? "connect-src 'none'" : 'connect-src ' + defaultDiscoveryRelays().join(' '));
-    }
+test('exactly two empty fields are hidden until pairing and the fill button cannot submit', () => {
+    const body = html.split('<script>')[0];
+    const login = body.match(/<section id="login" hidden>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(body.match(/<form /g)).toHaveLength(1);
+    expect(body.match(/<input /g)).toHaveLength(2);
+    const form = login.match(/<form method="post" action="\/connect\/demo.html" autocomplete="off">([\s\S]*?)<\/form>/)?.[1];
+    expect(form).toContain('id="username" type="text" autocomplete="off"');
+    expect(form).toContain('id="password" type="password" autocomplete="off"');
+    expect(form).not.toMatch(/<button|value=|formtarget=|formaction=|name=|type="submit"/i);
+    expect(login).toContain('<button type="button" id="fill" disabled>Fill test login</button>');
 });

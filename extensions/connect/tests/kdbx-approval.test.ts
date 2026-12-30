@@ -85,6 +85,32 @@ test('only the canonical granted origin and an explicit, matching primary HTTPS 
     expect(() => new KdbxFillSource(() => undefined, url)).toThrow();
 });
 
+test('the hosted Beta demo never selects another KeeWebX login, even on the same origin', () => {
+    const origin = 'https://beta.keewebx.app';
+    const demo = origin + '/connect/demo.html';
+    const { db, group, entry, password } = fixture();
+    const source = new KdbxFillSource(() => db, origin);
+    entry.fields.set('URL 2', demo);
+    password.getBinary = () => { throw Error('Unexpected KeeWebX login read'); };
+    for (const other of [origin, origin + '/', origin + '/app', origin + '/connect/demo', demo + '/',
+        demo + '?next=app', demo + '#login', origin + '/connect/./demo.html', origin + '/connect/%64emo.html',
+        origin + ':443/connect/demo.html', origin + ':8443/connect/demo.html', 'http://beta.keewebx.app/connect/demo.html',
+        'https://BETA.keewebx.app/connect/demo.html', 'https://user@beta.keewebx.app/connect/demo.html',
+        'https://keewebx.app/connect/demo.html', 'https://sub.beta.keewebx.app/connect/demo.html']) {
+        entry.fields.set('URL', other);
+        expect(source.select(origin), other).toBeUndefined();
+    }
+    entry.fields.set('URL', origin + '/app');
+    const allowed = db.createEntry(group);
+    allowed.fields.set('URL', demo);
+    allowed.fields.set('UserName', 'test');
+    allowed.fields.set('Password', ProtectedValue.fromString('synthetic'));
+    const pin = source.select(origin)!;
+    expect(source.read(pin)).toEqual({ username: 'test', password: 'synthetic' });
+    allowed.fields.set('URL', origin + '/app');
+    expect(() => source.read(pin)).toThrow('Entry unavailable');
+});
+
 test('protected metadata, unprotected secrets and references are unavailable without any secret read', () => {
     for (const field of ['UserName', 'URL']) {
         const { entry, source } = fixture();

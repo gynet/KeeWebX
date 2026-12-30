@@ -5,12 +5,11 @@ import type { FileModel } from 'models/file-model';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
 import { receiveMemberGrant, approvalRoute } from '@keewebx/connect-sdk/mesh/provider';
+import { betaOrigin as site, betaDemo as enrollment } from './beta';
 import { ConnectVaultOwner } from './owner';
 import { serveUnlockedMember } from './member';
 import { requireConnectMesh, type ConnectMeshAccess } from '../mesh-dependency';
 
-const site = 'https://login-beta.keewebx.app';
-const enrollment = 'https://connect-beta.keewebx.app/join';
 const ttlMs = 120_000;
 type Peer = ConnectVaultBinding['nodes'][number];
 type Client = Awaited<ReturnType<ConnectVaultOwner['invite']>>;
@@ -76,7 +75,7 @@ export class ConnectApprovalSession {
                 status: t('Choose one Headless node and one trusted Member. Compare both codes before pairing.'),
                 action: 'invite', nodes: host.nodes, members: host.members
             } : {
-                status: t('Choose the same Headless node as the owner. You will review the account before sharing.'),
+                status: t('Choose the same Headless node as the owner and select “Receive one request”. You will review the account before sharing.'),
                 action: 'receive', nodes: host.nodes
             });
         } catch {
@@ -128,10 +127,10 @@ export class ConnectApprovalSession {
                     confirm: async () => false
                 });
                 this.client = await owner.invite(site, {
-                    invite: invitation => this.show({ status: t('Paste this private invitation into the companion. Keep it out of logs.'), invitation }),
+                    invite: invitation => this.show({ status: t('Paste this private invitation into Connect. Keep it out of logs.'), invitation }),
                     confirm: (code, active) => this.decide(t('Do both devices show this code for the same site?'), code, active)
                 }, signal);
-                this.show({ status: t('Start receiving on the Member and companion first. Authorize one attempt for two minutes.'),
+                this.show({ status: t('The browser now waits for approval automatically. Once the Member selects “Receive one request”, choose “Authorize one attempt”. The authorization lasts two minutes.'),
                     action: 'authorize' });
             } else if (action === 'authorize') {
                 if (!this.client || this.client.origin !== site) throw Error('Wrong client');
@@ -238,6 +237,7 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
     }, [signal]);
     if (!signal || signal.aborted || !sync.openConnect) return null;
     const { action, prompt, selection } = view ?? {};
+    const demoUrl = <p>{t('URL')} · <bdi dir="ltr" style={{ overflowWrap: 'anywhere' }}>{enrollment}</bdi></p>;
     const buttons = {
         invite: t('Invite browser'), authorize: t('Authorize one attempt'),
         receive: t('Receive one request'), withdraw: t('Revoke on Headless')
@@ -253,7 +253,10 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
     return <section class="app-preferences">
         <h3 class="group-title">{t('One-time fill via Headless (Beta)')}</h3>
         <p>{t('Use synthetic data only. The website can read the filled login. No backup or vault access is granted to the script.')}</p>
-        <p><bdi>{site}</bdi> · <a href={enrollment} target="_blank" rel="noopener noreferrer">{t('Open companion')}</a></p>
+        <p>
+            <a href={enrollment} target="_blank" rel="noopener noreferrer">{t('Open Connect')}</a>
+        </p>
+        {!prompt && demoUrl}
         {!view ? <>
             <label class="vault-form__field">{t('Database')}
                 <select class="input" onChange={e => chooseFile(files.find(f => f.id === e.currentTarget.value))} value={file?.id ?? ''}>
@@ -278,6 +281,7 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
             {view.invitation && <textarea aria-label={t('Invitation')} readOnly value={view.invitation} autoComplete="off" />}
             {view.expires && <p><time>{new Date(view.expires).toLocaleTimeString()}</time></p>}
             {prompt && <div role="group" aria-label={prompt.label}>
+                {demoUrl}
                 <p><bdi>{prompt.value}</bdi></p>
                 <button type="button" class="pill" onClick={() => prompt.answer(false)}>{t('Deny')}</button>
                 <button type="button" class="pill" onClick={event => {

@@ -1,17 +1,17 @@
-// Independent from the Legacy installer. Only these two public test origins or
-// the isolated HTTPS loopback pair can be compiled into this preview.
-export const betaLogin = 'https://login-beta.keewebx.app';
-export const betaCompanion = 'https://connect-beta.keewebx.app';
-export const betaVersion = '0.1.0-beta.1';
+import { betaDemo } from './demo-contract';
+export { betaDemo, betaOrigin } from './demo-contract';
+export const betaVersion = '0.1.0-beta.2';
 
-export async function buildInstaller(site = betaLogin, client = betaCompanion): Promise<string> {
-    const port = /^https:\/\/login\.keewebx\.test:([1-9]\d{0,4})$/.exec(site)?.[1];
-    const local = port && Number(port) <= 65535 && String(Number(port)) === port &&
-        site === new URL(site).origin && client === 'https://client.keewebx.test:' + port;
-    if (!local && (site !== betaLogin || client !== betaCompanion)) throw Error('Unapproved installer scope');
+// An exact URL for the public preview. Only our disposable cross-origin
+// Firefox lab can build a second variant that uses manager storage.
+export async function buildInstaller(site?: string, client?: string): Promise<string> {
+    const port = site && /^https:\/\/login\.keewebx\.test:([1-9]\d{0,4})$/.exec(site)?.[1];
+    const local = port && Number(port) <= 65535 && site === new URL(site!).origin &&
+        client === 'https://client.keewebx.test:' + port;
+    if (!local && (site !== undefined || client !== undefined)) throw Error('Unapproved installer scope');
     const result = await Bun.build({
-        entrypoints: [import.meta.dir + '/index.ts'], target: 'browser', format: 'iife',
-        define: { __CONNECT_LAB_LOGIN__: JSON.stringify(site), __CONNECT_LAB_COMPANION__: JSON.stringify(client) }
+        entrypoints: [import.meta.dir + (local ? '/index.ts' : '/demo.ts')], target: 'browser', format: 'iife',
+        define: local ? { __CONNECT_LAB_LOGIN__: JSON.stringify(site), __CONNECT_LAB_COMPANION__: JSON.stringify(client) } : {}
     });
     if (!result.success || result.outputs.length !== 1) throw Error('Cannot build the restricted installer');
     const script = await result.outputs[0].text();
@@ -20,17 +20,16 @@ export async function buildInstaller(site = betaLogin, client = betaCompanion): 
     }
     return `// ==UserScript==
 // @name         KeeWebX Connect Mesh Beta${local ? ' (local lab)' : ''}
-// @namespace    https://connect-beta.keewebx.app/
+// @namespace    https://beta.keewebx.app/connect/
 // @version      ${betaVersion}
 // @description  Request a single approved demo login. Firefox and Violentmonkey only. Never use a real password.
-// @match        https://${new URL(site).hostname}/
-// @match        https://${new URL(client).hostname}/
+${(local ? [site!, client!].map(origin => 'https://' + new URL(origin).hostname + '/') : [betaDemo])
+    .map(url => '// @match        ' + url).join('\n')}
 // @noframes
 // @run-at       document-idle
 // @inject-into  content
-// @grant        GM.getValue
-// @grant        GM.setValue
-// @grant        GM.deleteValue
+${(local ? ['GM.getValue', 'GM.setValue', 'GM.deleteValue'] : ['GM_info'])
+    .map(name => '// @grant        ' + name).join('\n')}
 // @downloadURL  none
 // @updateURL    none
 // ==/UserScript==

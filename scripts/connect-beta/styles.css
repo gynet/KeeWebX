@@ -16,7 +16,7 @@ body {
     box-shadow: 0 12px 48px #223f6510;
 }
 @media (max-width: 40rem) { body { margin: 1rem auto; } }
-header, .actions, .scope { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+header, .actions { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
 header { font-weight: 680; margin-bottom: 1.5rem; }
 header span {
     background: #eaf2ff;
@@ -28,19 +28,13 @@ header span {
 h1, h2 { line-height: 1.2; margin: 0; }
 h1 { font-size: clamp(1.65rem, 6vw, 2.1rem); letter-spacing: -.035em; }
 h2 { font-size: 1.12rem; }
-p, ol { color: #42516b; margin: .6rem 0 1rem; }
-a { color: #114fae; text-underline-offset: .17em; }
-.scope { gap: .15rem .6rem; font-size: .88rem; }
-bdi { font-weight: 650; color: #15284b; overflow-wrap: anywhere; }
-.warning, .missing { padding: .8rem 1rem; background: #fff6dc; color: #734407; border-radius: .65rem; font-size: .9rem; }
-.missing { color: #42516b; background: #f2f5fa; margin-bottom: 0; }
-body:has(> button) .missing { display: none; }
-output, body > p[role=status] { display: block; color: #174798; font-weight: 640; }
-section, form { margin-top: 1.25rem; border-top: 1px solid #e2e8f1; padding-top: 1.25rem; }
-section > p:first-child { margin-top: 0; }
-ol { padding-left: 1.35rem; }
-li + li { margin-top: .55rem; }
-li::marker { color: #145acb; font-weight: 650; }
+p { color: #42516b; margin: .6rem 0 1rem; }
+bdi { display: block; margin-top: .4rem; font-size: .88rem; color: #42516b; overflow-wrap: anywhere; }
+.warning, #missing { padding: .8rem 1rem; background: #fff6dc; color: #734407; border-radius: .65rem; font-size: .9rem; }
+#missing { color: #42516b; background: #f2f5fa; }
+output { color: #174798; font-weight: 640; }
+.progress { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+section { margin-top: 1.2rem; border-top: 1px solid #e2e8f1; padding-top: 1.2rem; }
 label { font-weight: 620; display: block; }
 input, textarea, button { font: inherit; padding: .65rem .9rem; border-radius: .65rem; }
 input, textarea { display: block; width: 100%; border: 1px solid #aab8cb; color: inherit; margin: .4rem 0 1rem; }
@@ -52,7 +46,4 @@ button.secondary:hover { background: #dde7f7; }
 button:disabled { cursor: default; opacity: .58; }
 :focus-visible { outline: 3px solid #3278df; outline-offset: 3px; }
 code { display: block; font-size: 1.45rem; margin: .5rem 0 1rem; overflow-wrap: anywhere; }
-.note { font-size: .87rem; margin: 1.1rem 0 0; }
-body > button { width: 100%; margin-top: 1rem; }
-body > p[role=status] { margin: .75rem 0 0; font-size: .9rem; }
-body > p[role=status]:empty { display: none; }
+#reset { flex-shrink: 0; }

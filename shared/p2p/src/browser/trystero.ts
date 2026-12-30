@@ -37,13 +37,19 @@ export function rtcTransport(implementation?: typeof RTCPeerConnection, onRelay?
     const monitor = createRtcDiagnostics(() => typeof (implementation ?? globalThis.RTCPeerConnection) === 'function');
     const transport: PairTransport = {
         discovery: discoveryPolicy,
-        open: roomOpener(monitor, implementation, onRelay, onDirect, onDiscovery)
+        open: roomOpener(monitor, { implementation, onRelay, onDirect, onDiscovery })
     };
     return { transport, diagnostics: monitor.diagnostics };
 }
 
 export const { transport: trystero, diagnostics: rtcDiagnostics } = rtcTransport(undefined,
     () => routes.emit('relay'), () => routes.emit('direct'), discovery.emit);
+
+/** Disposable clients must not create or reuse the App's IndexedDB transport identity. */
+export function temporaryBrowserTransport(): PairTransport {
+    const monitor = createRtcDiagnostics(() => typeof globalThis.RTCPeerConnection === 'function');
+    return { discovery: discoveryPolicy, open: roomOpener(monitor, { identity: 'none' }) };
+}
 
 // Keep each capability a separate one-byte inline action. Trystero drops
 // unregistered inline actions, so older peers still receive the same hello.
@@ -66,9 +72,14 @@ function binding(description: RTCSessionDescription | null) {
 }
 
 // Keep all vendor types, peer IDs, ICE configuration and SDP inside this adapter.
-function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
-    implementation?: typeof RTCPeerConnection, onRelay?: () => void, onDirect?: () => void,
-    onDiscovery?: DiscoveryReporter): PairTransport['open'] {
+function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>, options: {
+    implementation?: typeof RTCPeerConnection;
+    onRelay?: () => void;
+    onDirect?: () => void;
+    onDiscovery?: DiscoveryReporter;
+    identity?: 'none';
+}): PairTransport['open'] {
+    const { implementation, onRelay, onDirect, onDiscovery, identity } = options;
     const offers = createOfferHistory();
     return function open(route, events, mode) {
         validateNetwork(route);
@@ -104,6 +115,7 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>,
         const services = available(route.relays);
         const join = () => joinRoom({
             appId: 'keewebx-pair-v1',
+            ...(identity ? { identity } : {}),
             password: route.secret,
             // Keep the relay candidate with its offer or answer. Sending it
             // separately can leave one browser waiting for the only usable route.

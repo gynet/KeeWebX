@@ -38,8 +38,9 @@ never starts device sync or joins a network. No extra Marketplace package is req
 The settings panel checks Mesh 0.2.0 or later, its identity, transport and membership
 capabilities, and this device's saved membership. If the profile cannot be read, access stays
 blocked until a successful check. Bringing the window back into focus retries a failed check.
-Joining Mesh does not authorize a password request. The [separate Userscript Beta](../../scripts/connect-beta) requires an opt-in Web build,
-the two dedicated HTTPS test sites and a separate test Mesh. Use synthetic accounts only.
+Joining Mesh does not authorize a password request. The [Userscript Beta](../../scripts/connect-beta) requires an opt-in Web build
+and a separate test Mesh. Use synthetic accounts only. The installer and the test form
+are bundled with the Beta App on the same host.
 
 Each provider binds a session to its own device's Mesh lifetime. Disabling Mesh, leaving the
 network or losing local permission cancels pending approvals on that device. Rejoining requires
@@ -55,9 +56,9 @@ personal Mesh profiles out of the lab. The default Web build omits the approval 
 1. The [provider](app/mesh/owner.ts) uses the Network Owner's Mesh directory and identity.
    The host selects one unlocked database it is authorized to serve. Network ownership alone
    gives no access to a vault.
-2. Copy the invitation into a standalone [companion](client/mesh) enrollment tab. Check the target
-   site, compare the codes and approve on both sides. The companion creates a dedicated signing key and
-   [stores its profile](client/mesh/profile-store.ts) in its own IndexedDB, keyed by HTTPS origin.
+2. In the preview, choose **Open Connect** and paste the invitation. Check the site
+   and compare the codes on both sides. The preview keeps the client key in the tab
+   for one request. Resetting or reloading requires pairing again.
 3. The owner signs a [restricted membership](../../shared/mesh/src/connect.ts) for that client
    and origin. The client stays outside the sync device roster. Its only permission is `fill`.
    It cannot list entries, download a database or backup, sync, or admit other devices.
@@ -87,22 +88,25 @@ The automated Firefox lab covers direct and delegated fills. Direct approval is 
 
 ### Approve each fill
 
-On a user click, the [restricted userscript](client/userscript/mesh) opens the companion.
-The scripts check the opener, browser-reported origin and a single-use ticket valid for up to
-45 seconds. Only the ticket goes into script-manager storage. The companion uses the paired
-profile to request one fill over Mesh.
+The [preview script](client/userscript/mesh/demo.ts) runs only on the exact Beta test
+page. One trusted click opens a private `MessagePort` to the in-page Mesh client. The
+script receives no private key, vault, backup or general site permission. It rechecks
+the empty fields and destination before filling and never submits the form.
 
-The [KDBX adapter](app/mesh/kdbx.ts) requires a unique eligible entry whose primary URL has the
-exact HTTPS origin, including any non-default port. A sibling domain, a subdomain or another
-port requires its own grant. The approving device reviews the site and account before the adapter reads
-the protected password. The companion passes only the approved username and password to the
-userscript over a private `MessagePort`. The script rechecks the original form, destination and
-account before writing and never submits the form.
+The [KDBX adapter](app/mesh/kdbx.ts) requires a unique eligible entry. For the Beta host
+it requires the literal URL `https://beta.keewebx.app/connect/demo.html`. Other accounts
+on that host are ineligible. The Member reviews the site and account before the adapter
+reads the protected password.
+
+The [cross-origin lab](../../e2e/connect-mesh) also exercises a separate
+[companion](client/mesh) on local test origins. That variant uses a profile in its own
+IndexedDB and a 45-second single-use ticket in script-manager storage. It matches
+exact HTTPS origins including non-default ports. Only the local lab builds this variant.
 
 ### Trust boundaries
 
-The lab assumes a trusted browser, script manager with content-world isolation, installed
-script, companion and provider. The login page receives no private key. Code running on the
-companion origin could still use its non-exportable key to sign requests. CORS does not authorize
-Mesh requests, and a valid peer signature cannot prove which tab is active. The receiving page
-and its scripts can read filled values. Revocation cannot recall values already sent.
+Trust the browser, script manager, Beta App and approving devices. The preview shares
+the App's origin and storage boundary. A URL check limits eligible entries but cannot
+isolate same-origin scripts. Code running in the client can use a non-exportable key
+while it is live. A device signature cannot prove which tab is active. The receiving
+page can read filled values. Revocation cannot recall a delivered password.

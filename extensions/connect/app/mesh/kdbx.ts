@@ -2,8 +2,11 @@ import type { Kdbx, KdbxEntry, KdbxGroup, ProtectedValue } from 'kdbxweb';
 import { hash, verify } from 'tweetnacl';
 import { isMeshFillOrigin, type MeshFillValues } from '@keewebx/connect-sdk/mesh/provider';
 import type { EntryPin } from './approval';
+import { betaDemo, betaOrigin } from './beta';
 
 function matches(url: unknown, origin: string): url is string {
+    // The demo shares the app origin. Compare before URL normalization can erase an explicit port or path segment.
+    if (origin === betaOrigin) return url === betaDemo;
     // Require an explicit HTTPS primary URL. Never infer schemes, resolve
     // references, or inherit the legacy client's matching of parent domains.
     if (typeof url !== 'string' || !/^https:\/\/[^/@?#]+(?:[/?#]|$)/i.test(url) ||
