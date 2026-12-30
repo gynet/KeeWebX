@@ -23,8 +23,8 @@ accepts the temporary local certificate in that profile, blocks external HTTP tr
 proxy and installs the test script through the manager's own confirmation UI. No existing profile,
 API token, public signaling service or TURN grant is needed.
 
-The seven scenarios cover a cross-origin form action, approval, denial, lock during approval,
-an edited entry, replacement of the password input during the username event and a reload during
+The eight scenarios cover a cross-origin form action, approval, denial, lock during approval,
+an edited entry, password input replacement, account substitution during input and a reload during
 approval. The test checks the signed transport receipt separately from the values in the actual DOM.
 A synthetic click cannot start a request. The script stays inactive unless the manager reports
 content-world execution via `GM_info.injectInto`.

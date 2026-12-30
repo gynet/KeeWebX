@@ -231,14 +231,19 @@ test('Userscripts null initial tab state is initialized and mirrored', async () 
 
 test('cleanup throwing synchronously cannot strand a completed request', async () => {
     const nativeDelete = (globalThis as any).GM.deleteValue;
+    const attempted = new Set<string>();
     (globalThis as any).GM.deleteValue = (key: string) => {
-        if (key.includes('reply-v2:')) throw new Error('Storage permission lost');
+        if (key.includes('reply-v2:')) {
+            attempted.add(key);
+            throw new Error('Storage permission lost');
+        }
         return nativeDelete(key);
     };
-    const result = await Promise.race([
-        client.call('probe', undefined, 300),
-        Bun.sleep(650).then(() => { throw new Error('Request remained pending after completion and timeout'); })
-    ]);
+    // Wait for the actual cleanup attempt. A short transport deadline also times
+    // signing and polling, and can expire before cleanup runs on a busy machine.
+    const result = await client.call('probe');
+    const probe = writes.find(item => item.value?.packet?.operation === 'probe')!.value.packet;
+    await until(() => attempted.has(responseKey(probe)), Boolean);
     expect(result.appBoot).toBe(request().value.packet.host);
 });
 

@@ -114,7 +114,14 @@ class FillAttempt {
             const result = data as { username?: unknown; password?: unknown } | null;
             if (!this.sent || !result || typeof result.username !== 'string' || typeof result.password !== 'string' ||
                 Object.keys(result).length !== 2 || this.target.user!.value) return this.finish(false);
-            fill(this.target, { user: result.username, password: result.password }, () => this.check());
+            const user = result.username;
+            let expected = '';
+            fill(this.target, { user, password: result.password }, () => {
+                this.check();
+                // The page can change the account synchronously during input.
+                if (this.target.user!.value !== expected) throw Error('Account changed');
+                expected = user;
+            });
             this.finish(true);
         } catch { this.finish(false); }
     }
@@ -127,7 +134,8 @@ class FillAttempt {
         if (!filled) this.channel.port1.postMessage(cancel);
         this.channel.port1.close();
         this.channel.port2.close();
-        void GM.deleteValue(ticketKey(this.id)).catch(() => {});
+        // A manager may also throw before returning a promise on permission loss.
+        void Promise.resolve().then(() => GM.deleteValue(ticketKey(this.id))).catch(() => {});
         this.button.textContent = filled ? 'Demo filled' : 'Not filled';
         this.button.disabled = filled;
         this.complete();

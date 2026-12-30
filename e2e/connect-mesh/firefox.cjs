@@ -94,6 +94,11 @@ async function main() {
                     password.replaceWith(password.cloneNode());
                 }, { once: true })`);
             }
+            if (name === 'switch') {
+                await driver.executeScript(`document.querySelector('input').addEventListener('input', event => {
+                    event.target.value = 'different@example.test';
+                }, { once: true })`);
+            }
             if (name === 'navigate') {
                 await driver.navigate().refresh();
                 await find('button');
@@ -113,7 +118,7 @@ async function main() {
             if (name === 'allow') {
                 assert(await driver.executeScript(`return document.querySelector('[type=password]').value==='demo-only-123'
                     && document.querySelector('input').value==='demo@example.test' && typeof window.GM==='undefined'`));
-            } else if (name === 'replace') {
+            } else if (name === 'replace' || name === 'switch') {
                 assert(await driver.executeScript("return !document.querySelector('[type=password]').value"));
             } else assert(await driver.executeScript(empty));
             for (const handle of [popup, app]) {
@@ -122,7 +127,7 @@ async function main() {
             }
             console.log('PASS Firefox + Violentmonkey:', name);
         }
-        for (const name of ['allow', 'deny', 'lock', 'edit', 'replace', 'navigate']) await attempt(name);
+        for (const name of ['allow', 'deny', 'lock', 'edit', 'replace', 'switch', 'navigate']) await attempt(name);
     } finally {
         try { if (driver) await driver.quit(); } finally { lab.kill(); }
     }
