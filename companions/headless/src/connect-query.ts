@@ -3,7 +3,7 @@ import { verifyDeviceRoster, type DeviceRoster, type RosterPeer } from '@keewebx
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import {
     approvalRoute, controlRoute, forwardRequest, queryRoute, receiveControl, serveRequest,
-    validUntil, verifyFillGrant, verifyRequest, type Command, type FillGrant
+    validUntil, verifyFillGrant, verifyRequest, verifyReply, type Command, type FillGrant
 } from '@keewebx/connect-sdk/mesh/headless';
 
 interface Options {
@@ -130,11 +130,12 @@ export class ConnectQueryService {
                             claimed = true;
                             requestLive = validUntil(request.expires);
                             const expires = AbortSignal.timeout(Math.max(0, request.expires - Date.now()));
-                            return forwardRequest({
+                            const reply = await forwardRequest({
                                 identity, transport, current, peerKey: grant.memberKey,
                                 route: await approvalRoute(network, grant, secret),
                                 signal: AbortSignal.any([signal, session, expires])
                             }, 'approve', request);
+                            return verifyReply(grant, request, reply);
                         });
                 } catch {
                     if (!claimed) await rest(signal);

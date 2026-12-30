@@ -1,6 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { issueFillGrant } from '../src/mesh/delegation';
+import { verifyReply } from '../src/mesh/headless';
+import { replyBytes } from '../src/mesh/live-request';
 import { makeReply, makeRequest, verifyRequest, type LiveReply } from '../src/mesh/live-box';
 
 const origin = 'https://login.example.test:8443';
@@ -104,9 +106,51 @@ test('requests expire at the earlier of grant expiry and one minute', async () =
     try {
         await expect(verifyRequest(grant, request)).rejects.toThrow();
         await expect(makeReply(grant, member, origin, request, login)).rejects.toThrow();
+        await expect(verifyReply(grant, request, reply)).rejects.toThrow();
         await expect(open(reply)).rejects.toThrow();
     } finally {
         clock.mockRestore();
         close();
     }
+});
+
+test('a blind relay forwards only the verified snapshot for this recipient and request', async () => {
+    const { client, member, grant, request, open, close } = await setup();
+    const next = await makeRequest(grant, client, origin);
+    try {
+        const reply = await makeReply(grant, member, origin, request, login);
+        const packet = { ...reply };
+        const forwarding = verifyReply(grant, request, packet);
+        packet.ciphertext = changed(packet.ciphertext);
+        const checked = await forwarding;
+        expect(checked).toEqual(reply);
+        expect(Object.isFrozen(checked)).toBe(true);
+        await expect(verifyReply(grant, request, packet)).rejects.toThrow();
+        await expect(verifyReply(grant, next.request, reply)).rejects.toThrow();
+        await expect(verifyReply({ ...grant, id: nonce() }, request, reply)).rejects.toThrow();
+        expect(await open(checked)).toEqual(login);
+    } finally {
+        close();
+        next.close();
+    }
+});
+
+test('even member-signed replies cannot smuggle fields or noncanonical data through Headless', async () => {
+    const { member, grant, request, close } = await setup();
+    try {
+        const reply = await makeReply(grant, member, origin, request, null);
+        expect(await verifyReply(grant, request, reply)).toEqual(reply);
+        for (const patch of [
+            { database: 'synthetic' }, { password: login.password }, { publicKey: 'x'.repeat(64) },
+            { nonce: 'a'.repeat(47) }, { nonce: 'B'.repeat(48) },
+            { ciphertext: 'x'.repeat(reply.ciphertext.length) }, { ciphertext: 'a'.repeat(32) },
+            { ciphertext: reply.ciphertext.slice(1) }, { ciphertext: 'a'.repeat(65 * 2048 + 32) }
+        ]) {
+            const packet = { ...reply, ...patch };
+            packet.signature = await member.sign(replyBytes(grant, request, packet));
+            await expect(verifyReply(grant, request, packet)).rejects.toThrow();
+        }
+        const accessor = { ...reply, get nonce(): string { throw Error('Do not read a getter'); } };
+        await expect(verifyReply(grant, request, accessor)).rejects.toThrow('unexpected Connect fields');
+    } finally { close(); }
 });

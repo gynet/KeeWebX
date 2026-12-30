@@ -1,25 +1,15 @@
-import { check, decode, encode, hex, isDigest, nonce, verify, type Identity } from '@keewebx/crypto';
+import { check, decode, encode, hex, nonce, type Identity } from '@keewebx/crypto';
 import { box, scalarMult } from 'tweetnacl';
 import { exact, siteTag, validUntil, type FillGrant } from './delegation';
-import { checkLifetime, requestMs, requestScope, verifyRequest, type LiveRequest } from './live-request';
+import {
+    checkLifetime, replyBlock, replyBytes, requestMs, requestScope, verifyReply, verifyRequest,
+    type LiveRequest, type LiveReply
+} from './live-request';
 import { encodeBody, isMeshFillOrigin, readBody, values, type MeshFillValues } from './protocol';
 
-export { verifyRequest, type LiveRequest } from './live-request';
+export { verifyRequest, type LiveRequest, type LiveReply } from './live-request';
 
-export interface LiveReply {
-    readonly publicKey: string;
-    readonly nonce: string;
-    readonly ciphertext: string;
-    readonly signature: string;
-}
-
-const block = 1024;
 const toHex = (bytes: Uint8Array) => hex(bytes.slice().buffer);
-
-function replyBytes(grant: FillGrant, request: LiveRequest, reply: Omit<LiveReply, 'signature'>) {
-    return encode('kwx/connect-live/reply/1', ...requestScope(grant, request), request.signature,
-        reply.publicKey, reply.nonce, reply.ciphertext);
-}
 
 // Enforce the X25519 all-zero check before accepting a peer's disposable key.
 function peerKey(key: string, secret: Uint8Array) {
@@ -40,7 +30,7 @@ async function checkSite(grant: FillGrant, origin: string) {
 function padded(origin: string, login: MeshFillValues | null) {
     const raw = new Uint8Array(encodeBody([origin, login?.username ?? '', login?.password ?? '']));
     try {
-        const data = new Uint8Array(Math.ceil(raw.length / block) * block);
+        const data = new Uint8Array(Math.ceil(raw.length / replyBlock) * replyBlock);
         data.set(raw);
         return data;
     } finally { raw.fill(0); }
@@ -90,15 +80,7 @@ export async function makeRequest(grant: FillGrant, client: Identity, origin: st
             opened = true;
             try {
                 current();
-                exact(reply, ['publicKey', 'nonce', 'ciphertext', 'signature']);
-                const packet = { ...reply };
-                const { publicKey, nonce: iv, ciphertext } = packet;
-                check(isDigest(publicKey) && typeof iv === 'string' && iv.length === box.nonceLength * 2 &&
-                    typeof packet.signature === 'string' && packet.signature.length === 128 &&
-                    typeof ciphertext === 'string' && ciphertext.length <= 131104, 'Invalid Connect reply');
-                const size = ciphertext.length / 2 - box.overheadLength;
-                check(size > 0 && size % block === 0, 'Invalid Connect length');
-                await verify(scope.memberKey, replyBytes(scope, request, packet), packet.signature);
+                const { publicKey, nonce: iv, ciphertext } = await verifyReply(scope, request, reply);
                 current();
                 return readLogin(origin, box.open(decode(ciphertext, ciphertext.length / 2), decode(iv, box.nonceLength),
                     peerKey(publicKey, keys.secretKey), keys.secretKey));

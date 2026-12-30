@@ -8,7 +8,17 @@ export interface LiveRequest {
     readonly signature: string;
 }
 
+export interface LiveReply {
+    readonly publicKey: string;
+    readonly nonce: string;
+    readonly ciphertext: string;
+    readonly signature: string;
+}
+
 export const requestMs = 60_000;
+export const replyBlock = 1024;
+const tagBytes = 16;
+const maxBodyBytes = 65_536;
 
 export function checkLifetime(grant: FillGrant, expires: number) {
     const now = Date.now();
@@ -31,4 +41,29 @@ export async function verifyRequest(grant: FillGrant, request: LiveRequest): Pro
     checkLifetime(grant, message.expires);
     await verify(grant.clientKey, encode(...requestScope(grant, message)), message.signature);
     checkLifetime(grant, message.expires);
+}
+
+export function replyBytes(grant: FillGrant, request: LiveRequest, reply: Omit<LiveReply, 'signature'>) {
+    return encode('kwx/connect-live/reply/1', ...requestScope(grant, request), request.signature,
+        reply.publicKey, reply.nonce, reply.ciphertext);
+}
+
+/** Relay and client apply the same wire checks. Forward only the immutable
+ * snapshot whose member signature binds it to the verified client request.
+ */
+export async function verifyReply(grant: FillGrant, request: LiveRequest, reply: LiveReply): Promise<LiveReply> {
+    exact(reply, ['publicKey', 'nonce', 'ciphertext', 'signature']);
+    const packet = Object.freeze({ ...reply });
+    const { publicKey, nonce, ciphertext, signature } = packet;
+    check(isDigest(publicKey) && typeof nonce === 'string' && /^[0-9a-f]{48}$/.test(nonce) &&
+        typeof signature === 'string' && /^[0-9a-f]{128}$/.test(signature) &&
+        typeof ciphertext === 'string', 'Invalid Connect reply');
+    const size = ciphertext.length / 2 - tagBytes;
+    check(size > 0 && size <= maxBodyBytes && size % replyBlock === 0 && /^[0-9a-f]+$/.test(ciphertext),
+        'Invalid Connect ciphertext');
+    const { expires } = request;
+    checkLifetime(grant, expires);
+    await verify(grant.memberKey, replyBytes(grant, request, packet), signature);
+    checkLifetime(grant, expires);
+    return packet;
 }
