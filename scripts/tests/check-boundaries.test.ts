@@ -285,3 +285,16 @@ test('only the UI host consumes language contributions and packs do not import t
         'extensions/languages/catalog.ts:1: languages must not import vault (../../core/vault/src/index)'
     ]);
 });
+
+test('only the Connect owner adapter can consume restricted Mesh membership', () => {
+    const { errors } = check({
+        'extensions/connect/app/mesh/owner.ts': "import '@keewebx/mesh/connect'; import '@keewebx/mesh'",
+        'extensions/connect/client/mesh/companion.ts': "import '@keewebx/mesh/connect'",
+        'extensions/connect/server/index.ts': "import '@keewebx/mesh/connect'"
+    });
+    expect(errors.sort()).toEqual([
+        'extensions/connect/app/mesh/owner.ts:1: connect must not import mesh (@keewebx/mesh)',
+        'extensions/connect/client/mesh/companion.ts:1: client-extension must not import mesh (@keewebx/mesh/connect)',
+        'extensions/connect/server/index.ts:1: connect must not import mesh (@keewebx/mesh/connect)'
+    ].sort());
+});
