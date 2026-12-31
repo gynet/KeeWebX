@@ -110,6 +110,7 @@ export function findKdbxMatches<File extends Vault>(file: File, request: QueryRe
         const title = candidate.entry.fields.get('Title') ?? '';
         if (!safeLabel(title)) continue;
         if (rows.length >= context.remaining) throw Error('Too many matches');
+        context.reserve?.();
         rows.push(new KdbxMatch(candidate, {
             vaultRef, entryRef: newMatchRef(), versionRef: newMatchRef(),
             title, username: candidate.account, vaultName
