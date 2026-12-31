@@ -1,0 +1,41 @@
+import type { QueryRequest } from '@keewebx/connect-sdk/mesh/query';
+import { serveLookup, type LookupProviderOptions, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
+
+interface LookupLease<Vault> extends Pick<LookupProviderOptions, 'identity' | 'link'> {
+    readonly files: readonly Vault[];
+    readonly signal: AbortSignal;
+    current(): boolean;
+    verify(): Promise<void>;
+}
+
+interface LookupHost<Vault> extends Pick<LookupProviderOptions, 'network' | 'transport'> {
+    lookup(admission: string, signal: AbortSignal): Promise<LookupLease<Vault>>;
+}
+
+/** Only the trusted App supplies a source. A browser cannot name a file, peer key or grant. */
+type FindInVault<Vault> = (file: Vault, request: QueryRequest, signal: AbortSignal) => Promise<readonly QueryCandidate[]>;
+
+/** Serve a single browser using the exact set of vaults authorized when the session opened. */
+export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: string, cancel: AbortSignal,
+    find: FindInVault<Vault>) {
+    const stop = new AbortController();
+    try {
+        const lease = await host.lookup(admission, AbortSignal.any([stop.signal, cancel]));
+        await serveLookup({
+            network: host.network, transport: host.transport, identity: lease.identity, link: lease.link,
+            adapter: {
+                signal: lease.signal, origin: lease.link.origin,
+                current: lease.current, allowsMetadata: lease.current, verify: lease.verify,
+                async find(request, signal) {
+                    const matches: QueryCandidate[] = [];
+                    for (const file of lease.files) {
+                        signal.throwIfAborted();
+                        if (!lease.current()) throw Error('Inactive lookup');
+                        matches.push(...await find(file, request, signal));
+                    }
+                    return matches;
+                }
+            }
+        });
+    } finally { stop.abort(); }
+}

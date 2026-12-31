@@ -25,19 +25,18 @@ the legacy protocol.
 ## Single-provider lookup contract
 
 These SDK entry points are experimental. The released App, userscript and Headless routes do
-not advertise them. The SDK accepts a trusted adapter for one authenticated, confidential session.
-The adapter pins the peer, document and canonical HTTPS origin, including any non-default port.
-Only use capabilities verified during session setup. A legacy fill grant or a successful presence
-probe cannot authorize account discovery. Both adapters must independently verify that the
-current autofill grant covers metadata for this browser. This requires no second user toggle.
+not advertise them. The single-provider adapter uses an authenticated, confidential Mesh session.
+The calling client pins the provider and canonical HTTPS origin, including any non-default port,
+and binds the session lifetime to the target document.
 
 ```ts
-import { ConnectQueryClient } from '@keewebx/connect-sdk/mesh/query';
+import { withLookupClient } from '@keewebx/connect-sdk/mesh/query';
 
-const connect = new ConnectQueryClient(adapter);
-const rows = await connect.query(currentOrigin);
-const selected = await trustedPicker(rows);
-if (selected) await connect.requestFill(selected);
+await withLookupClient(options, async connect => {
+    const rows = await connect.query(options.origin);
+    const selected = await trustedPicker(rows);
+    if (selected) await connect.requestFill(selected);
+});
 ```
 
 1. The provider accepts a `query` only for its bound origin. Its `find` adapter must filter by
@@ -53,10 +52,27 @@ if (selected) await connect.requestFill(selected);
    The trusted delivery adapter rechecks the document and origin immediately before filling.
    The caller gets only `filled` or `denied`. Failures use `QueryError.code`.
 
-The transport must authenticate and sequence each frame, enforce size and time limits, and
-revalidate access before dispatch. Abort both bindings and dismiss the picker on navigation,
-lock, expiry, cancellation or revocation. Keep match data and credentials out of logs, persistent
-storage and page scripts. The SDK tests use synthetic adapters and exercise one provider at a time.
+### Admission, consent and withdrawal
+
+The network owner signs a restricted browser admission. A separate decision by the original
+vault owner controls each vault. Old fill-only grants keep working. An owner can renew a grant
+using the same **Allow autofill requests** checkbox by turning it off and back on after reviewing
+the metadata disclosure. Both the device and vault views use the same record. New grants bind the
+protocol, network authority, browser key, admission, paired site, vault and decision. Signed
+per-recipient snapshots convey the scope to eligible two-way copies using their private offer IDs.
+
+`serveAppLookup` accepts only a local admission ID and a trusted match source. It obtains the
+browser link, a restricted signer and the authorized open files from Mesh. The provider uses
+`serveLookup` on a distinct route. Only a signed `ready` frame in that session enables lookup.
+The client waits for signed completion of each response before returning rows or filling.
+The provider checks the same decision, local copy, membership and approval again at dispatch.
+
+An offline member can serve its last verified grant until it receives a newer signed snapshot.
+There is no guaranteed propagation time during a partition. Applying a withdrawal aborts the
+local session. Replaying an older snapshot or granting access again cannot restore a spent
+selection. A withdrawal cannot recall data already sent. Abort on navigation, lock, expiry or
+dismissal. Keep metadata, tokens and credentials out of logs, persistent storage and page scripts.
+Local tests use signed sessions over an in-memory channel with synthetic matching and delivery.
 
 ## Mesh prototype
 

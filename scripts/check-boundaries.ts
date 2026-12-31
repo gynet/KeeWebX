@@ -97,12 +97,12 @@ const clientSources = [client + 'src/', meshClient, client + 'userscript/src/', 
 const sdk = 'shared/connect/src/';
 const legacy = sdk + 'legacy/';
 const providerExports = new Set([sdk + 'index.ts', sdk + 'mesh/index.ts', sdk + 'mesh/provider.ts',
-    sdk + 'mesh/query-provider.ts']);
+    sdk + 'mesh/query-provider.ts', sdk + 'mesh/lookup-provider.ts']);
 const clientSdk = new Map([
     ['@keewebx/connect-sdk/legacy', legacy + 'index.ts'],
     ['@keewebx/connect-sdk/legacy/contract', legacy + 'contract.ts'],
     ['@keewebx/connect-sdk/mesh/client', sdk + 'mesh/client.ts'],
-    ['@keewebx/connect-sdk/mesh/query', sdk + 'mesh/query.ts']
+    ['@keewebx/connect-sdk/mesh/query', sdk + 'mesh/lookup-client.ts']
 ]);
 const transport = 'shared/p2p/src/browser/';
 const ignored = new Set(['node_modules', 'tests', 'test', '__tests__']);

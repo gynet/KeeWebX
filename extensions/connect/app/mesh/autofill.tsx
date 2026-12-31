@@ -77,20 +77,22 @@ function Grant({ host, model, client, file, byVault, busy, change }: AccessProps
     client: AutofillLink; file: Vault; byVault: boolean; busy: boolean;
     change(file: Vault, client: AutofillLink, allow: boolean): void;
 }) {
-    const [allowed, setAllowed] = useState<boolean>();
+    const [permission, setPermission] = useState<'fill' | 'connect.lookup.v1' | 'none'>();
+    const allowed = permission === undefined ? undefined : permission !== 'none';
     const [failed, fail] = useState(false);
     useEffect(() => {
         let active = true;
-        setAllowed(undefined);
+        setPermission(undefined);
         fail(false);
-        void host.granted(file, client.admission)
-            .then(value => { if (active && !host.signal.aborted) setAllowed(value); })
+        void host.permission(file, client.admission)
+            .then(value => { if (active && !host.signal.aborted) setPermission(value ?? 'none'); })
             .catch(() => { if (active && !host.signal.aborted) fail(true); });
         return () => { active = false; };
     }, [host, file, client.admission]);
     const name = vaultDisplayName(model, file);
     return <label class="cardlist__row">
         <span>{byVault ? name : browser(client)}
+            {permission === 'fill' && <small>{t('Fill only. Turn off and back on to allow account suggestions.')}</small>}
             {failed && <small role="alert">{t('Could not check access. Reopen the saved vault.')}</small>}
         </span>
         <input type="checkbox" aria-label={t('Allow {} to request autofill from {}', browser(client), name)}
@@ -137,13 +139,15 @@ function Permissions({ model, host, file, client, vaults = [] }: AccessProps & A
     function change(file: Vault, client: AutofillLink, allow: boolean) {
         setBusy(true);
         fail(false);
-        void host.grant(file, client.admission, allow).catch(() => fail(true)).finally(() => setBusy(false));
+        void host.grant(file, client.admission, allow, 'connect.lookup.v1')
+            .catch(() => fail(true)).finally(() => setBusy(false));
     }
     const common = { model, host, change, busy };
     return <fieldset ref={panel} class="autofill-permissions">
         <legend>{t('Allow autofill requests')}</legend>
         <small>
             {client && !!vaults.length && t('Only open, saved vaults on this device are shown.') + ' '}
+            {t('New grants let this browser see matching usernames, entry titles and vault names for the paired site before approval.')}{' '}
             {t('Each fill requires approval. Browsers cannot sync or back up this database.')}
         </small>
         {file && host.clients.map(link => <Grant key={link.admission} {...common} file={file} client={link} byVault={false} />)}

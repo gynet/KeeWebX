@@ -94,8 +94,15 @@ export abstract class FillSession<T> {
         return this.sendFrame([protocol, operation, id], body && encodeBody(body), checkGrant);
     }
 
-    protected async sendFrame(fields: string[], bytes?: ArrayBuffer, checkGrant?: () => void) {
-        const authorize = async () => { this.guard(); checkGrant?.(); };
+    protected async sendFrame(fields: string[], bytes?: ArrayBuffer, checkGrant?: () => void | Promise<void>) {
+        const authorize = async () => {
+            this.guard();
+            const verification = checkGrant?.();
+            if (verification) {
+                await verification;
+                this.guard();
+            }
+        };
         try {
             await this.session!.send(fields, bytes, authorize, this.signal);
         } finally {

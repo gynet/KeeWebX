@@ -14,6 +14,8 @@ export interface QueryCandidate {
 }
 
 export interface QueryProviderAdapter extends QueryBinding {
+    /** Live adapters re-read durable policy before disclosure and at transport dispatch. */
+    verify?(): Promise<void>;
     /** Filter by live vault access and site before returning any metadata. */
     find(request: QueryRequest, signal: AbortSignal): Promise<readonly QueryCandidate[]>;
 }
@@ -28,11 +30,29 @@ export class ConnectQueryProvider {
     readonly protocols = Object.freeze([queryProtocol]);
     private readonly origin: string;
     private pending?: Pending;
+    private approval?: QueryApproval;
     private busy = false;
 
     constructor(private readonly adapter: QueryProviderAdapter) {
         this.origin = adapter.origin;
-        adapter.signal.addEventListener('abort', () => { this.pending = undefined; }, { once: true });
+        adapter.signal.addEventListener('abort', () => {
+            this.pending = undefined;
+            this.approval = undefined;
+        }, { once: true });
+    }
+
+    current(): boolean {
+        try {
+            checkBinding(this.adapter, this.origin);
+            return !this.approval || this.approval.current() === true;
+        } catch { return false; }
+    }
+
+    async revalidate(): Promise<void> {
+        checkBinding(this.adapter, this.origin);
+        await this.adapter.verify?.();
+        checkBinding(this.adapter, this.origin);
+        requireQuery(!this.approval || this.approval.current() === true, 'stale');
     }
 
     async handle(input: unknown): Promise<QueryMatches | FillResult> {
@@ -41,24 +61,27 @@ export class ConnectQueryProvider {
         const pending = this.pending;
         // Consume the entire previous choice set before awaiting approval, including on denial.
         this.pending = undefined;
+        this.approval = undefined;
         try {
             const request = readQueryMessage(input);
             requireQuery(request.kind === 'query' || request.kind === 'select');
             requireQuery(request.origin === this.origin, 'forbidden');
-            checkBinding(this.adapter, this.origin);
+            await this.revalidate();
             if (request.kind === 'query') {
                 const candidates = await this.adapter.find(Object.freeze(request), this.adapter.signal);
+                await this.revalidate();
                 return this.matches(request, candidates);
             }
             requireQuery(pending && pending.queryId === request.queryId, 'stale');
             const choice = pending.choices.get(request.matchToken);
             requireQuery(choice, 'stale');
             const approval = await choice.candidate.approve(Object.freeze(request), this.adapter.signal);
-            checkBinding(this.adapter, this.origin);
+            await this.revalidate();
             const { protocol, queryId, origin, requestId } = request;
             const base = { protocol, queryId, origin, requestId };
             if (approval === null) return { ...base, kind: 'denied' };
-            requireQuery(approval.current() === true, 'stale');
+            this.approval = approval;
+            requireQuery(this.current(), 'stale');
             const fields = values(approval.read());
             requireQuery(approval.current() === true && fields.username === choice.metadata.username, 'stale');
             checkBinding(this.adapter, this.origin);

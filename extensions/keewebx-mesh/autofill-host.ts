@@ -12,10 +12,22 @@ import { isRosterMember, sameLink } from './device-groups';
 import { runtime } from './runtime';
 import { cacheDb, readAutofillDirectory, readConnectSnapshot, state } from './store';
 import { verifiedShare } from './connect-profile';
-import { commitAccess, contact, localKey, localState, maxConnectBrowsers, permitsCopy, remoteState, testOrigin, type Permission } from './autofill-records';
+import { commitAccess, contact, localKey, localState, lookupAudience, lookupProtocol, maxConnectBrowsers,
+    permitsCopy, remoteState, signLookup, testOrigin, verifyLookup, type Permission } from './autofill-records';
+import { openLookup } from './autofill-lookup';
 
 // The bundled Connect adapter cannot sign a roster, vault grant, sync write or backup.
-function channelIdentity(me: Identity, owner: boolean, networkId: string, current: () => void): Identity {
+function channelIdentity(me: Identity, role: 'owner' | 'member' | 'lookup', networkId: string, current: () => void): Identity {
+    function permitted(fields: unknown) {
+        if (!Array.isArray(fields)) return false;
+        if (role === 'lookup') {
+            return fields.length === 3 && fields[0] === lookupProtocol && isDigest(fields[2]) &&
+                ['ready', 'matches', 'denied', 'result', 'done'].includes(fields[1]);
+        }
+        return fields[0] === 'connect.fill.v2' || (role === 'owner' && (
+            ['approve', 'saved', 'directory'].includes(fields[0]) ||
+            (fields.length === 3 && fields[0] === 'join' && isDigest(fields[1]) && fields[2] === networkId)));
+    }
     return Object.freeze({
         publicKey: me.publicKey,
         async sign(input: Uint8Array<ArrayBuffer>) {
@@ -23,11 +35,7 @@ function channelIdentity(me: Identity, owner: boolean, networkId: string, curren
             const bytes = Uint8Array.from(input);
             const frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
             check(Array.isArray(frame) && frame[0] === 'kwx/pair/1' && isDigest(frame[2]) && frame[3] === me.publicKey &&
-                (frame[1] === 'proof' || (frame[1] === 'message' && Array.isArray(frame[5]) &&
-                    (frame[5][0] === 'connect.fill.v2' ||
-                        (owner && ['approve', 'saved', 'directory'].includes(frame[5][0])) ||
-                        (owner && frame[5].length === 3 && frame[5][0] === 'join' &&
-                            isDigest(frame[5][1]) && frame[5][2] === networkId)))), 'Unsupported Connect signature');
+                (frame[1] === 'proof' || (frame[1] === 'message' && permitted(frame[5]))), 'Unsupported Connect signature');
             const result = await me.sign(bytes);
             current();
             return result;
@@ -73,6 +81,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         await verifyConnectMember(member, { ...member, ownerKey, networkId });
         const { clientKey, admission, origin } = member;
         check(!devices.some(d => d.key === clientKey) && !members.has(clientKey) && clientKey !== me.publicKey &&
+            !clients.some(c => c.clientKey === clientKey || c.admission === admission) &&
             isDigest(secret) && origin === testOrigin, 'Invalid restricted client');
         clients.push(Object.freeze({ ownerKey, networkId, clientKey, admission, origin, secret }));
     }
@@ -102,9 +111,59 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         check(isDigest(secret) && secret !== link.secret, 'Missing scoped route');
         return { key: peer.key, binding: await contact(peer), admission: peer.admission, secret };
     }));
+    async function ownPermission(file: FileModel, link: AutofillLink) {
+        if (file.demo || !ownsVault(model, file)) return;
+        const vaultId = await scope(file);
+        const permission = local.permissions.find(p => p.admission === link.admission &&
+            p.vaultId === vaultId && p.fileId === file.id);
+        if (permission?.lookup) {
+            if (permission.lookup.audience !== await lookupAudience(link)) return;
+            await verifyLookup(me.publicKey, permission);
+        }
+        return permission;
+    }
+
+    async function access(file: FileModel, link: AutofillLink, mode?: 'inspect' | 'lookup') {
+        if (file.demo || !clean(model, file)) return;
+        const lookup = mode === 'lookup';
+        const { admission } = link;
+        if (ownsVault(model, file)) {
+            const permission = await ownPermission(file, link);
+            if (lookup && !permission?.lookup) return;
+            return permission?.decision;
+        }
+        const vaultId = await scope(file);
+        const source = model.fileInfos.get(file.id)?.shareSource;
+        if (!source) return;
+        const root = vaultRoot(file);
+        const peer = await sourceDevice(source, root, peers);
+        const policy = await remoteState(me.publicKey, peer);
+        const permission = policy?.permissions.find(p => p.admission === admission && p.offer === source.id);
+        if (!policy || !permission || (lookup && !permission.lookup) ||
+            (permission.lookup && permission.lookup !== await lookupAudience(link))) return;
+        const snapshot = await readConnectSnapshot(await cacheDb(), file.id, source, current);
+        assertNetworkCurrent(network, snapshot.network);
+        if (snapshot.head) {
+            const { checkpoint, list } = snapshot.head;
+            const acl = await vaultMembership(vaultId, peer.key, checkpoint).accept(list);
+            check(acl.checkpoint.digest === checkpoint.digest, 'Stale vault membership');
+            acl.guard(me.publicKey)('read');
+            acl.guard(me.publicKey)('forward');
+        }
+        const share = await verifiedShare(snapshot.record, peer, vaultId, root, source);
+        if (!share) return;
+        if (mode === 'inspect') {
+            const bound = policy.copies[permission.decision];
+            check(!!bound, 'Copy not yet verified');
+            if (bound !== share.grantId) return;
+        } else if (!await permitsCopy(me.publicKey, peer, policy, permission.decision, share.grantId)) return;
+        // The vault issuer may differ from the network owner. Pin both the decision and its copy.
+        return [policy.signature, permission.decision, share.grantId].join('/');
+    }
+
     const atBrowserLimit = clients.length >= maxConnectBrowsers;
     const host: AutofillHost = {
-        identity: channelIdentity(me, owner, networkId, current), network: sync.config.network, transport: sync.transport,
+        identity: channelIdentity(me, role, networkId, current), network: sync.config.network, transport: sync.transport,
         signal, owner, networkId, clients: Object.freeze(clients), atBrowserLimit,
         providers: Object.freeze([ownerKey, ...peers.filter(p => p.key !== ownerKey).map(p => p.key)]),
         verify,
@@ -153,8 +212,10 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
             await commit({ ...local, clients: local.clients.filter(c => c.member.admission !== admission),
                 permissions: local.permissions.filter(p => p.admission !== admission) });
         },
-        async grant(file, admission, allow) {
-            check(ownsVault(model, file) && find(admission) && !file.demo, 'Vault owner required');
+        async grant(file, admission, allow, protocol) {
+            const link = clients.find(c => c.admission === admission);
+            check(ownsVault(model, file) && link && !file.demo, 'Vault owner required');
+            check(protocol === undefined || protocol === lookupProtocol, 'Unknown autofill scope');
             const permissions = local.permissions.filter(p => !(p.fileId === file.id && p.admission === admission));
             if (allow) {
                 check(clean(model, file), 'Save the vault before sharing');
@@ -168,43 +229,34 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
                     }
                 }
                 check(clean(model, file) && ownsVault(model, file) && vaultRoot(file) === root, 'Vault changed');
-                permissions.push({ decision: nonce(), fileId: file.id, vaultId, admission, copies });
+                const permission: Permission = { decision: nonce(), fileId: file.id, vaultId, admission, copies };
+                if (protocol === lookupProtocol) {
+                    permission.lookup = await signLookup(me, permission, await lookupAudience(link));
+                }
+                permissions.push(permission);
             }
             await commit({ ...local, permissions });
         },
-        async granted(file: FileModel, admission) {
-            if (!find(admission) || file.demo || !ownsVault(model, file)) return false;
-            const vaultId = await scope(file);
-            return local.permissions.some(p => p.admission === admission && p.vaultId === vaultId && p.fileId === file.id);
+        async granted(file, admission) {
+            return !!await host.permission(file, admission);
         },
-        async allows(file: FileModel, admission, mode) {
-            if (!find(admission) || file.demo || !clean(model, file)) return false;
-            if (ownsVault(model, file)) return host.granted(file, admission);
-            const vaultId = await scope(file);
-            const source = model.fileInfos.get(file.id)?.shareSource;
-            if (!source) return false;
-            const root = vaultRoot(file);
-            const peer = await sourceDevice(source, root, peers);
-            const policy = await remoteState(me.publicKey, peer);
-            const permission = policy?.permissions.find(p => p.admission === admission && p.offer === source.id);
-            if (!policy || !permission) return false;
-            const snapshot = await readConnectSnapshot(await cacheDb(), file.id, source, current);
-            assertNetworkCurrent(network, snapshot.network);
-            if (snapshot.head) {
-                const { checkpoint, list } = snapshot.head;
-                const acl = await vaultMembership(vaultId, peer.key, checkpoint).accept(list);
-                check(acl.checkpoint.digest === checkpoint.digest, 'Stale vault membership');
-                acl.guard(me.publicKey)('read');
-                acl.guard(me.publicKey)('forward');
-            }
-            const share = await verifiedShare(snapshot.record, peer, vaultId, root, source);
-            if (!share) return false;
-            if (mode === 'inspect') {
-                const bound = policy.copies[permission.decision];
-                check(!!bound, 'Copy not yet verified');
-                return bound === share.grantId;
-            }
-            return permitsCopy(me.publicKey, peer, policy, permission.decision, share.grantId);
+        async permission(file, admission) {
+            const link = clients.find(c => c.admission === admission);
+            if (!link) return;
+            const permission = await ownPermission(file, link);
+            if (permission) return permission.lookup ? lookupProtocol : 'fill';
+        },
+        async allows(file, admission, mode) {
+            const link = clients.find(c => c.admission === admission);
+            return !!link && !!await access(file, link, mode);
+        },
+        async lookup(admission, cancel) {
+            const link = clients.find(c => c.admission === admission);
+            check(link, 'Unknown Connect admission');
+            const lease = await openLookup(model, host, link, cancel, file => access(file, link, 'lookup'));
+            const identity = channelIdentity(me, 'lookup', networkId,
+                () => check(lease.current(), 'Expired lookup permission'));
+            return Object.freeze({ ...lease, identity });
         }
     };
     return Object.freeze(host);

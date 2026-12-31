@@ -11,8 +11,8 @@
     "./legacy/contract": "./src/legacy/contract.ts",
     "./mesh": "./src/mesh/index.ts",
     "./mesh/client": "./src/mesh/client.ts",
-    "./mesh/query": "./src/mesh/query.ts",
-    "./mesh/query-provider": "./src/mesh/query-provider.ts",
+    "./mesh/query": "./src/mesh/lookup-client.ts",
+    "./mesh/query-provider": "./src/mesh/lookup-provider.ts",
     "./mesh/headless": "./src/mesh/headless.ts",
     "./mesh/provider": "./src/mesh/provider.ts"
   },

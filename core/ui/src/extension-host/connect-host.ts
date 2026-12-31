@@ -60,6 +60,19 @@ export interface AutofillLink {
     readonly secret: string;
 }
 
+type VaultFile = import('models/file-model').FileModel;
+type LookupProtocol = 'connect.lookup.v1';
+
+/** Local, short-lived capability. Never serialize the files or expose them to the client. */
+export interface AutofillLookup {
+    readonly identity: ConnectVaultBinding['identity'];
+    readonly link: AutofillLink;
+    readonly files: readonly VaultFile[];
+    readonly signal: AbortSignal;
+    current(): boolean;
+    verify(): Promise<void>;
+}
+
 export interface AutofillHost {
     readonly identity: ConnectVaultBinding['identity'];
     readonly network: ConnectNetwork;
@@ -74,9 +87,12 @@ export interface AutofillHost {
     /** Network owner only. Returns the providers still bound to this browser. Never grants vault access. */
     updateProviders(admission: string, routes: ReadonlyMap<string, string>, current?: () => boolean): Promise<readonly string[]>;
     remove(admission: string): Promise<void>;
-    grant(file: import('models/file-model').FileModel, admission: string, allow: boolean): Promise<void>;
-    granted(file: import('models/file-model').FileModel, admission: string): Promise<boolean>;
+    /** Omission preserves the fill-only scope of older callers and persisted grants. */
+    grant(file: VaultFile, admission: string, allow: boolean, protocol?: LookupProtocol): Promise<void>;
+    granted(file: VaultFile, admission: string): Promise<boolean>;
+    permission(file: VaultFile, admission: string): Promise<'fill' | LookupProtocol | undefined>;
+    lookup(admission: string, signal: AbortSignal): Promise<AutofillLookup>;
     /** Inspection never binds an incoming share to the local copy. */
-    allows(file: import('models/file-model').FileModel, admission: string, mode?: 'inspect'): Promise<boolean>;
+    allows(file: VaultFile, admission: string, mode?: 'inspect'): Promise<boolean>;
     verify(): Promise<void>;
 }

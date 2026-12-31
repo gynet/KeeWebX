@@ -9,6 +9,7 @@ import { cacheDb, autofillNamespace as namespace, localAutofillKey as localKey, 
 export const maxConnectBrowsers = 8;
 export const autofillChanged = 'keewebx-mesh-autofill-changed';
 export const testOrigin = 'https://beta.keewebx.app';
+export const lookupProtocol = 'connect.lookup.v1';
 export interface Registration {
     member: ConnectMember;
     secret: string;
@@ -20,6 +21,8 @@ export interface Permission {
     fileId: string;
     vaultId: string;
     copies: { key: string; binding: string; offer: string }[];
+    /** Absent on all pre-lookup grants. The local proof never leaves the vault owner. */
+    lookup?: { audience: string; signature: string };
 }
 export interface LocalAccess {
     revision: number;
@@ -31,7 +34,7 @@ interface Packet {
     revision: number;
     binding: string;
     clients: { member: ConnectMember; secret: string }[];
-    permissions: { decision: string; admission: string; offer: string }[];
+    permissions: { decision: string; admission: string; offer: string; lookup?: string }[];
     signature: string;
 }
 interface Incoming extends Packet {
@@ -44,6 +47,26 @@ export const contact = (peer: Device) => hash(encode('kwx/connect/binding/1', pe
 const channel = (peer: Device, local: string) =>
     [namespace, peer.networkId!, peer.ownerKey!, local, peer.key];
 export { localKey };
+
+// Bind the version to this exact restricted identity without disclosing file names or IDs to peers.
+export function lookupAudience(link: Pick<ConnectMember, 'networkId' | 'ownerKey' | 'clientKey' | 'admission' | 'origin'>) {
+    return hash(encode(lookupProtocol, link.networkId, link.ownerKey, link.clientKey, link.admission, link.origin).buffer);
+}
+
+function decisionBody(permission: Permission, audience: string) {
+    const { fileId, vaultId, admission, decision, copies } = permission;
+    return encode('kwx/mesh/connect-lookup-grant/1', audience, admission, decision, fileId, vaultId, copies);
+}
+
+export async function signLookup(me: Identity, permission: Permission, audience: string) {
+    return { audience, signature: await me.sign(decisionBody(permission, audience)) };
+}
+
+export async function verifyLookup(key: string, permission: Permission) {
+    const { lookup } = permission;
+    check(lookup && isDigest(lookup.audience) && isDigest(permission.decision), 'Invalid lookup permission');
+    await verify(key, decisionBody(permission, lookup.audience), lookup.signature);
+}
 
 async function record<T>(key: string[], edit?: (value: T | undefined) => T | undefined): Promise<T | undefined> {
     const db = await cacheDb();
@@ -80,6 +103,9 @@ export async function commitAccess(key: string[], me: Identity, peers: readonly 
     check(local === me.publicKey && Number.isSafeInteger(revision) && value.clients.length <= maxConnectBrowsers &&
         value.permissions.length <= 64, 'Connect capacity reached');
     const outgoing: Record<string, Packet> = {};
+    for (const permission of value.permissions) {
+        if (permission.lookup) await verifyLookup(local, permission);
+    }
     for (const peer of peers) {
         const binding = await contact(peer);
         const clients = value.clients.flatMap(({ member, providers }) => {
@@ -87,9 +113,9 @@ export async function commitAccess(key: string[], me: Identity, peers: readonly 
                 (p.admission === undefined || p.admission === peer.admission));
             return route ? [{ member, secret: route.secret }] : [];
         });
-        const permissions = value.permissions.flatMap(({ decision, admission, copies }) => {
+        const permissions = value.permissions.flatMap(({ decision, admission, copies, lookup }) => {
             const copy = copies.find(c => c.key === peer.key && c.binding === binding);
-            return copy ? [{ decision, admission, offer: copy.offer }] : [];
+            return copy ? [{ decision, admission, offer: copy.offer, ...(lookup && { lookup: lookup.audience }) }] : [];
         });
         const packet = { binding, revision, clients, permissions, signature: '' };
         packet.signature = await me.sign(transcript(network, owner, local, peer.key, packet));
@@ -127,7 +153,8 @@ export async function validateAccess(me: string, peer: Device, packet: Packet) {
         Number.isSafeInteger(packet.revision) && packet.revision > 0 && Array.isArray(packet.clients) &&
         packet.clients.length <= maxConnectBrowsers && (peer.key === ownerKey || !packet.clients.length) &&
         Array.isArray(packet.permissions) && packet.permissions.length <= 64 &&
-        packet.permissions.every(p => isDigest(p.decision) && isDigest(p.admission) && isDigest(p.offer)), 'Invalid Connect policy');
+        packet.permissions.every(p => isDigest(p.decision) && isDigest(p.admission) && isDigest(p.offer) &&
+            (p.lookup === undefined || isDigest(p.lookup))), 'Invalid Connect policy');
     await verify(peer.key, transcript(networkId, ownerKey, peer.key, me, packet), packet.signature);
     for (const { member, secret } of packet.clients) {
         check(isDigest(secret) && member.origin === testOrigin && member.clientKey !== me, 'Invalid Connect route');
@@ -137,6 +164,7 @@ export async function validateAccess(me: string, peer: Device, packet: Packet) {
 
 export async function receiveAccess(me: string, peer: Device, packet: Packet, current: () => boolean,
     fileForOffer: (offer: string) => string | undefined) {
+    packet = structuredClone(packet);
     await validateAccess(me, peer, packet);
     const key = channel(peer, me);
     const seen = await record<Incoming>(key);

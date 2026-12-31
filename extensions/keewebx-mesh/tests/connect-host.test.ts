@@ -13,6 +13,8 @@ import { providerLink, sendDirectDirectory, serveDirectFill } from '../../../sha
 import { ConnectQueryService } from '../../../companions/headless/src/connect-query';
 import { makeReply, makeRequest } from '../../../shared/connect/src/mesh/live-box';
 import { wire } from '../../../shared/connect/tests/pair-wire';
+import { withLookupClient } from '../../../shared/connect/src/mesh/lookup-client';
+import { serveAppLookup } from '../../connect/app/mesh/lookup';
 import { modelFixture } from './vault-fixture';
 import { transactionFixture } from './transaction-fixture';
 import { deviceKey, vaultStateKey } from '../records';
@@ -22,7 +24,14 @@ import type { Device, VaultState } from '../store';
 const browser = Object.assign(new EventTarget(), { isSecureContext: true, RTCPeerConnection: class {} });
 Object.assign(browser, { top: browser });
 Object.assign(globalThis, { window: browser, document: new EventTarget() });
-const access = { state: 'open', epoch: 1, isCurrent: (epoch: number) => epoch === access.epoch };
+const sessionEvents = new EventEmitter();
+const access = {
+    state: 'open', epoch: 1, isCurrent: (epoch: number) => epoch === access.epoch,
+    subscribeInvalidation(listener: () => void) {
+        sessionEvents.on('invalidate', listener);
+        return () => sessionEvents.off('invalidate', listener);
+    }
+};
 mock.module('comp/app/session-access', () => ({ getSessionAccess: () => access }));
 mock.module('app/pending-drafts', () => ({ blocksVaultReplacement: () => false }));
 const config = { network: { relays: ['wss://test.invalid'], stun: [] } };
@@ -555,3 +564,275 @@ test('a full Connect roster blocks pairing until the owner removes a browser', a
         expect((await s.a.direct()).atBrowserLimit).toBe(false);
     } finally { s.close(); }
 });
+
+const lookupProtocol = 'connect.lookup.v1';
+
+test('lookup requires explicit renewal of a fill grant and applies to one browser and vault', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey } = s;
+    try {
+        const { owner, link, signal } = await enrollBrowser(s);
+        const { admission } = link;
+        expect(await owner.permission(a.file, admission)).toBeUndefined();
+        await expect(owner.lookup(admission, signal)).rejects.toThrow();
+        await owner.grant(a.file, admission, true);
+        const legacy = (await sendAccess(s.owner.publicKey, phone))!;
+        expect(Object.keys(legacy.permissions[0]).sort()).toEqual(['admission', 'decision', 'offer']);
+        const fill = await a.direct();
+        expect(await fill.permission(a.file, admission)).toBe('fill');
+        expect(await fill.allows(a.file, admission)).toBe(true);
+        await expect(fill.lookup(admission, signal)).rejects.toThrow();
+        await b.activate();
+        await receiveAccess(memberKey, laptop, legacy, () => true, () => b.file.id);
+        const copy = await b.direct();
+        expect(await copy.allows(b.file, admission)).toBe(true);
+        await expect(copy.lookup(admission, signal)).rejects.toThrow();
+
+        const other = modelFixture('unrelated');
+        Object.assign(other.file, { db: Kdbx.create(new Credentials(null), 'Other') });
+        a.model.files.push(other.file);
+        a.model.fileInfos.push(other.model.fileInfos[0]);
+        a.storage.seed(other.file.id, new Uint8Array([1]).buffer);
+        const clientKey = (await identity(await generateIdentity())).publicKey;
+        const second = { ...link, clientKey, admission: nonce(), secret: nonce() };
+        await (await a.direct()).register(second, new Map([[memberKey, (await providerLink(second, memberKey)).secret]]));
+        await (await a.direct()).grant(other.file, admission, true);
+        await (await a.direct()).grant(a.file, admission, true, lookupProtocol);
+        const renewed = await a.direct();
+        expect(await renewed.permission(a.file, admission)).toBe(lookupProtocol);
+        expect(await renewed.permission(other.file, admission)).toBe('fill');
+        expect(await renewed.permission(a.file, second.admission)).toBeUndefined();
+        expect(await renewed.allows(a.file, admission)).toBe(true);
+        await expect(renewed.lookup(second.admission, signal)).rejects.toThrow();
+        const lease = await renewed.lookup(admission, signal);
+        expect(lease.files).toEqual([a.file]);
+        expect(lease.link).toEqual(link);
+        const frame = (operation: string) => encode('message', nonce(), s.owner.publicKey, 1,
+            [lookupProtocol, operation, nonce()], nonce());
+        await expect(renewed.identity.sign(frame('ready'))).rejects.toThrow();
+        await expect(lease.identity.sign(frame('select'))).rejects.toThrow();
+        await expect(lease.identity.sign(frame('approve'))).rejects.toThrow();
+        await lease.verify();
+        await renewed.grant(a.file, admission, false);
+        await expect(lease.verify()).rejects.toThrow();
+        expect(lease.current()).toBe(false);
+        await (await a.direct()).grant(a.file, admission, true, lookupProtocol);
+        await expect(lease.verify()).rejects.toThrow();
+        const fresh = await a.direct();
+        const active = await fresh.lookup(admission, signal);
+        expect(active.current()).toBe(true);
+        sessionEvents.emit('invalidate');
+        expect(active.signal.aborted).toBe(true);
+        await fresh.remove(admission);
+        await expect((await a.direct()).lookup(admission, signal)).rejects.toThrow();
+    } finally { s.close(); }
+});
+
+test('a local lookup grant cannot be forged or transplanted to a different decision or vault', async () => {
+    const s = await scenario();
+    const { a, networkId, owner } = s;
+    try {
+        const { localKey, localState, signLookup } = await import('../autofill-records');
+        const { owner: issuer, link: { admission }, signal } = await enrollBrowser(s);
+        await issuer.grant(a.file, admission, true, lookupProtocol);
+        const key = localKey(networkId, owner.publicKey, owner.publicKey);
+        const saved = await localState(key);
+        const [permission] = saved.permissions;
+        const proof = permission.lookup!;
+        expect(proof.signature).toBeTruthy();
+        const open = async () => (await a.direct()).lookup(admission, signal);
+        await (await open()).verify();
+        for (const change of [
+            { lookup: await signLookup(s.member, permission, proof.audience) },
+            { lookup: await signLookup(owner, permission, nonce()) },
+            { decision: nonce() }
+        ]) {
+            a.storage.seed(key, { ...saved, permissions: [{ ...permission, ...change }] });
+            await expect(open()).rejects.toThrow();
+        }
+        // Replace the KDBX root and update the stored scope to match. The original
+        // owner's proof still refers to the original vault.
+        Object.assign(a.file, { db: Kdbx.create(new Credentials(null), 'Replacement') });
+        a.storage.seed(key, { ...saved, permissions: [{ ...permission, vaultId: await scope(a.file) }] });
+        await expect(open()).rejects.toThrow();
+    } finally { s.close(); }
+});
+
+test('only signed lookup scope reaches a verified copy and replacing that copy invalidates the lease', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey, networkId } = s;
+    try {
+        const { owner, link: { admission }, signal } = await enrollBrowser(s);
+        const ownerKey = s.owner.publicKey;
+        await owner.grant(a.file, admission, true, lookupProtocol);
+        const packet = (await sendAccess(ownerKey, phone))!;
+        const [permission] = packet.permissions;
+        expect(permission.lookup).toBeTruthy();
+        expect(JSON.stringify(packet)).not.toContain(a.vaultId);
+        await b.activate();
+        const install = (value: typeof packet) => receiveAccess(memberKey, laptop, value, () => true, () => b.file.id);
+        const sign = (issuer: typeof s.owner, value: typeof packet) => issuer.sign(encode('kwx/mesh/connect-access/1',
+            networkId, ownerKey, ownerKey, memberKey, value.binding, value.revision, value.clients, value.permissions));
+        await expect(install({ ...packet, signature: await sign(s.member, packet) })).rejects.toThrow();
+        await expect(install({ ...packet, permissions: [{ ...permission, lookup: nonce() }] })).rejects.toThrow();
+        const promoted = structuredClone(packet);
+        Object.assign(promoted.clients[0].member, { role: 'member' });
+        promoted.signature = await sign(s.owner, promoted);
+        await expect(install(promoted)).rejects.toThrow();
+        expect(await remoteState(memberKey, laptop)).toBeUndefined();
+        // Even an authentic earlier snapshot cannot authorize a different browser's audience.
+        const mismatch = { ...packet, revision: packet.revision - 1, permissions: [{ ...permission, lookup: nonce() }] };
+        await install({ ...mismatch, signature: await sign(s.owner, mismatch) });
+        await expect((await b.direct()).lookup(admission, signal)).rejects.toThrow();
+        await install(packet);
+        a.lease.abort();
+        const member = await b.direct();
+        await expect(member.grant(b.file, admission, true, lookupProtocol)).rejects.toThrow('Vault owner required');
+        const lease = await member.lookup(admission, signal);
+        expect(lease.files).toEqual([b.file]);
+        await lease.verify();
+        const replacement = structuredClone(b.record);
+        replacement.peers[0].grantId = nonce();
+        b.storage.seed(vaultStateKey(b.file.id), replacement);
+        await expect(lease.verify()).rejects.toThrow();
+        expect(lease.current()).toBe(false);
+        await install(packet);
+        await expect((await b.direct()).lookup(admission, signal)).rejects.toThrow();
+    } finally { s.close(); }
+});
+
+test('a member vault owner can withdraw lookup from the network owner and an old lease never revives', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey } = s;
+    try {
+        const { link: { admission }, signal } = await enrollBrowser(s);
+        const ownerKey = s.owner.publicKey;
+        const registration = (await sendAccess(ownerKey, phone))!;
+        const id = await offerId(phone, b.file.db.getDefaultGroup().uuid.id);
+        const source = { id, owner: await ownerTag(phone, id) };
+        Object.assign(a.info, { shareSource: source });
+        Object.assign(b.info, { shareSource: undefined });
+        a.storage.seed(vaultStateKey(a.file.id), { peers: [{ ...a.record.peers[0], source }] });
+        b.storage.seed(vaultStateKey(b.file.id), { peers: [{ ...b.record.peers[0], source: undefined }],
+            copyGrants: [{ key: ownerKey, id, sync: true }] });
+        await b.activate();
+        await receiveAccess(memberKey, laptop, registration, () => true, () => undefined);
+        async function issue(allow: boolean) {
+            await (await b.direct()).grant(b.file, admission, allow, lookupProtocol);
+            return (await sendAccess(memberKey, laptop))!;
+        }
+        const granted = await issue(true);
+        const revoked = await issue(false);
+        const renewed = await issue(true);
+        const finalWithdrawal = await issue(false);
+        expect(granted.clients).toEqual([]);
+        expect(revoked.permissions).toEqual([]);
+        expect(renewed.permissions[0].decision).not.toBe(granted.permissions[0].decision);
+        await a.activate();
+        const install = (value: typeof granted) => receiveAccess(ownerKey, phone, value, () => true, () => a.file.id);
+        await install(granted);
+        const first = await (await a.direct()).lookup(admission, signal);
+        await first.verify();
+        await install(revoked);
+        expect(first.signal.aborted).toBe(true);
+        await install(granted);
+        await expect(first.verify()).rejects.toThrow();
+        expect(first.current()).toBe(false);
+        await expect((await a.direct()).lookup(admission, signal)).rejects.toThrow();
+        await install(renewed);
+        await expect(first.verify()).rejects.toThrow();
+        const fresh = await (await a.direct()).lookup(admission, signal);
+        await fresh.verify();
+
+        // Another tab committed the withdrawal but this tab missed its storage event.
+        const { autofillNamespace } = await import('../store');
+        a.storage.seed([autofillNamespace, s.networkId, ownerKey, ownerKey, memberKey], { ...finalWithdrawal, copies: {} });
+        expect(fresh.signal.aborted).toBe(false);
+        await expect(fresh.verify()).rejects.toThrow();
+        expect(fresh.signal.aborted).toBe(true);
+    } finally { s.close(); }
+});
+
+// The network owner is disconnected during the entire session. The delayed withdrawal
+// represents the first time the serving member could learn about an offline change.
+for (const when of ['offline', 'query', 'selection', 'approval', 'dispatch'] as const) {
+    test('restricted browser uses a signed member session · withdrawal at ' + when, async () => {
+        const s = await scenario();
+        const { a, b, memberKey, laptop, phone } = s;
+        try {
+            const { owner, channel, profile, link, signal } = await enrollBrowser(s);
+            const { admission, ownerKey } = link;
+            await owner.grant(a.file, admission, true, lookupProtocol);
+            const allowed = (await sendAccess(ownerKey, phone))!;
+            await (await a.direct()).grant(a.file, admission, false);
+            const revoked = (await sendAccess(ownerKey, phone))!;
+            a.lease.abort();
+            await b.activate();
+            const install = (packet: typeof allowed) => receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
+            await install(allowed);
+            const member = await b.direct();
+            let reads = 0, approvals = 0, delivered = 0, rows = 0, finds = 0;
+            let cancelled = false;
+            const sent: string[] = [];
+            const open = bus.transport.open;
+            bus.transport.open = (...args) => {
+                const port = open(...args);
+                const send = port.send;
+                port.send = async (frame, body, authorize) => {
+                    const op = frame[3] === lookupProtocol && frame[4];
+                    if (op === 'result' && when === 'dispatch') await install(revoked);
+                    await send(frame, body, authorize);
+                    if (op) sent.push(op);
+                };
+                return port;
+            };
+            const server = serveAppLookup(member, admission, signal, async (file, request, active) => {
+                finds++;
+                expect(file).toBe(b.file);
+                expect(request.origin).toBe(testOrigin);
+                if (when === 'query') await install(revoked);
+                return [{
+                    metadata: { title: 'Synthetic', vaultName: 'Demo', username: 'demo',
+                        vaultRef: nonce(), entryRef: nonce(), versionRef: nonce() },
+                    async approve() {
+                        approvals++;
+                        if (when === 'approval') {
+                            await install(revoked);
+                            cancelled = active.aborted;
+                        }
+                        return {
+                            current: () => true,
+                            read() { reads++; return { username: 'demo', password: 'fixture' }; }
+                        };
+                    }
+                }];
+            });
+            const browser = withLookupClient({
+                ...channel, profile, signal, origin: testOrigin, provider: { id: memberKey, name: 'Phone' },
+                timeoutMs: 2500, current: () => true, async deliver() { delivered++; }
+            }, async client => {
+                const choices = await client.query(testOrigin);
+                rows = choices.length;
+                if (when === 'selection') await install(revoked);
+                return client.requestFill(choices[0]);
+            });
+            const outcomes = await Promise.allSettled([server, browser]);
+            expect(finds).toBe(1);
+            expect(rows).toBe(when === 'query' ? 0 : 1);
+            expect(approvals).toBe(when === 'query' || when === 'selection' ? 0 : 1);
+            expect(reads).toBe(when === 'offline' || when === 'dispatch' ? 1 : 0);
+            expect(cancelled).toBe(when === 'approval');
+            if (when === 'offline') {
+                expect(outcomes).toEqual([{ status: 'fulfilled', value: undefined }, { status: 'fulfilled', value: 'filled' }]);
+                expect(delivered).toBe(1);
+                await install(revoked);
+            } else {
+                expect(outcomes.map(o => o.status)).toEqual(['rejected', 'rejected']);
+                expect(sent).not.toContain('result');
+                expect(delivered).toBe(0);
+            }
+            await install(allowed);
+            await expect((await b.direct()).lookup(admission, signal)).rejects.toThrow();
+        } finally { s.close(); }
+    });
+}
