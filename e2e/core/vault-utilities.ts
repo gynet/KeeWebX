@@ -52,7 +52,7 @@ export function meshSetup(page: Page) {
     const button = (name: string) => setup.getByRole('button', { name, exact: true });
     const add = button('Add device');
     const scan = setup.getByRole('button', { name: /^(Scan QR code|Take a QR photo|Open invitation)$/ });
-    const connect = button('Show Connect QR instead');
+    const confirm = button('Codes match. Connect');
     const show = button('Show QR code');
     const back = button('Back');
     const join = button('Join existing network');
@@ -63,7 +63,21 @@ export function meshSetup(page: Page) {
             else await control.click();
         }
     }
-    return { setup, add, connect, show, scan, back, join, picker, invite };
+    return { setup, add, confirm, show, scan, back, join, picker, invite };
+}
+
+/** Call only after verifying the two comparison codes match. */
+export async function confirmMeshPair(first: Page, second: Page) {
+    const a = meshSetup(first);
+    const b = meshSetup(second);
+    const counts = await Promise.all([first, second].map(page => page.locator('.device-sync__peer').count()));
+    await expect(a.confirm).toBeEnabled();
+    await expect(b.confirm).toBeEnabled();
+    await a.confirm.click();
+    await expect(a.setup.getByText('Waiting for the other device to confirm…', { exact: true })).toBeVisible();
+    await Promise.all([first, second].map((page, index) =>
+        expect(page.locator('.device-sync__peer')).toHaveCount(counts[index])));
+    await b.confirm.click();
 }
 
 export async function expectMemberInvite(page: Page) {
@@ -74,8 +88,8 @@ export async function expectMemberInvite(page: Page) {
         name: /^(Create network|Join existing network|Headless backup node|Connect browser|Add Headless|Invite device|Show Connect QR instead|Scan browser QR)/,
         includeHidden: true
     })).toHaveCount(0);
-    await expect(setup.getByText('The network owner must approve new devices. You can invite another browser.',
-        { exact: true })).toBeVisible();
+    await expect(setup.getByText('The network owner must approve new devices.')).toBeVisible();
+    await expect(setup.getByText('Only the owner can add Headless or a Connect browser.')).toBeVisible();
     await expect(show).toBeEnabled();
     await expect(scan).toBeEnabled();
     await expect(setup.getByRole('button', { name: 'Choose QR photo or file' })).toBeEnabled();

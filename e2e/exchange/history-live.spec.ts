@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { networkAdmission } from '../../extensions/keewebx-mesh/tests/revision-admission-fixture';
 import { openSettings, openSyncPanel, reopen } from '../core/queue-editor';
 import { revisionFixture } from '../core/revision-fixture';
-import { expandDeviceOptions, expandVaultDetails, expectMemberInvite, meshSetup, selectMeshTab } from '../core/vault-utilities';
+import { confirmMeshPair, expandDeviceOptions, expandVaultDetails, expectMemberInvite, meshSetup, selectMeshTab } from '../core/vault-utilities';
 
 declare global {
     interface Window { networkAdmission: typeof networkAdmission }
@@ -43,7 +43,7 @@ async function pairEditors(owner: Page, guest: Page) {
     await transferInvitation(owner, owner.getByRole('button', { name: 'Download invitation', exact: true }),
         meshSetup(guest).picker);
     await compareCodes([owner, guest].map(page => page.locator('.device-sync__setup')));
-    await owner.getByRole('button', { name: 'Codes match. Connect' }).click();
+    await confirmMeshPair(owner, guest);
     const remove = (page: Page) => page.getByRole('button', { name: 'Remove device', exact: true });
     await Promise.all([owner, guest].map(async page => {
         await expect(page.locator('.device-sync__peer')).toHaveCount(1, { timeout: 30_000 });

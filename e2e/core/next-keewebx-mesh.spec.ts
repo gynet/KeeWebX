@@ -7,7 +7,7 @@ import { argon2 } from '../../core/db/test/test-support/argon2';
 import uiPackage from '../../core/ui/package.json';
 import meshPackage from '../../extensions/keewebx-mesh/package.json';
 import {
-    activateVaultUtility, backFromSyncPanel, closeVaultReceipts, expandDeviceOptions, expandMembers, expandVaultDetails,
+    activateVaultUtility, backFromSyncPanel, closeVaultReceipts, confirmMeshPair, expandDeviceOptions, expandMembers, expandVaultDetails,
     expectMemberInvite, meshSetup, openMeshFromExtensions, openVaultReceipts, selectMeshTab, vaultSummary
 } from './vault-utilities';
 import { pickVault, vaultChoices, vaultPicker } from './vault-picker';
@@ -215,11 +215,11 @@ async function approvePair(a: Page, b: Page, beforeConfirm?: () => Promise<void>
         // Never put either code in a failed equality assertion.
         expect(codes[0] === codes[1] && /^[A-F0-9]{5} [A-F0-9]{5}$/.test(codes[0]), 'Matching comparison codes').toBe(true);
     });
-    await expect(button(b, 'Codes match. Connect')).toHaveCount(0);
-    await expect(b.getByText('If the codes match, confirm on the other device.')).toBeVisible();
+    await expect(b.getByText('Compare the codes and confirm on both devices.')).toBeVisible();
+    await expect(b.locator('.device-sync__peer')).toHaveCount(0);
     await expect(button(b, 'Remove device')).toHaveCount(0);
     await beforeConfirm?.();
-    await button(a, 'Codes match. Connect').click();
+    await confirmMeshPair(a, b);
     // Both profiles should show the newly paired device without another click.
     await Promise.all([a, b].map(page => expect(page.locator('.device-sync__devices')
         .getByRole('button', { name: 'Mesh members', exact: true })).toHaveAttribute('aria-expanded', 'true', { timeout: 15000 })));
@@ -794,7 +794,7 @@ test('a relay outage before the scan keeps the original QR reachable on the firs
         await Promise.all([issuer, scanner].map(page => expect(code(page)).toBeVisible({ timeout: 12000 })));
         expect(await code(issuer).textContent()).toEqual(await code(scanner).textContent());
         await expect(button(scanner, 'Remove device')).toHaveCount(0);
-        await button(issuer, 'Codes match. Connect').click();
+        await confirmMeshPair(issuer, scanner);
         await expectMemberControls(scanner);
         await expectMembers(scanner, ['Laptop']);
     } finally { await Promise.all(contexts.map(context => context.close())); }
@@ -836,9 +836,8 @@ test('a lost offer recovers with bundled ICE on the same invitation and still re
         const code = (page: Page) => page.locator('.device-sync__code');
         await Promise.all([a, b].map(page => expect(code(page)).toBeVisible({ timeout: 30000 })));
         expect(await code(a).textContent()).toEqual(await code(b).textContent());
-        await expect(button(b, 'Codes match. Connect')).toHaveCount(0);
         await expect(button(b, 'Remove device')).toHaveCount(0);
-        await button(a, 'Codes match. Connect').click();
+        await confirmMeshPair(a, b);
         await expectMemberControls(b);
         await expectMembers(b, ['Laptop']);
         expect([...server.addresses]).toEqual(['wss://relay.example.test/']);
@@ -937,6 +936,20 @@ test('a new import keeps the device list without exposing the locked vault', asy
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
+async function rejectDifferentNetworks(first: Page, second: Page) {
+    // The peer which sees the incompatible signed roles first can close the
+    // connection before its partner receives the same role disclosure.
+    const errors = await Promise.all([first, second].map(async page => {
+        const { setup, show } = meshSetup(page);
+        const error = setup.getByRole('alert');
+        await expect(error).toBeVisible({ timeout: comparisonMs });
+        await expect(show).toBeEnabled();
+        await expect(page.locator('.device-sync__code, .mesh-join-request')).toHaveCount(0);
+        return error.innerText();
+    }));
+    expect(errors).toContain('Leave your current network before joining another one.');
+}
+
 test('a new network keeps its owner before the first invitation and rejects another web network', async ({ browser, baseURL }) => {
     const server = relay();
     const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
@@ -962,14 +975,13 @@ test('a new network keeps its owner before the first invitation and rejects anot
         const photo = { name: 'work.png', mimeType: 'image/png', buffer: await qr.screenshot() };
         await meshSetup(home).add.click();
         await meshSetup(home).picker.setInputFiles(photo);
-        await expect(home.locator('.device-sync__setup [role=alert]'))
-            .toHaveText('Leave your current network before joining another one.');
+        await rejectDifferentNetworks(home, work);
         await expect(home.locator('.device-sync__code, .device-sync__peer')).toHaveCount(0);
         await expect(meshSetup(home).show).toBeVisible();
         await meshSetup(home).back.click();
         await expect(meshSetup(home).setup.getByRole('alert')).toHaveCount(0);
         await expect(meshSetup(home).add).toBeVisible();
-        await expect(qr).toBeVisible();
+        await expect(qr).toHaveCount(0);
         await expect(work.locator('.device-sync__peer')).toHaveCount(0);
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
@@ -1065,8 +1077,7 @@ test('a member can join another network only after leaving its current network',
         const photo = { name: 'work.png', mimeType: 'image/png', buffer: await qr.screenshot() };
         await meshSetup(phone).add.click();
         await meshSetup(phone).picker.setInputFiles(photo);
-        await expect(phone.locator('.device-sync__setup [role=alert]'))
-            .toHaveText('Leave your current network before joining another one.');
+        await rejectDifferentNetworks(phone, work);
         await expect(phone.locator('.device-sync__code, .mesh-join-request')).toHaveCount(0);
         await expect(work.locator('.device-sync__peer')).toHaveCount(0);
         await expect(members).toHaveText(['Home']);
@@ -1085,7 +1096,8 @@ test('a member can join another network only after leaving its current network',
 
         await selectMeshTab(phone, 'Devices');
         await meshSetup(phone).join.click();
-        await meshSetup(phone).picker.setInputFiles(photo);
+        await meshSetup(work).show.click();
+        await meshSetup(phone).picker.setInputFiles({ ...photo, buffer: await qr.screenshot() });
         await approvePair(work, phone);
         await expect(members).toHaveText(['Work']);
         await expect(phone.getByText('1 of 1 online', { exact: true })).toBeVisible({ timeout: 30000 });
@@ -2408,6 +2420,9 @@ for (const installed of [true, false]) for (const action of ['confirm from top',
             await visibleCenter(confirm ? back : accept);
             await tapVisibleCenter(confirm ? accept : back);
             if (confirm) {
+                await expect(phone.getByText('Waiting for the other device to confirm…')).toBeVisible();
+                for (const page of [phone, other]) await expect(page.locator('.device-sync__peer')).toHaveCount(0);
+                await meshSetup(other).confirm.click();
                 await expect(phone.locator('.device-sync__peer')).toHaveCount(1, { timeout: 15000 });
                 await expect(other.locator('.device-sync__peer')).toHaveCount(1);
             } else {
@@ -3146,10 +3161,7 @@ test('a mobile owner scans a desktop Join QR and both devices must confirm', asy
             return code.innerText();
         }));
         expect(codes[0] === codes[1] && /^[A-F0-9]{5} [A-F0-9]{5}$/.test(codes[0])).toBe(true);
-        await button(laptop, 'Codes match. Connect').click();
-        await expect(laptop.getByText('Waiting for the other device to confirm…')).toBeVisible();
-        await expect(phone.locator('.device-sync__peer')).toHaveCount(0);
-        await button(phone, 'Codes match. Connect').click();
+        await confirmMeshPair(laptop, phone);
         await expectMembers(laptop, ['Phone']);
         await expectMembers(phone, ['Laptop']);
         await expect(phone.locator('.device-sync__role strong')).toHaveText('This device');
@@ -3176,14 +3188,9 @@ test('a member scans an applicant QR but only the owner can approve admission', 
         await meshSetup(applicant).join.click();
         await button(applicant, 'Show QR code').click();
         const qr = applicant.getByRole('img', { name: 'Private invitation code' });
-        const { add, setup, picker } = meshSetup(member);
-        await add.click();
-        await picker.setInputFiles({ name: 'owner-only.png', mimeType: 'image/png', buffer: await qr.screenshot() });
-        await expect(setup.getByRole('alert')).toContainText('Show to a member instead');
-        await expect(member.locator('.device-sync__code, .mesh-join-request')).toHaveCount(0);
-        await button(applicant, 'Show to a member instead').click();
-        await expect(button(applicant, 'Show to the owner instead')).toBeVisible();
-        await picker.setInputFiles({ name: 'request.png', mimeType: 'image/png', buffer: await qr.screenshot() });
+        await expect(applicant.getByRole('button', { name: /^Show to (a member|the owner) instead/ })).toHaveCount(0);
+        await meshSetup(member).add.click();
+        await meshSetup(member).picker.setInputFiles({ name: 'request.png', mimeType: 'image/png', buffer: await qr.screenshot() });
         const codes = await Promise.all([applicant, member].map(async page => {
             const code = page.locator('.device-sync__code');
             await expect(code).toBeVisible({ timeout: comparisonMs });
@@ -3193,6 +3200,8 @@ test('a member scans an applicant QR but only the owner can approve admission', 
         expect(codes[0] === codes[1] && /^[A-F0-9]{5} [A-F0-9]{5}$/.test(codes[0])).toBe(true);
         await button(applicant, 'Codes match. Request approval').click();
         await expect(applicant.getByText('Waiting for the other device to confirm…')).toBeVisible();
+        for (const page of pages) await expect(page.locator('.mesh-join-request')).toHaveCount(0);
+        await expect(applicant.locator('.device-sync__peer')).toHaveCount(0);
         await button(member, 'Codes match. Request approval').click();
         await expect(applicant.getByRole('article', { name: 'Request to join Mesh' })).toBeVisible({ timeout: 15000 });
         const request = owner.locator('.mesh-join-request');
@@ -3255,7 +3264,7 @@ test('mobile photo returns before visibility and a small QR survives camera down
         const code = (p: Page) => p.locator('.device-sync__code');
         await expect(code(b)).toBeVisible({ timeout: 30000 });
         expect(await code(a).textContent()).toBe(await code(b).textContent());
-        await button(a, 'Codes match. Connect').click();
+        await confirmMeshPair(a, b);
         await expectMemberControls(b);
         await expectMembers(b, ['Laptop']);
     } finally { await Promise.all([desktop.close(), mobile.close()]); }
@@ -3386,7 +3395,7 @@ for (const mode of ['live camera', 'iOS Files']) {
             expect(await code(a).textContent()).toBe(await code(b).textContent());
             for (const p of [a, b]) await expect(p.locator('.device-sync__peer')).toHaveCount(0);
             const approved = Date.now();
-            await button(a, 'Codes match. Connect').click();
+            await confirmMeshPair(a, b);
             await Promise.all([a, b].map(async p => {
                 const peer = p === a ? 'Mobile browser' : 'Desktop browser';
                 await expect(p.getByText('Added ' + peer, { exact: true })).toBeVisible({ timeout: 15000 });

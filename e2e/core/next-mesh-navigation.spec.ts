@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DeviceNetwork } from '../../shared/mesh/src';
-import { parseInvitation } from '../../shared/p2p/src/pairing';
+import { isTemporaryInvitation } from '../../shared/p2p/src/pairing';
 import { decodeInvitation } from '../../shared/p2p/src/qr';
 import { relay } from './loopback-relay';
 import { tapVisibleCenter } from './touch-target';
@@ -180,7 +180,7 @@ test.describe('installed Mesh navigation', () => {
         await tab(page, 'Devices').tap();
         await expect(mode).toBeVisible();
         await show.tap();
-        expect((await readInvitation(page)).role).toBe('browser');
+        await checkInvitation(page);
         await button(page, 'Cancel').tap();
         await checkSyncToggle(page, true);
     });
@@ -210,7 +210,7 @@ test.describe('installed Mesh navigation', () => {
             await expect(tab(page, 'Settings')).toBeEnabled();
         } finally { release(); }
         await show.tap();
-        expect((await readInvitation(page)).role).toBe('browser');
+        await checkInvitation(page);
         await expect(cancel).toBeInViewport({ ratio: 1 });
         await tapVisibleCenter(cancel);
         await tab(page, 'Settings').tap();
@@ -390,7 +390,7 @@ async function checkMemberSettings(page: Page, exit: 'Dissolve network' | 'Leave
 test('an owner can scan or show a QR code directly from Add device', async ({ page }) => {
     await openWithDirectory(page, 'owner');
     const members = group(page, 'Mesh members');
-    const { setup, add, connect, show, scan, picker, back } = meshSetup(page);
+    const { setup, add, show, scan, picker, back } = meshSetup(page);
     await expect(page.getByText('Network owner', { exact: true })).toBeVisible();
     await expect(page.locator('.device-sync__role').getByText('This device', { exact: true })).toBeVisible();
     await expect(button(page, 'Add device')).toHaveCount(1);
@@ -404,8 +404,7 @@ test('an owner can scan or show a QR code directly from Add device', async ({ pa
     await expect(show).toBeInViewport({ ratio: 1 });
     await expect(scan).toBeEnabled();
     await expect(show).toBeEnabled();
-    await expect(connect).toHaveCount(0);
-    await expect(setup.getByRole('button', { name: /Headless|Scan browser QR|Phone, tablet or computer|Connect browser/ })).toHaveCount(0);
+    await expect(setup.getByRole('button', { name: /Headless|Scan browser QR|Phone, tablet or computer|Connect browser|Show Connect QR/ })).toHaveCount(0);
     await expect(setup).toContainText('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.');
     await expect(picker).toHaveCount(1);
     await expect(setup.getByRole('button', { name: 'Choose QR photo or file' })).toBeEnabled();
@@ -562,7 +561,7 @@ async function headlessProfile(fixture: Page) {
     });
 }
 
-async function readInvitation(page: Page) {
+async function checkInvitation(page: Page) {
     const qr = page.getByRole('img', { name: 'Private invitation code', exact: true });
     await expect(qr).toBeVisible();
     const pixels = await qr.evaluate(async (image: HTMLImageElement) => {
@@ -576,8 +575,9 @@ async function readInvitation(page: Page) {
     });
     const text = decodeInvitation({ ...pixels, data: new Uint8ClampedArray(pixels.data) });
     if (!text) throw Error('The displayed invitation could not be scanned');
-    const { role, networkId } = parseInvitation(text);
-    return { role, networkId };
+    // The QR itself must not disclose which network or role the device holds.
+    expect(isTemporaryInvitation(text)).toBe(true);
+    expect(JSON.parse(text)[0]).toBe('kwx4');
 }
 
 test('a legacy Headless pairing can create a Mesh and invite devices without replacing either identity', async ({ page }) => {
@@ -623,13 +623,13 @@ test('a legacy Headless pairing can create a Mesh and invite devices without rep
 
     const networkId = await checkOwner();
     await show.click();
-    expect(await readInvitation(page)).toEqual({ role: 'browser', networkId });
+    await checkInvitation(page);
     await page.reload();
     await openMesh(page);
     await goOnline(page);
     expect(await checkOwner()).toBe(networkId);
     await show.click();
-    expect(await readInvitation(page)).toEqual({ role: 'browser', networkId });
+    await checkInvitation(page);
     expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
     await fixture.close();
 });

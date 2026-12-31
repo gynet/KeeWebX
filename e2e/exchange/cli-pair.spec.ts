@@ -100,11 +100,15 @@ function startNode(executable: string, config: string) {
             return waitFor('Waiting for a new invitation', () =>
                 (statSync(path, { throwIfNoEntry: false })?.size ?? 0) > 0, 20_000);
         },
-        async confirm(displayed: string) {
+        async compare(displayed: string) {
             await waitFor('Waiting for the CLI prompt', () => !!code, 30_000);
             if (!code || code !== displayed) throw Error('The two comparison codes differ');
-            child.stdin.end('yes\n');
-            await waitFor('Waiting for pairing to complete', () => paired, 45_000);
+        },
+        confirm() {
+            return new Promise<void>(resolve => child.stdin.end('yes\n', resolve));
+        },
+        paired() {
+            return waitFor('Waiting for pairing to complete', () => paired, 45_000);
         },
         online() {
             return waitFor('Waiting for the paired browser to connect', () => online);
@@ -319,18 +323,6 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
             document.dispatchEvent(new Event('visibilitychange'));
         }, hidden);
     }
-    async function resumeAfterApproval(displayed: string) {
-        try {
-            // Check both sides once the browser has actually received the approval.
-            await page.locator('.device-sync__setup[data-awaiting-foreground="true"]')
-                .waitFor({ state: 'attached', timeout: 30_000 });
-            if (await comparison.innerText({ timeout: 5000 }) !== displayed) throw Error('The comparison changed while hidden');
-            await expect(member).toHaveCount(0);
-            cli.checkDevices(0);
-        } finally {
-            await setHidden(false);
-        }
-    }
     async function pair(mode: 'new' | 'switch-apps' | 'replace') {
         if (mode !== 'replace') {
             await page.getByRole('button', { name: 'Create network', exact: true }).click();
@@ -345,13 +337,34 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         await picker.setInputFiles(cli.invitationFile);
         const code = await comparison.innerText({ timeout: 90_000 });
         await expect(setup.getByText('Headless backup node', { exact: true })).toBeVisible();
-        if (mode === 'switch-apps') await setHidden(true);
-        const browser = async () => {
-            if (mode === 'replace') return approveReplacement();
-            if (mode === 'switch-apps') await resumeAfterApproval(code);
-            await member.waitFor({ timeout: 45_000 });
-        };
-        await Promise.all([node.confirm(code), browser()]);
+        await node.compare(code);
+        const confirm = meshSetup(page).confirm;
+        await expect(confirm).toBeEnabled();
+        if (mode === 'switch-apps') {
+            // The terminal can accept while the app is hidden. Returning still needs
+            // the same code and explicit browser approval before either side saves.
+            await setHidden(true);
+            try {
+                await node.confirm();
+                if (await comparison.innerText() !== code) throw Error('The comparison changed while hidden');
+                await expect(member).toHaveCount(0);
+                cli.checkDevices(0);
+            } finally { await setHidden(false); }
+            if (await comparison.innerText() !== code) throw Error('The comparison changed on return');
+            await confirm.click();
+        } else if (mode === 'replace') {
+            // The local replacement decision precedes the browser's signed consent.
+            await node.confirm();
+            await confirm.click();
+            await approveReplacement();
+        } else {
+            await confirm.click();
+            await expect(setup.getByText('Waiting for the other device to confirm…')).toBeVisible();
+            await expect(member).toHaveCount(0);
+            cli.checkDevices(0);
+            await node.confirm();
+        }
+        await Promise.all([node.paired(), member.waitFor({ timeout: 45_000 })]);
         // The owner can invite another device once the final receipt arrives.
         await expect(comparison).toHaveCount(0, { timeout: 15_000 });
         await expect(add).toBeVisible();
