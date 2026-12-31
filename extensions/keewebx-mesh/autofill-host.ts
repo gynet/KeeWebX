@@ -129,8 +129,9 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         const { admission } = link;
         if (ownsVault(model, file)) {
             const permission = await ownPermission(file, link);
-            if (lookup && !permission?.lookup) return;
-            return permission?.decision;
+            if (!permission || (lookup && !permission.lookup)) return;
+            return { issuer: me.publicKey, vaultId: permission.vaultId, decision: permission.decision,
+                pin: permission.decision };
         }
         const vaultId = await scope(file);
         const source = model.fileInfos.get(file.id)?.shareSource;
@@ -158,7 +159,8 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
             if (bound !== share.grantId) return;
         } else if (!await permitsCopy(me.publicKey, peer, policy, permission.decision, share.grantId)) return;
         // The vault issuer may differ from the network owner. Pin both the decision and its copy.
-        return [policy.signature, permission.decision, share.grantId].join('/');
+        return { issuer: peer.key, vaultId, decision: permission.decision,
+            pin: [policy.signature, permission.decision, share.grantId].join('/') };
     }
 
     const atBrowserLimit = clients.length >= maxConnectBrowsers;

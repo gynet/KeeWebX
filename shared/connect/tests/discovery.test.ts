@@ -99,7 +99,7 @@ test('a newer signed empty directory removes cached rows even before the picker 
         const scan = d.refresh();
         const [row] = (await seen.promise).sources[0].matches;
         await Promise.all([scan, directory([])]);
-        expect(d.snapshot).toEqual({ checking: false, sources: [] });
+        expect(d.snapshot).toEqual({ checking: false, sources: [], accounts: [] });
         await expect(d.requestFill(row)).rejects.toThrow();
         expect(state.prompts).toBe(0);
         expect(endpoints.every(p => p.closed)).toBe(true);
@@ -112,13 +112,14 @@ test('a refreshed scan rejects both stale rows and copies of fresh ones', async 
     try {
         const first = await serve('First');
         await Promise.all([directory([id]), d.refresh()]);
-        const old = d.snapshot.sources[0].matches[0];
+        const old = d.snapshot.accounts[0].sources[0];
         expect(old.title).toBe('First');
         const next = d.refresh();
         await first.closed;
         await serve('Next');
         await Promise.all([next, directory([id])]);
-        const row = d.snapshot.sources[0].matches[0];
+        const row = d.snapshot.accounts[0].sources[0];
+        expect(row).toBe(d.snapshot.sources[0].matches[0]);
         expect(row.title).toBe('Next');
         await expect(d.requestFill(old)).rejects.toThrow();
         await expect(d.requestFill({ ...row })).rejects.toThrow();

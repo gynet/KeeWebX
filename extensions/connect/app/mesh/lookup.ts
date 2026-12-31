@@ -1,8 +1,11 @@
-import type { QueryRequest } from '@keewebx/connect-sdk/mesh/query';
+import type { MatchMetadata, QueryRequest } from '@keewebx/connect-sdk/mesh/query';
 import { maxMatches, serveLookup, type LookupProviderOptions, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
+
+type References = Pick<MatchMetadata, 'vaultRef' | 'entryRef' | 'versionRef'>;
 
 interface LookupLease<Vault> extends Pick<LookupProviderOptions, 'identity' | 'link'> {
     readonly files: readonly Vault[];
+    references?(file: Vault, queryId: string, entryId: string): Promise<References | undefined>;
     readonly signal: AbortSignal;
     current(): boolean;
     verify(): Promise<void>;
@@ -19,6 +22,7 @@ export class LookupInactive extends Error {}
 export interface LookupContext {
     readonly clientKey: string;
     readonly remaining: number;
+    references?(entryId: string): Promise<References | undefined>;
     current(): boolean;
 }
 
@@ -47,7 +51,8 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
                         if (!lease.current()) throw Error('Inactive lookup');
                         const remaining = maxMatches - matches.length;
                         const rows = await find(file, request, signal, {
-                            clientKey: lease.link.clientKey, current: lease.current, remaining
+                            clientKey: lease.link.clientKey, current: lease.current, remaining,
+                            references: lease.references?.bind(lease, file, request.queryId)
                         });
                         if (rows.length > remaining) throw Error('Too many matches');
                         matches.push(...rows);

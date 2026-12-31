@@ -1,15 +1,25 @@
 import { check } from '@keewebx/crypto';
 import type { AutofillHost, AutofillLink } from 'app/extension-host/sync-contribution';
 import { getSessionAccess } from 'comp/app/session-access';
+import { openedLocalHash } from 'hooks/local-save';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { clean } from './host';
-import { autofillChanged } from './autofill-records';
+import { autofillChanged, lookupAudience } from './autofill-records';
+import { lookupReferences } from './lookup-references';
+
+interface Grant {
+    readonly issuer: string;
+    readonly vaultId: string;
+    readonly decision: string;
+    /** The full device-local authorization, including the copy binding on a recipient. */
+    readonly pin: string;
+}
 
 /** Freeze one browser's authorized set for one short session. Never add a newly granted
  * vault or substitute a new decision while a user is choosing or approving an account. */
 export async function openLookup(model: AppModel, host: AutofillHost, link: AutofillLink, cancel: AbortSignal,
-    access: (file: FileModel) => Promise<string | undefined>) {
+    access: (file: FileModel) => Promise<Grant | undefined>) {
     const stop = new AbortController();
     const signal = AbortSignal.any([host.signal, cancel, stop.signal, AbortSignal.timeout(120_000)]);
     signal.throwIfAborted();
@@ -24,13 +34,14 @@ export async function openLookup(model: AppModel, host: AutofillHost, link: Auto
     }, { signal });
     try {
         await host.verify();
-        const pins: { file: FileModel; db: FileModel['db']; editSeq: number; decision: string }[] = [];
+        const audience = await lookupAudience(link);
+        const pins: { file: FileModel; db: FileModel['db']; editSeq: number; grant: Grant; head?: string }[] = [];
         for (const file of model.files) {
             signal.throwIfAborted();
             if (!file.active || file.demo || !clean(model, file)) continue;
             const { db, editSeq } = file;
-            const decision = await access(file);
-            if (decision) pins.push({ file, db, editSeq, decision });
+            const grant = await access(file);
+            if (grant) pins.push({ file, db, editSeq, grant, head: await openedLocalHash(model, file) });
         }
         check(pins.length, 'No authorized lookup vault');
         const current = () => !signal.aborted && session.isCurrent(epoch) && !document.hidden &&
@@ -40,8 +51,11 @@ export async function openLookup(model: AppModel, host: AutofillHost, link: Auto
             try {
                 check(current(), 'Inactive lookup');
                 await host.verify();
-                for (const { file, decision } of pins) {
-                    check(await access(file) === decision, 'Changed lookup permission');
+                for (const { file, grant, head } of pins) {
+                    const next = await access(file);
+                    check(next && next.pin === grant.pin && next.decision === grant.decision &&
+                        next.vaultId === grant.vaultId && next.issuer === grant.issuer, 'Changed lookup permission');
+                    check(await openedLocalHash(model, file) === head, 'Changed lookup snapshot');
                 }
                 check(current(), 'Inactive lookup');
             } catch (error) {
@@ -49,8 +63,16 @@ export async function openLookup(model: AppModel, host: AutofillHost, link: Auto
                 throw error;
             }
         }
+        async function references(file: FileModel, queryId: string, entryId: string) {
+            const bound = pins.find(pin => pin.file === file);
+            check(bound && current(), 'Inactive lookup');
+            if (!bound.head) return;
+            const refs = await lookupReferences({ ...bound.grant, audience, head: bound.head }, queryId, entryId);
+            check(current(), 'Inactive lookup');
+            return refs;
+        }
         await verify();
-        return Object.freeze({ link, files: Object.freeze(pins.map(pin => pin.file)), signal, current, verify });
+        return Object.freeze({ link, files: Object.freeze(pins.map(pin => pin.file)), signal, current, verify, references });
     } catch (error) {
         end();
         throw error;

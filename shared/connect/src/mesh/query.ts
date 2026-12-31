@@ -1,4 +1,4 @@
-import { nonce } from '@keewebx/crypto';
+import { isDigest, nonce } from '@keewebx/crypto';
 import type { MeshFillValues } from './protocol';
 import { checkBinding, negotiateQuery, QueryError, queryProtocol, readQueryMessage, requireQuery,
     type MatchMetadata, type QueryBinding, type QueryRequest, type SelectRequest } from './query-contract';
@@ -43,13 +43,14 @@ export class ConnectQueryClient {
         return response;
     }
 
-    async query(origin: string): Promise<readonly EntryMatch[]> {
+    /** A trusted multi-provider picker shares one random id across its independent sessions. */
+    async query(origin: string, queryId = nonce()): Promise<readonly EntryMatch[]> {
         requireQuery(!this.busy, 'busy');
         this.busy = true;
         this.choices = new WeakMap();
         try {
             requireQuery(origin === this.origin, 'forbidden');
-            const queryId = nonce();
+            requireQuery(isDigest(queryId));
             const response = await this.exchange({ protocol: queryProtocol, kind: 'query', queryId, origin });
             checkBinding(this.adapter, origin);
             requireQuery(response.kind === 'matches');

@@ -77,8 +77,8 @@ dismissal. Keep metadata, tokens and credentials out of logs, persistent storage
 The App adapter `serveKdbxLookup` searches the unlocked files in this lease. It compares
 the primary URL's HTTPS origin, including the effective port. The hosted Beta demo shares
 the App's origin and requires its exact test URL. Disabled, expired, recycled, deleted and
-template entries are excluded. Matching logins keep separate random references per query,
-even when their labels coincide. The limit of 32 applies across all files on this provider.
+template entries are excluded. Providers use opaque references scoped to the authorized
+browser, origin and query. The limit of 32 applies across all files on this provider.
 After selection, the App rechecks the bound file, entry, revision and permissions during
 approval and before delivery. Local tests use synthetic KDBX files and signed in-memory
 sessions. The development App listens while enabled, visible and unlocked. A fill-only grant
@@ -115,9 +115,18 @@ await discovery.refresh();
   channels until cancelled, disconnected or expired (60 seconds from refresh by default).
   Use `onChange` for partial results and withdrawals. Replace all displayed rows on each
   update. A ready source with no matches is different from a timeout or unavailable peer.
-- Probing never sends a selection. Only an explicit `requestFill(row)` can consume one
-  original live choice. Other sessions are closed and a denial never reroutes. This API
-  returns separate results per source. Aggregation and browser picker UI are separate work.
+- `snapshot.sources` exposes per-device progress. Use `snapshot.accounts` for grouped choices.
+  Each refresh shares a fresh query ID across the independent signed sessions. The Mesh host
+  derives opaque references from the vault issuer, vault ID, signed grant decision, browser
+  audience, query ID, entry UUID and encrypted snapshot digest. It never reads password
+  fields for grouping. Raw database IDs and the snapshot digest stay on the provider.
+- Only identical vault, entry and version references with consistent titles and usernames
+  share a group. Missing snapshot evidence produces unrelated random references. Independent
+  saves can therefore appear separately even when an entry is unchanged. Each source keeps
+  its own vault name. Ordering is deterministic within the scan and implies no preference.
+- Use `discovery.requestFill(account.sources[i])` after the user chooses a live source.
+  The SDK keeps its token private and rejects copied or withdrawn rows. Probing never sends
+  a selection. Other sessions close on selection and a denial never reroutes.
 
 ## Mesh prototype
 

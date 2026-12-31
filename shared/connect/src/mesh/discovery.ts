@@ -1,7 +1,11 @@
+import { nonce } from '@keewebx/crypto';
+import { aggregateMatches, type AccountMatch } from './aggregation';
 import { withLookupClient, type LookupClientOptions, type EntryMatch } from './lookup-client';
 import { checkedLink } from './pair';
 import { providerKeys, receiveDirectDirectory } from './query-channel';
 import { QueryError, requireQuery } from './query-contract';
+
+export type { AccountMatch } from './aggregation';
 
 type Provider = EntryMatch['provider'];
 type Outcome = 'filled' | 'denied';
@@ -16,6 +20,7 @@ export interface DiscoverySource {
 export interface DiscoverySnapshot {
     readonly checking: boolean;
     readonly sources: readonly DiscoverySource[];
+    readonly accounts: readonly AccountMatch[];
 }
 
 export interface DiscoveryOptions extends Omit<LookupClientOptions, 'provider'> {
@@ -28,7 +33,9 @@ export interface DiscoveryOptions extends Omit<LookupClientOptions, 'provider'> 
     onChange(snapshot: DiscoverySnapshot): void;
 }
 
-const empty: DiscoverySnapshot = Object.freeze({ checking: false, sources: Object.freeze([]) });
+const empty: DiscoverySnapshot = Object.freeze({
+    checking: false, sources: Object.freeze([]), accounts: Object.freeze([])
+});
 const parallelism = 4;
 
 // Timers may be suspended while a browser is asleep.
@@ -69,6 +76,7 @@ class Source {
 const emptyMatches: readonly EntryMatch[] = Object.freeze([]);
 
 class Round {
+    readonly queryId = nonce();
     readonly directory = new AbortController();
     readonly sources = new Map<string, Source>();
     readonly lifetimeLeft: () => number;
@@ -135,8 +143,8 @@ export class ConnectDiscovery {
     get snapshot(): DiscoverySnapshot {
         const round = this.#round;
         if (!round || !this.active(round) || round.selected) return empty;
-        return Object.freeze({ checking: round.checking,
-            sources: Object.freeze(Array.from(round.sources.values(), s => s.view())) });
+        const sources = Object.freeze(Array.from(round.sources.values(), s => s.view()));
+        return Object.freeze({ checking: round.checking, sources, accounts: aggregateMatches(sources) });
     }
 
     private current() {
@@ -261,7 +269,7 @@ export class ConnectDiscovery {
             ...host, provider: s.provider, current, signal: s.stop.signal, timeoutMs: this.lifetime
         }, async (client, signal) => {
             // The SDK invokes this only after the pinned provider signs its lookup capability.
-            const matches = await client.query(host.origin);
+            const matches = await client.query(host.origin, round.queryId);
             requireQuery(current() && !signal.aborted, 'stale');
             clearTimeout(s.timer);
             s.status = 'ready';

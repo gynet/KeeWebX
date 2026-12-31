@@ -51,6 +51,15 @@ class KdbxMatch implements QueryCandidate {
         if (login && this.#selection.current(login)) return login;
     }
 
+    /** Bind opaque replica references to this exact selection. Unproven rows stay distinct. */
+    async forSession(context: LookupContext): Promise<QueryCandidate> {
+        const refs = await context.references?.(this.#selection.pin.id);
+        if (!refs) return this;
+        const { vaultRef, entryRef, versionRef } = refs;
+        const metadata = Object.freeze({ ...this.metadata, vaultRef, entryRef, versionRef });
+        return Object.freeze({ metadata, approve: this.approve.bind(this) });
+    }
+
     async approve(request: SelectRequest, signal: AbortSignal) {
         const source = this.#source, selection = this.#selection;
         if (this.#used || signal.aborted || request.queryId !== source.queryId || request.origin !== source.origin) return null;
@@ -81,10 +90,9 @@ interface BoundSource extends Vault {
     confirm(review: LookupReview, signal: AbortSignal): Promise<boolean>;
 }
 
-/** Scoped to one already-authorized vault. References are fresh random identifiers,
- * never database UUIDs, protected bytes or password-derived fingerprints. */
+/** Use unrelated random references unless the lease can prove a common snapshot. */
 export function findKdbxMatches<File extends Vault>(file: File, request: QueryRequest, signal: AbortSignal,
-    context: LookupContext, options: LookupOptions<File>): readonly QueryCandidate[] {
+    context: LookupContext, options: LookupOptions<File>): readonly KdbxMatch[] {
     signal.throwIfAborted();
     if (!context.current()) throw Error('Inactive lookup');
     const db = file.db;
@@ -96,7 +104,7 @@ export function findKdbxMatches<File extends Vault>(file: File, request: QueryRe
         confirm: (review, active) => options.confirm(review, active)
     };
     const vaultRef = newMatchRef();
-    const rows: QueryCandidate[] = [];
+    const rows: KdbxMatch[] = [];
     for (const candidate of matchingLogins(db, request.origin)) {
         if (!candidate) continue;
         const title = candidate.entry.fields.get('Title') ?? '';
@@ -112,6 +120,8 @@ export function findKdbxMatches<File extends Vault>(file: File, request: QueryRe
 
 export function serveKdbxLookup<File extends Vault>(host: LookupHost<File>, admission: string,
     signal: AbortSignal, options: LookupOptions<File>) {
-    return serveAppLookup(host, admission, signal, async (file, request, active, context) =>
-        findKdbxMatches(file, request, active, context, options));
+    return serveAppLookup(host, admission, signal, async (file, request, active, context) => {
+        const rows = findKdbxMatches(file, request, active, context, options);
+        return Promise.all(rows.map(row => row.forSession(context)));
+    });
 }

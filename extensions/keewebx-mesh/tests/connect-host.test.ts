@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { Credentials, Kdbx, ProtectedValue } from 'kdbxweb';
-import { encode, generateIdentity, identity, nonce } from '@keewebx/crypto';
+import { Credentials, CryptoEngine, Kdbx, ProtectedValue } from 'kdbxweb';
+import { argon2 } from '../../../core/db/test/test-support/argon2';
+import { encode, generateIdentity, hash, identity, isDigest, nonce } from '@keewebx/crypto';
 import { issueDeviceRoster, vaultMembership } from '@keewebx/mesh';
 import { ConnectMembers } from '@keewebx/mesh/connect';
 import { offerId, ownerTag } from '@keewebx/sync/catalog';
@@ -781,6 +782,67 @@ test('only signed lookup scope reaches a verified copy and replacing that copy i
         expect(lease.current()).toBe(false);
         await install(packet);
         await expect((await b.direct()).lookup(admission, signal)).rejects.toThrow();
+    } finally { s.close(); }
+});
+
+test('owner and signed copy share opaque lookup references only for the same query, grant and saved version', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey } = s;
+    try {
+        const { rememberLocalSave } = await import('hooks/local-save');
+        CryptoEngine.setArgon2Impl(argon2);
+        const db = a.file.db, group = db.getDefaultGroup();
+        const entryId = db.createEntry(group).uuid.id;
+        const otherId = db.createEntry(group).uuid.id;
+        const bytes = await db.save();
+        for (const { file, storage } of [a, b]) {
+            file.db = await Kdbx.load(bytes.slice(0), new Credentials(null));
+            storage.seed(file.id, bytes);
+        }
+        rememberLocalSave(a.model, a.file, bytes);
+        const { owner, link: { admission, ownerKey }, signal } = await enrollBrowser(s);
+        await owner.grant(a.file, admission, true, lookupProtocol);
+        const packet = (await sendAccess(ownerKey, phone))!;
+        const query = nonce();
+        const issuer = await (await a.direct()).lookup(admission, signal);
+        const refs = (await issuer.references(a.file, query, entryId))!;
+        const next = (await issuer.references(a.file, nonce(), entryId))!;
+        expect(Object.keys(refs).sort()).toEqual(['entryRef', 'vaultRef', 'versionRef']);
+        for (const key of ['vaultRef', 'entryRef', 'versionRef'] as const) {
+            expect(isDigest(refs[key])).toBe(true);
+            expect(next[key]).not.toBe(refs[key]);
+        }
+        for (const id of [a.vaultId, group.uuid.id, entryId, await hash(bytes), packet.permissions[0].decision]) {
+            expect(Object.values(refs)).not.toContain(id);
+        }
+        const other = (await issuer.references(a.file, query, otherId))!;
+        expect(other.vaultRef).toBe(refs.vaultRef);
+        expect(other.entryRef).not.toBe(refs.entryRef);
+        await expect(issuer.references(b.file, query, entryId)).rejects.toThrow();
+
+        await b.activate();
+        await receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
+        const member = await b.direct();
+        const untracked = await member.lookup(admission, signal);
+        expect(await untracked.references(b.file, query, entryId)).toBeUndefined();
+        rememberLocalSave(b.model, b.file, bytes);
+        const copy = await member.lookup(admission, signal);
+        expect(await copy.references(b.file, query, entryId)).toEqual(refs);
+
+        // A save can replace the baseline without changing the open database or edit counter.
+        b.file.db.getDefaultGroup().entries[0].fields.set('Password', ProtectedValue.fromString('synthetic'));
+        const changed = await b.file.db.save();
+        b.storage.seed(b.file.id, changed);
+        rememberLocalSave(b.model, b.file, changed);
+        await expect(copy.verify()).rejects.toThrow();
+        expect(copy.current()).toBe(false);
+        await expect(copy.references(b.file, query, entryId)).rejects.toThrow();
+        const newer = await member.lookup(admission, signal);
+        expect((await newer.references(b.file, query, entryId))!.versionRef).not.toBe(refs.versionRef);
+
+        await (await a.direct()).grant(a.file, admission, true, lookupProtocol);
+        const renewed = await (await a.direct()).lookup(admission, signal);
+        expect((await renewed.references(a.file, query, entryId))!.vaultRef).not.toBe(refs.vaultRef);
     } finally { s.close(); }
 });
 

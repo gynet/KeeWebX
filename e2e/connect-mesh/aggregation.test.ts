@@ -1,0 +1,125 @@
+import { expect, spyOn, test } from 'bun:test';
+import { Kdbx, ProtectedValue } from '../../core/db';
+import { serveKdbxLookup } from '../../extensions/connect/app/mesh/kdbx-lookup';
+import { lookupReferences } from '../../extensions/keewebx-mesh/lookup-references';
+import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
+import { providerLink } from '../../shared/connect/src/mesh/pair';
+import { wire } from '../../shared/connect/tests/pair-wire';
+import { generateIdentity, hash, identity, nonce, type Identity } from '../../shared/crypto/src';
+import { openDemoVault } from './vault';
+
+const origin = 'https://login.keewebx.test:8443';
+const username = 'demo@example.test';
+const device = () => generateIdentity().then(identity);
+
+test('signed discovery groups replicas, keeps identical labels separate and fills from one surviving device', async () => {
+    const [owner, laptop, phone, keys, shared, other] = await Promise.all([
+        device(), device(), device(), generateIdentity(), openDemoVault(origin), openDemoVault(origin)
+    ]);
+    const link = { ownerKey: owner.publicKey, clientKey: (await identity(keys)).publicKey, origin,
+        admission: nonce(), networkId: nonce(), secret: nonce() };
+    const extra = shared.createEntry(shared.getDefaultGroup());
+    extra.fields.set('Title', 'Demo login');
+    extra.fields.set('UserName', username);
+    extra.fields.set('URL', origin);
+    extra.fields.set('Password', ProtectedValue.fromString('second-login'));
+
+    // Both devices decrypt the same saved bytes independently. The other vault has the same display name.
+    const audience = nonce();
+    async function save(source: Kdbx) {
+        const bytes = await source.save();
+        const scope = { decision: nonce(), issuer: owner.publicKey, vaultId: nonce(), audience, head: await hash(bytes) };
+        return async () => ({ db: await Kdbx.load(bytes.slice(0), source.credentials), scope });
+    }
+    const [replica, independent] = await Promise.all([save(shared), save(other)]);
+    const [first, second, separate] = await Promise.all([replica(), replica(), independent()]);
+    const entries = (file: typeof first) => [...file.db.getDefaultGroup().allEntries()];
+    const target = entries(second).find(entry => entry.uuid.id === extra.uuid.id)!;
+    const secret = target.fields.get('Password');
+    if (!(secret instanceof ProtectedValue)) throw Error('Missing protected test password');
+    const secrets = [first, second, separate].flatMap(entries).flatMap(entry =>
+        [...entry.fields.values()].filter((value): value is ProtectedValue => value instanceof ProtectedValue));
+    const reads = secrets.map(value => spyOn(value, 'getBinary'));
+    const opened = () => reads.flatMap((read, i) => read.mock.calls.map(() => secrets[i]));
+
+    const { transport, endpoints } = wire();
+    const channel = { transport, network: { relays: [], stun: [] } };
+    const lifetime = new AbortController(), grant = new AbortController();
+    const { signal } = lifetime;
+    const approvals: string[] = [], delivered: unknown[] = [];
+    let targetRef: string | undefined;
+    function serve(peer: Identity, files: (typeof first)[], lease: AbortSignal) {
+        return serveKdbxLookup<typeof first>({
+            ...channel,
+            async lookup(admission, active) {
+                if (admission !== link.admission) throw Error('Unknown admission');
+                const live = AbortSignal.any([active, lease]);
+                return { identity: peer, link: await providerLink(link, peer.publicKey), files, signal: live,
+                    current: () => !live.aborted, async verify() {},
+                    async references(file: typeof first, queryId: string, entryId: string) {
+                        const refs = await lookupReferences(file.scope, queryId, entryId);
+                        if (file === second && entryId === extra.uuid.id) targetRef = refs.entryRef;
+                        return refs;
+                    }
+                };
+            }
+        }, link.admission, signal, {
+            name: file => file.db.meta.name!,
+            async confirm() { approvals.push(peer.publicKey); return true; }
+        });
+    }
+
+    const withdrawn = Promise.withResolvers<void>();
+    const providers = [laptop.publicKey, phone.publicKey];
+    const discovery = new ConnectDiscovery({
+        ...channel, profile: { keys, link }, origin, signal, providers, timeoutMs: 1000, current: () => !signal.aborted,
+        async deliver(fields) { delivered.push(fields); },
+        onChange({ sources }) {
+            if (sources.some(s => s.provider.id === laptop.publicKey && s.status === 'unavailable')) withdrawn.resolve();
+        }
+    });
+    const services = Promise.allSettled([serve(laptop, [first, separate], grant.signal), serve(phone, [second], signal)]);
+    try {
+        await discovery.refresh();
+        const { accounts, sources } = discovery.snapshot;
+        expect(sources.flatMap(s => s.matches)).toHaveLength(5);
+        expect(accounts).toHaveLength(3);
+        expect(new Set(accounts.map(a => a.vaultRef)).size).toBe(2);
+        expect(new Set(accounts.map(a => a.entryRef)).size).toBe(3);
+        expect(accounts.map(a => a.sources.length).sort()).toEqual([1, 2, 2]);
+        for (const account of accounts) {
+            expect([account.title, account.username, account.vaultName]).toEqual(['Demo login', username, 'Connect lab']);
+            const expected = account.sources.length === 2 ? [...providers].sort() : [laptop.publicKey];
+            expect(account.sources.map(row => row.provider.id).sort()).toEqual(expected);
+            for (const row of account.sources) {
+                expect([row.vaultRef, row.entryRef, row.versionRef]).toEqual([account.vaultRef, account.entryRef, account.versionRef]);
+                expect(sources.some(s => s.matches.includes(row))).toBe(true);
+            }
+        }
+        const chosen = accounts.find(a => a.entryRef === targetRef)!;
+        const stale = chosen.sources.find(row => row.provider.id === laptop.publicKey)!;
+        const kept = chosen.sources.find(row => row.provider.id === phone.publicKey)!;
+        grant.abort();
+        await withdrawn.promise;
+        await expect(discovery.requestFill(stale)).rejects.toThrow('stale');
+        const remaining = discovery.snapshot.accounts;
+        expect(remaining).toHaveLength(2);
+        expect(remaining.flatMap(a => a.sources.map(row => row.provider.id))).toEqual([phone.publicKey, phone.publicKey]);
+        expect(remaining.find(a => a.entryRef === targetRef)!.sources[0]).toBe(kept);
+        expect(opened()).toEqual([]);
+        expect(approvals).toEqual([]);
+        expect(delivered).toEqual([]);
+
+        expect(await discovery.requestFill(kept)).toBe('filled');
+        expect(approvals).toEqual([phone.publicKey]);
+        expect(opened()).toHaveLength(1);
+        expect(opened()[0]).toBe(secret);
+        expect(delivered).toEqual([{ username, password: 'second-login' }]);
+    } finally {
+        discovery.close();
+        lifetime.abort();
+        await services;
+        for (const read of reads) read.mockRestore();
+        expect(endpoints.every(port => port.closed)).toBe(true);
+    }
+});

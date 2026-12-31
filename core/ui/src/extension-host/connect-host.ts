@@ -68,6 +68,10 @@ export interface AutofillLookup {
     readonly identity: ConnectVaultBinding['identity'];
     readonly link: AutofillLink;
     readonly files: readonly VaultFile[];
+    /** A missing snapshot leaves the row local to this provider. */
+    references(file: VaultFile, queryId: string, entryId: string): Promise<Readonly<{
+        vaultRef: string; entryRef: string; versionRef: string;
+    }> | undefined>;
     readonly signal: AbortSignal;
     current(): boolean;
     verify(): Promise<void>;
