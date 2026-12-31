@@ -1,13 +1,15 @@
-import { ConnectPairingError, isConnectOwnerInvitation, joinConnect, receiveClientGrant, receiveDirectDirectory,
+import { ConnectPairingError, joinConnect, probeDirectProvider, receiveDirectDirectory,
     type ClientNetwork, type ConnectProfile, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { betaOrigin, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
+import { isTemporaryInvitation } from '../../shared/p2p/src/pairing';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { readCamera } from '../../shared/p2p/src/browser/camera';
 
 import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-store';
 import { FillControl, pairedStatus } from './fill';
+import { ProviderSelection } from './provider-selection';
 
 declare const __CONNECT_STUN__: string[];
 
@@ -18,9 +20,10 @@ const invitation = element('invitation') as HTMLTextAreaElement;
 const qr = element('browser-qr') as HTMLImageElement;
 const fill = button('fill');
 const remember = element('remember') as HTMLInputElement;
-const headless = element('headless') as HTMLInputElement;
 const provider = element('provider') as HTMLSelectElement;
+const switchDevice = element('switch-device') as HTMLDetailsElement;
 const refresh = button('refresh-providers');
+const recovery = element('device-recovery') as HTMLDetailsElement;
 
 function pairingHint(error: unknown) {
     const reason = error instanceof ConnectPairingError ? error.reason : undefined;
@@ -112,13 +115,13 @@ class UserscriptSetup {
 }
 
 // Direct Connect pairing is disposable unless explicitly remembered.
-// The optional Headless flow always retains its one-time grant semantics.
 class Demo {
     private readonly lifetime = new AbortController();
-    private timer?: ReturnType<typeof setTimeout>;
     private camera?: AbortController;
     private remembered = false;
-    private providers: readonly string[] = [];
+    private readonly providers = new ProviderSelection();
+    private presence?: AbortController;
+    private stale?: ReturnType<typeof setTimeout>;
     private readonly signal = this.lifetime.signal;
 
     constructor(private readonly client: ClientNetwork) {
@@ -130,16 +133,9 @@ class Demo {
         button('reset').onclick = event => {
             if (event.isTrusted && onDemoPage()) void this.reset();
         };
-        headless.checked = remember.checked = false;
+        remember.checked = false;
         remember.disabled = !canRemember();
         if (remember.disabled) element('storage-hint').textContent = 'Pairing storage is unavailable in this browser.';
-        headless.onchange = () => {
-            remember.checked = false;
-            remember.disabled = headless.checked || !canRemember();
-            for (const hint of document.querySelectorAll<HTMLElement>('[data-direct], [data-once]')) {
-                hint.hidden = hint.hasAttribute('data-direct') === headless.checked;
-            }
-        };
         button('cancel-scan').onclick = () => this.camera?.abort();
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) this.camera?.abort();
@@ -198,7 +194,7 @@ class Demo {
         element('scan').hidden = true;
     }
 
-    private async scanOwner(once: boolean) {
+    private async scanOwner() {
         const camera = this.camera = new AbortController();
         const signal = AbortSignal.any([this.signal, camera.signal]);
         const preview = element('preview') as HTMLVideoElement;
@@ -210,9 +206,8 @@ class Demo {
             // Restore the controls immediately. readCamera stops any late stream.
             const canceled = new Promise<undefined>(resolve => { signal.onabort = () => resolve(undefined); });
             const scan = readCamera(preview, signal, candidate => {
-                if (isConnectOwnerInvitation(candidate, !once)) return true;
-                output.textContent = once ? 'Scan a one-time invitation from KeeWebX Connect.' :
-                    'Scan the QR code under Add device on the network owner’s device.';
+                if (isTemporaryInvitation(candidate)) return true;
+                output.textContent = 'Scan the QR code under Add device on the network owner’s device.';
                 return false;
             });
             const text = await Promise.race([scan, canceled]);
@@ -240,7 +235,6 @@ class Demo {
         if (this.signal.aborted) return;
         this.lifetime.abort();
         this.hideRequest();
-        clearTimeout(this.timer);
         fill.disabled = true;
         element('compare').hidden = true;
         document.querySelector('code')!.textContent = '';
@@ -266,10 +260,10 @@ class Demo {
             resolve(ok && !signal.aborted);
         };
         const deny = () => complete(false);
-        if (signal.aborted) return deny();
+        if (signal.aborted || !owner) return deny();
         this.hideRequest();
-        details.hidden = !owner;
-        if (owner) details.textContent = 'Network owner · ' + owner.name + ' · ' + owner.key.slice(-10);
+        details.hidden = false;
+        details.textContent = 'Network owner · ' + owner.name + ' · ' + owner.key.slice(-10);
         output.textContent = 'Compare both codes';
         document.querySelector('code')!.textContent = code;
         element('compare').hidden = false;
@@ -291,26 +285,25 @@ class Demo {
         this.declined = false;
         let paired = false;
         try {
-            const once = headless.checked;
-            const save = !once && remember.checked && !remember.disabled;
+            const save = remember.checked && !remember.disabled;
             const pasted = invitation.value.trim();
             invitation.value = '';
-            const token = mode === 'scan-qr' ? await this.scanOwner(once) : pasted;
+            const token = mode === 'scan-qr' ? await this.scanOwner() : pasted;
             if (token === undefined) {
                 if (!signal.aborted) element('pair').hidden = false;
                 return;
             }
             signal.throwIfAborted();
-            if (mode === 'join' && !isConnectOwnerInvitation(token, !once)) {
-                output.textContent = once ? 'Paste a one-time invitation from KeeWebX Connect.' :
-                    'Paste an unexpired invitation from the network owner.';
+            // Only fresh Mesh invitations establish a new direct pairing.
+            if (mode !== 'show-qr' && !isTemporaryInvitation(token)) {
+                output.textContent = 'Paste a fresh invitation from Add device on the network owner’s device.';
                 element('pair').hidden = false;
                 return;
             }
             output.textContent = 'Pairing';
             const profile = await joinConnect({ ...this.client, origin: betaOrigin, signal, confirm: this.compare,
                 ...(mode === 'show-qr' ? {
-                    temporary: !once,
+                    temporary: true,
                     showRequest(text: string) {
                         signal.throwIfAborted();
                         qr.src = invitationImage(text);
@@ -320,25 +313,11 @@ class Demo {
                 } : { invitation: token }) });
             signal.throwIfAborted();
             paired = true;
-            if (!once) {
-                this.direct(profile);
-                return await this.updateDirectory(profile, save);
-            }
-            output.textContent = 'Paired. On the Member choose Receive one request, then authorize on the owner.';
-            const grant = await receiveClientGrant(this.client, profile, signal);
-            signal.throwIfAborted();
-            const remaining = grant.expires - Date.now();
-            if (!onDemoPage() || grant.issued > Date.now() || remaining <= 0 ||
-                grant.expires - grant.issued > 120_000) throw Error('Invalid lifetime');
-            this.timer = setTimeout(() => this.end('Authorization expired. Reset to pair again.'), remaining);
-            output.textContent = 'Ready for one fill';
-            element('login').hidden = false;
-            fill.disabled = false;
-            new FillControl({ channel: this.client, profile, grant, signal,
-                selected: () => undefined, end: message => this.end(message) });
+            this.direct(profile);
+            await this.updateDirectory(profile, save);
         } catch (error) {
             if (signal.aborted) return;
-            if (paired) return this.end('Authorization did not finish. Check the owner’s screen and reset to request a new authorization.');
+            if (paired) return this.end('Could not start this pairing. Reset to try again.');
             // joinConnect has stopped the failed session. A retry creates fresh keys
             // and a new invitation without reloading the tab or touching saved pairings.
             this.hideRequest();
@@ -351,8 +330,33 @@ class Demo {
 
     private direct(profile: ConnectProfile) {
         const signal = this.signal;
+        element('browser-key').textContent = 'Connect browser · ' + profile.link.clientKey.slice(-10);
+        element('direct').hidden = false;
+        const recheck = button('check-devices');
+        recheck.addEventListener('click', event => {
+            if (this.liveClick(event) && !refresh.disabled && !recheck.disabled) this.checkDevices(profile);
+        }, { signal });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && this.providers.checking) this.stopChecking();
+            if (!document.hidden && !refresh.disabled && !this.presence && this.providers.keys.length) {
+                this.checkDevices(profile);
+            }
+        }, { signal });
+        signal.addEventListener('abort', () => this.stopChecking(), { once: true });
+        provider.addEventListener('change', event => {
+            if (event.isTrusted && !provider.disabled && !refresh.disabled && !document.hidden && onDemoPage()) {
+                this.providers.choose(provider.selectedIndex);
+            }
+            this.showSelection(profile);
+        }, { signal });
         new FillControl({ channel: this.client, profile, signal,
-            selected: () => this.providers[provider.selectedIndex], end: message => this.end(message) });
+            selected: () => provider.selectedIndex === this.providers.index ? this.providers.ready : undefined,
+            start: () => {
+                // Stop competing connections, but keep confirmed results until their original deadline.
+                this.stopProbes();
+                this.showSelection(profile);
+            },
+            filled: key => this.providers.filled(key) });
         refresh.addEventListener('click', event => {
             if (this.liveClick(event) && !refresh.disabled) {
                 void this.updateDirectory(profile, this.remembered || (remember.checked && !remember.disabled));
@@ -360,24 +364,68 @@ class Demo {
         }, { signal });
     }
 
+    private stopProbes() {
+        this.presence?.abort();
+        this.presence = undefined;
+        this.providers.stopProbes();
+        button('check-devices').disabled = false;
+    }
+
+    private stopChecking() {
+        this.stopProbes();
+        clearTimeout(this.stale);
+        this.stale = undefined;
+        this.providers.expire();
+    }
+
+    private checkDevices(profile: ConnectProfile) {
+        this.stopChecking();
+        const keys = this.providers.keys;
+        if (!keys.length || document.hidden || this.signal.aborted) return;
+        const job = this.presence = new AbortController();
+        const signal = AbortSignal.any([job.signal, this.signal]);
+        button('check-devices').disabled = true;
+        void this.providers.check(signal, (key, active) => probeDirectProvider(this.client, profile, active, key),
+            () => this.showSelection(profile)).then(() => {
+            if (!signal.aborted) button('check-devices').disabled = false;
+        });
+        // Preserve the selected key, but never present a stale observation as online.
+        const deadline = this.stale = setTimeout(() => {
+            if (this.signal.aborted || this.stale !== deadline) return;
+            this.stopChecking();
+            this.showSelection(profile);
+        }, 30_000);
+    }
+
+    private showSelection(profile: ConnectProfile) {
+        const { keys, index } = this.providers;
+        for (const [i, key] of keys.entries()) {
+            const kind = key === profile.link.ownerKey ? 'Network owner' : 'Member';
+            provider.options[i].text = kind + ' · ' + key.slice(-10) + ' · ' + this.providers.status(key);
+        }
+        provider.selectedIndex = index;
+        const selected = provider.selectedOptions[0];
+        element('device-hint').textContent = selected ? 'Selected device · ' + selected.text : '';
+        // The pending request or filled form owns the controls until it is cleared.
+        if (!refresh.disabled && !this.signal.aborted) fill.disabled = !this.providers.ready;
+    }
+
     private showProviders(profile: ConnectProfile, keys: readonly string[]) {
-        const owner = profile.link.ownerKey;
-        element('browser-key').textContent = 'Connect browser · ' + profile.link.clientKey.slice(-10);
-        this.providers = keys;
-        const choices = keys.map((key, index) => new Option(
-            (key === owner ? 'Network Owner' : 'Member') + ' · ' + key.slice(-10), String(index)));
-        provider.replaceChildren(...choices);
-        provider.selectedIndex = Math.max(0, keys.indexOf(owner));
-        element('provider-label').hidden = provider.hidden = keys.length < 2;
-        element('device-hint').textContent = keys.length === 1 ? choices[0].text : keys.length ?
-            'Choose an unlocked device. Check its key suffix in Mesh.' :
-            'Ask the network owner to send the device list, then refresh devices.';
-        element('direct').hidden = false;
-        element('login').hidden = fill.disabled = !keys.length;
+        this.providers.refresh(keys, profile.link.ownerKey);
+        provider.replaceChildren(...keys.map((_, i) => new Option('', String(i))));
+        provider.size = Math.min(5, keys.length || 1);
+        switchDevice.hidden = keys.length < 2;
+        switchDevice.open = keys.length > 1;
+        button('check-devices').hidden = !keys.length;
+        this.showSelection(profile);
+        recovery.open = !keys.length;
+        element('login').hidden = !keys.length;
         output.textContent = keys.length ? pairedStatus : 'No devices listed';
+        this.checkDevices(profile);
     }
 
     private async updateDirectory(profile: ConnectProfile, save: boolean) {
+        this.stopChecking();
         refresh.disabled = provider.disabled = fill.disabled = button('clear').disabled = true;
         output.textContent = 'Paired. Waiting for the device list.';
         try {
@@ -397,10 +445,14 @@ class Demo {
             if (!this.signal.aborted) this.showProviders(profile, providers);
         } catch {
             if (this.signal.aborted) return;
-            this.showProviders(profile, this.providers);
+            this.showProviders(profile, this.providers.keys);
+            recovery.open = true;
             output.textContent = 'Device list unavailable. Keep the network owner online and refresh devices.';
         } finally {
-            refresh.disabled = provider.disabled = button('clear').disabled = false;
+            if (!this.signal.aborted) {
+                refresh.disabled = provider.disabled = button('clear').disabled = false;
+                this.showSelection(profile);
+            }
         }
     }
 }

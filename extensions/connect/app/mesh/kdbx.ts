@@ -26,7 +26,7 @@ interface Candidate {
     password: ProtectedValue;
 }
 
-function uniqueMatch(db: Kdbx, origin: string): Candidate | undefined {
+function uniqueMatch(db: Kdbx, origin: string): Candidate | 'ambiguous' | undefined {
     if (db.groups.length !== 1 || db.groups[0].parentGroup) return;
     const now = Date.now();
     const deleted = new Set(db.deletedObjects.map(item => item.uuid?.id));
@@ -51,9 +51,10 @@ function uniqueMatch(db: Kdbx, origin: string): Candidate | undefined {
             if (!matches(url, origin)) continue;
             // Never decrypt protected metadata for discovery. Multiple matches
             // require a new explicit selection policy, not arbitrary first-match.
+            if (found) return 'ambiguous';
             const account = entry.fields.get('UserName');
             const password = entry.fields.get('Password');
-            if (found || typeof account !== 'string' || !account.trim() || account.length > 2048 ||
+            if (typeof account !== 'string' || !account.trim() || account.length > 2048 ||
                 /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|\{REF:/i.test(account) ||
                 !password || typeof password === 'string' || !password.byteLength ||
                 password.byteLength > 32768 || password.salt.byteLength !== password.byteLength) return;
@@ -96,6 +97,7 @@ class Selection {
 export class KdbxFillSource {
     private readonly bound = new WeakSet<Kdbx>();
     private selection?: Selection;
+    private multiple = false;
 
     constructor(private readonly currentDatabase: () => Kdbx | undefined, private readonly origin: string) {
         if (!isMeshFillOrigin(origin)) throw Error('Invalid fill origin');
@@ -104,12 +106,16 @@ export class KdbxFillSource {
     }
 
     select(origin: string): EntryPin | undefined {
+        this.multiple = false;
         if (origin !== this.origin) return;
         const match = this.lookup();
         if (!match) return;
         if (!this.selection?.current(match)) this.selection = new Selection(match, origin);
         return this.selection.pin;
     }
+
+    // Local feedback from the existing lookup. Never run a second credential scan.
+    get ambiguous() { return this.multiple; }
 
     read(pin: EntryPin): MeshFillValues {
         const selection = this.selection;
@@ -126,7 +132,11 @@ export class KdbxFillSource {
     private lookup() {
         const db = this.currentDatabase();
         const match = db && this.bound.has(db) ? uniqueMatch(db, this.origin) : undefined;
-        if (!match) this.selection = undefined;
+        this.multiple = match === 'ambiguous';
+        if (!match || match === 'ambiguous') {
+            this.selection = undefined;
+            return;
+        }
         return match;
     }
 }

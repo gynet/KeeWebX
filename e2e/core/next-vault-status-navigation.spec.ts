@@ -59,8 +59,8 @@ test('receipt shortcuts open only the selected vault and return to its summary',
         const receipts = await openVaultReceipts(page);
         await receipts.getByRole('button', { name: action, exact: true }).click();
         await expect(vaults).toBeVisible();
-        await expect(family.getByRole('button', { name: 'Vault details' })).toHaveAttribute('aria-expanded', 'true');
-        await expect(tasks.getByRole('button', { name: 'Vault details' })).toHaveAttribute('aria-expanded', 'false');
+        await expect(family.getByRole('button', { name: 'Vault settings' })).toHaveAttribute('aria-expanded', 'true');
+        await expect(tasks.getByRole('button', { name: 'Vault settings' })).toHaveAttribute('aria-expanded', 'false');
         const timeline = family.locator('.vault-timeline');
         if (action === 'Version history') {
             await expect(timeline).toHaveJSProperty('open', true);

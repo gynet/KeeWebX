@@ -8,7 +8,7 @@ import type { FileModel } from 'models/file-model';
 import { offerId } from '@keewebx/sync/catalog';
 import { scope, sourceDevice } from './enrollment';
 import { canAccessDevices, clean, ownsVault } from './host';
-import { isRosterMember } from './device-groups';
+import { isRosterMember, sameLink } from './device-groups';
 import { runtime } from './runtime';
 import { cacheDb, readAutofillDirectory, readConnectSnapshot, state } from './store';
 import { verifiedShare } from './connect-profile';
@@ -83,6 +83,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         const fresh = await readAutofillDirectory(current);
         assertNetworkCurrent(network, fresh.network);
         check(me.publicKey === fresh.me.publicKey && fresh.roster?.signature === roster?.signature &&
+            peers.every(peer => fresh.devices.some(d => sameLink(d, peer) && isRosterMember(d) && d.kind !== 'headless')) &&
             (await localState(key)).revision === local.revision &&
             (!issuer || (await remoteState(me.publicKey, issuer))?.revision === remote?.revision), 'Access changed');
         current();
@@ -99,7 +100,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
     const bindRoutes = (link: AutofillLink, routes: ReadonlyMap<string, string>) => Promise.all(peers.map(async peer => {
         const secret = routes.get(peer.key);
         check(isDigest(secret) && secret !== link.secret, 'Missing scoped route');
-        return { key: peer.key, binding: await contact(peer), secret };
+        return { key: peer.key, binding: await contact(peer), admission: peer.admission, secret };
     }));
     const atBrowserLimit = clients.length >= maxConnectBrowsers;
     const host: AutofillHost = {
@@ -119,12 +120,33 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
                 await commit({ ...local, clients: [...local.clients, { member, secret: link.secret, providers }] }, pairingActive);
             } finally { admissions.close(); }
         },
-        async updateProviders(admission, routes) {
+        async updateProviders(admission, routes, active = () => true) {
             const link = clients.find(c => c.admission === admission);
-            check(owner && link, 'Network owner required');
-            const providers = await bindRoutes(link, routes);
-            await commit({ ...local, clients: local.clients.map(c =>
-                c.member.admission === admission ? { ...c, providers } : c) });
+            const registered = local.clients.find(c => c.member.admission === admission);
+            check(owner && link && registered, 'Network owner required');
+            await verify();
+            check(active(), 'Directory cancelled');
+            const providers = [...registered.providers];
+            const eligible = [ownerKey];
+            for (const route of await bindRoutes(link, routes)) {
+                const known = providers.find(p => p.key === route.key);
+                if (known) {
+                    if (known.binding !== route.binding || known.secret !== route.secret ||
+                        (known.admission !== undefined && known.admission !== route.admission)) continue;
+                } else {
+                    // Keep old pins to exclude a rejoining key. Bound the history per
+                    // browser and require a new browser pairing once it is full.
+                    if (providers.length >= 64) continue;
+                    providers.push(route);
+                }
+                if (eligible.length < 64) eligible.push(route.key);
+            }
+            check(active(), 'Directory cancelled');
+            if (providers.length !== registered.providers.length) {
+                await commit({ ...local, clients: local.clients.map(c =>
+                    c === registered ? { ...c, providers } : c) }, active);
+            }
+            return Object.freeze(eligible);
         },
         async remove(admission) {
             check(owner && find(admission), 'Network owner required');
@@ -155,7 +177,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
             const vaultId = await scope(file);
             return local.permissions.some(p => p.admission === admission && p.vaultId === vaultId && p.fileId === file.id);
         },
-        async allows(file: FileModel, admission) {
+        async allows(file: FileModel, admission, mode) {
             if (!find(admission) || file.demo || !clean(model, file)) return false;
             if (ownsVault(model, file)) return host.granted(file, admission);
             const vaultId = await scope(file);
@@ -176,7 +198,13 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
                 acl.guard(me.publicKey)('forward');
             }
             const share = await verifiedShare(snapshot.record, peer, vaultId, root, source);
-            return !!share && permitsCopy(me.publicKey, peer, policy, permission.decision, share.grantId);
+            if (!share) return false;
+            if (mode === 'inspect') {
+                const bound = policy.copies[permission.decision];
+                check(!!bound, 'Copy not yet verified');
+                return bound === share.grantId;
+            }
+            return permitsCopy(me.publicKey, peer, policy, permission.decision, share.grantId);
         }
     };
     return Object.freeze(host);

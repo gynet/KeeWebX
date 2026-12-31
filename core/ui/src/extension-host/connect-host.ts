@@ -71,10 +71,12 @@ export interface AutofillHost {
     readonly clients: readonly AutofillLink[];
     readonly atBrowserLimit: boolean;
     register(link: AutofillLink, routes: ReadonlyMap<string, string>, pairingActive?: () => boolean): Promise<void>;
-    updateProviders(admission: string, routes: ReadonlyMap<string, string>): Promise<void>;
+    /** Network owner only. Returns the providers still bound to this browser. Never grants vault access. */
+    updateProviders(admission: string, routes: ReadonlyMap<string, string>, current?: () => boolean): Promise<readonly string[]>;
     remove(admission: string): Promise<void>;
     grant(file: import('models/file-model').FileModel, admission: string, allow: boolean): Promise<void>;
     granted(file: import('models/file-model').FileModel, admission: string): Promise<boolean>;
-    allows(file: import('models/file-model').FileModel, admission: string): Promise<boolean>;
+    /** Inspection never binds an incoming share to the local copy. */
+    allows(file: import('models/file-model').FileModel, admission: string, mode?: 'inspect'): Promise<boolean>;
     verify(): Promise<void>;
 }

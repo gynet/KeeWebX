@@ -105,7 +105,7 @@ async function ensureExpanded(toggle: Locator) {
 export async function expandVaultDetails(page: Page, name: string) {
     const panel = await selectMeshTab(page, 'Vaults');
     const vault = panel.getByRole('region', { name, exact: true });
-    await ensureExpanded(vault.getByRole('button', { name: 'Vault details', exact: true }));
+    await ensureExpanded(vault.getByRole('button', { name: 'Vault settings', exact: true }));
     return vault;
 }
 

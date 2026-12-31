@@ -4,7 +4,6 @@ import type { FileModel } from 'models/file-model';
 import { defineCoreExtensions, type CoreExtension, type PackagedExtension } from 'vault/extension-host/registry';
 import type { SyncStatus } from 'ui-kit/sync-status';
 import type { SyncDependencyState } from './dependency-contract';
-import type { ConnectVaultBinding } from './connect-host';
 import type { PanelContribution } from './panel-contribution';
 
 export type { AutofillLink, AutofillHost, ConnectVaultBinding } from './connect-host';
@@ -52,9 +51,18 @@ export interface BrowserPairAction {
     /** Register a restricted key after mutual consent. Send its directory only after both receipts. */
     register(secret: string, networkId: string, ownerKey: string, clientKey: string, current: () => boolean): Promise<() => void>;
 }
+export interface BrowserDirectoryState {
+    paired: number;
+    pairing: boolean;
+    unavailable: boolean;
+}
 export interface AutofillPanelProps {
     registerPairing?(action: BrowserPairAction | undefined): void;
     file?: FileModel;
+    /** Display hints for the browser view. The host rechecks ownership on every change. */
+    vaults?: readonly { file: FileModel; owned: boolean }[];
+    /** Presentation only. No client keys or sync membership cross this boundary. */
+    directory?(state?: BrowserDirectoryState): void;
     busy?(active: boolean): void;
     suspended?: boolean;
 }
@@ -96,10 +104,8 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
     /** Older sync contributions may omit both dependency hooks. */
     useDependency?(model: AppModel): SyncDependencyState;
     readDependency?(model: AppModel): SyncDependencyState;
-    /** Internal bundled Connect adapter. Opt in per unlocked vault and session. */
+    /** Direct browser enrollment and autofill only. Vault access is a separate grant. */
     openAutofill?(model: AppModel, signal: AbortSignal): Promise<import('./connect-host').AutofillHost>;
-    listConnectVaults?(model: AppModel): readonly FileModel[];
-    openConnect?(model: AppModel, file: FileModel, signal: AbortSignal): Promise<ConnectVaultBinding>;
     /** Access to the directory is independent of vault locks and invitation rights. */
     canAccessDevices(model: AppModel): boolean;
     refresh(model: AppModel): void;
@@ -136,11 +142,6 @@ export function registerSyncContribution<Id extends CoreExtension['id']>(
     }
     if (provider.openAutofill !== undefined && typeof provider.openAutofill !== 'function') {
         throw Error('Invalid sync contribution slot: openAutofill');
-    }
-    if (provider.openConnect !== undefined || provider.listConnectVaults !== undefined) {
-        for (const slot of ['openConnect', 'listConnectVaults'] as const) {
-            if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);
-        }
     }
     for (const slot of slots) {
         if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);

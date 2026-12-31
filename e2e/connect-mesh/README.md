@@ -16,10 +16,8 @@ requires fresh approval on an unlocked, authorized device. Direct requests do no
 need Headless. Use only the synthetic demo entry and separate test profiles.
 
 The loopback fixtures below exercise the protocol independently of the App’s settings.
-The default lab uses a separate companion origin. The single-page lab covers both
-direct requests and the optional **One-time fill via Headless (Beta)** flow under
-**Mesh → Devices**. The delegated tests select **Other connection options →
-One-time fill via Headless** and check that **Remember this browser** is unavailable.
+The default lab uses a separate companion origin and includes legacy delegation tests.
+The single-page demo supports direct requests to an authorized App device only.
 
 ## Run the checks
 
@@ -52,7 +50,7 @@ and signed network and vault state. Each endpoint keeps its own private keys. Ac
 Connect pairing, grants, approval, revocation and filling use real WebRTC data channels
 and signed sessions. An isolated native Headless service handles delegated requests.
 
-## Check single-page direct and delegated requests
+## Check single-page direct requests
 
 With the same three environment variables set, run
 `node e2e/connect-mesh/firefox.cjs --single-page`. This opt-in check builds the test
@@ -66,23 +64,20 @@ a simulated camera streams the Owner screenshot to the demo's video scanner.
 The test checks that the camera stops before code comparison. A separate case
 checks the fallback of pasting an Owner invitation.
 
-Use `--single-page --direct-only` to isolate the direct case. The owner first scans
-a browser QR with **Autofill via Mesh** turned off. The browser must explain which
+The owner first scans a browser QR with **Autofill via Mesh** turned off.
+The browser must explain which
 setting to enable, clear the QR and offer a fresh attempt without a reset. After
 the owner enables autofill, the same tabs retry with a new QR. Both sides compare
 codes and the network owner sends the device list. The fixture enables the optional
 **Remember this browser** setting, checks the saved pairing, reloads the page and
-refreshes the device list. It then approves, denies and approves separate requests.
-Each request needs a new decision. It checks the actual form fields, clears the demo
+refreshes the device list without an owner-side button. The browser must verify a
+signed presence reply before the first fill. The test then approves, denies and
+approves separate requests. It checks that revoking access during review leaves
+the form empty and that navigation clears previously filled fields.
+Each request needs a new decision. The test checks the actual form fields, clears the demo
 and uses **Forget this browser** to verify that the pairing is gone. The [Beta build
 tests](../../scripts/connect-beta/build.test.ts) also check that the saved profile
 contains only the restricted pairing and provider keys, with no login values.
-
-Use `--single-page --delegated` to isolate one-time delegation. With the owner tab
-closed, the test checks that a Member can approve or deny a request forwarded by
-native Headless. Another case revokes the grant from the owner during Member review.
-In this one-time mode the demo leaves IndexedDB and Web Storage empty and clears
-filled fields on navigation. The default run keeps the separate-origin checks.
 
 ## Try the separate-origin lab
 

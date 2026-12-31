@@ -15,7 +15,6 @@ export type { Network as ConnectNetwork, PairTransport as ConnectTransport } fro
 // Resolve the panel synchronously on first use. Standalone HTML cannot fetch chunks.
 declare const __KW_CONNECT_MESH_BETA__: boolean;
 declare function require(module: './autofill-host'): typeof import('./autofill-host');
-declare function require(module: './connect-host'): typeof import('./connect-host');
 declare function require(module: './settings'): typeof import('./settings');
 export const createContribution = (bindSelection: BindSyncSelection) => ({
     apiVersion: 1,
@@ -35,10 +34,8 @@ export const createContribution = (bindSelection: BindSyncSelection) => ({
     useDependency: useMeshDependency,
     readDependency: readMeshDependency,
     ...(typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ && {
-        openAutofill: (model, signal) => require('./autofill-host').openAutofill(model, signal),
-        listConnectVaults: model => require('./connect-host').listConnectVaults(model),
-        openConnect: (model, file, signal) => require('./connect-host').openConnect(model, file, signal)
-    } satisfies Pick<SyncContribution, 'openAutofill' | 'listConnectVaults' | 'openConnect'>),
+        openAutofill: (model, signal) => require('./autofill-host').openAutofill(model, signal)
+    } satisfies Pick<SyncContribution, 'openAutofill'>),
     canAccessDevices,
     refresh: model => runtime(model).refresh(),
     acceptCopy: (model, file, source, bytes) => runtime(model).acceptCopy(file, source, bytes),

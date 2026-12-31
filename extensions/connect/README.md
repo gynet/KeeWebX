@@ -55,20 +55,37 @@ needs a separate grant from the vault owner.
 | Decision | Who controls it | Effect |
 | --- | --- | --- |
 | **Mesh → Devices → Add device** | Network owner | Show the QR on either screen. Check the autofill-only role, HTTPS origin and full code, then confirm on both devices. |
-| **Mesh → Vaults → Allow autofill requests** | Vault owner | In the saved vault’s sharing settings, check the individual browser that may request a login. |
+| **Manage autofill access** | Original vault owner | Select an open, saved vault after pairing or under **Mesh → Devices → Mesh members**. The same permission appears under **Mesh → Vaults → Allow autofill requests**. |
 | **Allow once** | Person using an authorized, unlocked device | Review the browser, site and account on every request. Only the selected login is released. |
 
 The [restricted membership](../../shared/mesh/src/connect.ts) binds a browser key to an
-origin and the `fill` role. Connect browsers stay separate from sync devices and cannot
-enumerate entries, receive vaults or backups, sync data or manage the network. The network
-owner cannot authorize a vault owned by another device.
+origin and the `fill` role. Connect browsers appear in the same **Mesh members** list
+with **Paired** and **Autofill only** labels. They cannot enumerate entries, receive
+vaults or backups, sync data or manage the network. The network owner cannot
+authorize a vault owned by another device.
+
+**Manage autofill access** shows open, saved vaults on this device. The vault
+owner can change the same grant here or in **Vaults**. Shared copies show
+read-only availability. An unavailable copy does not imply that the owner
+revoked access. **Vault settings** opens the other sync and backup controls.
 
 The [Mesh host](../keewebx-mesh/autofill-host.ts) checks the saved grant and the
 underlying vault share. After permissions reach an authorized Member, it can approve
 requests directly while the owner is offline. Keep the approving App visible and the
 vault unlocked. The [listener](app/mesh/autofill-listener.tsx) requires one eligible
 match and rechecks access during approval. The [KDBX adapter](app/mesh/kdbx.ts) requires
-the exact URL `https://beta.keewebx.app/connect/demo.html` for the Beta host.
+the exact URL `https://beta.keewebx.app/connect/demo.html` in the primary URL field
+for this test. This keeps other logins on the same host out of the demo. A domain alone,
+an extra slash, a query or a fragment will not match. Use a single synthetic login.
+When a request cannot be filled, the unlocked App explains missing access, no eligible
+login or multiple matches locally. The browser receives the same denial for all three.
+
+Pairing sends the public keys of eligible devices automatically. If a device is missing, keep
+the network owner's App open with Mesh autofill enabled and choose **Refresh devices**
+in the browser. Refreshing the list does not grant vault access. The browser can
+check each paired device with a signed probe that carries no site or login data.
+An online reply confirms reachability only. The selected device checks vault
+access and looks for a matching entry when it receives the actual request.
 
 Uncheck the browser in a vault to withdraw its permission. The network owner can remove
 the browser in **Mesh → Devices**. Changes take effect on other devices when received.
@@ -78,7 +95,7 @@ the network clears the affected local Connect authorizations.
 The network owner sends a signed, recipient-specific list of browser admissions.
 Each vault owner signs a separate decision for the authorized two-way copies it
 has at grant time. A recipient pins that decision to its current copy grant.
-After adding a provider, send the device list again. After adding or re-sharing
+After adding a provider, refresh the list in the browser. After adding or re-sharing
 a vault copy, uncheck and recheck the browser to include the new copy. A stale
 snapshot cannot override a newer withdrawal from the same issuer and pairing.
 
@@ -95,14 +112,11 @@ The remembered private key is a non-exportable Web Crypto key. Code running on
 the Beta origin may still be able to use that key. The destination page can read
 filled fields. Keep this experiment isolated from real passwords.
 
-### Advanced one-time delegation
+### Direct requests only
 
-The older **One-time fill via Headless (Beta)** flow is available under the advanced
-options in **Mesh → Devices**. It uses a separate, single-use pairing and a short-lived
-authorization for an online Member. Headless forwards an encrypted request. A person on
-the Member device must approve using an unlocked vault. Headless cannot answer from a
-backup. See the [Beta guide](../../scripts/connect-beta#advanced-one-time-delegation)
-for the additional setup.
+The Beta browser sends each request to one selected App device. If no authorized
+device is available, open the vault on a trusted device and try again. Backups never
+serve autofill requests.
 
 The [Firefox lab](../../e2e/connect-mesh) includes separate-origin fixtures with a
 [companion](client/mesh) and a single-use ticket. Those fixtures do not describe the

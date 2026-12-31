@@ -38,7 +38,7 @@ const { scope } = await import('../enrollment');
 const { grantSecret } = await import('../store');
 const { openConnect, listConnectVaults } = await import('../connect-host');
 const { openAutofill } = await import('../autofill-host');
-const { receiveAccess, sendAccess, testOrigin } = await import('../autofill-records');
+const { receiveAccess, remoteState, sendAccess, testOrigin } = await import('../autofill-records');
 const origin = 'https://login.keewebx.test';
 const rosterKey = ['device-sync-roster', 1];
 
@@ -293,6 +293,100 @@ async function enrollBrowser(s: Awaited<ReturnType<typeof scenario>>, scan = fal
     expect(await owner.allows(s.a.file, link.admission)).toBe(false);
     return { channel, link, profile, signal, routes, owner, secret };
 }
+
+test('automatic owner directory updates bind only new signed members, once, without granting a vault', async () => {
+    const s = await scenario();
+    const { a, phone, headless, owner, networkId } = s;
+    const ownerKey = owner.publicKey;
+    try {
+        const { link, routes, owner: first } = await enrollBrowser(s);
+        const { admission } = link;
+        await first.grant(a.file, admission, true);
+        const before = await sendAccess(ownerKey, phone);
+        const initial = await a.direct();
+        const expected = [ownerKey, phone.key];
+        expect(await initial.updateProviders(admission, routes)).toEqual(expected);
+        expect(await initial.updateProviders(admission, routes)).toEqual(expected);
+        expect(await sendAccess(ownerKey, phone)).toEqual(before);
+
+        const newcomer = { ...phone, key: (await identity(await generateIdentity())).publicKey,
+            admission: nonce(), secret: nonce() };
+        const devices = [phone, headless, newcomer];
+        a.storage.seed(['device-sync-devices', 1], devices);
+        // Presence in local storage alone cannot introduce a provider.
+        expect((await a.direct()).providers).toEqual(expected);
+        const roster = await issueDeviceRoster(owner, networkId, 3, devices.map(({ key, name, admission, kind }) =>
+            ({ key, name, admission, kind })));
+        a.storage.seed(rosterKey, { roster });
+        a.storage.seed(['device-sync-membership', 1], { phase: 'joined', role: 'owner', networkId, ownerKey, revision: 3 });
+        await expect(initial.updateProviders(admission, routes)).rejects.toThrow();
+        const next = await a.direct();
+        const secret = (await providerLink(link, newcomer.key)).secret;
+        routes.set(newcomer.key, secret);
+        await expect(next.updateProviders(admission, routes, () => false)).rejects.toThrow();
+        expect(await sendAccess(ownerKey, newcomer)).toBeUndefined();
+        expected.push(newcomer.key);
+        expect(await next.updateProviders(admission, routes)).toEqual(expected);
+        const installed = await sendAccess(ownerKey, newcomer);
+        expect(installed?.clients[0].secret).toBe(secret);
+        expect(installed?.permissions).toEqual([]);
+        expect(installed?.revision).toBe(before!.revision + 1);
+        expect((await sendAccess(ownerKey, phone))?.permissions).toEqual(before!.permissions);
+        expect(await sendAccess(ownerKey, headless)).toBeUndefined();
+        const fresh = await a.direct();
+        expect(await fresh.updateProviders(admission, routes)).toEqual(expected);
+        expect(await sendAccess(ownerKey, newcomer)).toEqual(installed);
+        await fresh.remove(admission);
+        await expect(fresh.updateProviders(admission, routes)).rejects.toThrow();
+        expect((await sendAccess(ownerKey, newcomer))?.clients).toEqual([]);
+    } finally { s.close(); }
+});
+
+test('a returning provider key cannot inherit a browser route after a change of admission or contact', async () => {
+    const s = await scenario();
+    const { a, phone, headless, owner, networkId } = s;
+    const ownerKey = owner.publicKey;
+    try {
+        const { link, routes, owner: initial } = await enrollBrowser(s);
+        const { admission } = link;
+        const changed = { ...phone, secret: nonce() };
+        a.storage.seed(['device-sync-devices', 1], [changed, headless]);
+        await expect(initial.verify()).rejects.toThrow();
+        expect(await (await a.direct()).updateProviders(admission, routes)).toEqual([ownerKey]);
+        expect(await sendAccess(ownerKey, changed)).toBeUndefined();
+        const rejoined = { ...phone, admission: nonce() };
+        const devices = [rejoined, headless];
+        const roster = await issueDeviceRoster(owner, networkId, 4, devices.map(({ key, name, admission, kind }) =>
+            ({ key, name, admission, kind })));
+        a.storage.seed(rosterKey, { roster });
+        a.storage.seed(['device-sync-membership', 1], { phase: 'joined', role: 'owner', networkId, ownerKey, revision: 4 });
+        a.storage.seed(['device-sync-devices', 1], devices);
+        const fresh = await a.direct();
+        expect(await fresh.updateProviders(admission, routes)).toEqual([ownerKey]);
+        expect(await sendAccess(ownerKey, rejoined)).toBeUndefined();
+        await fresh.grant(a.file, admission, false);
+        expect((await sendAccess(ownerKey, rejoined))?.clients).toEqual([]);
+        expect(await (await a.direct()).updateProviders(admission, routes)).toEqual([ownerKey]);
+    } finally { s.close(); }
+});
+
+test('viewing a client’s access cannot bind a previously unseen copy to a grant', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey } = s;
+    try {
+        const { owner, link } = await enrollBrowser(s);
+        await owner.grant(a.file, link.admission, true);
+        const packet = (await sendAccess(s.owner.publicKey, phone))!;
+        await b.activate();
+        // Simulate permission arriving before the recipient opens the shared copy.
+        await receiveAccess(memberKey, laptop, packet, () => true, () => undefined);
+        const member = await b.direct();
+        await expect(member.allows(b.file, link.admission, 'inspect')).rejects.toThrow('Copy not yet verified');
+        expect((await remoteState(memberKey, laptop))?.copies).toEqual({});
+        expect(await member.allows(b.file, link.admission)).toBe(true);
+        expect(await member.allows(b.file, link.admission, 'inspect')).toBe(true);
+    } finally { s.close(); }
+});
 
 test('Connect needs distinct enrollment and vault permission, works with an offline owner, and rejects replay', async () => {
     const s = await scenario();

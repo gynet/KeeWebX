@@ -18,8 +18,11 @@ export function canRemember() {
 }
 
 // Project the record explicitly. Never persist an opaque object from the UI.
-export function pairingRecord({ profile, providers }: BrowserPairing): BrowserPairing {
+export function pairingRecord(pairing: BrowserPairing): BrowserPairing {
+    const { profile, providers } = pairing;
     const { keys, link } = profile;
+    // Only direct pairings were ever eligible for persistence.
+    if ('grant' in pairing || 'grant' in profile || 'grant' in link) throw Error('Unsupported browser pairing');
     const { publicKey, privateKey } = keys;
     const { networkId, ownerKey, clientKey, origin, admission, secret } = link;
     if (origin !== betaOrigin || ![privateKey, publicKey].every(key => key instanceof CryptoKey &&
@@ -87,7 +90,7 @@ async function transaction(signal: AbortSignal, write?: BrowserPairing, refresh 
 
 export async function loadPairing(network: ClientNetwork, signal: AbortSignal) {
     // Opening a nonexistent IndexedDB creates it. Leave browser storage
-    // untouched for disposable sessions and for the one-time Headless flow.
+    // untouched for disposable sessions.
     if (!canRemember()) return;
     const databases = await indexedDB.databases().catch(() => undefined);
     if (!databases?.some(item => item.name === database)) return;

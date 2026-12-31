@@ -152,14 +152,21 @@ test('Beta Connect recovery from the Mesh shortcut preserves both opt-ins across
     await add.click();
     await expect(button('Show QR code')).toBeEnabled();
     await expect(button('Open Connect settings')).toHaveCount(0);
+
+    const forwardedFill = page.getByText(/One-time fill via Headless/);
+    await expect(forwardedFill).toHaveCount(0);
+    const settings = await selectMeshTab(page, 'Settings');
+    await settings.getByText('Advanced settings', { exact: true }).click();
+    await expect(forwardedFill).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check access', exact: true, includeHidden: true })).toHaveCount(0);
 });
 
-async function openSyntheticVault(page: Page) {
+async function openSyntheticVault(page: Page, testUrl = demo) {
     const password = 'synthetic-vault';
     kdbx.CryptoEngine.setArgon2Impl(argon2);
     const db = kdbx.Kdbx.create(new kdbx.Credentials(kdbx.ProtectedValue.fromString(password)), 'Travel');
     for (const [url, account, value] of [
-        [demo, 'demo-user', 'synthetic-fill'],
+        [testUrl, 'demo-user', 'synthetic-fill'],
         [beta + '/app', 'different-page', 'never-fill']
     ]) {
         const entry = db.createEntry(db.getDefaultGroup());
@@ -191,9 +198,9 @@ async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<t
     return tab;
 }
 
-async function setupOwner(page: Page) {
+async function setupOwner(page: Page, testUrl = demo) {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
-    await openSyntheticVault(page);
+    await openSyntheticVault(page, testUrl);
     await activateVaultUtility(page, 'Extensions');
     await button('KeeWebX Connect').click();
     await page.getByLabel('Autofill via Mesh', { exact: true }).check();
@@ -262,11 +269,26 @@ async function pairBrowser(page: Page, tab: Page, issuer: 'owner' | 'browser' = 
     await approve.click();
     await expect(result).toHaveText('ready', { timeout: 30000 });
     await expect(page.getByText(/Browser connected\. Choose/)).toBeVisible();
-    await button('Done').click();
+    await expect(button('Manage autofill access')).toBeVisible();
+    await button(issuer === 'browser' ? 'Manage autofill access' : 'Done').click();
     await expect(page.locator('.device-sync__peer')).toHaveCount(before);
 }
 
-test('Add device recognizes a browser QR and keeps it out of regular Mesh membership', async ({
+async function expectBrowserInDirectory(page: Page, regularPeers: number) {
+    const members = page.getByRole('region', { name: 'Mesh members', exact: true });
+    const browsers = members.locator('.mesh-browsers');
+    await expect(browsers.locator('bdi')).toBeVisible({ timeout: 30000 });
+    await expect(members).toHaveCount(1);
+    await expect(page.getByRole('region', { name: 'Connect browsers', exact: true })).toHaveCount(0);
+    await expect(page.getByText('No other devices in this browser profile.', { exact: true })).toHaveCount(0);
+    await expect(members.locator('.device-sync__peer')).toHaveCount(regularPeers);
+    await expect(members.locator('.device-sync__peer').filter({ hasText: 'Autofill only' })).toHaveCount(0);
+    await expect(browsers.getByText('Autofill only', { exact: true })).toBeVisible();
+    await expect(browsers.getByText('Paired', { exact: true })).toBeVisible();
+    return browsers;
+}
+
+test('Add device lists a browser as an autofill-only Mesh member without sync access', async ({
     page, browser, baseURL
 }) => {
     test.setTimeout(100000);
@@ -275,13 +297,38 @@ test('Add device recognizes a browser QR and keeps it out of regular Mesh member
     try {
         const tab = await restrictedBrowser(client, discovery);
         await page.bringToFront();
-        await setupOwner(page);
+        await setupOwner(page, beta);
         await pairBrowser(page, tab, 'browser');
         await expect(tab.locator('option')).toHaveText(['Owner']);
-        await expect(page.locator('.mesh-browsers bdi')).toBeVisible();
-        await expect(page.locator('.device-sync__peer')).toHaveCount(0);
-        const vault = await expandVaultDetails(page, 'Travel');
-        await expect(vault.getByRole('checkbox', { name: /^Allow Connect browser/ })).not.toBeChecked();
+        const browsers = await expectBrowserInDirectory(page, 0);
+        await expect(browsers.getByText(demo, { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Send device list' })).toHaveCount(0);
+        const access = browsers.getByRole('checkbox', { name: /^Allow Connect browser .* from Travel$/ });
+        await expect(access).toBeEnabled();
+        await expect(access).not.toBeChecked();
+        await access.click();
+        await expect(access).toBeChecked();
+        const vault = (await selectMeshTab(page, 'Vaults')).getByRole('region', { name: 'Travel', exact: true });
+        const details = vault.getByRole('button', { name: 'Vault settings' });
+        await expect(details).toHaveAttribute('aria-expanded', 'true');
+        await details.click();
+        const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
+        await expect(grant).toBeVisible();
+        await expect(grant).toBeChecked();
+        await tab.locator('#refresh').click();
+        await expect(tab.locator('output')).toHaveText('refreshed', { timeout: 30000 });
+        await tab.locator('#fill').click();
+        await page.bringToFront();
+        await expect(tab.locator('output')).toHaveText('denied', { timeout: 30000 });
+        const missing = page.locator('[data-connect-autofill-status="missing"]');
+        await expect(missing).toContainText(demo);
+        await expect(missing).toContainText('exact URL');
+        await missing.getByRole('button', { name: 'Dismiss' }).click();
+        await grant.click();
+        await expect(grant).not.toBeChecked();
+        await selectMeshTab(page, 'Devices');
+        await expect(access).toBeEnabled();
+        await expect(access).not.toBeChecked();
     } finally { await client.close(); }
 });
 
@@ -311,8 +358,11 @@ test('a restricted browser needs an explicit vault grant and a fresh approval fo
         await request();
         await expect(result).toHaveText('denied', { timeout: 30000 });
         await expect(prompt).toHaveCount(0);
+        const notice = page.locator('[data-connect-autofill-status="access"]');
+        await expect(notice).toContainText('Manage autofill access');
         await grant.click();
         await expect(grant).toBeChecked();
+        await expect(notice).toHaveCount(0);
         await request();
         await expect(prompt).toBeVisible({ timeout: 30000 });
         await expect(prompt).toContainText(demo);
@@ -384,7 +434,14 @@ test('a shared member approves one restricted fill with the network owner offlin
         await pairBrowser(page, tab);
         await expect(tab.locator('option')).toHaveText(['Owner', 'Member']);
         await tab.locator('select').selectOption({ label: 'Member' });
-        await expect(member.locator('.mesh-browsers bdi')).toBeVisible({ timeout: 30000 });
+        await expectBrowserInDirectory(page, 1);
+        const browsers = await expectBrowserInDirectory(member, 1);
+        const testUrl = browsers.getByText(demo, { exact: true });
+        await expect(testUrl).toBeHidden();
+        await browsers.getByRole('button', { name: 'Manage autofill access' }).click();
+        await expect(testUrl).toBeVisible();
+        await expect(browsers).toContainText('Only the original owner of Travel');
+        await expect(browsers.locator('input[type=checkbox]')).toHaveCount(0);
         const { setup, invite, back } = meshSetup(member);
         await invite();
         await expect(setup.getByRole('img', { name: 'Private invitation code' })).toBeVisible();
@@ -405,9 +462,16 @@ test('a shared member approves one restricted fill with the network owner offlin
         await expect.poll(update, { timeout: 30000 }).not.toBe(previous);
         await page.close();
         await member.bringToFront();
+        const prompt = member.getByRole('dialog', { name: 'Allow one autofill?' });
+        // Only the selected member can answer. A presence check must not ask to unlock or approve a fill.
+        await tab.locator('#probe').click();
+        await expect(tab.locator('output')).toHaveText('online', { timeout: 30000 });
+        await expect(member.getByRole('tabpanel', { name: 'Devices', exact: true })).toBeVisible();
+        await expect(member.locator('#unlock')).toBeHidden();
+        await expect(member.locator('[data-connect-autofill-status]')).toHaveCount(0);
+        await expect(prompt).toHaveCount(0);
         await tab.locator('#fill').click();
         await member.bringToFront();
-        const prompt = member.getByRole('dialog', { name: 'Allow one autofill?' });
         await expect(prompt).toBeVisible({ timeout: 30000 });
         await expect(prompt).toContainText('demo-user');
         await prompt.getByRole('button', { name: 'Allow once' }).click();

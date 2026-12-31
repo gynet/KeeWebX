@@ -1,5 +1,5 @@
 // Test-only restricted browser. Keep the identity and response inside its own tab.
-import { joinConnect, receiveDirectDirectory, requestDirectFill } from '../../shared/connect/src/mesh/client';
+import { joinConnect, probeDirectProvider, receiveDirectDirectory, requestDirectFill } from '../../shared/connect/src/mesh/client';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 
@@ -53,6 +53,33 @@ async function pair(show: boolean) {
         }
         device.selectedIndex = providers.indexOf(profile.link.ownerKey);
         document.body.append(device);
+        const refresh = document.createElement('button');
+        refresh.id = 'refresh';
+        refresh.textContent = 'Refresh devices';
+        document.body.append(refresh);
+        refresh.onclick = async () => {
+            refresh.disabled = true;
+            output.textContent = 'refreshing';
+            try {
+                const fresh = await receiveDirectDirectory(channel, profile, signal);
+                output.textContent = fresh.length === providers.length && fresh.every((key, i) => providers[i] === key)
+                    ? 'refreshed' : 'unexpected directory';
+            } catch { output.textContent = 'refresh failed'; }
+            finally { refresh.disabled = false; }
+        };
+        const probe = document.createElement('button');
+        probe.id = 'probe';
+        probe.textContent = 'Check device';
+        document.body.append(probe);
+        probe.onclick = async () => {
+            probe.disabled = button('fill').disabled = true;
+            output.textContent = 'checking';
+            try {
+                await probeDirectProvider(channel, profile, signal, providers[device.selectedIndex]);
+                output.textContent = 'online';
+            } catch { output.textContent = 'probe failed'; }
+            finally { probe.disabled = button('fill').disabled = false; }
+        };
         output.textContent = 'ready';
         button('fill').disabled = false;
         button('fill').onclick = async () => {

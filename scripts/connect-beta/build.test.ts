@@ -9,6 +9,7 @@ import { betaDemo, betaOrigin, betaVersion, buildInstaller } from '../../extensi
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { generateIdentity, identity, nonce } from '../../shared/crypto/src';
 import { pairingRecord } from './pairing-store';
+import { ProviderSelection } from './provider-selection';
 import { buildBeta } from './build';
 import { betaDemo as appDemo } from '../../extensions/connect/app/mesh/beta';
 
@@ -118,6 +119,51 @@ test('the demo has no remote assets and authorizes only the exact inline script 
     expect(scripts[0][1]).not.toMatch(/turns?:[a-z0-9.-]+:\d+|demo-only-123|KdbxFillSource|openDemoVault|sourceMappingURL=/i);
 });
 
+test('direct pairing exposes both vault authorization paths without opening troubleshooting', () => {
+    const body = html.split('<script>')[0];
+    const direct = body.match(/<section id="direct" hidden>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    const guide = direct.split('<details')[0];
+    expect(guide).not.toContain('hidden');
+    expect(guide).toContain('vault owner’s device');
+    expect(guide).toContain('Original owner');
+    expect(guide).toContain('Mesh → Devices → Mesh members');
+    expect(guide).toContain('id="browser-key"');
+    expect(guide).toContain('Manage autofill access');
+    expect(guide).toContain('select the open vault');
+    expect(guide).toContain('Mesh → Vaults → Open vaults');
+    expect(guide).not.toContain('expand it');
+    expect(guide).toContain('Allow autofill requests');
+    expect(guide).toContain('exactly one test entry');
+    expect(guide).toContain(`<bdi id="entry-url">${betaDemo}</bdi>`);
+    expect(guide).toContain('The path is required');
+    expect(guide).toContain('trailing slash, query string or fragment');
+    expect(body.match(/id="browser-key"/g)).toHaveLength(1);
+    const help = direct.match(/<details id="fill-help">([\s\S]*?)<\/details>/)?.[1];
+    expect(help).toContain('may lack vault access');
+    expect(help).toContain('no entry or several entries');
+    expect(help).toContain('declined the request');
+    expect(help).toContain('Auto-Type');
+});
+
+test('device list refresh is optional and requires no action in the owner app', () => {
+    const direct = html.match(/<section id="direct" hidden>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    const recovery = direct.match(/<details id="device-recovery">([\s\S]*?)<\/details>/)?.[1];
+    expect(recovery).toContain('<summary>Missing a device?</summary>');
+    expect(recovery).toContain('Pairing sends the device list automatically');
+    expect(recovery).toContain('Only refresh if a device is missing or the list is out of date');
+    expect(recovery).toContain('Keep KeeWebX open on the network owner’s device');
+    expect(recovery).toContain('id="refresh-providers">Refresh devices</button>');
+    expect(direct).not.toContain('Send device list');
+});
+
+test('the direct-only demo excludes one-time controls, grant delivery and delegated login requests', () => {
+    const [body, script] = html.split('<script>');
+    expect(body).not.toMatch(/Headless|one-time|other-mode|data-once|data-direct|Other connection options/i);
+    expect(script).not.toMatch(/Waiting for Member approval|Receive one request|kwx\/connect-live\/1|fill-once|Unexpected grant/);
+    expect(script).toContain('kwx/connect-directory/1');
+    expect(script).toContain('connect.fill.v2');
+});
+
 test('the invitation, comparison and reset controls are independent of the test form', () => {
     const body = html.split('<script>')[0];
     expect(body).toContain('Use synthetic data only');
@@ -134,27 +180,21 @@ test('the invitation, comparison and reset controls are independent of the test 
     expect(pair).toContain('id="show-qr"');
     expect(pair).toContain('id="scan-qr"');
     expect(pair).toContain('<input type="checkbox" autocomplete="off" id="remember"> Remember this browser');
-    expect(pair).toContain('<input type="checkbox" autocomplete="off" id="headless"> One-time fill via Headless');
     expect(body).toContain('<section id="direct" hidden>');
-    expect(body).toContain('<select id="provider" hidden>');
-    expect(body).toContain('id="refresh-providers">Refresh devices</button>');
+    expect(body).toContain('<select id="provider" autocomplete="off">');
+    expect(body).toContain('<summary>Switch device</summary>');
+    expect(body).toContain('id="check-devices" hidden>Check again</button>');
     expect(pair).toContain('Mesh → Devices → Add device');
     expect(pair).toContain('Show the QR code on either screen');
     expect(pair).toContain('Add device → Show QR code');
     expect(pair).toContain('Private invitation code');
-    expect(body).toContain('<span data-once hidden>In the one-time panel, choose <strong>Scan browser QR</strong>.');
+    expect(body).toContain('Add device → Scan QR code');
     expect(body).not.toContain('Show Connect QR instead');
     const camera = body.match(/<section id="camera" hidden>([\s\S]*?)<\/section>/)?.[1];
     expect(camera).toContain('Add device → Show QR code');
     expect(pair).toContain('Autofill via Mesh');
     expect(pair).toContain('Extensions → KeeWebX Connect');
     expect(pair).toContain('Allow browser extension connections');
-    expect(body).toContain('Allow autofill requests');
-    const help = body.match(/<details id="fill-help">([\s\S]*?)<\/details>/)?.[1];
-    expect(help).toContain(`<bdi>${betaDemo}</bdi>`);
-    expect(help).toContain('Auto-Type');
-    expect(body).toContain('Send device list');
-    expect(body).toContain('Mesh → Vaults');
     expect(body).toContain('id="clear" class="secondary" hidden>Clear fields</button>');
     expect(body).toContain('<section id="camera" hidden>');
     expect(body).toContain('id="cancel-scan"');
@@ -189,12 +229,17 @@ test('remembering a direct pairing projects only the exact-site profile and pinn
     const clientKey = (await identity(keys)).publicKey;
     const link = { ownerKey, clientKey, networkId: nonce(), admission: nonce(), secret: nonce(), origin: betaOrigin };
     const providers = [ownerKey];
-    const profile = { link: { ...link, password: 'fixture-only' }, keys, grant: 'one-time' };
+    const profile = { link: { ...link, password: 'fixture-only' }, keys };
     const pairing = { profile, providers, username: 'synthetic', password: 'fixture-only' };
     const saved = pairingRecord(pairing);
     expect(saved).toEqual({ profile: { keys, link }, providers });
     expect(saved.profile.keys.privateKey.extractable).toBe(false);
     expect(saved.providers).not.toBe(providers);
+    for (const delegated of [
+        { ...pairing, grant: 'one-time' },
+        { ...pairing, profile: { ...profile, grant: 'one-time' } },
+        { ...pairing, profile: { keys, link: { ...link, grant: 'one-time' } } }
+    ]) expect(() => pairingRecord(delegated)).toThrow();
     expect(() => pairingRecord({ profile, providers: [clientKey] })).toThrow();
     expect(() => pairingRecord({ profile, providers: [ownerKey, ownerKey] })).toThrow();
     expect(() => pairingRecord({ profile, providers: ['unknown'] })).toThrow();
@@ -203,4 +248,100 @@ test('remembering a direct pairing projects only the exact-site profile and pinn
     expect(() => pairingRecord({ profile: { keys: exportable, link }, providers })).toThrow();
     const unsupported = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-384' }, false, ['sign', 'verify']);
     expect(() => pairingRecord({ profile: { keys: unsupported, link }, providers })).toThrow();
+});
+
+test('first responding paired device wins while an explicit choice survives directory reordering', async () => {
+    const selection = new ProviderSelection();
+    const controller = new AbortController();
+    selection.refresh(['owner', 'member', 'another'], 'owner');
+    const visited: string[] = [];
+    const run = () => selection.check(controller.signal, async key => {
+        visited.push(key);
+        if (key === 'owner') throw Error('not reachable');
+    }, () => {});
+    await run();
+    expect(visited).toEqual(['owner', 'member', 'another']);
+    expect(selection.current).toBe('member');
+    expect(selection.status('owner')).toBe('Unconfirmed');
+    expect(selection.status('member')).toBe('Online');
+    selection.choose(2);
+    selection.refresh(['member', 'another', 'owner'], 'owner');
+    await run();
+    expect(selection.current).toBe('another');
+    expect(selection.index).toBe(1);
+    selection.filled('another');
+    selection.refresh(['owner', 'member', 'another'], 'owner');
+    await run();
+    expect(selection.current).toBe('another');
+    selection.expire();
+    expect(selection.status('another')).toBe('Unconfirmed');
+    expect(selection.current).toBe('another');
+    selection.refresh(['owner', 'member'], 'owner');
+    await run();
+    expect(selection.current).toBe('member');
+    selection.choose(2);
+    expect(selection.current).toBe('member');
+    selection.refresh([], 'owner');
+    expect(selection.current).toBeUndefined();
+});
+
+test('starting a fill stops unfinished probes without expiring the confirmed target', async () => {
+    const selection = new ProviderSelection();
+    selection.refresh(['owner', 'member'], 'owner');
+    const controller = new AbortController();
+    let finish!: () => void;
+    const late = new Promise<void>(resolve => { finish = resolve; });
+    const checking = selection.check(controller.signal, async key => {
+        if (key === 'owner') await late;
+    }, () => {});
+    expect(selection.ready).toBeUndefined();
+    await Promise.resolve();
+    expect(selection.ready).toBe('member');
+    controller.abort();
+    selection.stopProbes();
+    finish();
+    await checking;
+    expect(selection.checking).toBe(false);
+    expect(selection.status('owner')).toBe('Unconfirmed');
+    expect(selection.status('member')).toBe('Online');
+    expect(selection.ready).toBe('member');
+    selection.expire();
+    expect(selection.status('member')).toBe('Unconfirmed');
+    expect(selection.ready).toBe('member');
+});
+
+test('filling from a manually selected older device keeps it selected while another is online', async () => {
+    const selection = new ProviderSelection();
+    selection.refresh(['owner', 'older'], 'owner');
+    await selection.check(new AbortController().signal, async key => {
+        if (key === 'older') throw Error('unsupported');
+    }, () => {});
+    expect(selection.ready).toBe('owner');
+    selection.choose(1);
+    selection.filled('older');
+    expect(selection.ready).toBe('older');
+    expect(selection.status('older')).toBe('Unconfirmed');
+});
+
+test('discard late replies after cancellation without losing a manual selection or probing removed keys', async () => {
+    const selection = new ProviderSelection();
+    const controller = new AbortController();
+    selection.refresh(['a', 'b', 'c', 'd', 'e'], 'a');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const seen: string[] = [];
+    const run = selection.check(controller.signal, async key => {
+        seen.push(key);
+        await gate;
+    }, () => {});
+    expect(seen).toEqual(['a', 'b', 'c', 'd']);
+    selection.choose(1);
+    controller.abort();
+    selection.refresh(['b', 'z'], 'z');
+    release();
+    await run;
+    expect(selection.current).toBe('b');
+    expect(selection.status('b')).toBe('Unconfirmed');
+    expect(seen).not.toContain('e');
+    expect(selection.checking).toBe(false);
 });

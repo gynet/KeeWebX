@@ -37,8 +37,7 @@ export function page(policy: string, script: string, styles: string, icon: strin
         </div>
         <section id="pair" hidden>
             <p>On the network owner’s device, open <strong>Extensions → KeeWebX Connect</strong>. Turn on <strong>Allow browser extension connections</strong> and <strong>Autofill via Mesh</strong>.</p>
-            <p data-direct>On the network owner’s device, open <strong>Mesh → Devices → Add device</strong>. Show the QR code on either screen and scan it with the other.</p>
-            <p data-once hidden>On the network owner’s device, open <strong>Mesh → Devices</strong> and choose <strong>One-time fill via Headless</strong>.</p>
+            <p>On the network owner’s device, open <strong>Mesh → Devices → Add device</strong>. Show the QR code on either screen and scan it with the other.</p>
             <div class="actions">
                 <button type="button" id="show-qr">Show QR code</button>
                 <button type="button" id="scan-qr" class="secondary">Scan owner QR</button>
@@ -47,28 +46,21 @@ export function page(policy: string, script: string, styles: string, icon: strin
             <small id="storage-hint">Optional. Save the pairing on this device. Each fill still needs approval.</small>
             <details id="manual">
                 <summary>Enter invitation instead</summary>
-                <p data-direct>On the owner’s device, choose <strong>Add device → Show QR code</strong>. Expand <strong>Private invitation code</strong> and paste the text below.</p>
-                <p data-once hidden>In the one-time panel, choose <strong>Show QR code</strong>. Expand <strong>Invitation</strong> and paste the text below.</p>
+                <p>On the owner’s device, choose <strong>Add device → Show QR code</strong>. Expand <strong>Private invitation code</strong> and paste the text below.</p>
                 <label for="invitation">Private invitation</label>
                 <textarea id="invitation" rows="2" maxlength="512" spellcheck="false" autocomplete="off"
                     autocapitalize="off" placeholder="Paste invitation"></textarea>
                 <button type="button" id="join">Pair browser</button>
             </details>
-            <details id="other-mode">
-                <summary>Other connection options</summary>
-                <label class="option"><input type="checkbox" autocomplete="off" id="headless"> One-time fill via Headless</label>
-                <small>This pairing lasts for one request and cannot be saved.</small>
-            </details>
         </section>
         <section id="scan" hidden>
             <h2>Scan with KeeWebX</h2>
-            <p><span data-direct>On the owner’s device, choose <strong>Add device → Scan QR code</strong>.</span><span data-once hidden>In the one-time panel, choose <strong>Scan browser QR</strong>.</span> Keep this code private. It expires in two minutes.</p>
+            <p>On the owner’s device, choose <strong>Add device → Scan QR code</strong>. Keep this code private. It expires in two minutes.</p>
             <img id="browser-qr" alt="Temporary Connect pairing code" draggable="false" hidden>
         </section>
         <section id="camera" hidden>
             <h2>Scan the owner’s QR code</h2>
-            <p data-direct>On the owner’s device, choose <strong>Add device → Show QR code</strong>.</p>
-            <p data-once hidden>In the one-time panel, choose <strong>Show QR code</strong>.</p>
+            <p>On the owner’s device, choose <strong>Add device → Show QR code</strong>.</p>
             <video id="preview" muted playsinline disablepictureinpicture disableremoteplayback></video>
             <button type="button" id="cancel-scan" class="secondary">Cancel</button>
         </section>
@@ -83,20 +75,36 @@ export function page(policy: string, script: string, styles: string, icon: strin
             </div>
         </section>
         <section id="direct" hidden>
-            <h2>Paired devices</h2>
-            <p id="browser-key"></p>
-            <p id="device-hint"></p>
-            <p>In <strong>Mesh → Vaults</strong>, the vault owner must select this browser under <strong>Allow autofill requests</strong>.</p>
+            <h2>Allow this browser to request logins</h2>
+            <p>Open the test vault on the vault owner’s device. If <strong>Original owner</strong> names another device, use that device.</p>
+            <ol>
+                <li>In <strong>Mesh → Devices → Mesh members</strong>, find <strong id="browser-key"></strong>.</li>
+                <li>Choose <strong>Manage autofill access</strong> and select the open vault.</li>
+            </ol>
+            <small>Or go to <strong>Mesh → Vaults → Open vaults</strong>. Under <strong>Allow autofill requests</strong> for the test vault, select the same browser.</small>
+            <p>Set the <strong>URL</strong> field of exactly one test entry to this full address.</p>
+            <bdi id="entry-url">${betaDemo}</bdi>
+            <small>The path is required. Do not add a trailing slash, query string or fragment.</small>
             <details id="fill-help">
-                <summary>No approval prompt?</summary>
-                <p>Check the browser key above. On the selected device, keep KeeWebX visible with the test vault saved and unlocked.</p>
-                <p>Use one test entry with this exact URL, including the path<br><bdi>${betaDemo}</bdi></p>
+                <summary>Why wasn’t a login shared?</summary>
+                <p>The browser may lack vault access, no entry or several entries may match the URL, or someone may have declined the request.</p>
+                <p>On the selected device, keep KeeWebX visible with the test vault saved and unlocked.</p>
                 <p>Use a plain username and a protected test password. Enable search and Auto-Type. The built-in demo vault cannot provide logins.</p>
             </details>
-            <label for="provider" id="provider-label" hidden>Request from</label>
-            <select id="provider" hidden></select>
-            <button type="button" class="secondary" id="refresh-providers">Refresh devices</button>
-            <small>To refresh, start here, then select <strong>Send device list</strong> on the network owner’s device.</small>
+            <p id="device-hint" aria-live="polite"></p>
+            <details id="switch-device" hidden>
+                <summary>Switch device</summary>
+                <label for="provider">Choose a device</label>
+                <select id="provider" autocomplete="off"></select>
+            </details>
+            <small>Online devices can receive requests. Keep the vault unlocked and approve on the selected device.</small>
+            <button type="button" class="secondary" id="check-devices" hidden>Check again</button>
+            <details id="device-recovery">
+                <summary>Missing a device?</summary>
+                <p>Pairing sends the device list automatically. Only refresh if a device is missing or the list is out of date.</p>
+                <p>Keep KeeWebX open on the network owner’s device, then choose <strong>Refresh devices</strong> here.</p>
+                <button type="button" class="secondary" id="refresh-providers">Refresh devices</button>
+            </details>
             <p id="storage-status" hidden></p>
         </section>
         <section id="login" hidden>

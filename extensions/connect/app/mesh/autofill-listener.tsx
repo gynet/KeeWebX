@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Events } from 'framework/events';
+import { getSessionAccess } from 'comp/app/session-access';
 import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink } from 'app/extension-host/sync-contribution';
 import { PromptDialog } from 'app/prompt-dialog';
@@ -8,6 +9,7 @@ import { t } from 'app/i18n';
 import { serveDirectFill } from '@keewebx/connect-sdk/mesh/provider';
 import { AppFillApproval, type EntryPin } from './approval';
 import { KdbxFillSource } from './kdbx';
+import { guardedChannel, serveDirectories } from './directory';
 import { betaDemo, betaOrigin } from './beta';
 import { useAutofillHost, type Surface } from './autofill';
 
@@ -18,6 +20,17 @@ interface Review {
     answer(allow: boolean): void;
 }
 
+type Notice = 'access' | 'missing' | 'ambiguous';
+
+function explanation(reason: Notice) {
+    if (reason === 'access') return t('No open, saved vault allows this browser.') + ' ' +
+        t('Ask the vault owner to open Mesh → Devices → Mesh members → Manage autofill access.');
+    if (reason === 'ambiguous') return t('More than one matching test login for {}.', betaDemo) + ' ' +
+        t('Keep only one matching test login in the allowed vaults.');
+    return t('No eligible test login for {}.', betaDemo) + ' ' +
+        t('Use this exact URL, a username and a protected test password. Enable search and Auto-Type.');
+}
+
 // One listener per restricted identity. No background unlocks. The app can
 // answer while the panel is closed, but only in a visible, unlocked workspace.
 class AutofillService {
@@ -26,10 +39,12 @@ class AutofillService {
     private pending?: Review;
 
     constructor(private readonly model: AppModel, private readonly host: AutofillHost,
-        private readonly display: (review?: Review) => void) {
+        private readonly display: (review?: Review) => void, private readonly notify: (reason: Notice) => void) {
         this.signal = AbortSignal.any([this.stop.signal, host.signal]);
         this.signal.addEventListener('abort', this.cancel, { once: true });
         for (const link of host.clients) void this.listen(link);
+        if (host.owner) void serveDirectories(host, this.signal,
+            () => !document.hidden && getSessionAccess(model).state === 'open');
     }
 
     private readonly cancel = () => this.pending?.answer(false);
@@ -59,21 +74,33 @@ class AutofillService {
         const { host, model } = this;
         const signal = AbortSignal.any([this.signal, active]);
         await host.verify();
-        if (request.peerKey !== link.clientKey || request.origin !== betaOrigin || document.hidden) return null;
+        if (request.peerKey !== link.clientKey || request.origin !== betaOrigin || link.origin !== betaOrigin ||
+            signal.aborted || document.hidden || this.pending || getSessionAccess(model).state !== 'open') return null;
         const files = [...model.files].filter(file => file.active && !file.demo);
+        if (!files.length) return null;
         const matches = [];
+        let allowed = false, ambiguous = false;
         for (const file of files) {
             signal.throwIfAborted();
             if (!await host.allows(file, link.admission).catch(() => false)) continue;
+            allowed = true;
             const db = file.db;
             const stamp = file.editSeq;
             const current = () => !signal.aborted && !document.hidden && model.files.includes(file) &&
                 file.active && file.db === db && file.editSeq === stamp;
             const source = new KdbxFillSource(() => current() ? db : undefined, betaOrigin);
             if (source.select(betaOrigin)) matches.push({ current, source, file });
+            if (source.ambiguous) ambiguous = true;
         }
-        // Never choose silently between two saved accounts.
-        if (matches.length !== 1) return null;
+        // One denial on the wire. Only the unlocked App can explain it. A duplicate
+        // within one vault also rules out silently choosing a different vault.
+        if (ambiguous || matches.length !== 1) {
+            if (!signal.aborted && !this.pending && !document.hidden && getSessionAccess(model).state === 'open' &&
+                files.every(file => file.active && model.files.includes(file)) && !document.querySelector('dialog[open]')) {
+                this.notify(!allowed ? 'access' : ambiguous || matches.length ? 'ambiguous' : 'missing');
+            }
+            return null;
+        }
         const { current, source, file } = matches[0];
         const approval = new AppFillApproval({
             epoch: () => Number(!current()),
@@ -91,18 +118,22 @@ class AutofillService {
 
     private async listen(link: AutofillLink) {
         const { host, signal } = this;
-        while (!signal.aborted) {
+        const current = () => !signal.aborted && !document.hidden && getSessionAccess(this.model).state === 'open';
+        const channel = guardedChannel(host, current);
+        while (current()) {
             try { await host.verify(); }
             catch {
                 if (!signal.aborted) window.dispatchEvent(new Event('keewebx-mesh-autofill-changed'));
                 return;
             }
             try {
-                await serveDirectFill({
-                    ...host, link, signal, current: () => !signal.aborted && !document.hidden,
+                const outcome = await serveDirectFill({
+                    ...channel, identity: host.identity, link, signal, current,
                     allowOrigin: origin => origin === betaOrigin,
                     approve: (request, active) => this.approve(link, request, active)
                 });
+                // The browser can request a fill immediately after a signed pong.
+                if (outcome === 'presence') continue;
             } catch { /* Never echo remote errors, requests or account details. */ }
             if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 1200));
         }
@@ -112,7 +143,14 @@ class AutofillService {
 export function AutofillListener(props: Surface) {
     const { host } = useAutofillHost(props);
     const [review, display] = useState<Review>();
+    const [notice, setNotice] = useState<Notice>();
+    const recent = useRef(new Map<Notice, number>());
     const { model } = props;
+    useEffect(() => {
+        if (!notice) return;
+        const timer = setTimeout(() => setNotice(undefined), 12_000);
+        return () => clearTimeout(timer);
+    }, [notice]);
     useEffect(() => {
         if (!host || !host.clients.length) return;
         let service: AutofillService | undefined;
@@ -120,26 +158,47 @@ export function AutofillListener(props: Surface) {
             service?.close();
             service = undefined;
             display(undefined);
+            setNotice(undefined);
+        };
+        const notify = (reason: Notice) => {
+            const now = performance.now();
+            if (now < (recent.current.get(reason) ?? 0)) return;
+            recent.current.set(reason, now + 30_000);
+            setNotice(reason);
         };
         const visible = () => {
             if (document.hidden) stop();
-            else if (!service && !host.signal.aborted) service = new AutofillService(model, host, display);
+            else if (!service && !host.signal.aborted) service = new AutofillService(model, host, prompt => {
+                setNotice(undefined);
+                display(prompt);
+            }, notify);
         };
         const events = ['lock-workspace', 'user-idle', 'all-files-closed', 'one-file-closed'];
         events.forEach(name => Events.on(name, stop));
         Events.on('file-opened', visible);
+        const unsubscribe = getSessionAccess(model).subscribeInvalidation(stop);
         document.addEventListener('visibilitychange', visible);
         window.addEventListener('pagehide', stop);
+        host.signal.addEventListener('abort', stop, { once: true });
         visible();
         return () => {
+            unsubscribe();
             events.forEach(name => Events.off(name, stop));
             Events.off('file-opened', visible);
             document.removeEventListener('visibilitychange', visible);
             window.removeEventListener('pagehide', stop);
+            host.signal.removeEventListener('abort', stop);
             stop();
         };
     }, [host, model]);
-    if (!review) return null;
+    if (!review) {
+        if (!notice || !host || host.signal.aborted || document.hidden || getSessionAccess(model).state !== 'open') return null;
+        return <div class="command-status kx-overlay" role="status" data-connect-autofill-status={notice}
+            style={{ width: '380px', overflowWrap: 'anywhere', maxHeight: '35dvh', overflow: 'auto' }}>
+            {explanation(notice)}{' '}
+            <button type="button" class="link" onClick={() => setNotice(undefined)}>{t('Dismiss')}</button>
+        </div>;
+    }
     return <PromptDialog title={t('Allow one autofill?')} icon="key" cancel={() => review.answer(false)}>
         <p><bdi>{betaDemo}</bdi></p>
         <p>{t('Connect browser · {}', review.client)}</p>

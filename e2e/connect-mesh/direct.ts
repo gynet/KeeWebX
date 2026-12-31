@@ -1,10 +1,11 @@
 import type { Kdbx } from '../../core/db';
-import { pairConnect, sendDirectDirectory, serveDirectFill } from '../../shared/connect/src/mesh/provider';
+import { pairConnect, serveDirectFill } from '../../shared/connect/src/mesh/provider';
 import { ConnectMembers, type ConnectLease } from '../../shared/mesh/src/connect';
 import { pairTemporary } from '../../shared/p2p/src/pairing';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { readInvitation } from '../../extensions/keewebx-mesh/invitation';
 import { AppFillApproval } from '../../extensions/connect/app/mesh/approval';
+import { serveDirectories } from '../../extensions/connect/app/mesh/directory';
 import { KdbxFillSource } from '../../extensions/connect/app/mesh/kdbx';
 import { button, channel, comparison, confirmFill, invitation, status } from './endpoint';
 import { openOwnerDirectory } from './directory';
@@ -18,7 +19,6 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
     const scan = button('scan');
     const autofill = document.querySelector<HTMLInputElement>('#autofill')!;
     const qr = document.querySelector<HTMLImageElement>('#owner-qr')!;
-    const publish = button('directory');
     const revoke = button('revoke');
     invite.disabled = scan.disabled = false;
     status('Vault unlocked');
@@ -105,17 +105,18 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
         revoke.onclick = event => {
             if (!event.isTrusted) return;
             members.revoke(lease.member);
-            publish.disabled = revoke.disabled = true;
+            revoke.disabled = true;
         };
-        const send = async () => {
-            publish.disabled = true;
-            await sendDirectDirectory(channel, identity, link, [identity.publicKey], active);
-            publish.disabled = !current();
-        };
-        publish.onclick = event => {
-            if (event.isTrusted && !publish.disabled) void send().catch(() => status('Directory interrupted'));
-        };
-        await send();
+        const providers = [identity.publicKey];
+        void serveDirectories({
+            ...channel, owner: true, signal: active, clients: [link], identity, providers, verify: verifyDirectory,
+            async updateProviders(id, routes, live) {
+                if (id !== link.admission || routes.size !== 1 || !routes.has(identity.publicKey) || !live()) {
+                    throw Error('Unexpected directory');
+                }
+                return providers;
+            }
+        }, active, current);
         while (current()) {
             status('Listening');
             await serveDirectFill({

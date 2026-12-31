@@ -97,7 +97,7 @@ data and leave traces, screenshots and video disabled.
    the catalog unchanged. The owner invites the second editor from **Mesh →
    Settings → Advanced settings → Shared history catalog**. After approval, both editors reload and finish setup
    from settings. A fixture supplies local KDBX versions with a gap on the
-   receiving device. The owner opens **Vaults → Vault details → Local version history**
+   receiving device. The owner opens **Vaults → Vault settings → Local version history**
    and chooses **Share branch history**. Both editors then start **Repair
    version history** under **Shared history catalog**. The receiver must restore three
    missing versions on the first run and zero on the second. Unlocking the

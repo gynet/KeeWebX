@@ -1,4 +1,6 @@
+import type { ComponentChildren } from 'preact';
 import { useId, useLayoutEffect, useState } from 'preact/hooks';
+import type { BrowserDirectoryState } from 'app/extension-host/sync-contribution';
 import type { AppModel } from 'models/app-model';
 import { currentLocale, t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
@@ -81,6 +83,7 @@ export function ThisDevice({ model }: { model: AppModel }) {
 interface MembersProps {
     model: AppModel;
     list: Device[];
+    browsers?: BrowserDirectoryState;
     owner?: boolean;
     ownerKey?: string;
     canAdmitBackup?: boolean;
@@ -167,7 +170,7 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
     </div>;
 }
 
-export function Members({ list, ...props }: MembersProps) {
+export function Members({ list, children, browsers, ...props }: MembersProps & { children?: ComponentChildren }) {
     const sync = runtime(props.model);
     const [expanded, expand] = useState<string>();
     const [, refresh] = useState(0);
@@ -181,13 +184,19 @@ export function Members({ list, ...props }: MembersProps) {
         { id: 'backups', title: t('Local backups'), list: backups },
         { id: 'linked', title: t('Linked devices'), list: linked }
     ] as const;
-    return <>{groups.map(({ id, title, list }) => list.length > 0 &&
+    // Keep pairing mounted even before the first browser is registered. Restricted
+    // rows never enter the sync directory or its device actions and status counts.
+    return <>{groups.map(({ id, title, list }) => (list.length > 0 || (id === 'members' && children)) &&
         <DeviceGroup key={id} {...props} title={title} list={list} localBackup={id === 'backups'}
+            browsers={id === 'members' ? browsers : undefined}
             rosterVersion={id === 'members' ? props.rosterVersion : undefined}
-            justAdded={id === 'members' && props.justAdded} expanded={expanded} expand={expand} />)}</>;
+            justAdded={id === 'members' && (props.justAdded || browsers?.pairing)} expanded={expanded} expand={expand}>
+            {id === 'members' && children}
+        </DeviceGroup>)}</>;
 }
 
 type DeviceGroupProps = MembersProps & {
+    children?: ComponentChildren;
     title: string;
     localBackup: boolean;
     expanded?: string;
@@ -195,87 +204,100 @@ type DeviceGroupProps = MembersProps & {
 };
 
 function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, ownerKey, justAdded, rosterVersion, version, meshVersion,
-    selectedVaults, removed, failed, expanded, expand }: DeviceGroupProps) {
+    selectedVaults, removed, failed, expanded, expand, browsers, children }: DeviceGroupProps) {
     const sync = runtime(model);
+    const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
+    const count = members.filter(({ status }) => status === 'online').length;
+    const total = members.length + (browsers?.paired ?? 0);
+    return <DeviceSection title={title} justAdded={justAdded} hidden={!total && !browsers?.pairing && !browsers?.unavailable}
+        summary={browsers?.paired ? t('{} paired', String(total)) :
+            members.length ? t('{} of {} online', String(count), String(members.length)) : ''}
+        footer={rosterVersion !== undefined && <small class="muted device-sync__roster-version">
+            <Icon name="list-alt" />{t('Member list version · {}', String(rosterVersion))}
+        </small>}>
+        {members.map(({ device, status }) => {
+            const kind = memberKind(device.kind);
+            const displayKind = kind ?? (device.reportedForm === 'tablet' ? 'mobile' : device.reportedForm);
+            const name = deviceName(device);
+            const alias = memberAlias(device);
+            const release = version?.(device);
+            const extension = kind !== 'headless' ? meshVersion?.(device) : undefined;
+            const versionLabel = release ? `v${release}` : t('Version unknown');
+            const open = expanded === device.key;
+            const lastSeen = (open || status !== 'online') && sync.peerSessions.lastSeen(device);
+            const label = statusLabel(status);
+            const path = status === 'online' && sync.peerSessions.connectionPath(device);
+            const recent = (status === 'disconnected' || status === 'discovering' || status === 'connecting') &&
+                sync.peerSessions.recentPath(device);
+            return <div key={device.key} class="device-sync__peer">
+                <div class="device-sync__member">
+                    <IconTile name={memberIcon(kind, device.reportedForm)} size={20} />
+                    <span class="device-sync__member-name">
+                        <strong title={name}>{name}</strong>
+                        {open && alias && device.proposedName && device.proposedName !== alias &&
+                            <span class="mesh-reported-name">{t('Reported name · {}', device.proposedName)}</span>}
+                        <span class="mesh-member-meta">
+                            {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
+                            {displayKind && <span class="device-sync__member-kind">{kindLabel(displayKind)}</span>}
+                            {path && <span class="mesh-member-path">{pathLabel(path)}</span>}
+                            {recent && <LastConnection {...recent} />}
+                            {localBackup && <span>{t('Backs up this device only · Not a Mesh member')}</span>}
+                            <span>KeeWebX <span class="mesh-device-version" title={versionLabel}>{versionLabel}</span></span>
+                            {kind !== 'headless' && (extension || open) && <span>{t('Mesh')}{' '}
+                                <span class="mesh-extension-version">{extension ? `v${extension}` : t('Version unknown')}</span>
+                            </span>}
+                        </span>
+                        {lastSeen ? <LastSeen at={lastSeen} /> : null}
+                    </span>
+                    <small data-presence={status} title={label}>{label}</small>
+                    <button type="button" class="link mesh-more" aria-label={t('Device options for {}', name)}
+                        aria-expanded={open} onClick={() => expand(open ? undefined : device.key)}>
+                        <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
+                    </button>
+                </div>
+                {owner && device.roster && kind === 'headless' && sync.peerSessions.pendingConnections(device) &&
+                    <small class="muted" role="status">
+                        {t('Keep Mesh open until this device receives the new member connections.')}
+                    </small>}
+                {localBackup && canAdmitBackup && <details class="mesh-backup-setup">
+                    <summary>{t('Add this backup device to Mesh')}</summary>
+                    <p>{t('Check that this is its only connection. On the Headless device, stop the process and run unpair, then start with the same configuration. This removes its connections but keeps its backups.')}</p>
+                    <p>{t('Keep this entry. Choose Add device → Scan QR code to scan the new code, confirm on both devices, then choose your vaults again.')}</p>
+                </details>}
+                {open && <MemberOptions model={model} device={device} owner={owner} localBackup={localBackup}
+                    destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}
+            </div>;
+        })}
+        {children}
+    </DeviceSection>;
+}
+
+function DeviceSection({ title, summary, justAdded, children, footer, hidden }: {
+    title: string; summary: string; justAdded?: boolean; children: ComponentChildren; footer?: ComponentChildren; hidden: boolean;
+}) {
     const listId = useId();
     const summaryId = useId();
     const [showMembers, setShowMembers] = useState(true);
     useLayoutEffect(() => {
         if (justAdded) setShowMembers(true);
     }, [justAdded]);
-    const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
-    const count = members.filter(({ status }) => status === 'online').length;
-    return <section class="device-sync__devices" aria-label={title}>
+    return <section class="device-sync__devices" aria-label={title} hidden={hidden}>
         <Card class="device-sync__members-heading">
             <h3>
                 <button type="button" class="device-sync__members-toggle" aria-label={title}
                     aria-expanded={showMembers} aria-controls={listId} aria-describedby={summaryId}
                     onClick={() => setShowMembers(value => !value)}>
                     <span>{title}</span>
-                    <small id={summaryId} role="status">{t('{} of {} online', String(count), String(members.length))}</small>
+                    <small id={summaryId} role="status">{summary}</small>
                     <Icon name="chevron" />
                 </button>
             </h3>
         </Card>
         <div id={listId} class="device-sync__member-list" hidden={!showMembers}>
             <Card class="device-sync__member-rows">
-                {members.map(({ device, status }) => {
-                    const kind = memberKind(device.kind);
-                    const displayKind = kind ?? (device.reportedForm === 'tablet' ? 'mobile' : device.reportedForm);
-                    const name = deviceName(device);
-                    const alias = memberAlias(device);
-                    const release = version?.(device);
-                    const extension = kind !== 'headless' ? meshVersion?.(device) : undefined;
-                    const versionLabel = release ? `v${release}` : t('Version unknown');
-                    const open = expanded === device.key;
-                    const lastSeen = (open || status !== 'online') && sync.peerSessions.lastSeen(device);
-                    const label = statusLabel(status);
-                    const path = status === 'online' && sync.peerSessions.connectionPath(device);
-                    const recent = (status === 'disconnected' || status === 'discovering' || status === 'connecting') &&
-                        sync.peerSessions.recentPath(device);
-                    return <div key={device.key} class="device-sync__peer">
-                        <div class="device-sync__member">
-                            <IconTile name={memberIcon(kind, device.reportedForm)} size={20} />
-                            <span class="device-sync__member-name">
-                                <strong title={name}>{name}</strong>
-                                {open && alias && device.proposedName && device.proposedName !== alias &&
-                                    <span class="mesh-reported-name">{t('Reported name · {}', device.proposedName)}</span>}
-                                <span class="mesh-member-meta">
-                                    {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
-                                    {displayKind && <span class="device-sync__member-kind">{kindLabel(displayKind)}</span>}
-                                    {path && <span class="mesh-member-path">{pathLabel(path)}</span>}
-                                    {recent && <LastConnection {...recent} />}
-                                    {localBackup && <span>{t('Backs up this device only · Not a Mesh member')}</span>}
-                                    <span>KeeWebX <span class="mesh-device-version" title={versionLabel}>{versionLabel}</span></span>
-                                    {kind !== 'headless' && (extension || open) && <span>{t('Mesh')}{' '}
-                                        <span class="mesh-extension-version">{extension ? `v${extension}` : t('Version unknown')}</span>
-                                    </span>}
-                                </span>
-                                {lastSeen ? <LastSeen at={lastSeen} /> : null}
-                            </span>
-                            <small data-presence={status} title={label}>{label}</small>
-                            <button type="button" class="link mesh-more" aria-label={t('Device options for {}', name)}
-                                aria-expanded={open} onClick={() => expand(open ? undefined : device.key)}>
-                                <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
-                            </button>
-                        </div>
-                        {owner && device.roster && kind === 'headless' && sync.peerSessions.pendingConnections(device) &&
-                            <small class="muted" role="status">
-                                {t('Keep Mesh open until this device receives the new member connections.')}
-                            </small>}
-                        {localBackup && canAdmitBackup && <details class="mesh-backup-setup">
-                            <summary>{t('Add this backup device to Mesh')}</summary>
-                            <p>{t('Check that this is its only connection. On the Headless device, stop the process and run unpair, then start with the same configuration. This removes its connections but keeps its backups.')}</p>
-                            <p>{t('Keep this entry. Choose Add device → Scan QR code to scan the new code, confirm on both devices, then choose your vaults again.')}</p>
-                        </details>}
-                        {open && <MemberOptions model={model} device={device} owner={owner} localBackup={localBackup}
-                            destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}
-                    </div>;
-                })}
+                {children}
             </Card>
-            {rosterVersion !== undefined && <small class="muted device-sync__roster-version">
-                <Icon name="list-alt" />{t('Member list version · {}', String(rosterVersion))}
-            </small>}
+            {footer}
         </div>
     </section>;
 }

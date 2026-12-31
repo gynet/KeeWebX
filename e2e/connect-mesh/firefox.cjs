@@ -12,7 +12,11 @@ async function main() {
     const { KX_VM_XPI, KX_FIREFOX, KX_GECKODRIVER } = process.env;
     assert(KX_VM_XPI && KX_FIREFOX && KX_GECKODRIVER, 'Set KX_VM_XPI, KX_FIREFOX and KX_GECKODRIVER');
     const args = [resolve(__dirname, 'lab.ts')];
-    if (process.argv.includes('--single-page')) args.push('--single-page');
+    const singlePage = process.argv.includes('--single-page');
+    const delegatedOnly = process.argv.includes('--delegated');
+    assert(!delegatedOnly || (!singlePage && !process.argv.includes('--direct-only')),
+        'Delegation is only available in the separate legacy lab');
+    if (singlePage) args.push('--single-page');
     const lab = spawn('bun', args, { stdio: ['ignore', 'pipe', 'inherit'] });
     let driver;
     try {
@@ -93,12 +97,15 @@ async function main() {
         console.log('Installed local lab userscript');
         if (interactive) {
             await switchTo(form);
-            await driver.get(login);
-            await find('button');
-            await newTab(client + '/join');
-            await newTab(provider);
-            console.log('Invite the client, paste the invitation in Connect client and compare the site and code in both tabs.');
-            console.log('Click Fill with KeeWebX (Beta), switch to App approval, then return to Demo login.');
+            await driver.get(demo || login);
+            if (demo) await expectDemoReady();
+            else {
+                await find('button');
+                await newTab(client + '/join');
+            }
+            await newTab(demo ? provider + '/direct' : provider);
+            console.log('Invite the client, paste the invitation in the browser and compare the site and code in both tabs.');
+            console.log('Request a fill, switch to App approval, then return to Demo login.');
             console.log('Press Enter to close the temporary profile. It closes automatically in four minutes.');
             const terminal = createInterface({ input: process.stdin });
             const limit = setTimeout(() => terminal.close(), 240000);
@@ -121,6 +128,7 @@ async function main() {
             await driver.wait(until.elementIsVisible(await find('#pair')), 6000, 'Pairing did not become available');
             assert(!(await (await find('#missing')).isDisplayed()));
             await expectStatus('output', 'Pair this browser');
+            assert.equal((await driver.findElements(By.css('#headless, #other-mode'))).length, 0);
         }
         await switchTo(form);
         if (demo) {
@@ -269,13 +277,8 @@ async function main() {
                 initialStorage = await storage();
                 assert.deepEqual(initialStorage, { databases: [], local: 0, session: 0 });
                 assert(!(await (await find('#remember')).isSelected()));
-                if (!delegated && mode === 'browser QR') await rejectWithoutAutofill(clientTab);
+                if (mode === 'browser QR') await rejectWithoutAutofill(clientTab);
                 if (remember) await click('remember');
-                if (delegated) {
-                    await (await find('#other-mode summary')).click();
-                    await click('headless');
-                    assert(!(await (await find('#remember')).isEnabled()));
-                }
             }
             assert.equal(await (await find('#site')).getText(), demo || login);
             if (mode === 'browser QR') await scanBrowserQr(clientTab);
@@ -286,7 +289,7 @@ async function main() {
                 await click('join');
             }
             await expectStatus('output', 'Compare both codes');
-            if (demo && !delegated) assert(await driver.executeScript(`
+            if (demo) assert(await driver.executeScript(`
                 const owner = document.querySelector('#owner-details');
                 return !owner.hidden && /^Network owner · Lab owner · [0-9a-f]{10}$/.test(owner.textContent);
             `), 'The browser must see the verified network owner before confirming');
@@ -312,20 +315,13 @@ async function main() {
             await switchTo(clientTab);
             await click('matches');
             if (demo) {
-                if (!delegated) {
-                    await expectStatus('output', paired);
-                    if (mode === 'browser QR') console.log('PASS Firefox: disabled Autofill via Mesh, hint and fresh QR retry');
-                    assert(await driver.executeScript(`
-                        const owner = document.querySelector('#owner-details');
-                        return owner.hidden && !owner.textContent && !document.querySelector('code').textContent;
-                    `), 'Clear owner details and comparison code after pairing');
-                    assert.equal(await (await find('textarea')).getAttribute('value'), '');
-                    return clientTab;
-                }
-                await expectStatus('output', 'Paired. On the Member choose Receive one request, then authorize on the owner.');
+                await expectStatus('output', paired);
+                if (mode === 'browser QR') console.log('PASS Firefox: disabled Autofill via Mesh, hint and fresh QR retry');
+                assert(await driver.executeScript(`
+                    const owner = document.querySelector('#owner-details');
+                    return owner.hidden && !owner.textContent && !document.querySelector('code').textContent;
+                `), 'Clear owner details and comparison code after pairing');
                 assert.equal(await (await find('textarea')).getAttribute('value'), '');
-                await switchTo(app);
-                await expectStatus('output', 'Ready to delegate');
                 return clientTab;
             }
             await expectStatus('output', 'Paired');
@@ -414,7 +410,7 @@ async function main() {
             await driver.close();
             console.log('PASS Firefox + Violentmonkey:', name);
         }
-        if (!demo && !process.argv.includes('--delegated')) {
+        if (!demo && !delegatedOnly) {
             app = await newTab(provider);
             await enroll();
             for (const name of ['allow', 'deny', 'replace', 'switch', 'navigate', 'edit', 'revoke']) await attempt(name);
@@ -437,20 +433,18 @@ async function main() {
             const done = arguments[0];
             fetch('/stats').then(res => res.json()).then(done, () => done(null));
         `);
-        async function delegated(choice, mode = 'paste') {
+        async function delegated(choice) {
             app = await newTab(provider + '/delegate');
             await expectStatus('output', 'Vault unlocked');
             const approver = await newTab(member);
             await expectStatus('output', 'Member ready');
-            const join = await enroll({ delegated: true, mode });
+            const join = await enroll({ delegated: true });
             await switchTo(approver);
             await click('receive');
             await expectStatus('output', 'Waiting for grant');
-            if (!demo) {
-                await switchTo(join);
-                await click('receive');
-                await expectStatus('output', 'Waiting for grant');
-            }
+            await switchTo(join);
+            await click('receive');
+            await expectStatus('output', 'Waiting for grant');
             await switchTo(app);
             await click('delegate');
             await expectStatus('output', 'Delegated');
@@ -465,20 +459,10 @@ async function main() {
             await expectStatus('output', 'Listening');
             const before = await counts();
             assert(before && Number.isInteger(before.query) && Number.isInteger(before.forward));
-            const target = demo ? join : form;
-            await switchTo(target);
-            let popup;
-            if (demo) {
-                assert.deepEqual(await storage(), initialStorage);
-                await driver.executeScript("document.querySelector('#fill').click()");
-                await expectStatus('output', 'Ready for one fill');
-                await click('fill');
-                await expectStatus('output', 'Waiting for Member approval');
-            } else {
-                await driver.get(login);
-                await (await find('button')).click();
-                popup = await otherWindow(client + '/');
-            }
+            await switchTo(form);
+            await driver.get(login);
+            await (await find('button')).click();
+            const popup = await otherWindow(client + '/');
             await switchTo(approver);
             await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
             assert.equal(await (await find('strong')).getText(), login);
@@ -487,7 +471,7 @@ async function main() {
             assert.equal(after.query, before.query + 1);
             assert.equal(after.forward, before.forward + 1);
             const empty = "return [...document.querySelectorAll('form input')].every(input => !input.value)";
-            await switchTo(target);
+            await switchTo(form);
             assert(await driver.executeScript(empty));
             if (choice === 'revoke') {
                 await switchTo(app);
@@ -499,37 +483,20 @@ async function main() {
                 await switchTo(approver);
                 await click(choice);
             }
-            await switchTo(target);
-            if (demo) {
-                await expectStatus('output', choice === 'allow' ? 'Filled. Review the test login.' : 'Not filled. Reset to try again.');
-                assert(!(await (await find('#fill')).isEnabled()));
-                assert.deepEqual(await storage(), initialStorage);
-            } else await expectStatus('button', choice === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
+            await switchTo(form);
+            await expectStatus('button', choice === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
             if (choice === 'allow') {
                 assert(await driver.executeScript(`return document.querySelector('[type=password]').value==='demo-only-123'
                     && document.querySelector('form input').value==='demo@example.test' && typeof window.GM==='undefined'`));
-                if (demo) {
-                    // Observe the real navigation after the demo's own pagehide listener.
-                    // Only a pass/fail marker crosses to the next same-origin document.
-                    await driver.executeScript(`window.addEventListener('pagehide', () => {
-                        window.name = ['username', 'password', 'invitation'].every(id =>
-                            document.getElementById(id).value === '') ? 'cleared' : 'retained';
-                    }, { once: true })`);
-                    await driver.get(login + '/');
-                    assert.equal(await driver.executeScript('return window.name'), 'cleared');
-                    assert.deepEqual(await storage(), initialStorage);
-                }
             } else assert(await driver.executeScript(empty));
-            if (!demo) {
-                await switchTo(popup);
-                await driver.close();
-            }
-            if (!demo && choice === 'allow') {
-                await switchTo(target);
+            await switchTo(popup);
+            await driver.close();
+            if (choice === 'allow') {
+                await switchTo(form);
                 await driver.navigate().refresh();
                 await (await find('button')).click();
                 const replay = await otherWindow(client + '/');
-                await switchTo(target);
+                await switchTo(form);
                 await expectStatus('button', 'Not filled · Try again');
                 assert(await driver.executeScript(empty));
                 await switchTo(approver);
@@ -542,13 +509,21 @@ async function main() {
                 await driver.close();
             }
             await switchTo(form);
-            console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, mode, offline ? '(owner offline)' : '');
+            console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, offline ? '(owner offline)' : '');
         }
         async function direct(mode, remember = false) {
             app = await newTab(provider + '/direct');
             const join = await enroll({ mode, remember });
             const empty = "return [...document.querySelectorAll('form input')].every(input => !input.value)";
+            const expectOnline = async () => {
+                await driver.wait(async () => (await (await find('#device-hint')).getText()).endsWith(' · Online'),
+                    12000, 'Owner must answer a signed presence check');
+            };
+            await expectOnline();
             const checkPairing = async () => {
+                assert.match(await (await find('#browser-key')).getText(), /^Connect browser · [0-9a-f]{10}$/);
+                assert.equal(await (await find('#entry-url')).getText(), demo);
+                assert(!(await (await find('#refresh-providers')).isDisplayed()), 'Recovery stays collapsed with a valid directory');
                 if (!remember) {
                     await expectStatus('#reset', 'Reset');
                     assert.deepEqual(await storage(), initialStorage);
@@ -576,48 +551,79 @@ async function main() {
                 `));
             };
             await checkPairing();
+            await click('entry-url');
+            assert.equal(await driver.executeScript('return window.getSelection().toString()'), demo,
+                'One click must select the exact URL without a trailing space or newline');
             if (remember) {
                 await driver.navigate().refresh();
                 await expectStatus('output', paired);
+                await expectOnline();
                 await checkPairing();
             }
             await switchTo(app);
             await expectStatus('output', 'Listening');
-            if (remember) await click('directory');
             await switchTo(join);
             if (remember) {
+                await (await find('#device-recovery summary')).click();
                 await click('refresh-providers');
                 await expectStatus('output', paired);
+                await expectOnline();
             }
             await driver.executeScript("document.querySelector('#fill').click()");
             await expectStatus('output', paired);
-            for (const choice of remember ? ['allow', 'deny', 'allow'] : ['allow']) {
+            const choices = remember ? ['allow', 'deny', 'allow'] : mode === 'Owner QR' ? ['allow', 'revoke'] : ['allow'];
+            for (const choice of choices) {
                 assert(await driver.executeScript(empty));
                 await click('fill');
                 await expectStatus('output', 'Waiting for approval');
+                assert.match(await (await find('#device-hint')).getText(), / · Online$/);
+                assert(!(await (await find('#fill')).isEnabled()), 'Only one pending request at a time');
                 await switchTo(app);
                 await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
                 assert.equal(await (await find('strong')).getText(), login);
                 assert.equal(await (await find('span')).getText(), 'demo@example.test');
                 await click(choice);
+                if (choice === 'revoke') {
+                    await driver.wait(until.elementIsNotVisible(await find('#approval')), 6000);
+                    assert(!(await (await find('#revoke')).isEnabled()));
+                }
                 await switchTo(join);
                 if (choice === 'allow') {
                     await expectStatus('output', 'Filled. Review the test login.');
+                    assert(!(await (await find('#fill')).isEnabled()), 'Clear the filled credentials before another request');
                     assert(await driver.executeScript(`return document.querySelector('#password').value==='demo-only-123'
                         && document.querySelector('#username').value==='demo@example.test' && typeof window.GM==='undefined'`));
+                    if (mode === 'paste') {
+                        // A navigation must clear sensitive fields even if the user has not clicked Clear.
+                        // Carry only a boolean result to a clean document on the same disposable origin.
+                        await driver.executeScript(`window.addEventListener('pagehide', () => {
+                            window.name = ['username', 'password', 'invitation'].every(id =>
+                                document.getElementById(id).value === '') ? 'cleared' : 'retained';
+                        }, { once: true })`);
+                        await driver.get(login + '/');
+                        assert.equal(await driver.executeScript('return window.name'), 'cleared');
+                        assert.deepEqual(await storage(), initialStorage);
+                        break;
+                    }
                     await click('clear');
                     await expectStatus('output', paired);
+                } else if (choice === 'revoke') {
+                    await driver.wait(until.elementIsEnabled(await find('#fill')), 24000);
+                    assert.match(await (await find('output')).getText(), /^(No login shared|The connection to the selected device did not finish)\./);
                 } else {
-                    await expectStatus('output', 'Not filled. The selected device did not approve this request.');
+                    await expectStatus('output', 'No login shared. Check the exact URL and vault access in KeeWebX.');
                     assert(await driver.executeScript("return document.querySelector('#fill-help').open"));
                     assert(await (await find('#fill')).isEnabled(), 'Denial must allow a fresh request');
                 }
                 assert(await driver.executeScript(empty));
                 await checkPairing();
             }
-            const reset = await find('#reset');
-            await reset.click();
-            await driver.wait(until.stalenessOf(reset), 8000);
+            if (mode === 'paste') await driver.get(demo);
+            else {
+                const reset = await find('#reset');
+                await reset.click();
+                await driver.wait(until.stalenessOf(reset), 8000);
+            }
             await expectDemoReady();
             assert.deepEqual(await storage(), initialStorage);
             await driver.close();
@@ -626,18 +632,14 @@ async function main() {
             await switchTo(form);
             console.log('PASS Firefox + Violentmonkey: direct owner,', mode, remember ?
                 '(remember, reload, directory refresh, allow/deny/allow, clear and forget)' :
-                '(allow, clear and reset without persistence)');
+                mode === 'paste' ? '(allow, clear on navigation)' : '(allow, clear, revoke during approval and reset without persistence)');
         }
-        if (demo && !process.argv.includes('--delegated')) {
+        if (demo) {
             await direct('browser QR', true);
             await direct('Owner QR');
             await direct('paste');
-        }
-        if (!process.argv.includes('--direct-only')) {
-            if (demo) await delegated('deny', 'Owner QR');
-            for (const choice of ['allow', 'deny', 'revoke']) {
-                await delegated(choice, demo && choice !== 'deny' ? 'browser QR' : 'paste');
-            }
+        } else if (!process.argv.includes('--direct-only')) {
+            for (const choice of ['allow', 'deny', 'revoke']) await delegated(choice);
         }
     } finally {
         try { if (driver) await driver.quit(); } finally { lab.kill(); }

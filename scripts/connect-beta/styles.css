@@ -52,6 +52,19 @@ button:disabled { cursor: default; opacity: .58; }
 :focus-visible { outline: 3px solid #3278df; outline-offset: 3px; }
 code { display: block; font-size: 1.45rem; margin: .5rem 0 1rem; overflow-wrap: anywhere; }
 #reset { max-width: 45%; }
+#direct ol { padding-inline-start: 1.4rem; margin: .6rem 0; }
+#direct li + li { margin-top: .35rem; }
+#browser-key { color: #174798; overflow-wrap: anywhere; }
+#entry-url {
+    user-select: all;
+    cursor: text;
+    font-family: monospace;
+    color: #174798;
+    background: #eaf2ff;
+    border-radius: .45rem;
+    padding: .5rem .65rem;
+    margin: -.45rem 0 .4rem;
+}
 details { margin-top: 1rem; }
 summary { cursor: pointer; color: #174798; }
 #browser-qr { width: min(100%, 21rem); height: auto; image-rendering: pixelated; }

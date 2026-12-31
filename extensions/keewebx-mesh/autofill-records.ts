@@ -12,7 +12,7 @@ export const testOrigin = 'https://beta.keewebx.app';
 export interface Registration {
     member: ConnectMember;
     secret: string;
-    providers: { key: string; binding: string; secret: string }[];
+    providers: { key: string; binding: string; secret: string; admission?: string }[];
 }
 export interface Permission {
     decision: string;
@@ -83,7 +83,8 @@ export async function commitAccess(key: string[], me: Identity, peers: readonly 
     for (const peer of peers) {
         const binding = await contact(peer);
         const clients = value.clients.flatMap(({ member, providers }) => {
-            const route = providers.find(p => p.key === peer.key && p.binding === binding);
+            const route = providers.find(p => p.key === peer.key && p.binding === binding &&
+                (p.admission === undefined || p.admission === peer.admission));
             return route ? [{ member, secret: route.secret }] : [];
         });
         const permissions = value.permissions.flatMap(({ decision, admission, copies }) => {
@@ -109,7 +110,15 @@ export async function sendAccess(me: string, peer: Device) {
     if (peer.kind === 'headless' || !peer.networkId || !peer.ownerKey) return;
     const value = await localState(localKey(peer.networkId, peer.ownerKey, me));
     const packet = value.outgoing[peer.key];
-    if (packet && packet.binding === await contact(peer)) return packet;
+    if (!packet || packet.binding !== await contact(peer)) return;
+    // A cached, already-signed packet can predate a removal. Do not forward
+    // the old browser routes to a different admission of the same key.
+    if (packet.clients.some(({ member }) => {
+        const client = value.clients.find(c => c.member.admission === member.admission);
+        const pin = client?.providers.find(p => p.key === peer.key);
+        return !pin || (pin.admission !== undefined && pin.admission !== peer.admission);
+    })) return;
+    return packet;
 }
 
 export async function validateAccess(me: string, peer: Device, packet: Packet) {

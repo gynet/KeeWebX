@@ -9,8 +9,9 @@ import { betaOrigin, buildInstaller } from '../../extensions/connect/client/user
 import { DelegationLab } from './delegation-lab';
 import { loopback } from './loopback';
 
-const hosts = ['login.keewebx.test', 'client.keewebx.test', 'provider.keewebx.test', 'member.keewebx.test'];
-const [login, client, provider, member] = hosts;
+const single = Bun.argv.includes('--single-page');
+const [login, client, provider, member] = ['login.keewebx.test', 'client.keewebx.test', 'provider.keewebx.test', 'member.keewebx.test'];
+const hosts = single ? [login, provider] : [login, client, provider, member];
 type Filter = { kinds: number[]; '#x': string[] };
 type Socket = Bun.ServerWebSocket<Map<string, Filter>>;
 const listeners = new Set<Socket>();
@@ -42,14 +43,13 @@ const invite = `<output>Opening KDBX</output>
 const scanner = `<img id="owner-qr" alt="Temporary Owner invitation" hidden>
     <input type="file" id="image" accept="image/png" aria-label="Browser QR screenshot">
     <button id="scan" disabled>Scan browser QR</button>`;
-const delegation = () => `${invite}${preview ? scanner : ''}
-    <p>Open Member approval. After pairing, choose Receive grant in
-    ${preview ? 'the Member tab' : 'both the Member and Connect client tabs'}.</p>
+const delegation = `${invite}
+    <p>Open Member approval. After pairing, choose Receive grant in both the Member and Connect client tabs.</p>
     <p>Authorize the Member to approve one login through Headless within two minutes.
     You can then close this tab. To cancel the grant, revoke it here before leaving.</p>
     <button id="delegate" disabled>Authorize once via Headless</button><button id="lock">Lock</button>`;
 const direct = `<label><input type="checkbox" id="autofill" checked> Autofill via Mesh</label>
-    ${invite}${scanner}${approval}<button id="directory" disabled>Send device list</button>`;
+    ${invite}${scanner}${approval}`;
 const pages = {
     [login]: `<p>Pair the Connect client first. Leave both fields empty and approve the request on the selected device.</p>
         <form method="post"><label>Username<input autocomplete="username"></label>
@@ -67,7 +67,7 @@ const pages = {
 
 function page(host: string, path: string): string {
     const title = path === '/delegate' ? 'Owner delegation' : titles[host];
-    const content = path === '/direct' ? direct : path === '/delegate' ? delegation() : path === '/join' ? joinPage : pages[host];
+    const content = path === '/direct' ? direct : path === '/delegate' ? delegation : path === '/join' ? joinPage : pages[host];
     const scope = host === login ? '' : `<p>Fill one approved login on <b id="site">${url(login)}</b>.
         No database sync or backups.</p>`;
     return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title} · KeeWebX</title>
@@ -103,7 +103,7 @@ const server = Bun.serve<Map<string, Filter>>({
             'Cache-Control': 'no-store', 'Content-Type': type + '; charset=utf-8',
             'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'" +
                 (host === provider || host === member ? " 'wasm-unsafe-eval'" : "") +
-                (preview && host === provider && (path === '/delegate' || path === '/direct') ? "; img-src blob: data:" : "") + "; connect-src 'self' wss://" +
+                (single && host === provider && path === '/direct' ? "; img-src blob: data:" : "") + "; connect-src 'self' wss://" +
                 host + ":" + server.port + "; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
         } });
         if (request.method === 'GET') {
@@ -112,8 +112,8 @@ const server = Bun.serve<Map<string, Filter>>({
                 return new Response(preview.html, { headers: { 'Content-Type': 'text/html; charset=utf-8',
                     'Cache-Control': 'no-store', 'Content-Security-Policy': "frame-ancestors 'none'" } });
             }
-            if (path === '/' || (host === client && path === '/join') ||
-                (host === provider && (path === '/delegate' || (preview && path === '/direct')))) {
+            if ((path === '/' && (!single || host === login)) || (host === client && path === '/join') ||
+                (host === provider && path === (single ? '/direct' : '/delegate'))) {
                 return response(page(host, path));
             }
             if (host === member && path === '/stats' && lab) return response(JSON.stringify(lab.stats), 'application/json');
@@ -126,7 +126,7 @@ const server = Bun.serve<Map<string, Filter>>({
         }
         if ((host !== login || preview) && request.headers.get('origin') === origin) {
             if (path === '/relay' && server.upgrade(request, { data: new Map() })) return;
-            if ((host === provider || host === member) && path.startsWith('/fixture/') &&
+            if (!single && (host === provider || host === member) && path.startsWith('/fixture/') &&
                 request.method === 'POST' && request.headers.get('content-type') === 'application/json') {
                 try {
                     if (host === provider && path === '/fixture/start') {
@@ -164,9 +164,10 @@ const server = Bun.serve<Map<string, Filter>>({
     }
 });
 const url = (host: string) => 'https://' + host + ':' + server.port;
-if (Bun.argv.includes('--single-page')) preview = await singlePage(url(login), native.network.stun[0]);
+if (single) preview = await singlePage(url(login), native.network.stun[0]);
 builds.set(login, preview?.installer ?? await buildInstaller(url(login), url(client)));
 for (const [host, entry] of [[client, 'client.ts'], [provider, 'provider.ts'], [member, 'member.ts']]) {
+    if (!hosts.includes(host)) continue;
     const result = await Bun.build({
         target: 'browser', format: 'iife', entrypoints: [join(import.meta.dir, entry)],
         define: { __CONNECT_LAB_SINGLE_PAGE__: JSON.stringify(!!preview), __CONNECT_LAB_STUN__: JSON.stringify(native.network.stun[0]),

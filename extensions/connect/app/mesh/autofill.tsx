@@ -4,9 +4,11 @@ import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink, AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
-import { isConnectBrowserRequest, pairConnect, providerLink, sendDirectDirectory, temporaryConnectLink } from '@keewebx/connect-sdk/mesh/provider';
+import { isConnectBrowserRequest, pairConnect, temporaryConnectLink } from '@keewebx/connect-sdk/mesh/provider';
 import type { ConnectMeshAccess } from '../mesh-dependency';
 import { betaDemo, betaOrigin } from './beta';
+import { directoryRoutes } from './directory';
+import { IconTile } from 'ui-kit/components';
 import { BrowserInvitation } from './scan';
 
 export interface Surface {
@@ -65,51 +67,119 @@ export function useAutofillHost({ model, mesh, open }: Surface) {
 const live = (event: Event) => event.isTrusted && !document.hidden && document.hasFocus();
 const browser = (link: AutofillLink) => t('Connect browser · {}', link.clientKey.slice(-10));
 
-function Permissions({ model, file, host }: { model: AppModel; file: NonNullable<AutofillPanelProps['file']>; host: AutofillHost }) {
-    const [grants, render] = useState<Set<string>>();
-    const [error, fail] = useState(false);
-    const [busy, setBusy] = useState(false);
+type Vault = NonNullable<AutofillPanelProps['file']>;
+interface AccessProps {
+    model: AppModel;
+    host: AutofillHost;
+}
+
+function Grant({ host, model, client, file, byVault, busy, change }: AccessProps & {
+    client: AutofillLink; file: Vault; byVault: boolean; busy: boolean;
+    change(file: Vault, client: AutofillLink, allow: boolean): void;
+}) {
+    const [allowed, setAllowed] = useState<boolean>();
+    const [failed, fail] = useState(false);
     useEffect(() => {
         let active = true;
-        render(undefined);
-        void Promise.all(host.clients.map(async c => await host.granted(file, c.admission) ? c.admission : ''))
-            .then(ids => { if (active) render(new Set(ids.filter(Boolean))); })
-            .catch(() => { if (active) fail(true); });
+        setAllowed(undefined);
+        fail(false);
+        void host.granted(file, client.admission)
+            .then(value => { if (active && !host.signal.aborted) setAllowed(value); })
+            .catch(() => { if (active && !host.signal.aborted) fail(true); });
         return () => { active = false; };
-    }, [host, file]);
+    }, [host, file, client.admission]);
+    const name = vaultDisplayName(model, file);
+    return <label class="cardlist__row">
+        <span>{byVault ? name : browser(client)}
+            {failed && <small role="alert">{t('Could not check access. Reopen the saved vault.')}</small>}
+        </span>
+        <input type="checkbox" aria-label={t('Allow {} to request autofill from {}', browser(client), name)}
+            checked={allowed === true} disabled={busy || allowed === undefined}
+            onChange={event => {
+                const allow = event.currentTarget.checked;
+                event.currentTarget.checked = allowed === true;
+                if (live(event) && !host.signal.aborted && !busy && allowed !== undefined) change(file, client, allow);
+            }} />
+    </label>;
+}
+
+// A received vault can serve a request, but only its original owner can grant access.
+function ReceivedVaultAccess({ model, host, client, file }: AccessProps & { client: AutofillLink; file: Vault }) {
+    const [status, setStatus] = useState<'checking' | 'available' | 'unavailable' | 'unknown'>('checking');
+    useEffect(() => {
+        let active = true;
+        setStatus('checking');
+        void host.allows(file, client.admission, 'inspect').then(allowed => {
+            if (active && !host.signal.aborted) setStatus(allowed ? 'available' : 'unavailable');
+        }).catch(() => {
+            if (active && !host.signal.aborted) setStatus('unknown');
+        });
+        return () => { active = false; };
+    }, [host, file, file.editSeq, file.dirty, client.admission]);
+    return <p>
+        {t('Only the original owner of {} can grant access.', vaultDisplayName(model, file))}{' '}
+        <span role="status">{status === 'checking' ? t('Checking autofill…') :
+            status === 'available' ? t('Autofill is available on this device.') :
+            status === 'unavailable' ? t('Autofill is currently unavailable on this device.') :
+            t('Could not check autofill availability.')}</span>
+    </p>;
+}
+
+// One permission, editable from either end of the browser ↔ vault relationship.
+function Permissions({ model, host, file, client, vaults = [] }: AccessProps & AutofillPanelProps & { client?: AutofillLink }) {
+    const [error, fail] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const panel = useRef<HTMLFieldSetElement>(null);
+    useLayoutEffect(() => {
+        if (client && panel.current?.getClientRects().length) panel.current.scrollIntoView({ block: 'nearest' });
+    }, [client?.admission]);
     if (!host.clients.length) return null;
-    return <fieldset class="autofill-permissions">
+    function change(file: Vault, client: AutofillLink, allow: boolean) {
+        setBusy(true);
+        fail(false);
+        void host.grant(file, client.admission, allow).catch(() => fail(true)).finally(() => setBusy(false));
+    }
+    const common = { model, host, change, busy };
+    return <fieldset ref={panel} class="autofill-permissions">
         <legend>{t('Allow autofill requests')}</legend>
-        <small>{t('Each fill requires approval. Browsers cannot sync or back up this database.')}</small>
-        {host.clients.map(client => <label key={client.admission} class="cardlist__row">
-            <span>{browser(client)}</span>
-            <input type="checkbox" aria-label={t('Allow {} to request autofill from {}', browser(client), vaultDisplayName(model, file))}
-                checked={!!grants?.has(client.admission)} disabled={busy || !grants}
-                onChange={event => {
-                    const allow = event.currentTarget.checked;
-                    event.currentTarget.checked = !allow;
-                    if (!live(event) || busy) return;
-                    setBusy(true);
-                    fail(false);
-                    void host.grant(file, client.admission, allow).catch(() => fail(true)).finally(() => setBusy(false));
-                }} />
-        </label>)}
+        <small>
+            {client && !!vaults.length && t('Only open, saved vaults on this device are shown.') + ' '}
+            {t('Each fill requires approval. Browsers cannot sync or back up this database.')}
+        </small>
+        {file && host.clients.map(link => <Grant key={link.admission} {...common} file={file} client={link} byVault={false} />)}
+        {client && !vaults.length && <p>{t('Open a vault saved in this browser to manage access. The built-in demo vault cannot provide logins.')}</p>}
+        {client && vaults.map(({ file, owned }) => owned ?
+            <Grant key={file.id} {...common} file={file} client={client} byVault /> :
+            <ReceivedVaultAccess key={file.id} model={model} host={host} file={file} client={client} />)}
         {error && <small role="alert">{t('Could not change access. Save the database and try again.')}</small>}
     </fieldset>;
 }
 
-type Step = 'pair' | 'saving' | 'sending' | 'done';
+function TestUrl() {
+    return <small class="connect-test-url">{t('For this Beta, set one test entry’s URL to this exact address, including the path.')}
+        <span dir="ltr">{betaDemo}</span>
+    </small>;
+}
+
+type Step = 'pair' | 'saving' | 'done';
 interface Decision { code: string; answer(yes: boolean): void }
 
-function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPanelProps & { surface: Surface }) {
-    const { model, mesh, open } = surface;
+function BrowserPair({ surface, busy, suspended, registerPairing, vaults, directory }: AutofillPanelProps & { surface: Surface }) {
+    const { model, mesh } = surface;
     const [step, move] = useState<Step>('pair');
     const [qr, show] = useState('');
     const [decision, decide] = useState<Decision>();
     const [status, report] = useState('');
     const [attempt, begin] = useState<AbortController>();
+    const [paired, setPaired] = useState<string>();
+    const [editing, edit] = useState<string>();
     const [remove, select] = useState<string>();
     const { host, unavailable } = useAutofillHost(surface);
+    const pairedCount = host?.clients.length ?? 0;
+    useLayoutEffect(() => {
+        directory?.({ paired: pairedCount, pairing: !!attempt, unavailable });
+        return () => directory?.(undefined);
+    }, [directory, pairedCount, !!attempt, unavailable]);
     const session = useRef<AbortController | undefined>(undefined);
     useEffect(() => () => { session.current?.abort(); busy?.(false); }, [busy]);
     // Offer one action to the Mesh device chooser. Keep admission, trust checks
@@ -135,10 +205,9 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
                 await active.register(link, routes, current);
                 return () => {
                     if (session.current || mesh.signal.aborted) return;
-                    const job = session.current = new AbortController();
-                    begin(job);
-                    busy?.(true);
-                    void deliverDirectory(active, link, AbortSignal.any([mesh.signal, job.signal]), true);
+                    session.current = new AbortController();
+                    begin(session.current);
+                    connected(link);
                 };
             },
             disabled: host.atBrowserLimit,
@@ -162,39 +231,14 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
         show('');
         decide(undefined);
         begin(undefined);
+        setPaired(undefined);
         report('');
     }
-    async function directoryRoutes(host: AutofillHost, link: AutofillLink) {
-        const routes = new Map<string, string>();
-        for (const key of host.providers) routes.set(key, (await providerLink(link, key)).secret);
-        return routes;
-    }
-    async function sendDirectory(host: AutofillHost, link: AutofillLink, signal: AbortSignal, register: boolean) {
-        const routes = await directoryRoutes(host, link);
-        signal.throwIfAborted();
-        if (register) {
-            move('saving');
-            await host.register(link, routes, () => !signal.aborted);
-        } else await host.updateProviders(link.admission, routes);
-        await deliverDirectory(host, link, signal, register);
-    }
-    async function deliverDirectory(host: AutofillHost, link: AutofillLink, signal: AbortSignal, register: boolean) {
-        if (signal.aborted) return;
-        move('sending');
-        report(t('Sending device list…'));
-        try {
-            const saved = await open(model, signal);
-            if (!saved.clients.some(c => c.admission === link.admission)) throw Error('Stale browser');
-            await sendDirectDirectory(saved, saved.identity, link, host.providers, saved.signal);
-            if (signal.aborted) return;
-            report(register ? t('Browser connected. Choose its autofill permissions in Vaults.') : t('Device list sent.'));
-        } catch {
-            if (!signal.aborted) report(t('Browser paired. Select Refresh devices in the browser and Send device list here.'));
-        }
-        if (!signal.aborted) {
-            move('done');
-            busy?.(false);
-        }
+    function connected(link: AutofillLink) {
+        setPaired(link.admission);
+        report(t('Browser connected. Choose which vaults it can request logins from.'));
+        move('done');
+        busy?.(false);
     }
     async function pair(job: AbortController, request?: string) {
         if (!host?.owner || session.current !== job || job.signal.aborted) return;
@@ -222,7 +266,11 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
                 },
                 prepareAdmission: () => host.verify()
             });
-            await sendDirectory(host, link, signal, true);
+            move('saving');
+            const routes = await directoryRoutes(host, link);
+            signal.throwIfAborted();
+            await host.register(link, routes, () => !signal.aborted);
+            if (!signal.aborted) connected(link);
         } catch {
             if (!signal.aborted) {
                 show('');
@@ -234,11 +282,16 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
         }
     }
     if (suspended) return null;
+    const added = host?.clients.find(c => c.admission === paired);
     if (attempt) return <section class="kx-card mesh-browsers">
         <h3>{t('Connect browser')}</h3>
         <p>{t('Autofill requests only. No database, backup or network management access.')}</p>
-        <bdi>{betaDemo}</bdi>
+        {added && <bdi>{browser(added)}</bdi>}
         {status && <p role="status">{status}</p>}
+        {added && <button type="button" class="pill pill--primary" onClick={() => {
+            close();
+            edit(added.admission);
+        }}>{t('Manage autofill access')}</button>}
         {qr && <>
             <BrowserInvitation text={qr} />
             <details><summary>{t('Invitation')}</summary><textarea readOnly value={qr} autoComplete="off" /></details>
@@ -250,49 +303,45 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
             }}>{t('Approve browser')}</button>
         </div>}
         {step !== 'saving' && <button type="button" class="pill" onClick={close}>
-            {step === 'done' ? t('Done') : step === 'sending' ? t('Close') : t('Cancel pairing')}
+            {step === 'done' ? t('Done') : t('Cancel pairing')}
         </button>}
     </section>;
     if (!host) return unavailable ?
         <p role="status">{t('Connect is waiting for the current Mesh member list. Keep KeeWebX open and try again.')}</p> : null;
     if (!host.clients.length && !status) return null;
-    return <section class="kx-card mesh-browsers">
-        <h3>{t('Connect browsers')}</h3>
-        <small>{t('This device · {}', host.identity.publicKey.slice(-10))}</small>
-        {!host.owner && <p>{t('Only the network owner can add a browser. Vault owners manage autofill separately.')}</p>}
+    return <div class="mesh-browsers">
         {host.clients.map(link => <div class="device-sync__actions" key={link.admission}>
-            <bdi>{browser(link)}</bdi>
+            <div class="device-sync__member">
+                <IconTile name="key" size={20} />
+                <span class="device-sync__member-name">
+                    <strong><bdi>{browser(link)}</bdi></strong>
+                    <span class="mesh-member-meta"><span>{t('Autofill only')}</span><span>{t('Paired')}</span></span>
+                </span>
+            </div>
+            <button type="button" class="pill" aria-expanded={editing === link.admission}
+                onClick={() => edit(editing === link.admission ? undefined : link.admission)}>
+                {t('Manage autofill access')}
+            </button>
             {host.owner && (remove === link.admission ? <>
                 <button type="button" class="pill" onClick={event => {
                     if (live(event)) void host.remove(link.admission).then(() => select(undefined))
                         .catch(() => report(t('Removal failed. Try again.')));
                 }}>{t('Confirm removal')}</button>
                 <button type="button" class="link" onClick={() => select(undefined)}>{t('Cancel')}</button>
-            </> : <>
-                <button type="button" class="link" onClick={e => {
-                    if (!live(e) || session.current) return;
-                    const job = session.current = new AbortController();
-                    begin(job);
-                    busy?.(true);
-                    move('sending');
-                    report(t('Sending device list…'));
-                    void sendDirectory(host, link, AbortSignal.any([mesh.signal, job.signal]), false).catch(() => {
-                        if (job.signal.aborted) return;
-                        move('done');
-                        busy?.(false);
-                        report(t('Could not update devices. Try again.'));
-                    });
-                }}>{t('Send device list')}</button>
-                <button type="button" class="link" onClick={() => select(link.admission)}>{t('Remove')}</button>
-            </>)}
+            </> : <button type="button" class="link" onClick={() => select(link.admission)}>{t('Remove')}</button>)}
+            {editing === link.admission && <>
+                <Permissions model={model} host={host} client={link} vaults={vaults} />
+                <TestUrl />
+                <small>{t('This device · {}', host.identity.publicKey.slice(-10))}</small>
+            </>}
         </div>)}
         {status && <p role="status">{status}</p>}
-    </section>;
+    </div>;
 }
 
 export function AutofillPanel(props: Surface & AutofillPanelProps) {
     if (!props.file) return <BrowserPair surface={props} suspended={props.suspended}
-        busy={props.busy} registerPairing={props.registerPairing} />;
+        busy={props.busy} directory={props.directory} vaults={props.vaults} registerPairing={props.registerPairing} />;
     return <VaultPanel {...props} />;
 }
 

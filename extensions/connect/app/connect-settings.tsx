@@ -67,7 +67,7 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
                         }} />
                 </label>}
                 {preview && control.meshAutofill && mesh === 'ready' && <p class="general-preferences__help">
-                    {t('In Mesh → Devices → Add device, show or scan the QR code. Check the autofill-only role and confirm on both devices. Choose vaults in Mesh → Vaults. Every fill needs approval.')}
+                    {t('In Mesh → Devices → Add device, show or scan the QR code. Check the autofill-only role and confirm on both devices. Choose Manage autofill access to select vaults. Every fill needs approval.')}
                 </p>}
                 {(!preview || mesh !== 'ready') &&
                     <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>}
@@ -88,14 +88,14 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
 interface MeshSurface {
     model: AppModel;
     mesh: ConnectMeshAccess;
-    sync?: Pick<SyncContribution, 'openAutofill' | 'openConnect' | 'listConnectVaults'>;
+    sync?: Pick<SyncContribution, 'openAutofill'>;
 }
-export function ConnectAutofillPanel(props: MeshSurface & AutofillPanelProps) {
+export function ConnectAutofillPanel({ sync, ...props }: MeshSurface & AutofillPanelProps) {
     const Panel = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
         location.origin === 'https://beta.keewebx.app' && window.top === window
         ? require('./mesh/settings').AutofillPanel : undefined;
-    return Panel && props.mesh.status === 'ready' && props.sync?.openAutofill ?
-        <Panel {...props} mesh={props.mesh} sync={props.sync} open={props.sync.openAutofill} /> : null;
+    return Panel && props.mesh.status === 'ready' && sync?.openAutofill ?
+        <Panel {...props} mesh={props.mesh} open={sync.openAutofill} /> : null;
 }
 
 export function ConnectAutofillListener(props: MeshSurface) {

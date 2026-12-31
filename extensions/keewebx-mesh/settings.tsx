@@ -16,9 +16,9 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { isStandalone } from 'comp/browser/standalone';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { OpenVault, type BrowserPairAction, type SyncSettingsProps, type SyncVaultTarget } from 'app/extension-host/sync-contribution';
+import { OpenVault, type BrowserDirectoryState, type BrowserPairAction, type SyncSettingsProps, type SyncVaultTarget } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
-import { allowed, clean, eligible, recoveryGuard } from './host';
+import { allowed, clean, eligible, ownsVault, recoveryGuard } from './host';
 import { useDeviceDirectory } from './use-device-directory';
 import { runtime } from './runtime';
 import { suggestedDiscoveryRelay } from '@keewebx/p2p/transport';
@@ -64,13 +64,14 @@ function LinkedQueue({ model, file }: Props) {
 
 type VaultProps = Props & {
     autofill?: SyncSettingsProps['autofill'];
+    defaultOpen: boolean;
     initialSection?: SyncVaultTarget['section'];
     listings: Listings;
     list: Device[]; offline: boolean; register: ReturnType<typeof useStorageTargets>['register'];
 };
 
-function SyncVault({ model, file, list, offline, register, listings, initialSection, autofill }: VaultProps) {
-    const [section, setSection] = useState(initialSection);
+function SyncVault({ model, file, list, offline, register, listings, initialSection, defaultOpen, autofill }: VaultProps) {
+    const [section, setSection] = useState<VaultProps['initialSection']>(initialSection ?? (defaultOpen ? 'sharing' : undefined));
     const expanded = section !== undefined;
     const heading = useRef<HTMLHeadingElement>(null);
     const subtitleId = useId();
@@ -157,7 +158,7 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
     return <section class="kx-card device-sync__vault" aria-label={label}
         data-share={report.direction ? report.received ? 'in' : 'out' : undefined}>
         <h3 ref={heading} tabIndex={-1} aria-label={label}>
-            <button class="mesh-vault-toggle" type="button" aria-label={t('Vault details')} aria-expanded={expanded}
+            <button class="mesh-vault-toggle" type="button" aria-label={t('Vault settings')} aria-expanded={expanded}
                 aria-describedby={subtitle ? subtitleId : undefined}
                 onClick={() => setSection(expanded ? undefined : 'sharing')}>
                 <IconTile name="database" size={20} />
@@ -165,13 +166,17 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
                     {subtitle && <small id={subtitleId} class={report.received ? 'vault-owner' : 'mesh-vault-state'}
                         data-confirmed={(!mixed && backupConfirmed) || undefined}>{subtitle}</small>}
                 </span>
-                <Icon name="chevron" />
+                <span class="mesh-vault-action">
+                    <Icon name="gear" size={18} />
+                    {t('Vault settings')}
+                    <Icon name="chevron" size={18} />
+                </span>
             </button>
         </h3>
-        {sync.config.enabled && sharing && <VaultSharing expanded={expanded} model={model} file={file} listings={listings}
+        {sync.config.enabled && sharing && <VaultSharing model={model} file={file} listings={listings}
             list={list} sharing={sharing} offline={offline} />}
+        {sync.config.enabled && ownsVault(model, file) && !report.received && autofill?.({ file })}
         {expanded && <>
-            {!report.received && sync.config.enabled && autofill?.({ file })}
             {here && <small class="muted">{t('Already here. Manage sync below.')}</small>}
             {!report.received && <small class="vault-owner">{t('Original owner · {}', owner)}</small>}
             {report.description && !report.received && !mixed && backupConfirmed && <small class="muted">{report.description}</small>}
@@ -285,6 +290,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     // Keep the chosen screen, never its camera, invitation or approval.
     const [joining, setJoining] = useState(false);
     const [browserPair, registerPairing] = useState<BrowserPairAction>();
+    const [browsers, setBrowsers] = useState<BrowserDirectoryState>();
     const [connectBusy, setConnectBusy] = useState(false);
     const setupBusy = deviceBusy || connectBusy;
     const [tab, setTab] = useState<MeshTab>(target ? 'vaults' : 'devices');
@@ -363,6 +369,12 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     const leave = !awaitingOwner && membership && membership.phase !== 'detached' && <LeaveNetwork model={model} owner={owner}
         leaving={leaving} onDone={retry}
         onLeave={() => sync.leaveNetwork({ network: membership, devices: list })} />;
+    const files = model.files.filter(file => file.active && !file.demo && !withdrawn.ids.has(file.id) &&
+        !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource) &&
+        (eligible(model, file) || file.storage === 'webdav' || file.storage === linkedFileStorage));
+    const networkAutofill = canManageDevices && enabled && !draft && !awaitingOwner &&
+        membership?.phase === 'joined' ? autofill : undefined;
+    const restricted = networkAutofill ? browsers : undefined;
     // Keep a single setup session mounted as the first member appears.
     // Expanding the list, opening a vault or receiving a heartbeat must not restart it.
     const devices = canManageDevices && <>
@@ -391,20 +403,18 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
                     onBusy={setSetupBusy} onStart={() => setShowSuccess(false)}
                     onAdded={device => { added(device); setShowSuccess(true); }} />}
         </Card>
-        {enabled && !draft && !awaitingOwner && membership?.phase === 'joined' &&
-            autofill?.({ busy: setConnectBusy, registerPairing, suspended: deviceBusy })}
         {showSuccess && latestDevice && enabled &&
             <p class="device-sync__added" role="status"><Icon name="check" size={18} />{t('Added {}', deviceName(latestDevice))}</p>}
-        {list.length > 0 && <Members model={model} list={list}
+        <Members model={model} list={list} browsers={restricted}
             canAdmitBackup={owner && canSetup && enabled && !draft && !setupBusy && !awaitingOwner}
             owner={owner || legacy} ownerKey={networkOwner?.key} justAdded={!!(latestDevice && showSuccess)}
             version={device => sync.peerSessions.version(device)} meshVersion={device => sync.peerSessions.meshVersion(device)}
             rosterVersion={rosterVersion}
-            selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed} />}
+            selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed}>
+            {networkAutofill?.({ directory: setBrowsers, busy: setConnectBusy, registerPairing, suspended: deviceBusy,
+                vaults: files.filter(file => !file.storage).map(file => ({ file, owned: ownsVault(model, file) })) })}
+        </Members>
     </>;
-    const files = model.files.filter(file => file.active && !file.demo && !withdrawn.ids.has(file.id) &&
-        !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource) &&
-        (eligible(model, file) || file.storage === 'webdav' || file.storage === linkedFileStorage));
     if (leaving) return <div class="device-sync">{recovery}{leave}</div>;
     const catalogs = enabled && canManageDevices && openVault && list.map(device =>
         <DeviceCatalog key={device.key} model={model} device={device} receive={openVault} publish={publish} />);
@@ -432,7 +442,8 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
             {t('Devices connect directly by default. Scan a QR code or import an invitation, then choose which vaults to sync.')}
         </p>}
         {devices}
-        {canManageDevices && showSetup && !list.length && <DeviceListHelp retry={retry} refreshing={refreshing} />}
+        {canManageDevices && showSetup && !list.length && !restricted?.paired && !restricted?.pairing &&
+            !restricted?.unavailable && <DeviceListHelp retry={retry} refreshing={refreshing} />}
         {!canManageDevices && <p>{t('Device setup is unavailable in this session.')}</p>}
     </>;
     const settings = <>
@@ -486,7 +497,8 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
             <h3 class="mesh-section-title">{t('Open vaults')}</h3>
             {files.map(file => file.storage ?
                 <ExistingStorage key={file.id} model={model} file={file} onManageLocalFile={onManageLocalFile} /> :
-                <SyncVault autofill={autofill} key={file.id} model={model} file={file} list={list} offline={offline}
+                <SyncVault autofill={tab === 'vaults' ? autofill : undefined} key={file.id} model={model} file={file} list={list} offline={offline}
+                    defaultOpen={!target && files.length === 1}
                     initialSection={target?.fileId === file.id ? target.section : undefined}
                     register={register} listings={listings} />)}
         </div>}

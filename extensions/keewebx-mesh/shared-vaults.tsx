@@ -144,9 +144,8 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     return null;
 }
 
-export function VaultSharing({ model, file, list, listings, offline, sharing, expanded }: {
+export function VaultSharing({ model, file, list, listings, offline, sharing }: {
     model: AppModel; file: FileModel; list: Device[]; listings: Listings; offline: boolean;
-    expanded: boolean;
     sharing: NonNullable<ReturnType<typeof useVaultReport>['sharing']>;
 }) {
     const [busy, setBusy] = useState(false);
@@ -256,7 +255,6 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, ex
         </>;
     }
     function historyChoice() {
-        if (!expanded) return null;
         // Check the full roster, including members excluded from new offers.
         // A partial selection can still withdraw a previous history grant.
         const roster = list.filter(isRosterMember);

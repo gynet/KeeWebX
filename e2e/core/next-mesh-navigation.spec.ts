@@ -73,7 +73,7 @@ async function checkEmptyVaults(page: Page) {
     await tab(page, 'Vaults').click();
     await expect(page.getByText('Open a vault to manage sharing.', { exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Vaults', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^(Add device|Show QR code|Scan QR code|Vault details)/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^(Add device|Show QR code|Scan QR code|Vault settings)/ })).toHaveCount(0);
     await expect(page.getByRole('region', { name: groupNames })).toHaveCount(0);
 }
 
@@ -832,9 +832,21 @@ for (const width of [320, 1280]) {
         await expect(backups).toHaveCount(0);
         const tasks = vaults.getByRole('region', { name: 'Tasks', exact: true });
         await expect(tasks).toBeVisible();
-        const details = tasks.getByRole('button', { name: 'Vault details', exact: true });
-        await expect(details).toHaveAttribute('aria-expanded', 'false');
+        const details = tasks.getByRole('button', { name: 'Vault settings', exact: true });
+        await expect(details).toHaveAttribute('aria-expanded', 'true');
         await expect(details).toHaveAccessibleDescription('Not shared');
+        const action = details.getByText('Vault settings', { exact: true });
+        await expect(action).toBeVisible();
+        await expect(action).toHaveCSS('border-top-style', 'solid');
+        expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await action.click();
+        await expect(details).toHaveAttribute('aria-expanded', 'false');
+        await expect(action).toBeVisible();
+        if (width === 320) {
+            const box = (await action.boundingBox())!;
+            expect(box.width).toBeGreaterThan(180);
+            expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
         await details.getByText(/^Tasks/).click();
         await expect(details).toHaveAttribute('aria-expanded', 'true');
         await tab(page, 'Settings').click();
