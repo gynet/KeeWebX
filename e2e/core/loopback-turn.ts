@@ -81,16 +81,22 @@ export async function startLoopbackTurn(transport: 'udp' | 'tcp') {
             await close();
             throw error;
         }
+        function grant() {
+            const username = Math.floor(Date.now() / 1000 + 300) + ':' + randomBytes(12).toString('hex');
+            return {
+                kind: 'self-hosted' as const, url: 'turn:' + host + ':' + port + '?transport=' + transport, username,
+                credential: createHmac('sha1', secret).update(username).digest('base64')
+            };
+        }
         return {
-            close,
+            close, grant,
             async enable(page: Page) {
-                const username = Math.floor(Date.now() / 1000 + 300) + ':' + randomBytes(12).toString('hex');
-                const password = createHmac('sha1', secret).update(username).digest('base64');
+                const { url, username, credential } = grant();
                 const mode = page.getByRole('group', { name: 'Connection mode for this tab' });
                 await mode.getByRole('radio', { name: 'Custom TURN' }).check();
-                await mode.getByLabel('TURN URL', { exact: true }).fill('turn:' + host + ':' + port + '?transport=' + transport);
+                await mode.getByLabel('TURN URL', { exact: true }).fill(url);
                 await mode.getByLabel('TURN username', { exact: true }).fill(username);
-                await mode.getByLabel('Temporary TURN password', { exact: true }).fill(password);
+                await mode.getByLabel('Temporary TURN password', { exact: true }).fill(credential);
                 await mode.getByRole('button', { name: 'Apply and allow TURN in this tab' }).click();
                 await expect(page.locator('.device-sync__turn-status')).toBeVisible();
             }

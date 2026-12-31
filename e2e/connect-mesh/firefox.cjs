@@ -624,6 +624,27 @@ async function main() {
                     }, 200);
                 `));
                 await expectStatus('output', 'Request cancelled.');
+
+                // A browser autofill can change a value property without an input
+                // event or DOM mutation. A stale search must not wait for the 45s
+                // fill deadline or write over the field.
+                await driver.executeScript(`
+                    const status = document.getElementById('output');
+                    const observer = new MutationObserver(() => {
+                        if (!status.textContent.startsWith('Checking')) return;
+                        observer.disconnect();
+                        setTimeout(() => { document.getElementById('username').value = 'changed'; }, 0);
+                    });
+                    observer.observe(status, { childList: true });
+                `);
+                await click('fill');
+                await expectStatus('output', 'The browser stopped the fill. Keep this page open and both fields empty, then try again.');
+                assert(await driver.executeScript(`
+                    const user = document.getElementById('username');
+                    const intact = user.value === 'changed' && !document.getElementById('password').value;
+                    user.value = '';
+                    return intact && !document.getElementById('fill').disabled && !safety.writes;
+                `));
             }
             let writes = 0;
             const choices = remember ? ['allow', 'deny', 'allow'] : mode === 'Owner QR' ? ['allow', 'revoke'] : ['allow'];

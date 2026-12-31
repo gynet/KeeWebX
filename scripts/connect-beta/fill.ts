@@ -1,6 +1,6 @@
 import { requestDirectFill, type ClientNetwork, type ConnectProfile } from '../../shared/connect/src/mesh/client';
 import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
-import { LoginPicker, lookupStatus } from './picker';
+import { expiredStatus, LoginPicker, lookupStatus, type FillStep } from './picker';
 import { DemoTarget } from '../../extensions/connect/client/userscript/mesh/demo-target';
 import { betaOrigin, fillDeadline, onDemoPage, requestDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 
@@ -34,7 +34,7 @@ type Outcome = 'filled' | 'denied' | 'timeout' | 'interrupted' | 'form' | 'cance
 const messages: Record<Outcome, string> = {
     filled: 'Filled. Review the test login.',
     denied: 'No login shared. Check the exact URL and vault access in KeeWebX.',
-    timeout: 'Request expired. Find logins again with KeeWebX open and unlocked.',
+    timeout: expiredStatus('lookup'),
     cancelled: 'Request cancelled.',
     declined: 'Request declined or no longer available. No login was shared.',
     interrupted: 'The connection to the selected device did not finish. Open KeeWebX on that device and try again.',
@@ -120,7 +120,9 @@ export class FillControl {
         fill.disabled = clear.disabled = refresh.disabled = provider.disabled = legacy.disabled = true;
         cancel.hidden = false;
         output.textContent = clicked.key ? 'Waiting for approval' : 'Checking your devices…';
-        const timeout = setTimeout(() => this.complete(request, 'timeout'), left);
+        let step: FillStep = clicked.key ? 'approval' : 'lookup';
+        const expired = () => this.complete(request, 'timeout', undefined, expiredStatus(step));
+        const timeout = setTimeout(expired, left);
         signal.addEventListener('abort', () => {
             this.picker.clear();
             cancel.hidden = true;
@@ -133,15 +135,20 @@ export class FillControl {
         port.onmessage = ({ data, ports, isTrusted }) => {
             // The userscript's own deadline starts at the click, before it posts this port.
             if (isTrusted && !ports.length && sent && data === true) return this.complete(request, 'filled', clicked.key);
-            this.complete(request, target.remaining() ? 'form' : 'timeout');
+            if (target.remaining()) this.complete(request, 'form');
+            else expired();
         };
         port.onmessageerror = () => this.complete(request, 'form');
         const deliver = (result: { username: string; password: string }) => {
             if (sent || !current()) return this.complete(request, 'form');
+            step = 'fill';
             port.postMessage({ username: result.username, password: result.password });
             sent = true;
         };
-        const interrupted = () => this.complete(request, !target.remaining() ? 'timeout' : current() ? 'interrupted' : 'form');
+        const interrupted = () => {
+            if (!target.remaining()) expired();
+            else this.complete(request, current() ? 'interrupted' : 'form');
+        };
         if (clicked.key) {
             void requestDirectFill(channel, profile, betaOrigin, signal, clicked.key)
                 .then(result => result ? deliver(result) : this.complete(request, 'denied')).catch(interrupted);
@@ -157,16 +164,21 @@ export class FillControl {
                     if (selected) deliver(fields);
                 },
                 onChange: view => {
-                    if (selected || !current()) return;
+                    if (selected || signal.aborted) return;
+                    // Discovery discards a stale form with a final empty view.
+                    // Its refresh promise resolves normally, so handle that view here.
+                    if (!current()) return interrupted();
                     const message = lookupStatus(view);
                     output.textContent = message;
                     if (!view.checking && !view.accounts.length) {
                         this.complete(request, 'denied', undefined, message);
                         return;
                     }
+                    if (!view.checking) step = 'choose';
                     this.picker.render(view, (account, row) => {
                         if (selected || !current()) return;
                         selected = true;
+                        step = 'approval';
                         this.picker.clear();
                         output.textContent = 'Waiting for approval';
                         output.scrollIntoView({ block: 'nearest' });

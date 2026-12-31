@@ -55,6 +55,21 @@ and signed network and vault state. Each endpoint keeps its own private keys. Ac
 Connect pairing, grants, approval, revocation and filling use real WebRTC data channels
 and signed sessions. An isolated native Headless service handles delegated requests.
 
+## Check two relay-only browsers
+
+With local coturn (`turnserver`), Bun and Playwright Firefox installed, run
+
+```sh
+KEEWEBX_CONNECT_TURN=1 bunx playwright test e2e/core/connect-turn.spec.ts --project=firefox
+```
+
+Both browsers suppress direct ICE candidates. The test uses local signaling
+and synthetic credentials with a loopback TCP relay. It checks pairing, the
+first signed device list, a refresh, and a concurrent list and login search.
+A single synthetic credential can be read only after an explicit approval.
+This exercises the transport and Connect SDK. The separate userscript test
+below covers the form and account picker.
+
 ## Check single-page direct requests
 
 With the same three environment variables set, run

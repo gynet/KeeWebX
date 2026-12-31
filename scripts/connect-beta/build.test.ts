@@ -1,4 +1,4 @@
-import { lookupStatus } from './picker';
+import { expiredStatus, lookupStatus } from './picker';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -172,10 +172,22 @@ test('the picker has an explicit cancel and compatibility mode never replaces an
     expect(html).toContain('connect.lookup.v1');
 });
 
+test('a search, a choice and a pending approval never share the same timeout message', () => {
+    expect(expiredStatus('lookup')).toContain('No approval was requested');
+    expect(expiredStatus('choose')).toContain('Choose a login');
+    expect(expiredStatus('approval')).toContain('No approval received');
+    expect(expiredStatus('fill')).toContain('Check the fields');
+});
+
 test('only an authenticated response can report an empty match, without identifying a vault', () => {
     const source = { provider: { id: 'private-key-id', name: 'Private provider' }, matches: [] };
     const empty = { checking: false, sources: [], accounts: [] };
     expect(lookupStatus({ ...empty, checking: true })).toMatch(/Checking/);
+    const waiting = lookupStatus({ ...empty, checking: true, sources: [
+        { ...source, status: 'ready' }, { ...source, status: 'pending' }
+    ] });
+    expect(waiting).toContain('1/2 checked');
+    expect(waiting).not.toMatch(/Private provider|private-key-id|No matching login/);
     expect(lookupStatus(empty)).toMatch(/No device available/);
     const partial = lookupStatus({ ...empty, sources: [
         { ...source, status: 'ready' }, { ...source, status: 'timeout' }

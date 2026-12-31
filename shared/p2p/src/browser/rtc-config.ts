@@ -2,6 +2,12 @@ import { check } from '@keewebx/crypto';
 import { checkTurn, type Network, type TurnGrant, turnServer } from '../transport';
 import type { RoomOffers } from './rtc-offers';
 
+// Firefox can report failed ICE in the same task as the first local answer
+// when neither end has direct candidates. Trystero encrypts that answer
+// asynchronously and discards it if the peer is closed first. Without it,
+// the offerer never sees a remote description and cannot enter TURN.
+const answerPublishMs = 500;
+
 // Trystero can wait for receipt permission or a writable buffer between
 // chunks. Timers may stall in a suspended tab. Check each actual write on
 // this room's channels, without changing the global WebRTC prototypes.
@@ -50,6 +56,8 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
     let reported = false;
     class RoomPeer extends RTCPeerConnection {
         private answerReady?: () => void;
+        private publishUntil = 0;
+        private pendingFailure?: ReturnType<typeof setTimeout>;
         constructor(config: RTCConfiguration = {}) {
             verify(config);
             super(config);
@@ -61,8 +69,25 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
             }
             peers.add(this);
             this.checkConfiguration();
-            const release = () => {
-                if (this.connectionState === 'failed' || this.iceConnectionState === 'failed') this.close();
+            const release = (event: Event) => {
+                if (this.connectionState === 'connected' || this.iceConnectionState === 'connected' ||
+                    this.iceConnectionState === 'completed') this.publishUntil = 0;
+                if (this.connectionState !== 'failed' && this.iceConnectionState !== 'failed') return;
+                const remaining = this.publishUntil - performance.now();
+                if (remaining > 0 && event instanceof Event && peers.has(this)) {
+                    // Both ICE and connection events reach Trystero. Deliver a single
+                    // failure after the bounded send window, never after teardown.
+                    event.stopImmediatePropagation();
+                    this.pendingFailure ??= setTimeout(() => {
+                        this.publishUntil = 0;
+                        if (!signal.aborted && peers.has(this) &&
+                            (this.connectionState === 'failed' || this.iceConnectionState === 'failed')) {
+                            this.dispatchEvent(new Event(event.type));
+                        }
+                    }, remaining);
+                    return;
+                }
+                this.close();
             };
             this.addEventListener('connectionstatechange', release, { signal });
             this.addEventListener('iceconnectionstatechange', release, { signal });
@@ -99,6 +124,9 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
             await super.setRemoteDescription(description);
         }
         override async setLocalDescription(description?: RTCLocalSessionDescriptionInit) {
+            if (!turn && this.answerReady && this.remoteDescription?.type === 'offer' && !this.localDescription) {
+                this.publishUntil = performance.now() + answerPublishMs;
+            }
             // Werift can signal stable before it finishes gathering inside this call.
             const applied = await super.setLocalDescription(description);
             if (this.answerReady && this.localDescription?.type === 'answer') {
@@ -129,6 +157,7 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
             }
         }
         override close() {
+            clearTimeout(this.pendingFailure);
             if (peers.delete(this)) super.close();
         }
     }

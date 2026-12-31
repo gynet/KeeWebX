@@ -3,13 +3,28 @@ import type { EntryMatch } from '../../shared/connect/src/mesh/query';
 
 type Select = (account: AccountMatch, source: EntryMatch) => void;
 
+export type FillStep = 'lookup' | 'choose' | 'approval' | 'fill';
+
+export function expiredStatus(step: FillStep) {
+    switch (step) {
+        case 'lookup': return 'Login search timed out. No approval was requested. Keep KeeWebX open and unlocked, then try Find logins again.';
+        case 'choose': return 'Login selection expired. Choose a login after you click Find logins to request approval.';
+        case 'approval': return 'No approval received in time. Keep KeeWebX open on the selected device and try again.';
+        case 'fill': return 'The form did not confirm the fill in time. Check the fields before trying again.';
+    }
+}
+
 export function lookupStatus(view: DiscoverySnapshot) {
-    if (view.checking) return 'Checking your devices…';
+    if (view.checking) {
+        const pending = view.sources.filter(s => s.status === 'pending').length;
+        if (!pending) return 'Checking the device list…';
+        return `Checking devices for logins… ${view.sources.length - pending}/${view.sources.length} checked. Approval comes after you choose a login.`;
+    }
     const partial = view.sources.some(s => s.status === 'timeout') ? ' Some devices timed out.' :
         view.sources.some(s => s.status !== 'ready') ? ' Some devices did not respond.' : '';
     if (view.accounts.length) return 'Choose a login.' + partial;
     if (!view.sources.some(s => s.status === 'ready')) {
-        return 'No device available for account selection. Check the connection, lock and autofill settings in KeeWebX.' + partial;
+        return 'No device available for account selection. No approval was requested. Keep KeeWebX open and unlocked. Check Allow Autofill and, for older access, Allow account suggestions.' + partial;
     }
     return 'No matching login shared. Check the full test URL including the path, then save and unlock the vault.' + partial;
 }

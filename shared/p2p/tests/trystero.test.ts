@@ -1015,6 +1015,56 @@ test('a changed channel binding cannot authorize new writes', async () => {
     await channel.close();
 });
 
+test.each(['iceconnectionstatechange', 'connectionstatechange'])(
+    'a direct responder can publish its answer before early %s tears it down', async type => {
+        jest.useFakeTimers();
+        const channel = trystero.open(address, events);
+        try {
+            const peer = latest.connection;
+            Reflect.set(peer, 'localDescription', null);
+            await peer.setRemoteDescription({ type: 'offer', sdp: description().sdp });
+            const failure = mock(() => {});
+            peer.addEventListener('iceconnectionstatechange', failure);
+            peer.addEventListener('connectionstatechange', failure);
+            const applying = peer.setLocalDescription();
+            peer.iceConnectionState = 'failed';
+            peer.dispatchEvent(new Event(type));
+            await applying;
+            jest.advanceTimersByTime(200);
+            peer.dispatchEvent(new Event(type === 'connectionstatechange' ? 'iceconnectionstatechange' : 'connectionstatechange'));
+            expect(failure).not.toHaveBeenCalled();
+            expect(peer.closed).not.toHaveBeenCalled();
+            jest.advanceTimersByTime(301);
+            expect(failure).toHaveBeenCalledTimes(1);
+            expect(peer.closed).toHaveBeenCalledTimes(1);
+        } finally { await channel.close(); jest.useRealTimers(); }
+    });
+
+test.each(['teardown', 'connected', 'turn'])('early answer handling respects %s', async mode => {
+    jest.useFakeTimers();
+    const turn = mode === 'turn' ? grant() : undefined;
+    const channel = trystero.open({ ...address, turn }, events);
+    try {
+        const peer = latest.connection;
+        Reflect.set(peer, 'localDescription', null);
+        await peer.setRemoteDescription({ type: 'offer', sdp: description().sdp });
+        await peer.setLocalDescription();
+        if (mode === 'connected') {
+            peer.iceConnectionState = 'connected';
+            peer.dispatchEvent(new Event('iceconnectionstatechange'));
+        }
+        const failure = mock(() => {});
+        peer.addEventListener('iceconnectionstatechange', failure);
+        peer.iceConnectionState = 'failed';
+        peer.dispatchEvent(new Event('iceconnectionstatechange'));
+        if (mode === 'teardown') await channel.close();
+        expect(peer.closed).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(1000);
+        expect(failure).toHaveBeenCalledTimes(mode === 'teardown' ? 0 : 1);
+        expect(peer.closed).toHaveBeenCalledTimes(1);
+    } finally { turn?.revoke(); await channel.close(); jest.useRealTimers(); }
+});
+
 test('failed offers close once and room teardown drains every remaining peer', async () => {
     for (const turn of [undefined, grant()]) {
         const channel = trystero.open({ ...address, turn }, events);
