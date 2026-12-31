@@ -10,6 +10,8 @@ const id = 'browser';
 export interface BrowserPairing {
     readonly profile: ConnectProfile;
     readonly providers: readonly string[];
+    /** A paired browser may have no signed directory yet. A verified [] is final. */
+    readonly awaitingDirectory?: true;
 }
 
 export function canRemember() {
@@ -29,12 +31,14 @@ export function pairingRecord(pairing: BrowserPairing): BrowserPairing {
         key.algorithm.name === 'ECDSA' && (key.algorithm as EcKeyAlgorithm).namedCurve === 'P-256') ||
         privateKey.extractable !== false || privateKey.type !== 'private' || publicKey.type !== 'public' ||
         !Array.isArray(providers) || providers.length > 64 || new Set(providers).size !== providers.length ||
+        (pairing.awaitingDirectory !== undefined && (pairing.awaitingDirectory !== true || providers.length !== 0)) ||
         !Array.from(providers).every(key => typeof key === 'string' && /^04[0-9a-f]{128}$/.test(key) && key !== clientKey)) {
         throw Error('Unsupported browser pairing');
     }
     return {
         profile: { keys: { publicKey, privateKey }, link: { networkId, ownerKey, clientKey, origin, admission, secret } },
-        providers: [...providers]
+        providers: [...providers],
+        ...(pairing.awaitingDirectory ? { awaitingDirectory: true } : {})
     };
 }
 

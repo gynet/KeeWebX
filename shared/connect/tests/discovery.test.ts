@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
-import { ConnectDiscovery, type DiscoveryOptions, type DiscoverySnapshot } from '@keewebx/connect-sdk/mesh/discovery';
+import { ConnectDiscovery, PairedDirectory, type DiscoveryOptions, type DiscoverySnapshot } from '@keewebx/connect-sdk/mesh/discovery';
 import { serveLookup } from '@keewebx/connect-sdk/mesh/query-provider';
 import { providerLink } from '../src/mesh/pair';
 import { sendDirectDirectory } from '../src/mesh/query-channel';
@@ -9,7 +9,7 @@ import { wire } from './pair-wire';
 const origin = 'https://login.example.test';
 const network = { relays: [], stun: [] };
 const device = () => generateIdentity().then(identity);
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 async function fixture() {
     const [owner, member, keys] = await Promise.all([device(), device(), generateIdentity()]);
@@ -257,4 +257,201 @@ test('a signed but delayed answer is ignored once the provider times out', async
         expect(state.prompts).toBe(0);
         expect(endpoints.every(p => p.closed)).toBe(true);
     } finally { late.resolve(); d.close(); }
+});
+
+test('only the authenticated owner is a candidate before the first list, including after interruption', async () => {
+    const { options, owner, serve, state, endpoints } = await fixture();
+    const list = new PairedDirectory(options, options.profile);
+    expect(list.confirmed).toBe(false);
+    expect(list.keys).toEqual([owner.publicKey]);
+    expect(() => new ConnectDiscovery({ ...options, profile: { ...options.profile }, providers: list }))
+        .toThrow('forbidden');
+    const join = list.refresh(options.signal).catch(() => undefined);
+    const d = new ConnectDiscovery({ ...options, providers: list, silentMs: 80 });
+    try {
+        await serve('Paired device', undefined, owner);
+        await d.refresh();
+        await join;
+        expect(endpoints).toHaveLength(3); // One directory connection shared with Find, one lookup pair.
+        expect(d.snapshot.sources.map(s => s.provider.id)).toEqual([owner.publicKey]);
+        const [account] = d.snapshot.accounts;
+        expect(account.status).toBe('unknown');
+        expect(account.recommended).toBeUndefined();
+        await expect(d.requestAccount(account)).rejects.toThrow('review');
+        expect(state.prompts).toBe(0);
+        expect(await d.requestAccount(account, account.sources[0])).toBe('denied');
+        expect(state.prompts).toBe(1);
+        expect(state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('a signed empty list received during Find supersedes the paired owner on the next search too', async () => {
+    const { options, directory, owner, serve, state } = await fixture();
+    const changes: (readonly string[])[] = [];
+    const list = new PairedDirectory(options, options.profile, undefined, keys => changes.push(keys));
+    const first = new ConnectDiscovery({ ...options, providers: list });
+    try {
+        await Promise.all([directory([]), first.refresh()]);
+        expect(list.confirmed).toBe(true);
+        expect(list.keys).toEqual([]);
+        expect(changes).toEqual([[]]);
+    } finally { first.close(); }
+    const next = new ConnectDiscovery({ ...options, providers: list });
+    const host = await serve('Must not be queried', undefined, owner);
+    try {
+        await next.refresh();
+        expect(next.snapshot.sources).toEqual([]);
+        expect(state.queries).toBe(0);
+    } finally { next.close(); host.grant.abort(); }
+});
+
+test('reviewing available results retires pending routes, invalidates old choices and still requires explicit approval', async () => {
+    const { options, owner, serve, state, id } = await fixture();
+    const reply = Promise.withResolvers<DiscoverySnapshot>();
+    const d = new ConnectDiscovery({ ...options, providers: [id, owner.publicKey], timeoutMs: 2000,
+        onChange(view) { if (view.accounts.length) reply.resolve(view); } });
+    try {
+        await serve('Visible');
+        const scan = d.refresh();
+        const view = await reply.promise;
+        expect(view.checking).toBe(true);
+        d.reviewAvailable({ ...view });
+        expect(d.snapshot.checking).toBe(true);
+        d.reviewAvailable(view);
+        await scan;
+        expect(d.snapshot.checking).toBe(false);
+        expect(d.snapshot.sources[1].status).toBe('unavailable');
+        expect(state.prompts).toBe(0);
+        await expect(d.requestAccount(view.accounts[0], view.accounts[0].sources[0])).rejects.toThrow('stale');
+        const [reviewed] = d.snapshot.accounts;
+        expect(reviewed.recommended).toBeUndefined();
+        await expect(d.requestAccount(reviewed)).rejects.toThrow('review');
+        expect(await d.requestAccount(reviewed, reviewed.sources[0])).toBe('denied');
+        expect(state.prompts).toBe(1);
+        expect(state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('a silent peer gets a cooldown, while an already connected slow provider keeps its normal budget', async () => {
+    const { options, owner, serve, state, id, directory, endpoints } = await fixture();
+    const silent = new Set<string>();
+    const providers = [owner.publicKey, id];
+    const d = new ConnectDiscovery({ ...options, providers, timeoutMs: 1500, silentMs: 75,
+        presence: { connection: key => silent.has(key) ? 'cooldown' : 'unknown', silent: key => silent.add(key) } });
+    try {
+        const first = await serve('Still responding', () => delay(150));
+        await Promise.all([directory(providers), d.refresh()]);
+        expect([...silent]).toEqual([owner.publicKey]);
+        expect(d.snapshot.sources.map(s => s.status)).toEqual(['timeout', 'ready']);
+        first.grant.abort();
+        await first.closed;
+        const before = endpoints.length;
+        await serve('Responded again');
+        await Promise.all([directory(providers), d.refresh()]);
+        expect(d.snapshot.sources.map(s => s.status)).toEqual(['skipped', 'ready']);
+        expect(endpoints.length - before).toBe(4); // No new lookup channel for the skipped peer.
+        expect(state.queries).toBe(2);
+        expect(state.prompts).toBe(0);
+    } finally { d.close(); }
+});
+
+test('one live peer and four silent devices: check readiness without querying, reuse only the signed session', async () => {
+    const { options, serve, id, state, endpoints } = await fixture();
+    const providers = [...(await Promise.all(Array.from({ length: 4 }, device))).map(d => d.publicKey), id];
+    const ready = Promise.withResolvers<void>();
+    const results = Promise.withResolvers<DiscoverySnapshot>();
+    const d = new ConnectDiscovery({ ...options, providers, timeoutMs: 3000,
+        onChange(view) {
+            if (view.sources[4]?.online) ready.resolve();
+            if (view.accounts.length && !view.checking) results.resolve(view);
+        } });
+    try {
+        await serve('Online');
+        d.prepare();
+        await ready.promise;
+        expect(d.snapshot.sources.filter(s => s.online).map(s => s.provider.id)).toEqual([id]);
+        expect(d.snapshot.sources.slice(0, 4).every(s => s.status === 'pending')).toBe(true);
+        expect(state.queries).toBe(0);
+        expect(state.prompts).toBe(0);
+        const opened = endpoints.length;
+        d.searchOnline();
+        expect(d.snapshot.sources[4].online).toBe(true);
+        expect(d.snapshot.sources.slice(0, 4).every(s => s.status === 'unconfirmed')).toBe(true);
+        const view = await results.promise;
+        expect(endpoints).toHaveLength(opened);
+        expect(endpoints.filter(e => !e.closed)).toHaveLength(2);
+        expect(state.queries).toBe(1);
+        expect(state.prompts).toBe(0);
+        expect(view.accounts[0].status).toBe('unknown');
+        expect(view.accounts[0].recommended).toBeUndefined();
+        expect(() => d.searchOnline()).toThrow('stale');
+        await expect(d.requestAccount(view.accounts[0])).rejects.toThrow('review');
+        expect(state.prompts).toBe(0);
+        expect(await d.requestAccount(view.accounts[0], view.accounts[0].sources[0])).toBe('denied');
+        expect(state.prompts).toBe(1);
+        expect(state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('retry keeps a signed connection while checking a previously skipped device', async () => {
+    const { options, serve, owner, id, endpoints, state } = await fixture();
+    const first = Promise.withResolvers<void>(), both = Promise.withResolvers<void>();
+    let skipped = true;
+    const d = new ConnectDiscovery({ ...options, providers: [id, owner.publicKey], timeoutMs: 1500,
+        presence: { connection: key => skipped && key === owner.publicKey ? 'cooldown' : 'unknown' },
+        onChange(view) {
+            if (view.sources[0]?.online) first.resolve();
+            if (view.sources.filter(s => s.online).length === 2) both.resolve();
+        } });
+    try {
+        await serve('First');
+        d.prepare();
+        await first.promise;
+        expect(d.snapshot.sources[1].status).toBe('skipped');
+        const initial = endpoints.slice();
+        skipped = false;
+        await serve('Second', async () => {}, owner);
+        d.prepare();
+        await both.promise;
+        expect(endpoints).toHaveLength(initial.length + 2);
+        expect(initial.every(e => !e.closed)).toBe(true);
+        expect(state.queries + state.prompts + state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('a previously online hint and a withdrawn signed channel cannot start an account query', async () => {
+    const { options, serve, state } = await fixture();
+    const ready = Promise.withResolvers<void>(), withdrawn = Promise.withResolvers<void>();
+    const d = new ConnectDiscovery({ ...options, presence: { connection: () => 'online' },
+        onChange(view) {
+            if (view.sources[0]?.online) ready.resolve();
+            if (view.sources[0]?.status === 'unavailable') withdrawn.resolve();
+        } });
+    try {
+        const host = await serve('Now offline');
+        d.prepare();
+        expect(() => d.searchOnline()).toThrow('unavailable');
+        await ready.promise;
+        host.grant.abort();
+        await withdrawn.promise;
+        expect(() => d.searchOnline()).toThrow('unavailable');
+        expect(state.queries + state.prompts + state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('a signed empty directory invalidates a ready provider before Find', async () => {
+    const { options, serve, state, directory, id } = await fixture();
+    const ready = Promise.withResolvers<void>();
+    const list = new PairedDirectory(options, options.profile, [id], () => d.directoryChanged());
+    const d = new ConnectDiscovery({ ...options, providers: list,
+        onChange(view) { if (view.sources[0]?.online) ready.resolve(); } });
+    try {
+        await serve('Removed');
+        d.prepare();
+        await ready.promise;
+        await Promise.all([list.refresh(options.signal), directory([])]);
+        expect(d.snapshot.sources).toHaveLength(0);
+        expect(() => d.searchOnline()).toThrow('unavailable');
+        expect(state.queries + state.prompts + state.deliveries).toBe(0);
+    } finally { d.close(); }
 });

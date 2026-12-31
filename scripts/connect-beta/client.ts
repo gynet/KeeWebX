@@ -1,4 +1,4 @@
-import { ConnectPairingError, joinConnect, probeDirectProvider, receiveDirectDirectory,
+import { ConnectPairingError, joinConnect, probeDirectProvider,
     type ClientNetwork, type ConnectProfile, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { betaOrigin, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
@@ -9,6 +9,7 @@ import { readCamera } from '../../shared/p2p/src/browser/camera';
 
 import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-store';
 import { FillControl, pairedStatus } from './fill';
+import { PairedDirectory } from '../../shared/connect/src/mesh/discovery';
 import { ProviderSelection } from './provider-selection';
 import { ConnectConnection, preference, relayAllowed } from './connection';
 import { relayProvider } from './relay-provider';
@@ -126,12 +127,14 @@ class Demo {
     private camera?: AbortController;
     private remembered = false;
     private readonly providers = new ProviderSelection();
+    private saving = Promise.resolve();
     private presence?: AbortController;
     private stale?: ReturnType<typeof setTimeout>;
     private readonly signal = this.lifetime.signal;
 
     private readonly client: ClientNetwork;
     private readonly connection?: ConnectConnection;
+    private routeChanged?: () => void;
 
     constructor() {
         const network = { relays: defaultDiscoveryRelays(), stun: __CONNECT_STUN__ };
@@ -148,13 +151,15 @@ class Demo {
                     return;
                 }
                 connection.configure(toggle.checked);
+                this.routeChanged?.();
                 try { localStorage.setItem(preference, String(connection.enabled)); }
                 catch { element('relay-help').textContent = 'Change applies only to this tab. Allow the relay on both devices.'; }
             }, { signal: this.signal });
             window.addEventListener('storage', event => {
-                if ((event.key === preference || event.key === null) && !relayAllowed()) {
+                if ((event.key === preference || event.key === null) && connection.enabled && !relayAllowed()) {
                     connection.configure(false);
                     toggle.checked = false;
+                    this.routeChanged?.();
                 }
             }, { signal: this.signal });
             settings.hidden = false;
@@ -189,8 +194,7 @@ class Demo {
             if (this.signal.aborted) return;
             if (saved) {
                 this.markRemembered();
-                this.direct(saved.profile);
-                this.showProviders(saved.profile, saved.providers);
+                this.direct(saved.profile, saved.awaitingDirectory ? undefined : saved.providers);
             } else {
                 element('pair').hidden = false;
                 output.textContent = 'Pair this browser';
@@ -348,8 +352,9 @@ class Demo {
                 } : { invitation: token }) });
             signal.throwIfAborted();
             paired = true;
-            this.direct(profile);
-            await this.updateDirectory(profile, save);
+            // Remember the authenticated pairing independently of network discovery.
+            if (save) await this.persist(profile);
+            if (!signal.aborted) this.direct(profile);
         } catch (error) {
             if (signal.aborted) return;
             if (paired) return this.end('Could not start this pairing. Reset to try again.');
@@ -367,18 +372,30 @@ class Demo {
         }
     }
 
-    private direct(profile: ConnectProfile) {
+    private direct(profile: ConnectProfile, previous?: readonly string[]) {
         const signal = this.signal;
+        const directory = new PairedDirectory(this.client, profile, previous, keys => {
+            if (signal.aborted) return;
+            control.devices.directoryChanged();
+            this.showProviders(profile, keys);
+            if (this.remembered) this.saving = this.saving.then(() => this.persist(profile, keys));
+        });
         element('browser-key').textContent = 'Connect browser · ' + profile.link.clientKey.slice(-10);
         element('direct').hidden = false;
         const recheck = button('check-devices');
         legacy.addEventListener('click', event => {
             if (!this.liveClick(event) || refresh.disabled || legacy.disabled) return;
             switchDevice.hidden = !switchDevice.hidden;
+            element('reachability').hidden = !switchDevice.hidden;
             legacy.textContent = switchDevice.hidden ? 'Use older fill-only access' : 'Back to account selection';
             fill.textContent = switchDevice.hidden ? 'Find logins' : 'Request one fill';
-            if (switchDevice.hidden) this.stopChecking();
-            else this.checkDevices(profile);
+            if (switchDevice.hidden) {
+                this.stopChecking();
+                control.devices.check();
+            } else {
+                control.devices.close();
+                this.checkDevices(profile);
+            }
             this.showSelection(profile);
             output.textContent = pairedStatus;
         }, { signal });
@@ -398,8 +415,7 @@ class Demo {
             }
             this.showSelection(profile);
         }, { signal });
-        new FillControl({ channel: this.client, profile, signal,
-            providers: () => this.providers.keys,
+        const control = new FillControl({ channel: this.client, profile, signal, directory,
             selected: () => provider.selectedIndex === this.providers.index ? this.providers.ready : undefined,
             start: () => {
                 // Stop competing connections, but keep confirmed results until their original deadline.
@@ -407,11 +423,22 @@ class Demo {
                 this.showSelection(profile);
             },
             filled: key => this.providers.filled(key) });
+        this.routeChanged = () => {
+            // Never carry a signed channel or a pending search across a change
+            // in relay consent. Recheck readiness only, without replaying a query.
+            control.devices.close();
+            if (!refresh.disabled && switchDevice.hidden) control.devices.check(true);
+        };
         refresh.addEventListener('click', event => {
-            if (this.liveClick(event) && !refresh.disabled) {
-                void this.updateDirectory(profile, this.remembered || (remember.checked && !remember.disabled));
+            if (this.liveClick(event) && !refresh.disabled && !refresh.hasAttribute('aria-busy')) {
+                if (switchDevice.hidden) control.devices.check(true);
+                this.stopChecking();
+                void this.updateDirectory(directory);
             }
         }, { signal });
+        this.showProviders(profile, directory.keys, directory.confirmed);
+        control.devices.check();
+        void this.updateDirectory(directory);
     }
 
     private stopProbes() {
@@ -460,47 +487,61 @@ class Demo {
         if (!refresh.disabled && !this.signal.aborted) fill.disabled = !switchDevice.hidden && !this.providers.ready;
     }
 
-    private showProviders(profile: ConnectProfile, keys: readonly string[]) {
+    private showProviders(profile: ConnectProfile, keys: readonly string[], confirmed = true) {
+        element('directory-status').hidden = true;
+        // Older fill-only requests must never use a provisional route.
+        legacy.hidden = !confirmed || !keys.length;
+        if (legacy.hidden && !switchDevice.hidden) {
+            this.stopChecking();
+            switchDevice.hidden = true;
+            element('reachability').hidden = false;
+            legacy.textContent = 'Use older fill-only access';
+            fill.textContent = 'Find logins';
+        }
         this.providers.refresh(keys, profile.link.ownerKey);
         provider.replaceChildren(...keys.map((_, i) => new Option('', String(i))));
         provider.size = Math.min(5, keys.length || 1);
         button('check-devices').hidden = !keys.length;
         this.showSelection(profile);
         recovery.open = !keys.length;
-        element('login').hidden = !keys.length;
-        output.textContent = keys.length ? pairedStatus : 'No devices listed';
+        // A signed update may arrive during a lookup. Do not hide its form,
+        // start probes, change the user's selection or overwrite the picker.
+        if (refresh.disabled) return;
+        element('login').hidden = false;
+        output.textContent = !confirmed ? 'Paired. You can search now.' :
+            keys.length ? pairedStatus : 'No devices listed';
         this.checkDevices(profile);
     }
 
-    private async updateDirectory(profile: ConnectProfile, save: boolean) {
-        this.stopChecking();
-        refresh.disabled = provider.disabled = fill.disabled = button('clear').disabled = true;
-        output.textContent = 'Paired. Waiting for the device list.';
+    private async persist(profile: ConnectProfile, providers?: readonly string[]) {
+        if (this.signal.aborted) return;
         try {
-            const providers = await receiveDirectDirectory(this.client, profile, this.signal);
-            this.signal.throwIfAborted();
-            if (save) {
-                try {
-                    button('reset').disabled = true;
-                    await savePairing({ profile, providers }, this.signal, this.remembered);
-                    this.markRemembered();
-                } catch {
-                    if (this.signal.aborted) return;
-                    element('storage-status').hidden = false;
-                    element('storage-status').textContent = 'Could not save this pairing update. Changes apply only to this tab.';
-                } finally { button('reset').disabled = false; }
-            }
-            if (!this.signal.aborted) this.showProviders(profile, providers);
+            button('reset').disabled = true;
+            await savePairing(providers ? { profile, providers } :
+                { profile, providers: [], awaitingDirectory: true }, this.signal, this.remembered);
+            if (!this.signal.aborted) this.markRemembered();
         } catch {
             if (this.signal.aborted) return;
-            this.showProviders(profile, this.providers.keys);
-            recovery.open = true;
-            output.textContent = 'Device list unavailable. Keep the network owner online and refresh devices.';
+            element('storage-status').hidden = false;
+            element('storage-status').textContent = 'Could not save this pairing update. Changes apply only to this tab.';
+        } finally { button('reset').disabled = false; }
+    }
+
+    private async updateDirectory(directory: PairedDirectory) {
+        const status = element('directory-status');
+        refresh.setAttribute('aria-busy', 'true');
+        status.hidden = false;
+        status.textContent = 'Refreshing devices… You can use Find logins now.';
+        try {
+            await directory.refresh(this.signal);
+        } catch {
+            if (this.signal.aborted) return;
+            status.textContent = !directory.confirmed ? 'Device list not updated. You can search the paired device.' :
+                directory.keys.length ? 'Device list not updated. You can search previously verified devices.' :
+                'No verified devices. Open KeeWebX on the network owner’s device and refresh.';
+            if (!directory.keys.length) recovery.open = true;
         } finally {
-            if (!this.signal.aborted) {
-                refresh.disabled = provider.disabled = button('clear').disabled = false;
-                this.showSelection(profile);
-            }
+            refresh.removeAttribute('aria-busy');
         }
     }
 }

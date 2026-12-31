@@ -4,21 +4,24 @@ import { VersionIndex } from './versions';
 import { rankAccounts, type AccountMatch, type Quality } from './routing';
 import { withLookupClient, type LookupClientOptions, type EntryMatch } from './lookup-client';
 import { checkedLink } from './pair';
-import { providerKeys, receiveDirectDirectory } from './query-channel';
+import { PairedDirectory } from './paired-directory';
 import { QueryError, requireQuery } from './query-contract';
 
 export type { VersionStatus } from './versions';
 export type { AccountMatch, Quality } from './routing';
+export { PairedDirectory };
 
 type Provider = EntryMatch['provider'];
 type Outcome = 'filled' | 'denied';
-type Connection = 'online' | 'offline' | 'unknown';
+type Connection = 'online' | 'offline' | 'unknown' | 'cooldown';
 
 export interface DiscoverySource {
     readonly provider: Provider;
+    /** Signed lookup-ready on this exact channel, never a directory or ICE hint. */
+    readonly online?: true;
     /** Observed on this lookup channel. Scheduling hints never populate this field. */
     readonly path?: 'direct' | 'relay';
-    readonly status: 'pending' | 'ready' | 'timeout' | 'unavailable';
+    readonly status: 'pending' | 'ready' | 'timeout' | 'unavailable' | 'skipped' | 'unconfirmed';
     readonly matches: readonly EntryMatch[];
 }
 
@@ -30,9 +33,12 @@ export interface DiscoverySnapshot {
 
 export interface DiscoveryOptions extends Omit<LookupClientOptions, 'provider'> {
     /** Last authenticated directory saved with this pairing, never keys from a form. */
-    readonly providers: readonly string[];
+    readonly providers: readonly string[] | PairedDirectory;
     /** Recent verified presence is a scheduling hint. A signed ready frame is still required. */
-    readonly presence?: { connection(key: string): Connection; quality?(key: string): Quality };
+    readonly presence?: { connection(key: string): Connection; quality?(key: string): Quality;
+        silent?(key: string): void };
+    /** Short discovery window for silent peers. Never cut off negotiation or a signed reply. */
+    readonly silentMs?: number;
     /** Entire lifetime of this set of choices, including any selected request. */
     readonly lifetimeMs?: number;
     onChange(snapshot: DiscoverySnapshot): void;
@@ -42,6 +48,9 @@ const empty: DiscoverySnapshot = Object.freeze({
     checking: false, sources: Object.freeze([]), accounts: Object.freeze([])
 });
 const parallelism = 4;
+// Readiness does not touch vaults. Allow a typical five-device list to
+// start in one wave, while keeping negotiation bounded on larger networks.
+const readinessParallelism = 8;
 
 // Timers may be suspended while a browser is asleep.
 function timeLeft(ms: number) {
@@ -60,15 +69,22 @@ class Source {
     matches: readonly EntryMatch[] = emptyMatches;
     job?: Promise<Outcome | undefined>;
     select?: (row: EntryMatch) => void;
+    begin?: () => void;
     timer?: ReturnType<typeof setTimeout>;
+    silence?: ReturnType<typeof setTimeout>;
+    responding = false;
+    authenticated = false;
 
     constructor(id: string, owner: boolean) {
         this.provider = Object.freeze({ id, name: (owner ? 'Network owner' : 'Member') + ' · ' + id.slice(-10) });
     }
 
-    retire(status: 'timeout' | 'unavailable') {
+    retire(status: 'timeout' | 'unavailable' | 'skipped' | 'unconfirmed') {
         clearTimeout(this.timer);
+        clearTimeout(this.silence);
         this.status = status;
+        this.authenticated = false;
+        this.begin = undefined;
         this.path = undefined;
         this.select = undefined;
         this.matches = emptyMatches;
@@ -77,6 +93,7 @@ class Source {
 
     view(): DiscoverySource {
         return Object.freeze({ provider: this.provider, status: this.status, matches: this.matches,
+            ...(this.authenticated || this.status === 'ready' ? { online: true as const } : {}),
             ...(this.path && { path: this.path }) });
     }
 }
@@ -91,13 +108,15 @@ class Round {
     readonly directory = new AbortController();
     readonly sources = new Map<string, Source>();
     readonly lifetimeLeft: () => number;
-    readonly scanLeft: () => number;
+    scanLeft: () => number;
     readonly done: Promise<void>;
     settle!: () => void;
     timer?: ReturnType<typeof setTimeout>;
     scanTimer?: ReturnType<typeof setTimeout>;
     selected?: Source;
     checkingDirectory = true;
+    preparing = false;
+    partial = false;
 
     constructor(lifetime: number, scan: number) {
         this.lifetimeLeft = timeLeft(lifetime);
@@ -106,7 +125,7 @@ class Round {
     }
 
     get checking() {
-        return this.checkingDirectory || [...this.sources.values()].some(s => s.status === 'pending');
+        return this.checkingDirectory || [...this.sources.values()].some(s => s.status === 'pending' && !s.begin);
     }
 
     finishScan() {
@@ -129,22 +148,26 @@ export class ConnectDiscovery {
     readonly #host: Omit<DiscoveryOptions, 'providers'>;
     private readonly timeout: number;
     private readonly lifetime: number;
-    #keys: readonly string[];
+    readonly #directory: PairedDirectory;
     #round?: Round;
     private closed = false;
 
     constructor(options: DiscoveryOptions) {
         const link = checkedLink(options.profile.link);
         requireQuery(link.origin === options.origin, 'forbidden');
-        this.#keys = providerKeys(options.providers, link.clientKey);
+        requireQuery(options.providers instanceof PairedDirectory || Array.isArray(options.providers));
+        this.#directory = options.providers instanceof PairedDirectory ? options.providers :
+            new PairedDirectory(options, options.profile, options.providers);
+        this.#directory.check(options.profile);
         // Allow ICE, a short-lived relay grant and a second negotiation inside the existing scan cap.
         this.timeout = options.timeoutMs ?? (options.network.requestRelay ? 20_000 : 8000);
         this.lifetime = options.lifetimeMs ?? 60_000;
+        requireQuery(options.silentMs === undefined || (Number.isSafeInteger(options.silentMs) && options.silentMs > 0));
         requireQuery(Number.isSafeInteger(this.timeout) && this.timeout > 0 && this.timeout <= 30_000 &&
             Number.isSafeInteger(this.lifetime) && this.lifetime > 0 && this.lifetime <= 120_000);
         const { origin, signal, transport, network, presence, profile: { keys } } = options;
         this.#host = {
-            origin, signal, network, transport, presence, profile: { keys, link },
+            origin, signal, network, transport, presence, silentMs: options.silentMs, profile: { keys, link },
             current: () => options.origin === origin && options.current() === true,
             deliver: (fields, active) => options.deliver(fields, active),
             onChange: view => options.onChange(view)
@@ -158,7 +181,8 @@ export class ConnectDiscovery {
         if (round.view) return round.view;
         const sources = Object.freeze(Array.from(round.sources.values(), s => s.view()));
         const checking = round.checking;
-        const eligible = round.versions.resolve(aggregateMatches(sources), [...round.sources.keys()], checking);
+        const eligible = round.versions.resolve(aggregateMatches(sources), [...round.sources.keys()], checking,
+            round.partial || !this.#directory.confirmed);
         const accounts = rankAccounts(eligible, round.paths);
         round.view = Object.freeze({ checking, sources, accounts });
         return round.view;
@@ -196,33 +220,97 @@ export class ConnectDiscovery {
 
     /** Resolves when the bounded scan settles. Successful channels remain live for a choice. */
     async refresh() {
+        return this.scan(false).done;
+    }
+
+    /** Establish reachability without querying a site. The page owns directory
+     * updates in this mode. No account data crosses the wire before searchOnline. */
+    prepare() {
+        const round = this.#round;
+        if (round?.preparing && this.active(round)) {
+            // Retry only failed checks. A working connection must not disappear
+            // while the user is trying to reach an additional device.
+            for (const [key, source] of round.sources) {
+                if (source.stop.signal.aborted) round.sources.delete(key);
+            }
+            round.scanLeft = timeLeft(Math.min(round.lifetimeLeft(), 30_000, 2 * this.timeout));
+            this.reconcile(round);
+            return;
+        }
+        this.scan(true);
+    }
+
+    directoryChanged() {
+        const round = this.#round;
+        if (!round || !this.active(round)) return;
+        if (round.preparing) return this.reconcile(round);
+        // Never extend an in-flight user request to a newly added device.
+        if ([...round.sources.keys()].some(id => !this.#directory.keys.includes(id))) return this.discard(round);
+        if (this.#directory.keys.some(id => !round.sources.has(id))) {
+            round.partial = true;
+            this.advance(round);
+        }
+    }
+
+    /** Take the set of live signed channels now. No late device can join the query. */
+    searchOnline() {
+        const round = this.#round;
+        requireQuery(round && round.preparing && this.active(round), 'stale');
+        const online = [...round.sources.values()].filter(s => s.begin);
+        requireQuery(online.length, 'unavailable');
+        round.preparing = false;
+        clearTimeout(round.scanTimer);
+        // Idle time watching readiness is not part of the account query.
+        // Keep the original absolute lifetime and the form's own deadline.
+        round.scanLeft = timeLeft(Math.min(this.timeout, round.lifetimeLeft()));
+        for (const source of round.sources.values()) {
+            if (source.status === 'pending' && !source.begin) source.retire('unconfirmed');
+        }
+        for (const source of online) {
+            const begin = source.begin!;
+            source.begin = undefined;
+            source.timer = setTimeout(() => {
+                if (source.status !== 'pending') return;
+                source.retire('timeout');
+                this.advance(round);
+            }, this.timeout);
+            begin();
+        }
+        this.advance(round);
+    }
+
+    private scan(preparing: boolean) {
         if (!this.current()) {
             this.close();
             throw new QueryError('cancelled');
         }
         requireQuery(!this.#round?.selected, 'busy');
-        const scan = Math.min(this.lifetime, 30_000, this.timeout * Math.max(2, 1 + Math.ceil(this.#keys.length / parallelism)));
+        const width = preparing ? readinessParallelism : parallelism;
+        const scan = Math.min(this.lifetime, 30_000, this.timeout * Math.max(2, 1 + Math.ceil(this.#directory.keys.length / width)));
         const previous = this.#round;
         const round = this.#round = new Round(this.lifetime, scan);
+        round.preparing = preparing;
+        round.checkingDirectory = !preparing;
         previous?.close();
         round.timer = setTimeout(() => this.discard(round), this.lifetime);
-        round.scanTimer = setTimeout(() => this.endScan(round), scan);
+        if (!preparing) round.scanTimer = setTimeout(() => this.endScan(round), scan);
         // Never wait for the owner before contacting previously registered members.
-        void this.updateDirectory(round);
+        if (!preparing) void this.updateDirectory(round);
         this.reconcile(round);
-        return round.done;
+        return round;
     }
 
     private async updateDirectory(round: Round) {
-        const { profile } = this.#host;
-        const remaining = timeLeft(this.timeout);
         const timer = setTimeout(() => round.directory.abort(), this.timeout);
+        const silence = this.#host.silentMs && setTimeout(() => {
+            if (!this.#directory.responding && round.checkingDirectory) round.directory.abort();
+        }, this.#host.silentMs);
         try {
-            const keys = await receiveDirectDirectory(this.#host, profile, round.directory.signal);
-            if (this.active(round) && !round.directory.signal.aborted && remaining() && round.scanLeft()) this.#keys = keys;
+            await this.#directory.refresh(round.directory.signal);
         } catch { /* Offline owner. Keep only the previously authenticated keys. */ }
         finally {
             clearTimeout(timer);
+            clearTimeout(silence);
             if (this.active(round) && round.checkingDirectory) {
                 round.checkingDirectory = false;
                 this.reconcile(round);
@@ -231,27 +319,39 @@ export class ConnectDiscovery {
     }
 
     private reconcile(round: Round) {
+        const keys = this.#directory.keys;
         for (const [id, source] of round.sources) {
-            if (!this.#keys.includes(id)) {
+            if (!keys.includes(id)) {
                 round.sources.delete(id);
                 source.retire('unavailable');
             }
         }
         const { profile, presence } = this.#host;
-        for (const id of this.#keys) {
+        for (const id of keys) {
             if (round.sources.has(id)) continue;
             const source = new Source(id, id === profile.link.ownerKey);
-            if (presence?.connection(id) === 'offline') source.retire('unavailable');
+            const status = presence?.connection(id);
+            if (status === 'offline') source.retire('unavailable');
+            if (status === 'cooldown') source.retire('skipped');
             round.sources.set(id, source);
         }
         this.advance(round);
+    }
+
+    /** Freeze a partial scan for review. The original rows are never fillable.
+     * The caller must choose a source from the new, unranked snapshot. */
+    reviewAvailable(view: DiscoverySnapshot) {
+        const round = this.#round;
+        if (!round || this.snapshot !== view || !view.checking || !view.accounts.length || round.selected) return;
+        round.partial = true;
+        this.endScan(round);
     }
 
     private endScan(round: Round) {
         if (!this.active(round) || round.selected) return;
         round.view = undefined;
         for (const source of round.sources.values()) {
-            if (source.status === 'pending') source.retire('timeout');
+            if (source.status === 'pending') source.retire(round.partial ? 'unavailable' : 'timeout');
         }
         round.finishScan();
         this.notify(this.snapshot);
@@ -261,17 +361,18 @@ export class ConnectDiscovery {
         if (!this.active(round) || round.selected) return;
         round.view = undefined;
         if (!round.scanLeft() && round.checking) return this.endScan(round);
-        const pending = [...round.sources.values()].filter(s => s.status === 'pending');
+        const pending = [...round.sources.values()].filter(s => s.status === 'pending' && !s.begin);
         const waiting = pending.filter(s => !s.job);
         if (waiting.length) {
             const online = (s: Source) => Number(this.#host.presence?.connection(s.provider.id) === 'online');
             waiting.sort((a, b) => online(b) - online(a));
-            const slots = parallelism - (pending.length - waiting.length);
+            const width = round.preparing ? readinessParallelism : parallelism;
+            const slots = width - (pending.length - waiting.length);
             // Leave time for later batches even if the first members never answer.
-            const share = round.scanLeft() / Math.ceil(pending.length / parallelism);
+            const share = round.scanLeft() / Math.ceil(pending.length / width);
             for (const s of waiting.slice(0, slots)) this.start(round, s, Math.min(this.timeout, share));
         }
-        if (!round.checking) round.finishScan();
+        if (!round.checking && !round.preparing) round.finishScan();
         this.notify(this.snapshot);
     }
 
@@ -279,21 +380,44 @@ export class ConnectDiscovery {
         const host = this.#host;
         const remaining = timeLeft(timeout);
         const current = () => !s.stop.signal.aborted && this.active(round) &&
-            (s.status === 'ready' || (remaining() > 0 && round.scanLeft() > 0));
-        s.timer = setTimeout(() => {
+            (s.status === 'ready' || (s.authenticated ? round.preparing || round.scanLeft() > 0 :
+                remaining() > 0 && round.scanLeft() > 0));
+        const timeoutSource = () => {
+            if (s.status !== 'pending' || !this.active(round)) return;
+            if (!s.responding) host.presence?.silent?.(s.provider.id);
             s.retire('timeout');
             this.advance(round);
-        }, timeout);
+        };
+        s.timer = setTimeout(timeoutSource, timeout);
+        if (host.silentMs && host.silentMs < timeout) s.silence = setTimeout(timeoutSource, host.silentMs);
         s.job = withLookupClient<Outcome | undefined>({
-            ...host, provider: s.provider, current, signal: s.stop.signal, timeoutMs: this.lifetime
+            ...host, provider: s.provider, current, signal: s.stop.signal, timeoutMs: this.lifetime,
+            responding() {
+                s.responding = true;
+                clearTimeout(s.silence);
+            }
         }, async (client, signal, path) => {
             // The SDK invokes this only after the pinned provider signs its lookup capability.
+            if (round.preparing) {
+                requireQuery(current() && !signal.aborted, 'stale');
+                s.authenticated = true;
+                clearTimeout(s.timer);
+                clearTimeout(s.silence);
+                s.path = path;
+                await new Promise<void>(resolve => {
+                    s.begin = resolve;
+                    signal.addEventListener('abort', () => resolve(), { once: true });
+                    this.advance(round);
+                });
+                requireQuery(!round.preparing && current() && !signal.aborted, 'stale');
+            }
             const { matches, versions } = await client.queryVersions(host.origin, round.queryId);
             requireQuery(current() && !signal.aborted, 'stale');
             round.versions.record(s.provider.id, versions, matches);
             s.path = path;
             round.paths.set(s.provider.id, path ?? host.presence?.quality?.(s.provider.id) ?? 'unknown');
             clearTimeout(s.timer);
+            clearTimeout(s.silence);
             s.status = 'ready';
             s.matches = matches;
             // Even an empty result describes a live provider. Remove it on disconnect.

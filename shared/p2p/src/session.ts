@@ -68,6 +68,8 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         offlineRole?: ChannelEvents['offlineRole'];
         negotiating?: ChannelEvents['negotiating'];
         fastFallback?: boolean;
+        /** Permit one discovery restart if the pinned peer never enters the TURN room. */
+        recoverUnansweredRelay?: boolean;
         relaying?(): void;
         unreachable?: ChannelEvents['unreachable'];
         connected?(): void;
@@ -218,6 +220,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         // Pairing is interactive. All subsequent sessions already pin a peer.
         pairing: peer === undefined,
         fastFallback: events.fastFallback,
+        recoverUnansweredRelay: events.recoverUnansweredRelay,
         current: guard,
         relaying: events.relaying,
         select(next) { route = next; }

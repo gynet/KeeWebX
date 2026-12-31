@@ -10,7 +10,7 @@ adapters. The Mesh prototype and the released legacy transport have separate pub
 | `/legacy` | Browser extension and classic userscript | Existing encrypted protocol, transport and runtime interfaces, conversion helpers |
 | `/mesh/client` | Trusted companion | `joinConnect` creates a site-specific profile, `openConnectClient` checks it, and `requestMeshFill` or `requestMemberFill` requests one fill |
 | `/mesh/query` | Trusted client | Negotiate `connect.lookup.v1`, list metadata and request one selected login |
-| `/mesh/discovery` | Trusted client | Refresh the authenticated directory and query eligible App members in parallel |
+| `/mesh/discovery` | Trusted client | Refresh the signed directory, verify reachability and query ready App members on demand |
 | `/mesh/query-provider` | Unlocked App adapter | Filter candidates and obtain local approval for one selection |
 | `/mesh/provider` | App | `pairConnect` pairs peers, `connectRoute` derives their private route, and `serveMeshFill` or `serveMemberFill` runs one approval exchange |
 | `/mesh/headless` | Opt-in node | Check the signed scope, forward one request and verify the encrypted response |
@@ -86,35 +86,47 @@ opens no lookup listener. A lock, edit or withdrawal cancels the affected sessio
 
 ## Multi-provider discovery
 
-Create one `ConnectDiscovery` for a trusted picker and its original document. Pass the paired
-profile and its last authenticated provider keys together. An empty list starts with directory
-discovery only. Never accept keys, hints or a target origin from form scripts.
+Create one `PairedDirectory` per pairing and one `ConnectDiscovery` per trusted picker.
+Pass the last authenticated provider keys from that pairing. Use `undefined` before the first
+list arrives to try the pinned network owner. A signed empty list (`[]`) removes all routes,
+including that initial hint. Never accept keys, hints or a target origin from form scripts.
 
 ```ts
-import { ConnectDiscovery } from '@keewebx/connect-sdk/mesh/discovery';
+import { ConnectDiscovery, PairedDirectory } from '@keewebx/connect-sdk/mesh/discovery';
 
+const providers = new PairedDirectory(channel, profile, savedKeys, () => discovery.directoryChanged());
 const discovery = new ConnectDiscovery({
     ...channel, profile, providers, presence, origin, signal, current, deliver,
     onChange: snapshot => renderTrustedChoices(snapshot)
 });
-await discovery.refresh();
-// Show partial replies as read-only until the scan settles.
-// Call discovery.close() on dismissal. Abort the signal on navigation.
+discovery.prepare();
+void providers.refresh(signal).catch(showDirectoryWarning);
+// Only after a trusted Find logins action and a live source.online:
+// discovery.searchOnline();
+// Close discovery on dismissal. Abort the signal on navigation.
 ```
 
-- Each refresh retires all old choices before starting. A signed directory update runs
-  alongside cached member sessions. A newly verified list replaces the previous one,
-  including when empty. An offline owner cannot add new routes, but already registered
-  members can still serve their locally verified grants. Headless has no lookup role.
-- The optional presence adapter prioritizes live peers and skips known offline ones.
-  Unknown peers can still prove availability. Only the signed lookup-ready exchange on
-  a scoped route permits a site query. The directory itself shares only public keys.
-  Device labels currently use the role and a short suffix of the verified key.
-- Up to four probes negotiate or query at once. Each gets up to eight seconds by default,
-  sharing a scan budget of at most 30 seconds. Successful choices stay on their original
-  channels until cancelled, disconnected or expired (60 seconds from refresh by default).
-  Use `onChange` for partial results and withdrawals. Replace all displayed rows on each
-  update. A ready source with no matches is different from a timeout or unavailable peer.
+- `prepare()` checks up to eight devices at once without sending an account query.
+  Only a signed readiness reply on the current channel sets `source.online`. A directory
+  key or a presence hint cannot authorize a search. A source with `status: 'ready'` has
+  completed its query, which may have returned zero matches.
+- The host refreshes the directory on pairing and restore. Concurrent reads share one
+  exchange. An offline owner leaves previously verified keys usable. The change callback
+  updates preflight routes. Removing a route in use invalidates the search. Devices added
+  during a query wait for the next one and make the current results incomplete.
+  Headless has no lookup role.
+- After a trusted click, call `searchOnline()` once to query only the live signed channels.
+  If none are ready, the host can wait within the original request deadline for the first
+  signed reply. A source still connecting when the query starts is `unconfirmed` and
+  receives no query. Never extend the deadline or start another search automatically.
+- The Beta demo prioritizes recent responders and skips silent devices using ten-second
+  in-memory scheduling hints. It closes unused sessions after 25 seconds. Neither
+  account labels nor results are cached. Device labels use the role and key suffix.
+- For an explicit combined directory scan and query, `await discovery.refresh()` retires
+  old choices and starts a new round. It is unsuitable for pre-click readiness checks.
+  Up to four probes negotiate at once. The default per-peer timeout is eight seconds
+  with direct connections or 20 seconds with TURN enabled. The scan budget is at most
+  30 seconds. The default round lifetime is 60 seconds.
 - `snapshot.sources` exposes per-device progress. Use `snapshot.accounts` for grouped choices.
   Each refresh shares a fresh query ID across the independent signed sessions. The Mesh host
   derives opaque references from the vault issuer, vault ID, signed grant decision, browser
@@ -129,6 +141,10 @@ await discovery.refresh();
 
 Render only `snapshot.accounts` as choices. Raw device replies in `snapshot.sources`
 may include obsolete matches. Use the account's `status` to decide how to present it.
+Replace the view on every `onChange`. Keep partial results read-only. If the user
+chooses **Review available logins**, call `discovery.reviewAvailable(snapshot)` to stop
+waiting. Require explicit source selection from the new view. An incomplete directory
+or unanswered provider also prevents an automatic recommendation.
 
 | Status | Picker behavior |
 | --- | --- |

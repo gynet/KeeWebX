@@ -8,6 +8,8 @@ export const pairingDirectMs = 4_000;
 const answerMs = 15_000;
 const relayMs = 45_000;
 const unansweredCatalogMs = 20_000;
+// Leave room for a second discovery within an interactive lookup's 20s budget.
+const rediscoverMs = 2 * pairingDirectMs;
 
 /** The local TURN room opened, but no remote description arrived in it. */
 export class UnansweredRelay extends ChannelInterrupted {}
@@ -16,6 +18,7 @@ interface Attempt {
     readonly pairing: boolean;
     /** Interactive requests with an already pinned peer use the pairing ICE budget. */
     readonly fastFallback?: boolean;
+    readonly recoverUnansweredRelay?: boolean;
     current(): void;
     relaying?(): void;
     select(route: Route): void;
@@ -37,7 +40,9 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     let retireDirectOffers: Channel['retireOffers'];
     let leaving = Promise.resolve();
     let matched = false, relayMatched = false, connected = false;
+    let canRediscover = !attempt.pairing && attempt.recoverUnansweredRelay === true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let relayDeadline: ReturnType<typeof setTimeout> | undefined;
     let unanswered: ReturnType<typeof setTimeout> | undefined;
 
     function leave() {
@@ -50,6 +55,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
     function stop(error?: unknown) {
         if (signal.aborted) return leaving;
         clearTimeout(timer);
+        clearTimeout(relayDeadline);
         clearTimeout(unanswered);
         controller.abort();
         const done = leave();
@@ -66,10 +72,30 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
         fail(active && !relayMatched ? new UnansweredRelay('relay unanswered') : new ChannelInterrupted('relay timeout'));
     }
 
+    // A peer that restarted after our first ICE exchange is listening in
+    // direct discovery again. Rejoin once, only before the relay sees a
+    // remote description. No binding or signed session can be replayed.
+    async function rediscover() {
+        if (!canRediscover || !active || signal.aborted || connected || relayMatched) return;
+        canRediscover = false;
+        try {
+            await leave();
+            if (signal.aborted) return;
+            attempt.current();
+            matched = false;
+            retireDirectOffers = undefined;
+            attempt.select(direct);
+            open(direct, false);
+        } catch (error) {
+            fail(error);
+        }
+    }
+
     async function fallback() {
         if (!active || signal.aborted || connected || !matched) return;
         clearTimeout(timer);
-        timer = setTimeout(relayTimeout, relayMs);
+        // Recovery and any subsequent TURN negotiation share the original deadline.
+        relayDeadline ??= setTimeout(relayTimeout, relayMs);
         try {
             attempt.current();
             attempt.relaying?.();
@@ -80,13 +106,15 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             attempt.current();
             attempt.select(next);
             open(next, true);
-            // A suspended browser may have returned to direct discovery.
-            // Allow the legacy 10s direct window, then leave an empty room.
-            // Give an actual bundled offer one bounded answer grace period.
-            if (backupCatalog) unanswered = setTimeout(() => {
-                if (active?.pendingLocalOffer) unanswered = setTimeout(relayTimeout, answerMs);
-                else relayTimeout();
-            }, unansweredCatalogMs);
+            // Backup catalogs still wait for legacy peers. A bundled local
+            // offer gets one answer grace period in either kind of room.
+            if (canRediscover || backupCatalog) {
+                const expired = canRediscover ? rediscover : relayTimeout;
+                unanswered = setTimeout(() => {
+                    if (active?.pendingLocalOffer) unanswered = setTimeout(expired, answerMs);
+                    else void expired();
+                }, canRediscover ? rediscoverMs : unansweredCatalogMs);
+            }
         } catch (error) {
             fail(error);
         }
@@ -144,6 +172,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 if (!current()) return;
                 connected = true;
                 clearTimeout(timer);
+                clearTimeout(relayDeadline);
                 clearTimeout(unanswered);
                 if (relayed) retireDirectOffers?.();
                 await events.connected(local, remote);

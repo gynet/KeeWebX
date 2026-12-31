@@ -1,3 +1,26 @@
+/** Short-lived scheduling hints, isolated to one browser pairing. Never cache
+ * metadata, availability decisions, credentials or query results. */
+export class LookupPresence {
+    private readonly hints = new Map<string, { time: number; status: 'online' | 'cooldown' }>();
+
+    constructor(private readonly now = () => performance.now()) {}
+
+    clear() { this.hints.clear(); }
+
+    connection(key: string) {
+        const hint = this.hints.get(key);
+        if (hint) {
+            const age = this.now() - hint.time;
+            if (age >= 0 && age < 10_000) return hint.status;
+            this.hints.delete(key);
+        }
+        return 'unknown';
+    }
+
+    answered(key: string) { this.hints.set(key, { time: this.now(), status: 'online' }); }
+    silent(key: string) { this.hints.set(key, { time: this.now(), status: 'cooldown' }); }
+}
+
 /** Session-only selection. Keys and ordering come from the authenticated directory. */
 export class ProviderSelection {
     private directory: readonly string[] = [];

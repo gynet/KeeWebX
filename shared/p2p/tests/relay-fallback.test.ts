@@ -20,22 +20,24 @@ function observedLink(pendingLocalOffer = false) {
     const wire = link();
     const retireDirectOffers = mock(() => {});
     const firstRelay = Promise.withResolvers<void>();
+    const reopened = Promise.withResolvers<void>();
     let notify!: () => void;
     const bothRelayed = new Promise<void>(resolve => { notify = resolve; });
     const transport: PairTransport = {
         open(address, events, mode) {
             const channel = wire.transport.open(address, events, mode);
             if (address.turn) firstRelay.resolve();
+            else if (wire.endpoints.length > 2) reopened.resolve();
             if (wire.endpoints.filter(entry => entry.address.turn).length === 2) notify();
             if (address.turn && pendingLocalOffer) return { ...channel, pendingLocalOffer };
             return address.turn ? channel : { ...channel, retireOffers: retireDirectOffers };
         }
     };
-    return { ...wire, firstRelayed: firstRelay.promise, bothRelayed, transport, retireDirectOffers };
+    return { ...wire, firstRelayed: firstRelay.promise, reopened: reopened.promise, bothRelayed, transport, retireDirectOffers };
 }
 
 async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 'catalog' = 'sync',
-    options?: { backup: 'first' | 'both'; pendingLocalOffer?: boolean }) {
+    options?: { backup?: 'first' | 'both'; pendingLocalOffer?: boolean; recover?: boolean }) {
     const wire = observedLink(options?.pendingLocalOffer);
     const room = await route(nonce(), { ...network, requestRelay }, purpose);
     const keys = await Promise.all([me(), me()]);
@@ -44,7 +46,8 @@ async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 
     const closed = new Promise<void>(resolve => { failed = resolve; });
     const sessions = keys.map((key, i) =>
         connect(wire.transport, room, key, purpose, keys[1 - i].publicKey, {
-            liveCatalog: options && (i === 0 || options.backup === 'both'),
+            liveCatalog: !!options?.backup && (i === 0 || options.backup === 'both'),
+            fastFallback: options?.recover, recoverUnansweredRelay: options?.recover,
             check() {}, async ready() {}, async message(fields) { messages.push(fields); },
             closed(error) { failures.push(error); failed(); }
         }));
@@ -268,6 +271,113 @@ test.each(['sync', 'catalog'] as const)('%s keeps its ten-second direct window a
         await wire.bothRelayed;
         await wire.handshake();
     } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('an unanswered interactive relay rejoins direct discovery without replaying a session', async () => {
+    const grant = temporaryRelay();
+    const request = mock(async () => grant);
+    const { wire, sessions, messages, failures } = await editors(request, 'sync', { recover: true });
+    try {
+        // A restarted peer is back in direct discovery before seeing our relay.
+        wire.endpoints[0].events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        await wire.firstRelayed;
+        const abandoned = wire.endpoints[2];
+        jest.advanceTimersByTime(7_999);
+        expect(abandoned.closed).toBe(false);
+        jest.advanceTimersByTime(1);
+        await wire.reopened;
+        expect(abandoned.closed).toBe(true);
+        expect(wire.queue).toHaveLength(0);
+        await abandoned.events.connected(nonce(), nonce());
+        abandoned.events.closed(new ChannelInterrupted('late'));
+        // Both endpoints must authenticate the direct room, not the retired relay.
+        await wire.handshake();
+        await sessions[0].send(['directory']);
+        await wire.drain();
+        jest.advanceTimersByTime(60_000);
+        expect(messages).toEqual([['directory']]);
+        expect(failures).toEqual([]);
+        expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('interactive rediscovery needs fresh peer evidence and keeps the original relay deadline', async () => {
+    const grant = temporaryRelay();
+    const request = mock(async () => grant);
+    const { sessions, wire, failures } = await editors(request, 'sync', { recover: true });
+    try {
+        wire.endpoints[0].events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        await wire.firstRelayed;
+        jest.advanceTimersByTime(8_000);
+        await wire.reopened;
+        jest.advanceTimersByTime(2_000);
+        expect(request).toHaveBeenCalledTimes(1);
+        const fresh = wire.endpoints[3];
+        fresh.events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        await wire.bothRelayed;
+        expect(request).toHaveBeenCalledTimes(2);
+        jest.advanceTimersByTime(30_999);
+        expect(failures).toEqual([]);
+        jest.advanceTimersByTime(1);
+        expect(failures[0]).toBeInstanceOf(UnansweredRelay);
+        expect(wire.endpoints).toHaveLength(5);
+        expect(wire.endpoints[4].closed).toBe(true);
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('a pending interactive offer gets answer grace and a matched relay cannot restart', async () => {
+    const grant = temporaryRelay();
+    const { sessions, wire, failures } = await editors(async () => grant, 'sync', { recover: true, pendingLocalOffer: true });
+    try {
+        for (const side of wire.endpoints) side.events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        await wire.bothRelayed;
+        jest.advanceTimersByTime(22_999);
+        for (const side of wire.endpoints.slice(2)) {
+            expect(side.closed).toBe(false);
+            side.events.negotiating!();
+        }
+        jest.advanceTimersByTime(10_000);
+        await wire.handshake();
+        jest.advanceTimersByTime(60_000);
+        expect(wire.endpoints).toHaveLength(4);
+        expect(failures).toEqual([]);
+    } finally {
+        await Promise.all(sessions.map(session => session.close()));
+        grant.revoke();
+    }
+});
+
+test('closing during relay teardown cancels interactive rediscovery', async () => {
+    const grant = temporaryRelay();
+    const { sessions, wire } = await editors(async () => grant, 'sync', { recover: true });
+    const gate = Promise.withResolvers<void>();
+    try {
+        wire.endpoints[0].events.negotiating!();
+        jest.advanceTimersByTime(4_000);
+        await wire.firstRelayed;
+        wire.endpoints[2].leaving = gate.promise;
+        jest.advanceTimersByTime(8_000);
+        expect(wire.endpoints[2].closed).toBe(true);
+        const closing = sessions[0].close();
+        gate.resolve();
+        await closing;
+        jest.advanceTimersByTime(60_000);
+        expect(wire.endpoints).toHaveLength(3);
+    } finally {
+        gate.resolve();
         await Promise.all(sessions.map(session => session.close()));
         grant.revoke();
     }

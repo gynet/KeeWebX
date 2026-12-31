@@ -17,6 +17,8 @@ export interface MeshFillEndpoint {
     signal?: AbortSignal;
     /** Whole exchange, including user approval. Default 60 seconds, maximum 120 seconds. */
     timeoutMs?: number;
+    /** Scheduling hint only. A remote description is not proof of identity. */
+    responding?(): void;
 }
 
 const pin = (key: unknown) => typeof key === 'string' && /^04[0-9a-f]{128}$/.test(key);
@@ -35,7 +37,7 @@ export abstract class FillSession<T> {
     private reject!: (error: Error) => void;
 
     constructor(private readonly endpoint: MeshFillEndpoint, private readonly role: 'client' | 'provider',
-        private readonly purpose?: string) {
+        private readonly purpose?: string, private readonly recoverUnansweredRelay = false) {
         this.peerKey = endpoint.peerKey;
     }
 
@@ -57,6 +59,9 @@ export abstract class FillSession<T> {
                     fillScope(local, this.peerKey) : fillScope(this.peerKey, local));
                 this.session = connect(transport, route, identity, scope, this.peerKey, {
                     fastFallback: true,
+                    recoverUnansweredRelay: this.recoverUnansweredRelay,
+                    negotiating: this.endpoint.responding,
+                    connected: this.endpoint.responding,
                     check: () => this.guard(),
                     beforeHandshake: async () => this.guard(),
                     ready: async key => {

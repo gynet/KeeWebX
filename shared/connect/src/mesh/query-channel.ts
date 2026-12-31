@@ -63,7 +63,7 @@ class Request<T> extends FillSession<T> {
     constructor(endpoint: MeshFillEndpoint, private readonly operation: Purpose,
         private readonly payload: Command | LiveRequest | FillGrant | readonly string[],
         private readonly read: (body?: ArrayBuffer) => T) {
-        super(endpoint, 'client', purposes[operation]);
+        super(endpoint, 'client', purposes[operation], operation === 'directory');
     }
 
     protected async ready() {
@@ -95,7 +95,7 @@ class Response extends FillSession<void> {
 
     constructor(endpoint: MeshFillEndpoint, private readonly operation: Purpose,
         private readonly reply: Reply) {
-        super(endpoint, 'provider', purposes[operation]);
+        super(endpoint, 'provider', purposes[operation], operation === 'directory');
     }
 
     protected async ready() {}
@@ -212,12 +212,12 @@ export async function sendDirectDirectory(channel: ClientNetwork, owner: Identit
 
 /** Replace the previously pinned list only after a complete authenticated exchange. */
 export async function receiveDirectDirectory(channel: ClientNetwork, profile: ConnectProfile,
-    signal: AbortSignal): Promise<string[]> {
+    signal: AbortSignal, responding?: () => void): Promise<string[]> {
     signal.throwIfAborted();
     const link = checkedLink(profile.link);
     const endpoint = await directoryEndpoint(channel, await identity(profile.keys), link, false, signal);
     let keys: string[] | undefined;
-    await new Response(endpoint, 'directory', async (_signal, _check, bytes) => {
+    await new Response({ ...endpoint, responding }, 'directory', async (_signal, _check, bytes) => {
         keys = providerKeys(unpack(bytes), link.clientKey);
         return undefined;
     }).run();

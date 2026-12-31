@@ -11,6 +11,7 @@ export interface LookupClientOptions extends ClientNetwork,
     Pick<QueryClientAdapter, 'origin' | 'signal' | 'current' | 'deliver' | 'provider'> {
     readonly profile: ConnectProfile;
     readonly timeoutMs?: number;
+    responding?(): void;
 }
 
 type Use<T> = (client: ConnectQueryClient, signal: AbortSignal, path?: 'direct' | 'relay') => Promise<T>;
@@ -23,7 +24,7 @@ class LookupClient<T> extends FillSession<T> {
 
     constructor(endpoint: MeshFillEndpoint, purpose: string, private readonly host: LookupClientOptions,
         private readonly use: Use<T>) {
-        super(endpoint, 'client', purpose);
+        super(endpoint, 'client', purpose, true);
         this.signal.addEventListener('abort', () => {
             this.pending?.reject(new QueryError('cancelled'));
             this.pending = undefined;
@@ -91,6 +92,7 @@ export async function withLookupClient<T>(options: LookupClientOptions, use: Use
         const client = await identity(profile.keys);
         const { purpose, route } = await lookupChannel(link, id, network);
         return await new LookupClient({ identity: client, peerKey: id, transport, route, signal, timeoutMs,
+            responding: options.responding,
             current: () => client.publicKey === link.clientKey && options.provider.id === id &&
                 options.origin === origin && options.current() === true
         }, purpose, options, use).run();

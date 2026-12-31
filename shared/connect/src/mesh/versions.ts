@@ -31,8 +31,8 @@ export class VersionIndex {
         }
     }
 
-    resolve(groups: readonly Group[], providers: readonly string[], checking: boolean): readonly AccountMatch[] {
-        const incomplete = providers.some(id => !this.answered.has(id));
+    resolve(groups: readonly Group[], providers: readonly string[], checking: boolean, partial = false): readonly AccountMatch[] {
+        const incomplete = partial || providers.some(id => !this.answered.has(id));
         // Aggregation splits groups with contradictory labels, even for identical references.
         const seen = new Set<string>(), contradictory = new Set<string>();
         const identity = (g: Group) => g.vaultRef + g.entryRef + g.versionRef;

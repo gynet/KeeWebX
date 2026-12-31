@@ -15,16 +15,29 @@ export function expiredStatus(step: FillStep) {
 }
 
 export function lookupStatus(view: DiscoverySnapshot) {
+    const count = (status: DiscoverySnapshot['sources'][number]['status']) =>
+        view.sources.filter(source => source.status === status).length;
+    const ready = count('ready'), pending = count('pending');
+    const timedOut = count('timeout'), unavailable = count('unavailable'), skipped = count('skipped');
+    const unconfirmed = count('unconfirmed');
+    const counts = [
+        `${ready} ready`,
+        timedOut && `${timedOut} timed out`,
+        unavailable && `${unavailable} did not respond`,
+        unconfirmed && `${unconfirmed} not queried`,
+        skipped && `${skipped} skipped`,
+        pending && `${pending} waiting`
+    ].filter(Boolean).join(' · ');
     if (view.checking) {
-        const pending = view.sources.filter(s => s.status === 'pending').length;
-        if (!pending) return 'Checking the device list…';
-        return `Checking devices for logins… ${view.sources.length - pending}/${view.sources.length} checked. Approval comes after you choose a login.`;
+        const progress = pending ? 'Checking devices for logins…' : 'Checking the device list…';
+        return view.sources.length ? `${progress} ${counts}.` : progress;
     }
-    const partial = view.sources.some(s => s.status === 'timeout') ? ' Some devices timed out.' :
-        view.sources.some(s => s.status !== 'ready') ? ' Some devices did not respond.' : '';
+    const retry = skipped ? ' Use Refresh devices to retry skipped devices.' : '';
+    const partial = ready < view.sources.length ? ` ${counts}.${retry}` : '';
     if (view.accounts.length) return 'Choose a login.' + partial;
-    if (!view.sources.some(s => s.status === 'ready')) {
-        return 'No device available for account selection. No approval was requested. Keep KeeWebX open and unlocked. Check Allow Autofill and, for older access, Allow account suggestions.' + partial;
+    if (!ready) {
+        if (!view.sources.length) return 'No device available. Refresh the list under “Missing a device?”';
+        return 'No device available for account selection. Keep KeeWebX open and unlocked, then retry the device check. No approval was requested.' + partial;
     }
     return 'No matching login shared. Check the full test URL including the path, then save and unlock the vault.' + partial;
 }
@@ -37,22 +50,72 @@ function label(tag: 'strong' | 'small' | 'span', prefix: string, value: string) 
     return node;
 }
 
+function accountCard(account: AccountMatch) {
+    const card = document.createElement('article');
+    card.className = 'account';
+    card.append(label('strong', '', account.username), label('span', '', account.title),
+        label('small', 'Vault · ', account.vaultName));
+    return card;
+}
+
 // Candidate labels stay in the trusted picker. The form bridge gets no directory,
 // choice handles or labels. Shadow DOM is UI encapsulation, not origin isolation.
 export class LoginPicker {
     private readonly root = document.getElementById('choices')!.attachShadow({ mode: 'closed' });
+    private preview?: HTMLDivElement;
+    private review?: HTMLButtonElement;
 
-    clear() { this.root.replaceChildren(); }
+    clear() {
+        this.review = undefined;
+        this.preview = undefined;
+        this.root.replaceChildren();
+    }
 
-    render(view: DiscoverySnapshot, select: Select) {
+    // Keep the review control in place while results arrive. Partial cards
+    // have no selection callbacks, even if a provider appears to be newer.
+    private showPreview(accounts: readonly AccountMatch[], reviewAvailable?: () => void) {
+        if (!this.preview || !!this.review !== !!reviewAvailable) {
+            this.clear();
+            this.root.append(document.querySelector('style')!.cloneNode(true));
+            if (reviewAvailable) {
+                const warning = document.createElement('p');
+                warning.id = 'review-warning';
+                warning.className = 'warning';
+                warning.textContent = 'Reviewing now stops the search. You may miss changes on other devices.';
+                const action = this.review = document.createElement('button');
+                action.type = 'button';
+                action.textContent = 'Review available logins';
+                action.setAttribute('aria-describedby', warning.id);
+                this.root.append(warning, action);
+            }
+            this.preview = document.createElement('div');
+            this.root.append(this.preview);
+        }
+        const action = this.review;
+        if (action && reviewAvailable) action.onclick = event => {
+            if (!event.isTrusted || action !== this.review || action.disabled || !action.isConnected ||
+                document.hidden || !document.hasFocus()) return;
+            action.disabled = true;
+            reviewAvailable();
+        };
+        this.preview.replaceChildren(...accounts.map(account => {
+            const card = accountCard(account);
+            for (const row of account.sources) {
+                card.append(label('small', 'Device · ', row.provider.name));
+                if (row.vaultName !== account.vaultName) card.append(label('small', 'Vault · ', row.vaultName));
+            }
+            return card;
+        }));
+    }
+
+    render(view: DiscoverySnapshot, select: Select, reviewAvailable?: () => void) {
+        if (!view.accounts.length) return this.clear();
+        if (view.checking) return this.showPreview(view.accounts, reviewAvailable);
+        const firstChoice = !!this.preview || !this.root.hasChildNodes();
         this.clear();
-        if (view.checking || !view.accounts.length) return;
         this.root.append(document.querySelector('style')!.cloneNode(true));
         for (const account of view.accounts) {
-            const card = document.createElement('article');
-            card.className = 'account';
-            card.append(label('strong', '', account.username), label('span', '', account.title),
-                label('small', 'Vault · ', account.vaultName));
+            const card = accountCard(account);
             if (!account.recommended) {
                 const warning = document.createElement('p');
                 warning.className = 'warning';
@@ -65,7 +128,7 @@ export class LoginPicker {
                 const action = document.createElement('button');
                 action.type = 'button';
                 action.append(label('span', account.recommended ? 'Request from ' : 'Use this copy from ', row.provider.name));
-                const path = view.sources.find(source => source.provider.id === row.provider.id)?.path;
+                const path = view.sources?.find(source => source.provider.id === row.provider.id)?.path;
                 if (path) action.append(label('small', 'Connection · ', path === 'relay' ? 'Relay' : 'Direct'));
                 if (row.vaultName !== account.vaultName) action.append(label('small', 'Vault · ', row.vaultName));
                 action.onclick = event => {
@@ -75,7 +138,10 @@ export class LoginPicker {
             };
             if (account.recommended) card.append(button(account.recommended));
             const others = account.sources.filter(row => row !== account.recommended);
-            if (others.length) {
+            if (!account.recommended && others.length === 1) {
+                // Keep the warning and explicit choice together, even with just one reachable copy.
+                card.append(button(others[0]));
+            } else if (others.length) {
                 const details = document.createElement('details');
                 const summary = document.createElement('summary');
                 summary.textContent = account.recommended ? 'Other approval devices' : 'Review devices';
@@ -84,6 +150,6 @@ export class LoginPicker {
             }
             this.root.append(card);
         }
-        if (document.hasFocus()) this.root.querySelector<HTMLElement>('button, summary')?.focus();
+        if (firstChoice && document.hasFocus()) this.root.querySelector<HTMLElement>('button, summary')?.focus();
     }
 }

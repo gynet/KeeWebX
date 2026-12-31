@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { betaDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { relay } from './loopback-relay';
 import { observeTestPaths, startLoopbackTurn } from './loopback-turn';
 
@@ -9,10 +10,14 @@ test.skip(process.env.KEEWEBX_CONNECT_TURN !== '1', 'Opt in with local coturn on
 test.use({ serviceWorkers: 'block', trace: 'off', video: 'off', screenshot: 'off',
     launchOptions: { firefoxUserPrefs: { 'media.peerconnection.ice.loopback': true } } });
 
+function fixtureBundle() {
+    return execFileSync('bun', ['build', resolve(__dirname, 'connect-turn-client.ts'),
+        '--target=browser', '--format=iife', '--minify'], { encoding: 'utf8' });
+}
+
 test('Connect pairs, refreshes devices and fills one approved login when both ends require TURN', async ({ page, browser }) => {
     test.setTimeout(150_000);
-    const bundle = execFileSync('bun', ['build', resolve(__dirname, 'connect-turn-client.ts'),
-        '--target=browser', '--format=iife', '--minify'], { encoding: 'utf8' });
+    const bundle = fixtureBundle();
     const discovery = relay();
     const client = await browser.newPage({ serviceWorkers: 'block' });
     const turn = await startLoopbackTurn('tcp');
@@ -60,6 +65,145 @@ test('Connect pairs, refreshes devices and fills one approved login when both en
         expect(await client.evaluate(() => window.connectTurn.deliveries)).toBe(1);
         expect(await page.evaluate(() => window.connectTurn.receipts.done)).toBe(2);
         expect(await client.evaluate(() => window.connectTurn.receipts.ack)).toBe(2);
+    } finally {
+        await client.close();
+        await turn.close();
+    }
+});
+
+// Load the real pairing page, picker and form bridge. Only the transport
+// endpoints and the script manager's injection marker come from this lab.
+function loopbackDemo() {
+    return execFileSync('bun', ['-e', `
+        import { resolve } from 'node:path';
+        import { page } from './scripts/connect-beta/pages';
+        import { buildInstaller } from './extensions/connect/client/userscript/mesh/build';
+        const client = resolve('scripts/connect-beta/client.ts');
+        const fixture = resolve('e2e/core/connect-turn-client.ts');
+        const build = await Bun.build({
+            entrypoints: [client], target: 'browser', format: 'iife', minify: true,
+            define: { __CONNECT_STUN__: '[]' },
+            plugins: [{ name: 'loopback', setup(builder) {
+                builder.onResolve({filter: /(?:relay-provider|browser\\/trystero)$/},
+                    args => args.importer === client ? { path: fixture } : undefined);
+            } }]
+        });
+        if (!build.success) throw new AggregateError(build.logs);
+        const script = await build.outputs[0].text() + ';const GM_info={injectInto:"content"};\\n' + await buildInstaller();
+        const styles = await Bun.file('scripts/connect-beta/styles.css').text();
+        process.stdout.write(page("connect-src wss://relay.example.test", script, styles, 'data:,'));
+    `], { cwd: resolve(__dirname, '../..'), encoding: 'utf8' });
+}
+
+test('a paired owner can approve a relayed login while the device list is unavailable', async ({ page, browser }) => {
+    test.setTimeout(100_000);
+    const html = loopbackDemo();
+    const bundle = fixtureBundle();
+    const discovery = relay();
+    const client = await browser.newPage({ serviceWorkers: 'block' });
+    const turn = await startLoopbackTurn('tcp');
+    try {
+        for (const tab of [page, client]) {
+            await discovery.install(tab.context());
+            await observeTestPaths(tab.context(), true);
+            await tab.route('**/*', route => route.request().url() === betaDemo ?
+                route.fulfill({ contentType: 'text/html', body: tab === client ? html : '<title>Owner</title>' }) : route.abort());
+        }
+        await client.addInitScript(grant => {
+            window.loopbackGrant = grant;
+            // Expose only the test picker's shadow tree for Playwright assertions.
+            window.addEventListener('DOMContentLoaded', () => {
+                const host = document.getElementById('choices')!;
+                host.attachShadow = () => Element.prototype.attachShadow.call(host, { mode: 'open' });
+            });
+        }, turn.grant());
+        await Promise.all([page.goto(betaDemo), client.goto(betaDemo)]);
+        await page.addScriptTag({ content: bundle });
+        const owner = page.evaluate(grant => {
+            window.connectTurn = window.connectTurnFixture(false, grant);
+            return window.connectTurn.owner(false); // No directory listener during the first search.
+        }, turn.grant());
+        await page.waitForFunction(() => !!window.connectTurn.invitation);
+        await client.bringToFront();
+        const choices = client.locator('#choices');
+        await client.locator('#connection summary').click();
+        await client.locator('#allow-relay').check();
+        await client.locator('#remember').check();
+        await client.locator('#manual summary').click();
+        await client.locator('#invitation').fill(await page.evaluate(() => window.connectTurn.invitation));
+        await client.locator('#join').click();
+        await client.locator('#matches').click({ timeout: 32_000 });
+        await owner;
+        const find = client.getByRole('button', { name: 'Find logins' });
+        await expect(find).toBeEnabled({ timeout: 3000 });
+        await expect(client.locator('#reset')).toHaveText('Forget this browser', { timeout: 3000 });
+
+        // A click while no device is ready waits for a signed capability.
+        const summary = client.locator('#online-summary');
+        const live = client.locator('#online-devices li[data-status="online"] span');
+        await find.click();
+        await expect(client.locator('#cancel-fill')).toBeVisible();
+        await expect(live).toHaveCount(0);
+        expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 0, select: 0 });
+        const serving = page.evaluate(() => window.connectTurn.serve());
+        await expect(choices.getByText('Latest version unknown.', { exact: false })).toBeVisible({ timeout: 32_000 });
+        await expect(choices.getByText('synthetic')).toBeVisible();
+        const approve = page.getByRole('button', { name: 'Approve one fill' });
+        await expect(approve).toBeHidden();
+        // A partial directory cannot make a copy current. Review it explicitly.
+        await expect(choices.getByText('Review devices')).toHaveCount(0);
+        await choices.getByRole('button', { name: /Use this copy from .*Relay/ }).click();
+        await expect(approve).toBeVisible();
+        expect(await page.evaluate(() => window.connectTurn.reads)).toBe(0);
+        await approve.click();
+        await serving;
+        await expect(client.locator('#username')).toHaveValue('synthetic');
+        await expect(client.locator('#password')).toHaveValue('demo-only');
+        expect(await page.evaluate(() => window.connectTurn.reads)).toBe(1);
+        expect(await page.evaluate(() => window.connectTurn.receipts)).toMatchObject({ directory: 0, ready: 1, done: 2 });
+        expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 1, select: 1 });
+        const listing = page.evaluate(() => window.connectTurn.serve());
+        await client.reload();
+        await expect(find).toBeEnabled({ timeout: 3000 });
+        await expect(client.locator('#password')).toHaveValue('');
+
+        // The signed list adds a slow member and an offline member. Await
+        // both authenticated ready frames without sending a login query.
+        await page.evaluate(() => window.connectTurn.includeWaitingMember());
+        await expect(client.locator('#online-devices li')).toHaveCount(3, { timeout: 22_000 });
+        await expect(summary).toHaveText('2 online', { timeout: 22_000 });
+        await expect(live).toHaveText(['Online · Relay', 'Online · Relay']);
+        await expect(client.locator('#online-devices li:not([data-status="online"]) span')).toHaveText('Not confirmed');
+        expect(await page.evaluate(() => window.connectTurn.receipts.ready)).toBe(3);
+        expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 0, select: 0 });
+        const opened = await client.evaluate(() => window.connectTurn.opened);
+        await find.click();
+        const review = choices.getByRole('button', { name: 'Review available logins' });
+        await expect(review).toBeVisible({ timeout: 19_000 });
+        await expect(choices.locator('article button')).toHaveCount(0);
+        expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 2, select: 0 });
+        expect(await client.evaluate(() => window.connectTurn.opened)).toBe(opened);
+        await review.click();
+        await expect(choices.getByText('Latest version unknown.', { exact: false })).toBeVisible();
+        await expect(choices.getByRole('button', { name: /Use this copy from .*Relay/ })).toBeVisible();
+        await client.locator('#cancel-fill').click();
+        await listing;
+        await expect(approve).toBeHidden();
+        await expect(client.locator('#password')).toHaveValue('');
+        expect(await page.evaluate(() => window.connectTurn.reads)).toBe(1);
+
+        // Changing the connection policy retires even an authenticated warm
+        // relay. It must not send another query or ask for approval.
+        const idle = page.evaluate(() => window.connectTurn.serve().catch(() => {}));
+        await client.locator('#retry-online').click();
+        await expect(live).toHaveText(['Online · Relay'], { timeout: 22_000 });
+        const allow = client.locator('#allow-relay');
+        if (!await allow.isVisible()) await client.locator('#connection summary').click();
+        await allow.uncheck();
+        await expect(live).toHaveCount(0);
+        await idle;
+        expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 2, select: 0 });
+        expect(await page.evaluate(() => window.connectTurn.reads)).toBe(1);
     } finally {
         await client.close();
         await turn.close();

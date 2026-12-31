@@ -1,5 +1,6 @@
 import { requestDirectFill, type ClientNetwork, type ConnectProfile } from '../../shared/connect/src/mesh/client';
-import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
+import type { PairedDirectory } from '../../shared/connect/src/mesh/discovery';
+import { OnlineDevices } from './online-devices';
 import { expiredStatus, LoginPicker, lookupStatus, type FillStep } from './picker';
 import { DemoTarget } from '../../extensions/connect/client/userscript/mesh/demo-target';
 import { betaOrigin, fillDeadline, onDemoPage, requestDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
@@ -19,7 +20,7 @@ interface Context {
     profile: ConnectProfile;
     signal: AbortSignal;
     selected(): string | undefined;
-    providers(): readonly string[];
+    directory: PairedDirectory;
     start(): void;
     filled(key: string): void;
 }
@@ -42,6 +43,7 @@ const messages: Record<Outcome, string> = {
 };
 
 export class FillControl {
+    readonly devices: OnlineDevices;
     private clicked?: { target: DemoTarget; key?: string };
     private readonly picker = new LoginPicker();
     private pending?: AbortController;
@@ -49,6 +51,7 @@ export class FillControl {
 
     constructor(private readonly context: Context) {
         const { signal } = context;
+        this.devices = new OnlineDevices(context);
         fill.addEventListener('click', event => {
             this.clicked = undefined;
             if (event.isTrusted && event.target === fill && !fill.disabled && onDemoPage() &&
@@ -150,20 +153,20 @@ export class FillControl {
             else this.complete(request, current() ? 'interrupted' : 'form');
         };
         if (clicked.key) {
+            this.devices.close();
             void requestDirectFill(channel, profile, betaOrigin, signal, clicked.key)
                 .then(result => result ? deliver(result) : this.complete(request, 'denied')).catch(interrupted);
             return;
         }
         let selected = false;
         try {
-            const discovery = new ConnectDiscovery({
-                ...channel, profile, origin: betaOrigin, signal, current, lifetimeMs: left,
-                providers: this.context.providers(),
-                async deliver(fields, active) {
+            this.devices.search({
+                signal, current, unavailable: interrupted,
+                deliver(fields, active) {
                     active.throwIfAborted();
                     if (selected) deliver(fields);
                 },
-                onChange: view => {
+                change: (view, discovery) => {
                     if (selected || signal.aborted) return;
                     // Discovery discards a stale form with a final empty view.
                     // Its refresh promise resolves normally, so handle that view here.
@@ -185,10 +188,11 @@ export class FillControl {
                         void discovery.requestAccount(account, row).then(result => {
                             if (result === 'denied') this.complete(request, 'declined');
                         }).catch(interrupted);
+                    }, () => {
+                        if (!selected && current()) discovery.reviewAvailable(view);
                     });
                 }
             });
-            void discovery.refresh().catch(interrupted);
         } catch { interrupted(); }
     };
 

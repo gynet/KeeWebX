@@ -21,7 +21,7 @@ class LookupProvider extends FillSession<void> {
     private confirmation?: Promise<void>;
 
     constructor(endpoint: MeshFillEndpoint, purpose: string, adapter: LookupProviderOptions['adapter']) {
-        super(endpoint, 'provider', purpose);
+        super(endpoint, 'provider', purpose, true);
         this.provider = new ConnectQueryProvider({
             origin: adapter.origin, signal: AbortSignal.any([this.signal, adapter.signal]),
             // The approval can resume after sleep before the timeout callback runs.

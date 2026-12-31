@@ -13,8 +13,8 @@ provider asks for approval on every fill.
 
 Start with two browser profiles or devices. One runs KeeWebX with an unlocked
 test vault. The other runs the demo. The requesting browser needs neither a vault
-nor a regular Mesh membership. The browser sends its request directly to one
-App device. If no authorized device is available, unlock one and try again.
+nor a regular Mesh membership. Several App devices can return account suggestions.
+Only the device you choose receives a fill request.
 
 1. In the [Beta App](https://beta.keewebx.app/app), enable device sync and create
    or join a test Mesh. In **Connect**, enable browser connections and turn on
@@ -53,11 +53,16 @@ App device. If no authorized device is available, unlock one and try again.
      select its name or gear. Under **Allow Autofill**, check the browser
      with the matching suffix. Leave **Share with linked devices** off
      unless you also want two-way vault sync with those devices.
-7. Leave both fields empty and choose **Find logins**. Compare the username,
-   entry title, vault and approval device. Select the account to request a fill.
-   To choose another copy of the same version, expand **Other approval devices**.
-   If versions conflict or a device did not respond, verify the copy first and
-   choose the device explicitly under **Review devices**. Cancel if unsure.
+7. Expand **Devices** to see which devices are online. Leave both fields empty
+   and choose **Find logins**. Compare the username, entry title, vault and
+   approval device. To choose another copy of the same verified version, expand
+   **Other approval devices**.
+   - While results arrive, account labels are read-only. **Review available logins**
+     stops waiting. You may miss changes on other devices.
+   - If a device did not respond, the list is incomplete or versions conflict,
+     check the copy on the device first. For multiple copies, expand
+     **Review devices**. Choose **Use this copy from** for the device you
+     verified. Cancel if unsure.
 8. Review the browser, site and account in KeeWebX. Choose **Allow once**.
    Only the selected device gets a fill request. Each request needs approval.
    The script never submits the form.
@@ -68,12 +73,25 @@ Accept and save that copy, then grant the Connect browser permission and let the
 devices exchange the updates. Keep the Member’s App visible and its copy unlocked.
 The Connect browser cannot sync, download or back up the vault.
 
-**Find logins** contacts registered devices in parallel. Account suggestions
-require a signed permission for this browser and vault. The trusted demo shows
-matching labels before approval. A password requires selecting one account and
-approving the request on its device. The picker prefers a direct connection
-when the same verified version is available on multiple devices. It identifies
-devices by role and key suffix. Cancelling or waiting 45 seconds ends the request.
+## How device checks work
+
+After pairing or restoring a remembered browser, the demo refreshes the signed
+device list in the background. It can check previously verified devices right
+away. While waiting for the first list it can check the paired network owner.
+**Online** means the device signed a readiness reply on this connection.
+It does not guarantee vault access or a matching entry.
+
+No account query is sent before you click **Find logins**. The demo searches
+only devices ready at that point. If none are ready yet, it waits for a signed
+reply. Devices that connect later can join the next search. Suggestions require
+a signed permission for this browser and vault. The picker shows each device’s
+role and key suffix and prefers a direct connection for the same verified version.
+The 45-second deadline covers search, selection and approval together.
+
+The demo keeps scheduling hints in memory for ten seconds. It prioritizes recent
+responders and may briefly skip silent devices. Unused connections close after
+25 seconds. **Retry** checks known devices again. **Find logins** also starts
+a new check if needed.
 
 For a previous grant, the owner can choose **Allow account suggestions**.
 To keep using it unchanged, choose **Use older fill-only access** and select
@@ -121,9 +139,9 @@ Keep using disposable accounts. Never enter production credentials.
 
 ## If the request stops
 
-- **Missing a device?** Only refresh if a device is missing or the list is
-  out of date. Keep KeeWebX open on the network owner’s device. On the demo,
-  open **Missing a device? → Refresh devices**. The owner responds automatically.
+- **Missing a device?** Keep KeeWebX open on the network owner’s device and
+  choose **Missing a device? → Refresh devices**. This requests a new signed
+  list and clears the short retry delay. The owner responds automatically.
 - **Autofill via Mesh is off.** On the network owner’s device, choose
   **Open Connect settings**. Enable **Allow browser extension connections** and
   **Autofill via Mesh**, then scan a fresh code. No reset is needed.

@@ -28,6 +28,7 @@ export function guardedChannel(host: ChannelHost, current: () => boolean) {
             const channel = host.transport.open(...args);
             return {
                 get retireOffers() { return channel.retireOffers; },
+                get pendingLocalOffer() { return channel.pendingLocalOffer; },
                 close: () => channel.close(),
                 send(frame, bytes, authorize) {
                     return channel.send(frame, bytes, async () => {

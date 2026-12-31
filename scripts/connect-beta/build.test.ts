@@ -10,7 +10,7 @@ import { betaDemo, betaOrigin, betaVersion, buildInstaller } from '../../extensi
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { generateIdentity, identity, nonce } from '../../shared/crypto/src';
 import { pairingRecord } from './pairing-store';
-import { ProviderSelection } from './provider-selection';
+import { LookupPresence, ProviderSelection } from './provider-selection';
 import { buildBeta, connectSources } from './build';
 import { ConnectConnection, relayAllowed } from './connection';
 import type { Network } from '../../shared/p2p/src/transport';
@@ -136,23 +136,39 @@ test('the demo has no remote assets and authorizes only the exact inline script 
     expect(scripts[0][1]).not.toMatch(/turns?:[a-z0-9.-]+:\d+|demo-only-123|KdbxFillSource|openDemoVault|sourceMappingURL=/i);
 });
 
-test('direct pairing exposes both vault authorization paths without opening troubleshooting', () => {
+test('paired browsers show reachability and the login picker before setup help', () => {
+    const body = html.split('<script>')[0];
+    const login = body.match(/<section id="login" hidden>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(body.indexOf('<section id="login"')).toBeLessThan(body.indexOf('<section id="direct"'));
+    expect(login).toContain('<span id="online-summary" aria-live="polite">');
+    expect(login).toContain('<ul id="online-devices"></ul>');
+    expect(login).toContain('<button type="button" id="retry-online"');
+    expect(login.indexOf('id="online-summary"')).toBeLessThan(login.indexOf('<form'));
+    expect(login.indexOf('id="fill"')).toBeLessThan(login.indexOf('id="choices"'));
+    expect(login.indexOf('id="choices"')).toBeLessThan(login.indexOf('id="legacy-mode"'));
+    expect(login).toContain('approve it in KeeWebX');
+});
+
+test('the browser ID and exact URL stay visible with authorization and troubleshooting collapsed', () => {
     const body = html.split('<script>')[0];
     const direct = body.match(/<section id="direct" hidden>([\s\S]*?)<\/section>/)?.[1] ?? '';
-    const guide = direct.split('<details')[0];
-    expect(guide).not.toContain('hidden');
+    const visible = direct.split('<details')[0];
+    expect(visible).not.toContain('hidden');
+    expect(visible).toContain('id="browser-key"');
+    expect(visible).toContain(`<bdi id="entry-url">${betaDemo}</bdi>`);
+    const guide = direct.match(/<details id="authorize-help">([\s\S]*?)<\/details>/)?.[1];
+    expect(guide).toContain('How to allow autofill for this browser');
     expect(guide).toContain('vault owner’s device');
     expect(guide).toContain('Original owner');
     expect(guide).toContain('Mesh → Devices → Mesh members');
     expect(guide).toContain('Allow account suggestions');
-    expect(guide).toContain('id="browser-key"');
     expect(guide).toContain('Manage autofill access');
     expect(guide).toContain('select the open vault');
     expect(guide).toContain('Mesh → Vaults → Open vaults');
     expect(guide).not.toContain('expand it');
     expect(guide).toContain('Allow Autofill');
     expect(guide).toContain('each test entry');
-    expect(guide).toContain(`<bdi id="entry-url">${betaDemo}</bdi>`);
+    expect(guide).not.toContain('<details');
     expect(guide).toContain('The path is required');
     expect(guide).toContain('trailing slash, query string or fragment');
     expect(body.match(/id="browser-key"/g)).toHaveLength(1);
@@ -186,7 +202,7 @@ test('only an authenticated response can report an empty match, without identify
     const waiting = lookupStatus({ ...empty, checking: true, sources: [
         { ...source, status: 'ready' }, { ...source, status: 'pending' }
     ] });
-    expect(waiting).toContain('1/2 checked');
+    expect(waiting).toContain('1 ready · 1 waiting');
     expect(waiting).not.toMatch(/Private provider|private-key-id|No matching login/);
     expect(lookupStatus(empty)).toMatch(/No device available/);
     const partial = lookupStatus({ ...empty, sources: [
@@ -203,7 +219,7 @@ test('device list refresh is optional and requires no action in the owner app', 
     const recovery = direct.match(/<details id="device-recovery">([\s\S]*?)<\/details>/)?.[1];
     expect(recovery).toContain('<summary>Missing a device?</summary>');
     expect(recovery).toContain('Pairing sends the device list automatically');
-    expect(recovery).toContain('Only refresh if a device is missing or the list is out of date');
+    expect(recovery).toContain('You can search the paired device while the list loads');
     expect(recovery).toContain('Keep KeeWebX open on the network owner’s device');
     expect(recovery).toContain('id="refresh-providers">Refresh devices</button>');
     expect(direct).not.toContain('Send device list');
@@ -289,6 +305,10 @@ test('remembering a direct pairing projects only the exact-site profile and pinn
     expect(saved).toEqual({ profile: { keys, link }, providers });
     expect(saved.profile.keys.privateKey.extractable).toBe(false);
     expect(saved.providers).not.toBe(providers);
+    expect(pairingRecord({ profile, providers: [], awaitingDirectory: true }))
+        .toEqual({ profile: saved.profile, providers: [], awaitingDirectory: true });
+    expect(pairingRecord({ profile, providers: [] })).toEqual({ profile: saved.profile, providers: [] });
+    expect(() => pairingRecord({ profile, providers, awaitingDirectory: true })).toThrow();
     for (const delegated of [
         { ...pairing, grant: 'one-time' },
         { ...pairing, profile: { ...profile, grant: 'one-time' } },
@@ -302,6 +322,26 @@ test('remembering a direct pairing projects only the exact-site profile and pinn
     expect(() => pairingRecord({ profile: { keys: exportable, link }, providers })).toThrow();
     const unsupported = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-384' }, false, ['sign', 'verify']);
     expect(() => pairingRecord({ profile: { keys: unsupported, link }, providers })).toThrow();
+});
+
+test('presence is a short per-pairing scheduling hint, expired by time, clock rollback or retry', () => {
+    let now = 100;
+    const hints = new LookupPresence(() => now);
+    hints.answered('a');
+    hints.silent('b');
+    now += 9999;
+    expect(hints.connection('a')).toBe('online');
+    expect(hints.connection('b')).toBe('cooldown');
+    expect(new LookupPresence().connection('a')).toBe('unknown');
+    now++;
+    expect(hints.connection('a')).toBe('unknown');
+    expect(hints.connection('b')).toBe('unknown');
+    hints.answered('a');
+    now--;
+    expect(hints.connection('a')).toBe('unknown');
+    hints.silent('a');
+    hints.clear();
+    expect(hints.connection('a')).toBe('unknown');
 });
 
 test('first responding paired device wins while an explicit choice survives directory reordering', async () => {
@@ -483,4 +523,33 @@ test('relay permission is lazy, scoped to this tab and unavailable to a stale ch
             else Reflect.deleteProperty(globalThis, name);
         }
     }
+});
+
+test('only ready devices count as responses while other sources expire, wait or skip a retry', () => {
+    const row = {
+        provider: { id: 'private-key', name: 'Private device' }, username: 'Private user',
+        title: 'Private login', vaultName: 'Private vault', vaultRef: 'vault', versionRef: 'version', entryRef: 'entry'
+    };
+    const [ready, timeout, unavailable, skipped, pending] =
+        (['ready', 'timeout', 'unavailable', 'skipped', 'pending'] as const).map(status => ({
+            status, provider: row.provider, matches: status === 'ready' ? [row] : []
+        }));
+    const account = { ...row, sources: [row], status: 'checking' as const };
+    const waiting = lookupStatus({ checking: true, sources: [ready, timeout, unavailable, skipped, pending], accounts: [account] });
+    expect(waiting).toContain('1 ready · 1 timed out · 1 did not respond · 1 skipped · 1 waiting');
+    expect(waiting).not.toMatch(/checked|private|Choose a login/i);
+    const reviewing = lookupStatus({
+        checking: false, sources: [ready, skipped], accounts: [{ ...account, status: 'unknown' }]
+    });
+    expect(reviewing).toContain('Choose a login. 1 ready · 1 skipped.');
+    expect(reviewing).toContain('Refresh devices');
+    expect(reviewing).not.toMatch(/timed out|private/i);
+    expect(lookupStatus({ checking: false, sources: [ready], accounts: [{ ...account, status: 'current' }] }))
+        .toBe('Choose a login.');
+});
+
+test('a pending directory remains visible when all known devices have replied', () => {
+    const ready = { status: 'ready' as const, provider: { id: 'key', name: 'Device' }, matches: [] };
+    expect(lookupStatus({ checking: true, sources: [ready], accounts: [] }))
+        .toBe('Checking the device list… 1 ready.');
 });

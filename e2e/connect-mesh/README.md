@@ -12,9 +12,11 @@ in Connect. This switch is off by default. On the demo, choose **Show QR code**.
 The network owner scans it under **Mesh → Devices → Add device → Scan QR code**.
 Verify the autofill-only role, site and codes. Pairing alone grants no vault access.
 The vault owner opens **Mesh → Vaults**, selects the vault name or gear if
-collapsed, and checks the browser under **Allow Autofill**. Every fill
-requires fresh approval on an unlocked, authorized device. Direct requests do not
-need Headless. Use only the synthetic demo entry and separate test profiles.
+collapsed, and checks the browser under **Allow Autofill**. The demo refreshes
+the signed directory on pairing and restore. Expand **Devices** to see which
+providers signed a readiness reply. **Find logins** searches only live channels.
+Every fill requires fresh approval on an unlocked, authorized device. Direct
+requests do not need Headless. Use only synthetic entries and separate test profiles.
 
 The loopback fixtures below exercise the protocol independently of the App’s settings.
 The default lab uses a separate companion origin and includes legacy delegation tests.
@@ -23,10 +25,11 @@ The single-page demo supports direct requests to an authorized App device only.
 ## Run the checks
 
 Use the repository's Bun and Node dependencies. Build the database workspace if
-`core/db/dist/kdbxweb.js` is missing. The first two checks need no browser.
+`core/db/dist/kdbxweb.js` is missing. These checks need no browser.
 
 ```sh
 bun run --filter @keewebx/db build
+bun test ./scripts/connect-beta/build.test.ts
 bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/kdbx-lookup.test.ts ./extensions/connect/tests/mesh-approval.test.ts
 bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./versions.test.ts ./routing.test.ts ./turn.test.ts ./permissions.test.ts ./headless.test.ts
 core/ui/node_modules/.bin/tsc -p e2e/connect-mesh
@@ -63,12 +66,23 @@ With local coturn (`turnserver`), Bun and Playwright Firefox installed, run
 KEEWEBX_CONNECT_TURN=1 bunx playwright test e2e/core/connect-turn.spec.ts --project=firefox
 ```
 
-Both browsers suppress direct ICE candidates. The test uses local signaling
-and synthetic credentials with a loopback TCP relay. It checks pairing, the
-first signed device list, a refresh, and a concurrent list and login search.
-A single synthetic credential can be read only after an explicit approval.
-This exercises the transport and Connect SDK. The separate userscript test
-below covers the form and account picker.
+Both browsers suppress direct ICE candidates. The tests use local signaling
+and synthetic credentials with a loopback TCP relay.
+
+- The SDK case checks pairing, the first signed list, refresh and a concurrent
+  directory exchange and login search.
+- The demo case keeps the directory unavailable during the first request.
+  The paired owner must sign a readiness reply before the query. The picker
+  warns that the latest version is unknown and requires an explicit choice.
+  Only approval permits one password read.
+- On reload, a signed list adds a slow member and a silent member. Two devices
+  become online with zero account queries before the click. **Find logins**
+  reuses those two channels. Partial matches stay read-only.
+  **Review available logins** stops the search and requires device review. Cancelling at this
+  point must leave the form empty and the password read count unchanged.
+
+The loopback demo uses a test installer shim. The Firefox run below exercises
+the actual userscript manager.
 
 ## Check single-page direct requests
 
