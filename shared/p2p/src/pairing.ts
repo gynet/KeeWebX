@@ -3,6 +3,8 @@ import { connect, normalizeDeviceName, Session } from './session';
 import { UnansweredRelay } from './relay-fallback';
 import { checkTurn, type DiscoveryMode, type Network, type PairTransport, type Route } from './transport';
 
+import { TemporaryConsent, connectLifetime, type TemporaryPairEvents } from './temporary-pair';
+export type { PairDeclaration, PairReview, TemporaryPairEvents } from './temporary-pair';
 export { pairingDirectMs } from './relay-fallback';
 
 export interface PairMembership {
@@ -37,7 +39,7 @@ export function checkInvitationExpiry(expiry: number) {
 }
 
 interface Invitation {
-    version: 'kwx2' | 'kwx3';
+    version: 'kwx2' | 'kwx3' | 'kwx4';
     networkId?: string;
     expiry: number;
     secret: string;
@@ -144,8 +146,47 @@ function requestDestination(networkId: string, ownerKey: string) {
     return { networkId, ownerKey };
 }
 
-export async function pair(transport: PairTransport, me: Identity, scope: string, network: Network,
+async function temporaryInvitation(me: Identity, lifetime: number) {
+    const expiry = Date.now() + lifetime;
+    const secret = nonce();
+    return JSON.stringify(['kwx4', expiry, secret, await issuerTag(secret, expiry, me.publicKey)]);
+}
+
+function parseTemporary(text: string): Invitation {
+    check(typeof text === 'string' && text.length < 256, 'invitation');
+    const value = JSON.parse(text);
+    check(Array.isArray(value) && value.length === 4 && value[0] === 'kwx4' &&
+        JSON.stringify(value) === text && Number.isSafeInteger(value[1]) && isDigest(value[2]) &&
+        isDigest(value[3]), 'invitation');
+    checkInvitationExpiry(value[1]);
+    return { version: 'kwx4', expiry: value[1], secret: value[2], issuer: value[3] };
+}
+
+export function isTemporaryInvitation(text: string) {
+    try { parseTemporary(text); return true; } catch { return false; }
+}
+
+export async function pairTemporary(transport: PairTransport, me: Identity, network: Network,
+    invitation: string | undefined, events: TemporaryPairEvents) {
+    const consent = new TemporaryConsent(events, me.publicKey);
+    const { current, invite, failed, complete, negotiating, retrying, progress } = events;
+    const job = await runPair(transport, me, 'kwx/pair/4', network, invitation,
+        { current, invite, failed, complete, negotiating, retrying, progress, consent });
+    check(job.accept, 'missing approval');
+    return { stop: job.stop, accept: job.accept };
+}
+
+export function pair(transport: PairTransport, me: Identity, scope: string, network: Network,
     invitation: string | undefined, events: PairEvents) {
+    return runPair(transport, me, scope, network, invitation, events);
+}
+
+type PairEngineEvents = (PairEvents & { consent?: undefined }) |
+    (Omit<PairEvents, 'compare' | 'paired'> & { consent: TemporaryConsent });
+
+async function runPair(transport: PairTransport, me: Identity, scope: string, network: Network,
+    invitation: string | undefined, events: PairEngineEvents) {
+    const { consent } = events;
     const issuing = invitation === undefined;
     const membership = events.membership && { ...events.membership };
     const role = events.role ?? (membership ? 'browser' : undefined);
@@ -159,8 +200,10 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     const deviceName = events.deviceName === undefined ? undefined : normalizeDeviceName(events.deviceName);
     let proposedName: string | undefined;
     let kind: 'headless' | undefined;
-    const text = invitation ?? await newInvitation(me, membership, offerHeadless);
-    const invited = parseInvitation(text);
+    const text = invitation ?? await (consent
+        ? temporaryInvitation(me, consent.local.role === 'connect' ? connectLifetime : invitationLifetimeMs)
+        : newInvitation(me, membership, offerHeadless));
+    const invited = consent ? parseTemporary(text) : parseInvitation(text);
     const { version, expiry, secret, issuer } = invited;
     const networked = version === 'kwx3';
     check(!networked || membership, 'device membership required');
@@ -182,7 +225,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     }
     let networkId = invited.networkId;
     function current() {
-        check(events.current(), 'expired');
+        check(events.current() && (!consent || consent.active()), 'expired');
         checkInvitationExpiry(expiry);
     }
     current();
@@ -200,6 +243,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     let renewed = false, found = false;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let key = '', remote = '', local = '', finished = false;
+    let transcript = '', commitSent = false;
     let localSaved = false, peerSaved = false, committing = false;
     let onIssuerLeave: (() => void) | undefined;
     const timeout = setTimeout(() => fail('expired'), expiry - Date.now());
@@ -306,16 +350,21 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
         clearTimeout(watchdog);
         try {
             // The long-lived rendezvous secret does not appear in the invitation.
-            const value = await hash(encode('paired', ...[remote, local].sort()).buffer);
+            const material = [remote, local].sort();
+            const value = await hash((consent ? encode('kwx/paired/4', consent.digest, ...material)
+                : encode('paired', ...material)).buffer);
             current();
             check(!finished, 'closed');
-            // A browser issuing an invitation owns the network. An unbound
-            // Headless node adopts the scanning browser as its owner.
-            const owner = issuing ? !offerHeadless : kind === 'headless';
-            const peer: Pair = { key, secret: value, ...(networkId && {
-                networkId, ownerKey: owner ? me.publicKey : key, ...(networked && { roster: true })
-            }) };
-            await events.paired(peer, kind, proposedName);
+            if (events.consent) await events.consent.save(key, value);
+            else {
+                // A browser issuing an invitation owns the network. An unbound
+                // Headless node adopts the scanning browser as its owner.
+                const owner = issuing ? !offerHeadless : kind === 'headless';
+                const peer: Pair = { key, secret: value, ...(networkId && {
+                    networkId, ownerKey: owner ? me.publicKey : key, ...(networked && { roster: true })
+                }) };
+                await events.paired(peer, kind, proposedName);
+            }
             current();
             check(!finished, 'closed');
             localSaved = true;
@@ -325,6 +374,14 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
         } catch { return fail('interrupted'); }
         await receipt();
     }
+    async function commitIfApproved() {
+        if (!consent || !local || !remote || commitSent || finished) return;
+        current();
+        commitSent = true;
+        watchStep();
+        await session.send(['commit', consent.digest!]);
+    }
+
     // Keep the original transcript for legacy peers and other pairing scopes.
     const context = JSON.stringify([scope, version, expiry, issuer,
         ...(networked ? [invited.role, invited.networkId ?? null] : [])]);
@@ -370,26 +427,48 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                     network.turn ? 'custom_connected' : 'direct_connected');
                 watch(pairingStepMs, () => fail('handshake'));
             },
-            async ready(peer, code) {
+            async ready(peer, code, proof) {
                 if (!issuing) check(await issuerTag(secret, expiry, peer) === issuer, 'issuer');
                 current();
                 check(!finished, 'closed');
                 clearTimeout(watchdog);
                 watchdog = undefined;
                 key = peer;
-                events.compare(code);
+                if (events.consent) {
+                    transcript = proof;
+                    watch(pairingStepMs, () => fail('handshake'));
+                    await attempt.send(events.consent.announcement);
+                } else events.compare(code);
             },
             async message(fields, bytes) {
-                if (attempt.deviceNames && fields[0] === 'device-name') {
+                if (!consent && attempt.deviceNames && fields[0] === 'device-name') {
                     check(!bytes && fields.length === 2 && remote && local && !proposedName, 'unexpected device name');
                     proposedName = normalizeDeviceName(fields[1]);
                     await finish();
                     return;
                 }
                 if (!bytes && remote && local && fields.length === 1 && fields[0] === 'saved') {
-                    check(!peerSaved && (!attempt.deviceNames || proposedName), 'unexpected receipt');
+                    check(!peerSaved && (consent ? committing : !attempt.deviceNames || proposedName), 'unexpected receipt');
                     peerSaved = true;
                     await receipt();
+                    return;
+                }
+                if (consent) {
+                    check(!bytes && key && !peerSaved, 'unexpected temporary packet');
+                    if (consent.pending) {
+                        const until = await consent.receive(fields, key, transcript, issuing, expiry);
+                        if (!until) return fail('different-network');
+                        if (!finished && !commitSent) watch(until - Date.now(), () => fail('expired'));
+                        return;
+                    }
+                    check(fields[1] === consent.digest, 'wrong consent');
+                    if (fields[0] === 'consent') {
+                        check(fields.length === 3 && !remote && isDigest(fields[2]), 'invalid consent');
+                        remote = fields[2];
+                        return commitIfApproved();
+                    }
+                    check(fields[0] === 'commit' && fields.length === 2 && commitSent && !committing, 'early commit');
+                    await finish();
                     return;
                 }
                 const identified = detectHeadless && attempt.liveCatalog && fields.length === 3 && fields[2] === 'headless';
@@ -467,6 +546,15 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     async function accept() {
         try {
             current();
+            if (consent) {
+                check(key && !finished && !local, 'not comparing');
+                const digest = await consent.approve();
+                current();
+                check(!finished, 'closed');
+                local = nonce();
+                await session.send(['consent', digest, local]);
+                return await commitIfApproved();
+            }
             check(issuing && !finished && !local && key, 'approval');
             local = nonce();
             // Only a browser that advertised support gets the additional
@@ -474,5 +562,5 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
             await session.send(offerHeadless && session.liveCatalog ? ['approve', local, 'headless'] : ['approve', local]);
         } catch { fail(); }
     }
-    return { stop, accept: issuing ? accept : undefined };
+    return { stop, accept: issuing || consent ? accept : undefined };
 }

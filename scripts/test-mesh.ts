@@ -12,7 +12,7 @@ function suites(workspace: string, ...names: string[]) {
 const modules = new Map([
     ['pairing', [
         ...suites(mesh, 'catalog-invitation', 'mesh-invitation', 'member-invitation', 'invitation-image', 'pairing-focus', 'pairing-record', 'device-pairing'),
-        ...suites('shared/p2p', 'pairing', 'device-names', 'rtc-discovery', 'qr', 'relay-fallback', 'trystero')
+        ...suites('shared/p2p', 'pairing', 'temporary-pair', 'device-names', 'rtc-discovery', 'qr', 'relay-fallback', 'trystero')
     ]],
     ['members', [
         ...suites(mesh, 'connect-host', 'dependency'),

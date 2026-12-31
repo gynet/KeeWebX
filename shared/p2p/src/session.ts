@@ -71,7 +71,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         unreachable?: ChannelEvents['unreachable'];
         connected?(): void;
         beforeHandshake?(): Promise<void>;
-        ready(key: string, code: string): Promise<void>;
+        ready(key: string, code: string, transcript: string): Promise<void>;
         message(fields: string[], bytes?: ArrayBuffer): Promise<void>;
         closed(error?: unknown): void;
     }, mode?: DiscoveryMode): Session {
@@ -181,7 +181,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
                     await session.send(report);
                     guard();
                 }
-                return events.ready(other, transcript.slice(0, 10).toUpperCase());
+                return events.ready(other, transcript.slice(0, 10).toUpperCase(), transcript);
             }
             check(kind === 'data' && value === String(received + 1) && fields.length, 'sequence');
             check(!payload || (payload instanceof Uint8Array && payload.length && payload.length <= maxBytes), 'size');
