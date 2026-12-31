@@ -77,6 +77,7 @@ export abstract class FillSession<T> {
     }
 
     protected abstract ready(): Promise<void>;
+    protected get connectionPath() { return this.session?.connectionPath; }
     protected abstract message(fields: string[], bytes?: ArrayBuffer): Promise<void>;
 
     // A clean transport close by itself never authenticates a receipt.

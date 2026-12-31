@@ -123,7 +123,7 @@ await discovery.refresh();
 - Only identical vault, entry and version references with consistent titles and usernames
   share a group. Missing snapshot evidence produces a random version reference. Independent
   saves can appear separately even when the entry is unchanged. Each source keeps its own
-  vault name. Ordering is deterministic within the scan and implies no preference.
+  vault name.
 
 ### Version review
 
@@ -137,7 +137,14 @@ may include obsolete matches. Use the account's `status` to decide how to presen
 | `conflict` | Show “These copies changed independently. Choose the version to use.” A concurrent removal can leave only one visible branch. |
 | `unknown` | Show “The latest version could not be verified. Check the device and choose a version.” Leave the choice unselected. |
 
-Call `discovery.requestFill(row)` for a current account. For a conflict or unknown ordering,
+Use `discovery.requestAccount(account)` for a current account or pass an original row as
+the second argument to choose a different source. The SDK ranks only live, eligible copies
+of that version. A verified direct connection precedes a relay, then an unknown path.
+The host's path hint applies only when the session does not report one. Ties use the
+authenticated device key. Only a current version has a `recommended` row. It never sends
+a request by itself. For other versions the user must choose the exact account and source.
+
+The lower-level `discovery.requestFill(row)` also accepts a current row. For a conflict or unknown ordering,
 pass `discovery.requestFill(row, reviewedAccount)` only after the user selects that version.
 Both objects must come from the live view. A changed view invalidates prior reviews.
 The SDK rejects superseded and copied rows. Selection still requires the original provider's

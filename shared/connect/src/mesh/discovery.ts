@@ -1,12 +1,14 @@
 import { nonce } from '@keewebx/crypto';
 import { aggregateMatches } from './aggregation';
-import { VersionIndex, type AccountMatch } from './versions';
+import { VersionIndex } from './versions';
+import { rankAccounts, type AccountMatch, type Quality } from './routing';
 import { withLookupClient, type LookupClientOptions, type EntryMatch } from './lookup-client';
 import { checkedLink } from './pair';
 import { providerKeys, receiveDirectDirectory } from './query-channel';
 import { QueryError, requireQuery } from './query-contract';
 
-export type { AccountMatch, VersionStatus } from './versions';
+export type { VersionStatus } from './versions';
+export type { AccountMatch, Quality } from './routing';
 
 type Provider = EntryMatch['provider'];
 type Outcome = 'filled' | 'denied';
@@ -28,7 +30,7 @@ export interface DiscoveryOptions extends Omit<LookupClientOptions, 'provider'> 
     /** Last authenticated directory saved with this pairing, never keys from a form. */
     readonly providers: readonly string[];
     /** Recent verified presence is a scheduling hint. A signed ready frame is still required. */
-    readonly presence?: { connection(key: string): Connection };
+    readonly presence?: { connection(key: string): Connection; quality?(key: string): Quality };
     /** Entire lifetime of this set of choices, including any selected request. */
     readonly lifetimeMs?: number;
     onChange(snapshot: DiscoverySnapshot): void;
@@ -79,6 +81,7 @@ const emptyMatches: readonly EntryMatch[] = Object.freeze([]);
 class Round {
     readonly queryId = nonce();
     readonly versions = new VersionIndex();
+    readonly paths = new Map<string, Quality>();
     view?: DiscoverySnapshot;
     readonly directory = new AbortController();
     readonly sources = new Map<string, Source>();
@@ -149,7 +152,8 @@ export class ConnectDiscovery {
         if (round.view) return round.view;
         const sources = Object.freeze(Array.from(round.sources.values(), s => s.view()));
         const checking = round.checking;
-        const accounts = round.versions.resolve(aggregateMatches(sources), [...round.sources.keys()], checking);
+        const eligible = round.versions.resolve(aggregateMatches(sources), [...round.sources.keys()], checking);
+        const accounts = rankAccounts(eligible, round.paths);
         round.view = Object.freeze({ checking, sources, accounts });
         return round.view;
     }
@@ -276,11 +280,12 @@ export class ConnectDiscovery {
         }, timeout);
         s.job = withLookupClient<Outcome | undefined>({
             ...host, provider: s.provider, current, signal: s.stop.signal, timeoutMs: this.lifetime
-        }, async (client, signal) => {
+        }, async (client, signal, path) => {
             // The SDK invokes this only after the pinned provider signs its lookup capability.
             const { matches, versions } = await client.queryVersions(host.origin, round.queryId);
             requireQuery(current() && !signal.aborted, 'stale');
             round.versions.record(s.provider.id, versions, matches);
+            round.paths.set(s.provider.id, path ?? host.presence?.quality?.(s.provider.id) ?? 'unknown');
             clearTimeout(s.timer);
             s.status = 'ready';
             s.matches = matches;
@@ -298,6 +303,17 @@ export class ConnectDiscovery {
             s.retire(s.status === 'pending' && !remaining() ? 'timeout' : 'unavailable');
             this.advance(round);
         });
+    }
+
+    /** Explicit version review requires a specific row from the same live view. */
+    async requestAccount(account: AccountMatch, source?: EntryMatch): Promise<Outcome> {
+        const view = this.snapshot;
+        requireQuery(view.accounts.includes(account), 'stale');
+        requireQuery(!view.checking, 'busy');
+        const row = source ?? account.recommended;
+        requireQuery(row, 'review');
+        requireQuery(account.sources.includes(row), 'stale');
+        return this.requestFill(row, account);
     }
 
     /** An ambiguous version requires the exact account reviewed in the current picker view. */

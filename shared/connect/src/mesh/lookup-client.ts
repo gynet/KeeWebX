@@ -13,7 +13,7 @@ export interface LookupClientOptions extends ClientNetwork,
     readonly timeoutMs?: number;
 }
 
-type Use<T> = (client: ConnectQueryClient, signal: AbortSignal) => Promise<T>;
+type Use<T> = (client: ConnectQueryClient, signal: AbortSignal, path?: 'direct' | 'relay') => Promise<T>;
 type Reply = QueryMatches | FillResult;
 
 class LookupClient<T> extends FillSession<T> {
@@ -57,7 +57,7 @@ class LookupClient<T> extends FillSession<T> {
                 deliver: (values, signal) => host.deliver(values, signal)
             });
             // The ordered channel must remain free to receive replies while the picker waits.
-            void this.use(client, this.signal).then(result => {
+            void this.use(client, this.signal, this.connectionPath).then(result => {
                 requireQuery(!this.pending);
                 this.finish(result);
             }).catch(this.fail);
