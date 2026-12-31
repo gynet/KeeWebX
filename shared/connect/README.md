@@ -9,6 +9,8 @@ adapters. The Mesh prototype and the released legacy transport have separate pub
 | `/legacy/contract` | App and legacy clients | Type-only wire envelopes. Existing numeric and string error codes remain readable. |
 | `/legacy` | Browser extension and classic userscript | Existing encrypted protocol, transport and runtime interfaces, conversion helpers |
 | `/mesh/client` | Trusted companion | `joinConnect` creates a site-specific profile, `openConnectClient` checks it, and `requestMeshFill` or `requestMemberFill` requests one fill |
+| `/mesh/query` | Trusted client | Negotiate `connect.lookup.v1`, list metadata and request one selected login |
+| `/mesh/query-provider` | Unlocked App adapter | Filter candidates and obtain local approval for one selection |
 | `/mesh/provider` | App | `pairConnect` pairs peers, `connectRoute` derives their private route, and `serveMeshFill` or `serveMemberFill` runs one approval exchange |
 | `/mesh/headless` | Opt-in node | Check the signed scope, forward one request and verify the encrypted response |
 
@@ -19,6 +21,42 @@ actions remain available. New client code should import the SDK and the
 [autofill library](../../extensions/connect/client/autofill) directly. Changes to a package version
 do not negotiate a wire version. Never retry an unauthorized or unsupported Mesh operation over
 the legacy protocol.
+
+## Single-provider lookup contract
+
+These SDK entry points are experimental. The released App, userscript and Headless routes do
+not advertise them. The SDK accepts a trusted adapter for one authenticated, confidential session.
+The adapter pins the peer, document and canonical HTTPS origin, including any non-default port.
+Only use capabilities verified during session setup. A legacy fill grant or a successful presence
+probe cannot authorize account discovery. Both adapters must independently verify that the
+current autofill grant covers metadata for this browser. This requires no second user toggle.
+
+```ts
+import { ConnectQueryClient } from '@keewebx/connect-sdk/mesh/query';
+
+const connect = new ConnectQueryClient(adapter);
+const rows = await connect.query(currentOrigin);
+const selected = await trustedPicker(rows);
+if (selected) await connect.requestFill(selected);
+```
+
+1. The provider accepts a `query` only for its bound origin. Its `find` adapter must filter by
+   site, unlocked vault, live authorization and browser identity before returning candidates.
+   A `matches` reply contains up to 32 rows. Empty results are valid. Use opaque, scoped references
+   for vault, entry and revision. Never use raw vault identifiers or password-derived values.
+2. Show title, username, vault name and the locally verified device label only in trusted UI.
+   Return the original selected row to the SDK. It keeps the remote token private. A new query
+   or a selection invalidates the entire previous set, including on denial.
+3. A `select` request triggers local approval on that provider. Only the provider can construct
+   the approval object. Its `current()` checks the selected entry, revision, origin and live grant
+   before and after reading. The provider replies with `denied` or one confidential `result`.
+   The trusted delivery adapter rechecks the document and origin immediately before filling.
+   The caller gets only `filled` or `denied`. Failures use `QueryError.code`.
+
+The transport must authenticate and sequence each frame, enforce size and time limits, and
+revalidate access before dispatch. Abort both bindings and dismiss the picker on navigation,
+lock, expiry, cancellation or revocation. Keep match data and credentials out of logs, persistent
+storage and page scripts. The SDK tests use synthetic adapters and exercise one provider at a time.
 
 ## Mesh prototype
 

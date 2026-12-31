@@ -1,0 +1,85 @@
+import { nonce } from '@keewebx/crypto';
+import type { MeshFillApproval } from './approval-types';
+import { values } from './protocol';
+import { checkBinding, maxMatches, QueryError, queryProtocol, readMetadata, readQueryMessage, requireQuery,
+    type FillResult, type MatchMetadata, type QueryBinding, type QueryMatches, type QueryRequest,
+    type SelectRequest } from './query-contract';
+
+export type QueryApproval = MeshFillApproval;
+
+export interface QueryCandidate {
+    readonly metadata: MatchMetadata;
+    /** Approve this exact entry and revision locally. Never accept approval from the browser. */
+    approve(request: SelectRequest, signal: AbortSignal): Promise<QueryApproval | null>;
+}
+
+export interface QueryProviderAdapter extends QueryBinding {
+    /** Filter by live vault access and site before returning any metadata. */
+    find(request: QueryRequest, signal: AbortSignal): Promise<readonly QueryCandidate[]>;
+}
+
+interface Pending {
+    queryId: string;
+    choices: Map<string, { candidate: QueryCandidate; metadata: MatchMetadata }>;
+}
+
+/** One authenticated browser, origin and session. The host aborts the session on expiry or revocation. */
+export class ConnectQueryProvider {
+    readonly protocols = Object.freeze([queryProtocol]);
+    private readonly origin: string;
+    private pending?: Pending;
+    private busy = false;
+
+    constructor(private readonly adapter: QueryProviderAdapter) {
+        this.origin = adapter.origin;
+        adapter.signal.addEventListener('abort', () => { this.pending = undefined; }, { once: true });
+    }
+
+    async handle(input: unknown): Promise<QueryMatches | FillResult> {
+        requireQuery(!this.busy, 'busy');
+        this.busy = true;
+        const pending = this.pending;
+        // Consume the entire previous choice set before awaiting approval, including on denial.
+        this.pending = undefined;
+        try {
+            const request = readQueryMessage(input);
+            requireQuery(request.kind === 'query' || request.kind === 'select');
+            requireQuery(request.origin === this.origin, 'forbidden');
+            checkBinding(this.adapter, this.origin);
+            if (request.kind === 'query') {
+                const candidates = await this.adapter.find(Object.freeze(request), this.adapter.signal);
+                return this.matches(request, candidates);
+            }
+            requireQuery(pending && pending.queryId === request.queryId, 'stale');
+            const choice = pending.choices.get(request.matchToken);
+            requireQuery(choice, 'stale');
+            const approval = await choice.candidate.approve(Object.freeze(request), this.adapter.signal);
+            checkBinding(this.adapter, this.origin);
+            const { protocol, queryId, origin, requestId } = request;
+            const base = { protocol, queryId, origin, requestId };
+            if (approval === null) return { ...base, kind: 'denied' };
+            requireQuery(approval.current() === true, 'stale');
+            const fields = values(approval.read());
+            requireQuery(approval.current() === true && fields.username === choice.metadata.username, 'stale');
+            checkBinding(this.adapter, this.origin);
+            return { ...base, kind: 'result', fields };
+        } catch (error) {
+            if (this.adapter.signal.aborted) throw new QueryError('cancelled');
+            throw error instanceof QueryError ? error : new QueryError('unavailable');
+        } finally { this.busy = false; }
+    }
+
+    private matches(request: QueryRequest, candidates: readonly QueryCandidate[]): QueryMatches {
+        requireQuery(Array.isArray(candidates) && candidates.length <= maxMatches);
+        const choices: Pending['choices'] = new Map();
+        const matches = candidates.map(candidate => {
+            const metadata = readMetadata(candidate.metadata);
+            const matchToken = nonce();
+            choices.set(matchToken, { candidate, metadata });
+            return { ...metadata, matchToken };
+        });
+        checkBinding(this.adapter, this.origin);
+        this.pending = { queryId: request.queryId, choices };
+        return { ...request, kind: 'matches', matches };
+    }
+}
