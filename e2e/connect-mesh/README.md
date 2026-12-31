@@ -11,7 +11,8 @@ For the [hosted Beta demo](../../scripts/connect-beta), enable **Autofill via Me
 in Connect. This switch is off by default. On the demo, choose **Show QR code**.
 The network owner scans it under **Mesh → Devices → Add device → Scan QR code**.
 Verify the autofill-only role, site and codes. Pairing alone grants no vault access.
-The vault owner separately checks that browser in the vault’s **Allow autofill requests** settings. Every fill
+The vault owner opens **Mesh → Vaults**, selects the vault name or gear if
+collapsed, and checks the browser under **Allow Autofill**. Every fill
 requires fresh approval on an unlocked, authorized device. Direct requests do not
 need Headless. Use only the synthetic demo entry and separate test profiles.
 

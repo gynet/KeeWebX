@@ -48,9 +48,10 @@ App device. If no authorized device is available, unlock one and try again.
      **Manage autofill access** for that browser and select the open vault.
      This view lists open, saved vaults on that device. For received copies
      it shows availability and leaves permission changes to the original owner.
-   - Alternatively, go to **Mesh → Vaults → Open vaults**. Under
-     **Allow Autofill** for the test vault, check the browser with
-     the matching suffix.
+   - Alternatively, open **Mesh → Vaults**. If the test vault is collapsed,
+     select its name or gear. Under **Allow Autofill**, check the browser
+     with the matching suffix. Leave **Share with linked devices** off
+     unless you also want two-way vault sync with those devices.
 7. Leave both fields empty and choose **Find logins**. Compare the username,
    entry title, vault and approval device. Select the account to request a fill.
    To choose another copy of the same version, expand **Other approval devices**.

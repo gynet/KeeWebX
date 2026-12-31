@@ -66,7 +66,7 @@ export function useAutofillHost({ model, mesh, open }: Surface) {
 
 const live = (event: Event) => event.isTrusted && !document.hidden && document.hasFocus();
 function TestUrl() {
-    return <small class="connect-test-url">{t('For this Beta, set one test entry’s URL to this exact address, including the path.')}
+    return <small class="connect-test-url">{t('For this Beta, set each test entry’s URL to this exact address, including the path.')}
         <span dir="ltr">{betaDemo}</span>
     </small>;
 }
@@ -258,6 +258,8 @@ export function AutofillPanel(props: Surface & AutofillPanelProps) {
 }
 
 function VaultPanel(props: Surface & AutofillPanelProps) {
-    const { host } = useAutofillHost(props);
-    return host && props.file ? <Permissions file={props.file} host={host} model={props.model} readOnly={props.readOnly} /> : null;
+    const { host, unavailable } = useAutofillHost(props);
+    if (unavailable) return <small role="status">{t('Autofill')} · {t('Could not check access')}</small>;
+    return host && props.file ? <Permissions file={props.file} host={host} model={props.model}
+        readOnly={props.readOnly} compact={props.compact} /> : null;
 }

@@ -7,7 +7,7 @@ import { activateVaultUtility, backFromSyncPanel, openVaultReceipts, vaultSummar
 
 test.use({ serviceWorkers: 'block' });
 
-test('receipt shortcuts open only the selected vault and return to its summary', async ({ page, context }) => {
+test('receipt shortcuts open only the selected vault and return to its summary', async ({ page, context, hasTouch }, info) => {
     await simulateOffline(page);
     const { enabled, password } = await openSettings(page);
     await enabled.check();
@@ -78,4 +78,57 @@ test('receipt shortcuts open only the selected vault and return to its summary',
     // A normal launch must not remember the last vault shortcut.
     await activateVaultUtility(page, 'Mesh');
     await expect(mesh.getByRole('tabpanel', { name: 'Devices', exact: true })).toBeVisible();
+    await mesh.getByRole('tab', { name: 'Vaults', exact: true }).click();
+    const first = tasks.getByRole('button', { name: 'Vault settings' });
+    const second = family.getByRole('button', { name: 'Vault settings' });
+    await expect(first).toHaveAccessibleDescription(/^Tasks\b/);
+    await expect(second).toHaveAccessibleDescription(/^Family\b/);
+    for (const row of [first, second]) {
+        await expect(row).toHaveAttribute('aria-expanded', 'false');
+        const gear = row.locator('.mesh-vault-action');
+        await expect(gear).toBeVisible();
+        const bounds = (await row.boundingBox())!, icon = (await gear.boundingBox())!;
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+        expect(icon.width).toBeLessThanOrEqual(32);
+        expect(Math.abs(icon.x + icon.width - bounds.x - bounds.width)).toBeLessThan(2);
+        expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
+    await expect(tasks.locator('.vault-sharing')).toBeHidden();
+    await expect(family.locator('.vault-sharing')).toBeHidden();
+    await info.attach('two-vaults', { body: await page.screenshot(), contentType: 'image/png' });
+    if (hasTouch) await second.locator('.mesh-vault-action').tap();
+    else await second.press('Enter');
+    await expect(second).toHaveAttribute('aria-expanded', 'true');
+    await expect(first).toHaveAttribute('aria-expanded', 'false');
+    const share = family.getByRole('checkbox', { name: 'Share Family with linked devices' });
+    const hint = family.getByRole('button', { name: 'About sharing Family with linked devices' });
+    const tooltip = family.getByRole('tooltip');
+    await expect(share).toHaveAccessibleDescription(/linked devices edit this vault/);
+    await expect(share).not.toBeChecked();
+    await expect(tooltip).toBeHidden();
+    await info.attach('linked-access', { body: await page.screenshot(), contentType: 'image/png' });
+    if (hasTouch) await hint.tap();
+    else await hint.hover();
+    await expect(tooltip).toContainText('Share only with devices you trust.');
+    await expect(hint).toHaveAccessibleDescription(/linked devices edit this vault/);
+    if (hasTouch) await hint.tap();
+    else {
+        await page.mouse.move(1, 1);
+        await expect(tooltip).toBeHidden();
+        await second.focus();
+        await page.keyboard.press('Tab');
+        await expect(hint).toBeFocused();
+        await expect(tooltip).toBeVisible();
+        await page.keyboard.press('Escape');
+    }
+    await expect(tooltip).toBeHidden();
+    await expect(share).not.toBeChecked();
+    await expect(first).toHaveAttribute('aria-expanded', 'false');
+    await expect(second).toHaveAttribute('aria-expanded', 'true');
+    await first.click();
+    await expect(first).toHaveAttribute('aria-expanded', 'true');
+    await expect(second).toHaveAttribute('aria-expanded', 'true');
+    await second.click();
+    await expect(second).toHaveAttribute('aria-expanded', 'false');
+    await expect(first).toHaveAttribute('aria-expanded', 'true');
 });

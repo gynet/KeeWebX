@@ -9,6 +9,7 @@ import type { FileModel } from 'models/file-model';
 mock.module('app/i18n', () => ({ t: (text: string, ...args: string[]) =>
     args.reduce((label, value) => label.replace('{}', value), text) }));
 mock.module('app/vault-location', () => ({ vaultDisplayName: (_: AppModel, file: FileModel) => file.name }));
+mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 const { Permissions, VaultSummary } = await import('../app/mesh/vault-permissions');
 
 const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -57,7 +58,10 @@ function fixture() {
     const host = { clients: [client], signal: stop.signal, permission, allows, grant } as unknown as AutofillHost;
     const props = { client, host, model, vaults: [{ file, owned: true }] };
     const click = (trusted: boolean) => act(async () => {
-        root.getElementsByTagName('button')[0].dispatchEvent({ type: 'click', isTrusted: trusted } as Event);
+        const renew = Array.from(root.getElementsByTagName('button')).find(button =>
+            button.textContent === 'Allow account suggestions');
+        if (!renew) throw new Error('Missing renewal action');
+        renew.dispatchEvent({ type: 'click', isTrusted: trusted } as Event);
     });
     return { file, client, host, model, props, permission, allows, grant, click, stop };
 }
@@ -82,10 +86,40 @@ test('the Vaults view shows the restricted suffix and stops a stale renewal', as
     await act(() => render(h(Permissions, { model, host, file }), root));
     await act(() => Bun.sleep(0));
     expect(root.textContent).toContain('Allow Autofill');
+    const hint = root.getElementsByTagName('small')[0];
+    expect(hint.hasAttribute('hidden')).toBe(true);
+    expect(hint.textContent).toContain('Each fill requires approval.');
+    expect(root.getElementsByTagName('fieldset')[0].getAttribute('aria-describedby')).toBe(hint.getAttribute('id'));
     expect(root.textContent).toContain('Connect browser · 0123456789');
     expect(root.textContent).not.toContain('private-prefix');
     stop.abort();
     await click(true);
+    expect(grant).not.toHaveBeenCalled();
+});
+
+test('collapsed vaults summarize only verified browser access without exposing controls or client IDs', async () => {
+    const { host, model, file, client, permission, grant, allows } = fixture();
+    const pair = { ...host, clients: [client, { ...client, admission: 'two' }] };
+    permission.mockResolvedValueOnce('connect.lookup.v1').mockResolvedValueOnce(undefined);
+    const show = async (source: AutofillHost, readOnly = false) => {
+        await act(() => render(h(Permissions, { model, file, host: source, compact: true, readOnly }), root));
+        await act(() => Bun.sleep(0));
+        expect(root.getElementsByTagName('input')).toHaveLength(0);
+        expect(root.getElementsByTagName('button')).toHaveLength(0);
+        expect(root.textContent).not.toContain('0123456789');
+    };
+    await show(pair);
+    expect(root.textContent).toBe('Autofill · 1 of 2 browsers');
+    await show(host);
+    expect(root.textContent).toBe('Autofill · Fill only');
+    permission.mockRejectedValueOnce(Error('offline'));
+    await show(pair);
+    expect(root.textContent).toContain('Could not check access');
+    await show(host, true);
+    expect(root.textContent).toBe('Autofill on this device · Available here');
+    expect(allows).toHaveBeenCalledWith(file, client.admission, 'inspect');
+    await show({ ...host, clients: [] });
+    expect(root.textContent).toBe('');
     expect(grant).not.toHaveBeenCalled();
 });
 

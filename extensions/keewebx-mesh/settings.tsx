@@ -74,7 +74,7 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
     const [section, setSection] = useState<VaultProps['initialSection']>(initialSection ?? (defaultOpen ? 'sharing' : undefined));
     const expanded = section !== undefined;
     const heading = useRef<HTMLHeadingElement>(null);
-    const subtitleId = useId();
+    const descriptionId = useId();
     const history = useRef<HTMLElement>(null);
     const focusPending = useRef(!!initialSection);
     const sync = runtime(model);
@@ -152,30 +152,34 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
     const { total, confirmedBackups, members } = report.deviceProgress;
     const backupConfirmed = !report.received && !report.review && report.nodes.length > 0 && confirmedBackups === report.nodes.length;
     const mixed = total > 0 && (report.nodes.length > 0 || members.length > 0 || selected.some(peer => peer.editor));
+    const summary = !expanded && sharing && sharing.names.length > 1 && !report.received ?
+        t('{} · {} devices', report.direction, String(sharing.names.length)) : report.description;
     const subtitle = report.received ? t('Original owner · {}', owner) :
         backupConfirmed && !mixed ? t('Backup confirmed for this version') :
-            report.description || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');
-    return <section class="kx-card device-sync__vault" aria-label={label}
+            summary || (report.current && sharing && !selected.length && !report.hasStorage ? t('Not shared') : '');
+    return <section class="kx-card device-sync__vault" aria-label={label} data-compact={!expanded || undefined}
         data-share={report.direction ? report.received ? 'in' : 'out' : undefined}>
         <h3 ref={heading} tabIndex={-1} aria-label={label}>
-            <button class="mesh-vault-toggle" type="button" aria-label={t('Vault settings')} aria-expanded={expanded}
-                aria-describedby={subtitle ? subtitleId : undefined}
+            <button class="mesh-vault-toggle" type="button" aria-label={t('Vault settings')} title={t('Vault settings')}
+                aria-expanded={expanded}
+                aria-describedby={descriptionId}
                 onClick={() => setSection(expanded ? undefined : 'sharing')}>
                 <IconTile name="database" size={20} />
-                <span>{label}
-                    {subtitle && <small id={subtitleId} class={report.received ? 'vault-owner' : 'mesh-vault-state'}
+                <span id={descriptionId} class="mesh-vault-label">{label}
+                    {subtitle && <small class={report.received ? 'vault-owner' : 'mesh-vault-state'}
                         data-confirmed={(!mixed && backupConfirmed) || undefined}>{subtitle}</small>}
+                    {!expanded && (report.review || report.confirmations) && <small>
+                        {report.review ? t('Mesh · Review changes') : report.confirmations}
+                    </small>}
                 </span>
-                <span class="mesh-vault-action">
+                <span class="mesh-vault-action" aria-hidden="true">
                     <Icon name="gear" size={18} />
-                    {t('Vault settings')}
-                    <Icon name="chevron" size={18} />
                 </span>
             </button>
         </h3>
         {sync.config.enabled && sharing && <VaultSharing model={model} file={file} listings={listings}
-            list={list} sharing={sharing} offline={offline} />}
-        {sync.config.enabled && autofill?.({ file, readOnly: !!report.received || !ownsVault(model, file) })}
+            list={list} sharing={sharing} offline={offline} compact={!expanded} />}
+        {sync.config.enabled && autofill?.({ file, readOnly: !!report.received || !ownsVault(model, file), compact: !expanded })}
         {expanded && <>
             {here && <small class="muted">{t('Already here. Manage sync below.')}</small>}
             {!report.received && <small class="vault-owner">{t('Original owner · {}', owner)}</small>}

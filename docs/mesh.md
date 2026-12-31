@@ -41,7 +41,7 @@ The owner can also **Dissolve network**. Other members can **Leave network**. Le
 On the Beta build, enable **Connect → Autofill via Mesh**. Follow the [Firefox setup guide](../scripts/connect-beta) and use [the test page](https://beta.keewebx.app/connect/demo.html) with synthetic credentials only. The page can read filled values.
 
 1. The network owner opens **Mesh → Devices → Add device**. Show the QR code on either the Firefox demo or the owner’s device and scan it with the other. Verify the autofill-only role and the exact site. Compare the codes and confirm on both devices.
-2. The vault owner opens **Mesh → Vaults**, expands a saved vault and checks the browser under **Allow autofill requests**. Match the browser’s key suffix with the one on the test page.
+2. The vault owner opens **Mesh → Vaults**. If the saved vault is collapsed, select its name or gear. Under **Allow Autofill**, match the browser’s key suffix with the one on the test page and check that browser. The info icon explains which account details the browser can see before approval. **Share with linked devices** controls two-way vault sync separately.
 3. For each request, review the site and account on an unlocked, authorized device. Choose **Allow once** or cancel. After permission updates arrive, an authorized member can approve while the owner is offline. Direct autofill works without Headless.
 
 This browser can request one login. It cannot receive the vault, its history or its backups. To withdraw permission, uncheck the browser in that vault. To remove it from the network, use **Mesh → Devices**. Offline members apply the change when it reaches them.

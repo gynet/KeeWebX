@@ -587,7 +587,9 @@ for (const touch of [false, true]) {
             await visitApp(p);
             await configure(p, 'Phone', true);
             await selectMeshTab(p, 'Devices');
+            await meshSetup(p).join.click();
             await expect(p.getByText(/Adding a device does not share any vaults/)).toBeVisible();
+            await button(p, 'Cancel').click();
             await selectMeshTab(p, 'Settings');
             const group = p.getByRole('group', { name: 'Connection mode for this tab' });
             const custom = group.getByRole('radio', { name: 'Custom TURN' });
@@ -1684,6 +1686,7 @@ test('Mesh and a linked file are exclusive per vault without losing the pairing'
         await expect(a.getByText('Unlink this file to use Mesh. Your browser copy and the file on disk are kept.')).toBeVisible();
         await expect(checkbox(a, 'Travel')).toHaveCount(0);
         await expect(shareAll(a)).toHaveCount(0);
+        await expandVaultDetails(a, 'Work');
         await expect(shareAll(a, 'Work')).toBeVisible();
         await expandDeviceOptions(a, 'Phone');
         await expect(button(a, 'Remove device')).toBeVisible();
@@ -2054,7 +2057,7 @@ test('renaming a shared vault updates both the pending offer and the saved recip
         await expect(recipient.locator('.device-sync__vault h3')).toHaveAccessibleName('Atlas');
         const details = recipient.locator('.device-sync__vault h3 button');
         await expect(details.getByText(/^Atlas/)).toBeVisible();
-        await expect(details).toHaveAccessibleDescription(/^Original owner · /);
+        await expect(details).toHaveAccessibleDescription(/^Atlas Original owner · /);
         await expect(recipient.locator('.vault-offer')).toHaveCount(0);
         await backFromSyncPanel(recipient);
         await activateVaultUtility(recipient, 'Lock');

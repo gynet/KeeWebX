@@ -26,6 +26,7 @@ mock.module('app/vault-sync-host', () => ({ vaultRoot: (file: FileModel) => file
 mock.module('app/vault-location', () => ({ vaultDisplayName: () => 'Work' }));
 mock.module('comp/app/session-access', () => ({ getSessionAccess: mock() }));
 mock.module('ui-kit/components', () => ({ IconTile: () => null }));
+mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 mock.module('../member-presence', () => ({ deviceName: (device: Device) => device.name }));
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text)
@@ -211,6 +212,21 @@ test('a rejected scope change never replaces the saved mode', async () => {
     expect(checkbox(backupLabel).checked).toBe(true);
     await select('none');
     expect(allowCopies.mock.calls).toEqual([[file, [phone], true, []], [file, [], true, [node]]]);
+});
+
+test('linked help starts collapsed, but current partial access is always visible', async () => {
+    const laptop = { key: 'one', name: 'Laptop', secret: 'one' };
+    const tablet = { key: 'two', name: 'Tablet', secret: 'two' };
+    const list = [laptop, tablet];
+    await show([], list);
+    const hint = root.getElementsByTagName('small')[0];
+    expect(hint.hasAttribute('hidden')).toBe(true);
+    expect(root.getElementsByTagName('button')[0].getAttribute('aria-controls')).toBe(hint.getAttribute('id'));
+    expect(checkbox('Share Work with linked devices').getAttribute('aria-describedby')).toBe(hint.getAttribute('id'));
+    await show([tablet], list);
+    expect(description(checkbox('Share Work with linked devices'))).toBe('Current access · Tablet');
+    expect(Array.from(root.getElementsByTagName('small')).every(el => !el.hasAttribute('hidden'))).toBe(true);
+    expect(allowCopies).not.toHaveBeenCalled();
 });
 
 test('linked browsers and individual backup choices stay separate from roster members', async () => {

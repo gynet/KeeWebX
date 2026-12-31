@@ -834,17 +834,20 @@ for (const width of [320, 1280]) {
         await expect(tasks).toBeVisible();
         const details = tasks.getByRole('button', { name: 'Vault settings', exact: true });
         await expect(details).toHaveAttribute('aria-expanded', 'true');
-        await expect(details).toHaveAccessibleDescription('Not shared');
-        const action = details.getByText('Vault settings', { exact: true });
+        await expect(details).toHaveAccessibleDescription('Tasks Not shared');
+        await expect(details).toHaveAttribute('title', 'Vault settings');
+        const action = details.locator('.mesh-vault-action');
         await expect(action).toBeVisible();
-        await expect(action).toHaveCSS('border-top-style', 'solid');
-        expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await expect(action.locator('svg')).toHaveCount(1);
+        expect((await details.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await action.boundingBox())!.height).toBeLessThanOrEqual(32);
         await action.click();
         await expect(details).toHaveAttribute('aria-expanded', 'false');
         await expect(action).toBeVisible();
         if (width === 320) {
             const box = (await action.boundingBox())!;
-            expect(box.width).toBeGreaterThan(180);
+            expect(box.width).toBeLessThanOrEqual(32);
+            expect(box.x).toBeGreaterThan(width / 2);
             expect(box.x + box.width).toBeLessThanOrEqual(width);
         }
         await details.getByText(/^Tasks/).click();

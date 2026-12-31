@@ -60,6 +60,8 @@ export interface AutofillPanelProps {
     registerPairing?(action: BrowserPairAction | undefined): void;
     file?: FileModel;
     readOnly?: boolean;
+    /** In a collapsed vault row, show access status without any editing controls. */
+    compact?: boolean;
     /** Display hints for the browser view. The host rechecks ownership on every change. */
     vaults?: readonly { file: FileModel; owned: boolean }[];
     /** Presentation only. No client keys or sync membership cross this boundary. */

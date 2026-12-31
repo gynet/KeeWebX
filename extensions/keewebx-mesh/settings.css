@@ -315,45 +315,44 @@
     padding: var(--mesh-inset);
 }
 .device-sync__vault h3 { font-size: var(--kx-font-md); }
+.device-sync .device-sync__vault[data-compact] {
+    position: relative;
+    gap: 0;
+    padding-block: var(--kx-space-3);
+}
+.device-sync__vault[data-compact] > small { padding-inline-start: calc(40px + var(--kx-space-3)); }
+/* Only the disclosure is interactive while closed. Include the summary in its hit area. */
+.device-sync__vault[data-compact] .mesh-vault-toggle::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
 .device-sync button.mesh-vault-toggle {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--kx-space-3);
     width: 100%;
-    min-height: var(--kx-hit);
+    min-height: max(44px, var(--kx-hit));
     padding: 0;
     border: 0;
     background: transparent;
     text-align: start;
 }
+.mesh-vault-label { min-width: 0; overflow-wrap: anywhere; }
 .mesh-vault-toggle small { display: block; color: var(--kx-muted); font-weight: normal; }
 .mesh-vault-toggle .mesh-vault-state[data-confirmed] { color: var(--kx-ok); }
 .mesh-vault-action {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--kx-space-2);
-    min-height: var(--kx-hit);
-    box-sizing: border-box;
-    padding: var(--kx-space-2) var(--kx-space-3);
-    border: 1px solid var(--kx-acc);
-    border-radius: var(--kx-radius-control);
-    background: var(--kx-acc);
-    color: var(--kx-acc-text);
-    font-size: var(--kx-font-ui);
-    font-weight: var(--kx-weight-title);
-    text-align: center;
-}
-.mesh-vault-action > svg { flex: none; }
-.mesh-vault-toggle[aria-expanded=true] .mesh-vault-action {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
     color: var(--kx-link, var(--kx-acc));
     background: var(--kx-soft);
 }
-.mesh-vault-toggle[aria-expanded=true] .mesh-vault-action > svg:last-child { transform: rotate(180deg); }
-@container (max-width: 460px) {
-    .device-sync button.mesh-vault-toggle { grid-template-columns: auto minmax(0, 1fr); }
-    .mesh-vault-action { grid-column: 1 / -1; }
+.mesh-vault-toggle[aria-expanded=true] .mesh-vault-action {
+    box-shadow: inset 0 0 0 1px currentColor;
 }
 .settings .device-sync .device-sync__vault .cardlist__row {
     padding: var(--kx-space-1) 0;
@@ -556,22 +555,24 @@
     gap: var(--kx-space-1);
     line-height: var(--kx-leading);
 }
-.device-sync__encryption {
+.kx-inline-help {
     display: grid;
-    grid-template-columns: minmax(0, max-content) var(--kx-hit);
+    grid-template-columns: minmax(0, max-content) max(44px, var(--kx-hit)) 1fr;
     align-items: center;
 }
-.device-sync__encryption button.link {
+.device-sync .kx-inline-help button.link {
     display: grid;
     place-items: center;
-    width: var(--kx-hit);
+    width: 100%;
+    min-height: max(44px, var(--kx-hit));
     padding: 0;
 }
-.device-sync__encryption [role=tooltip] {
+.kx-inline-help [role=tooltip] {
     grid-column: 1 / -1;
     border-inline-start: 2px solid var(--kx-line);
     padding-inline-start: 10px;
     color: var(--kx-muted);
+    font-weight: normal;
 }
 .device-sync__turn-fields [role=alert] { color: var(--kx-error); }
 .device-sync__turn-status { justify-content: space-between; font-variant-numeric: tabular-nums; }

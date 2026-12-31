@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { InlineHelp } from 'ui-kit/inline-help';
 import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink, AutofillPanelProps } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
@@ -57,6 +58,28 @@ function VaultStatus(pair: Pair) {
     </span>;
 }
 
+// A failed read is not evidence of zero grants. A received copy can only
+// report local availability, never the owner's full access list.
+function BrowserSummary({ host, file, owned, model }: Omit<Pair, 'client'>) {
+    const [label, setLabel] = useState<string>();
+    useEffect(() => {
+        let active = true;
+        setLabel(undefined);
+        void Promise.all(host.clients.map(client => inspect({ host, file, client, owned, model })))
+            .then(values => {
+                const count = values.filter(value => value === 'fill' || value === 'connect.lookup.v1' || value === 'available').length;
+                return values.length === 1 ? status(values[0]) :
+                    t('{} of {} browsers', String(count), String(values.length));
+            }).catch(() => t('Could not check access')).then(value => {
+                if (active && !host.signal.aborted) setLabel(value);
+            });
+        return () => { active = false; };
+    }, [host, file, file.editSeq, file.dirty, owned, model]);
+    return <small class="muted" role="status">
+        {owned ? t('Autofill') : t('Autofill on this device')} · {label ?? t('Checking…')}
+    </small>;
+}
+
 const unlock = () => t('Unlock a vault saved in this browser to check access. The built-in demo vault cannot provide logins.');
 
 export function VaultSummary({ model, host, client, vaults = [] }: AccessProps & Pick<AutofillPanelProps, 'vaults'> & {
@@ -109,11 +132,12 @@ function Grant(props: Pair & {
 }
 
 // One permission, editable from either end of the browser ↔ vault relationship.
-export function Permissions({ model, host, file, client, readOnly, vaults = [] }: AccessProps & AutofillPanelProps & {
+export function Permissions({ model, host, file, client, readOnly, compact, vaults = [] }: AccessProps & AutofillPanelProps & {
     client?: AutofillLink;
 }) {
     const [error, fail] = useState(false);
     const [busy, setBusy] = useState(false);
+    const hint = useId();
     const panel = useRef<HTMLFieldSetElement>(null);
     useLayoutEffect(() => {
         if (client && panel.current?.getClientRects().length) panel.current.scrollIntoView({ block: 'nearest' });
@@ -125,13 +149,21 @@ export function Permissions({ model, host, file, client, readOnly, vaults = [] }
         void host.grant(file, client.admission, allow, 'connect.lookup.v1')
             .catch(() => fail(true)).finally(() => setBusy(false));
     }
+    if (file && compact) {
+        if (error) return <small role="alert">{t('Could not change access. Save the database and try again.')}</small>;
+        if (busy) return <small role="status">{t('Saving…')}</small>;
+        return <BrowserSummary model={model} host={host} file={file} owned={!readOnly} />;
+    }
     const common = { model, host, change, busy };
-    return <fieldset ref={panel} class="autofill-permissions">
-        <legend>{readOnly ? t('Autofill access') : t('Allow Autofill')}</legend>
-        {!readOnly && <small>
-            {t('Authorizing a vault lets this browser see matching usernames, entry titles and vault names for the paired site before approval.')}{' '}
-            {t('Each fill requires approval. Browsers cannot sync or back up this database.')}
-        </small>}
+    const title = readOnly ? t('Autofill access') : t('Allow Autofill');
+    const description = t('Authorizing a vault lets this browser see matching usernames, entry titles and vault names for the paired site before approval.') +
+        ' ' + t('Each fill requires approval. Browsers cannot sync or back up this database.');
+    return <fieldset ref={panel} class="autofill-permissions" aria-label={title}
+        aria-describedby={readOnly ? undefined : hint}>
+        <legend>{file && !readOnly ?
+            <InlineHelp id={hint} label={t('About autofill for {}', vaultDisplayName(model, file))}
+                description={description}>{title}</InlineHelp> : title}</legend>
+        {!file && !readOnly && <small id={hint}>{description}</small>}
         {file && host.clients.map(link => <Grant key={link.admission} {...common} file={file}
             owned={!readOnly} client={link} byVault={false} />)}
         {client && !vaults.length && <p>{unlock()}</p>}

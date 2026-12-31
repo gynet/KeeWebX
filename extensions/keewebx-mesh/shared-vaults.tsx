@@ -13,6 +13,7 @@ import type { CatalogSession } from './peer-catalogs';
 import { getSessionAccess } from 'comp/app/session-access';
 import { t } from 'app/i18n';
 import { IconTile } from 'ui-kit/components';
+import { InlineHelp } from 'ui-kit/inline-help';
 import { vaultDisplayName } from 'app/vault-location';
 import { canAccessDevices, clean, eligible, ownsVault } from './host';
 import { runtime } from './runtime';
@@ -144,8 +145,9 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     return null;
 }
 
-export function VaultSharing({ model, file, list, listings, offline, sharing }: {
+export function VaultSharing({ model, file, list, listings, offline, sharing, compact }: {
     model: AppModel; file: FileModel; list: Device[]; listings: Listings; offline: boolean;
+    compact?: boolean;
     sharing: NonNullable<ReturnType<typeof useVaultReport>['sharing']>;
 }) {
     const [busy, setBusy] = useState(false);
@@ -153,6 +155,10 @@ export function VaultSharing({ model, file, list, listings, offline, sharing }: 
     const historyHint = useId();
     const sharingHint = useId();
     if (!ownsVault(model, file)) return null;
+    if (compact) {
+        if (error) return <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>;
+        return busy ? <small role="status">{t('Saving…')}</small> : null;
+    }
     // Only the owner's local copy can be offered. Existing permissions can
     // always be withdrawn, even if a new offer would now be ambiguous.
     const available = list.filter(device => {
@@ -195,11 +201,12 @@ export function VaultSharing({ model, file, list, listings, offline, sharing }: 
         const all = !pending.length;
         const partial = !all && !!selected.length;
         const hint = sharingHint + '-' + slot;
-        return <Fragment key={key}>
+        const linkedChoice = key === 'linked' && !partial;
+        const control = (
             <label class="cardlist__row">
                 <span>{title}
                     {partial && <small class="muted">{t('Partially shared')}</small>}
-                    <small class="muted" id={hint}>{partial ? partialAccess(selected) : description}</small>
+                    {!linkedChoice && <small class="muted" id={hint}>{partial ? partialAccess(selected) : description}</small>}
                 </span>
                 <input type="checkbox" aria-label={label} aria-describedby={hint}
                     checked={all} ref={input => { if (input) input.indeterminate = partial; }}
@@ -210,6 +217,10 @@ export function VaultSharing({ model, file, list, listings, offline, sharing }: 
                         void change(all ? selected : pending, !all);
                     }} />
             </label>
+        );
+        return <Fragment key={key}>
+            {linkedChoice ? <InlineHelp id={hint} label={t('About sharing {} with linked devices', name)}
+                description={description}>{control}</InlineHelp> : control}
             {partial && <button type="button" class="link" disabled={busy}
                 onClick={() => void change(selected, false)}>{t('Stop sharing')}</button>}
         </Fragment>;
