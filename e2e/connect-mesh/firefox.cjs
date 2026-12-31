@@ -110,15 +110,85 @@ async function main() {
         `);
         let app, initialStorage;
         const click = async id => (await find('#' + id)).click();
-        async function enroll(delegated = false) {
+        async function captureQr(id) {
+            const qr = await find('img#' + id);
+            await driver.wait(until.elementIsVisible(qr), 6000);
+            await driver.wait(() => driver.executeScript(`
+                const img = arguments[0];
+                return img.src.startsWith('data:image/') && img.complete && img.naturalWidth > 0;
+            `, qr), 6000);
+            // The driver transfers only the displayed pixels in both directions.
+            await driver.executeScript('arguments[0].scrollIntoView({ block: "center" })', qr);
+            return qr.takeScreenshot();
+        }
+        async function scanBrowserQr(clientTab) {
+            await click('show-qr');
+            const png = await captureQr('browser-qr');
+            await switchTo(app);
+            await driver.executeScript(`
+                const pixels = Uint8Array.from(atob(arguments[0]), c => c.charCodeAt(0));
+                const upload = new DataTransfer();
+                upload.items.add(new File([pixels], 'browser.png', { type: 'image/png' }));
+                document.querySelector('#image').files = upload.files;
+            `, png);
+            await click('scan');
+            await expectStatus('output', 'Compare both codes');
+            await switchTo(clientTab);
+        }
+        async function scanOwnerQr(png) {
+            // Only the camera source is simulated. The page plays a real video
+            // stream and decodes the screenshot with its own QR scanner.
+            await driver.executeScript(`
+                const image = new Image();
+                image.src = 'data:image/png;base64,' + arguments[0];
+                const tracks = window.testCameraTracks = [];
+                window.testCameraRequests = 0;
+                Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+                    async value({ video, audio }) {
+                        if (!video || audio !== false) throw Error('Video only');
+                        if (++window.testCameraRequests === 1) return new Promise(() => {});
+                        await image.decode();
+                        const canvas = document.createElement('canvas');
+                        canvas.width = canvas.height = 640;
+                        const ctx = canvas.getContext('2d');
+                        ctx.fillStyle = 'white';
+                        ctx.fillRect(0, 0, 640, 640);
+                        const stream = canvas.captureStream(10);
+                        const [track] = stream.getVideoTracks();
+                        tracks.push(track);
+                        const frame = () => {
+                            if (track.readyState === 'ended') return;
+                            ctx.drawImage(image, (640 - image.width) / 2, (640 - image.height) / 2);
+                            setTimeout(frame, 100);
+                        };
+                        frame();
+                        return stream;
+                    }
+                });
+            `, png);
+            // Cancel must restore pairing even if the permission prompt never resolves.
+            await click('scan-qr');
+            await driver.wait(() => driver.executeScript('return window.testCameraRequests === 1'), 3000);
+            await click('cancel-scan');
+            await driver.wait(until.elementIsVisible(await find('#show-qr')), 3000);
+            assert(await driver.executeScript("return document.querySelector('#camera').hidden && !window.testCameraTracks.length"));
+            await click('scan-qr');
+        }
+        async function enroll({ delegated = false, mode = 'paste' } = {}) {
             await switchTo(app);
             await expectStatus('output', 'Vault unlocked');
             assert.equal(await (await find('#site')).getText(), login);
-            await click('invite');
-            const invitation = await find('textarea');
-            await driver.wait(until.elementIsVisible(invitation), 5000);
-            const text = await invitation.getAttribute('value');
-            assert(text.length > 0);
+            let text, png;
+            if (mode === 'Owner QR') {
+                await click('invite');
+                png = await captureQr('owner-qr');
+            } else if (mode === 'paste') {
+                await click('invite');
+                const invitation = await find('textarea');
+                await driver.wait(until.elementIsVisible(invitation), 5000);
+                text = await invitation.getAttribute('value');
+                assert(text.length > 0);
+            }
             const clientTab = await newTab(demo || client + '/join');
             if (demo) {
                 await driver.wait(until.elementIsNotVisible(await find('#missing')), 6000);
@@ -126,9 +196,23 @@ async function main() {
                 assert.deepEqual(initialStorage, { databases: [], local: 0, session: 0 });
             }
             assert.equal(await (await find('#site')).getText(), demo || login);
-            await driver.executeScript('document.querySelector("textarea").value = arguments[0]', text);
-            await click('join');
+            if (mode === 'browser QR') await scanBrowserQr(clientTab);
+            else if (mode === 'Owner QR') await scanOwnerQr(png);
+            else {
+                if (demo) await (await find('#manual summary')).click();
+                await driver.executeScript('document.querySelector("textarea").value = arguments[0]', text);
+                await click('join');
+            }
             await expectStatus('output', 'Compare both codes');
+            if (mode === 'browser QR') assert(await driver.executeScript(`
+                const qr = document.querySelector('#browser-qr');
+                return qr.hidden && !qr.hasAttribute('src');
+            `), 'The browser QR must be cleared before comparison');
+            if (mode === 'Owner QR') assert(await driver.executeScript(`
+                const tracks = window.testCameraTracks;
+                return tracks.length === 1 && tracks[0].readyState === 'ended'
+                    && !document.querySelector('video')?.srcObject;
+            `), 'The camera must be released before comparison');
             const code = await (await find('code')).getText();
             assert(code.length > 0);
             await switchTo(app);
@@ -253,12 +337,12 @@ async function main() {
             const done = arguments[0];
             fetch('/stats').then(res => res.json()).then(done, () => done(null));
         `);
-        async function delegated(choice) {
+        async function delegated(choice, mode = 'paste') {
             app = await newTab(provider + '/delegate');
             await expectStatus('output', 'Vault unlocked');
             const approver = await newTab(member);
             await expectStatus('output', 'Member ready');
-            const join = await enroll(true);
+            const join = await enroll({ delegated: true, mode });
             await switchTo(approver);
             await click('receive');
             await expectStatus('output', 'Waiting for grant');
@@ -358,10 +442,13 @@ async function main() {
                 await driver.close();
             }
             await switchTo(form);
-            console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, offline ? '(owner offline)' : '');
+            console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, mode, offline ? '(owner offline)' : '');
         }
         if (!process.argv.includes('--direct-only')) {
-            for (const choice of ['allow', 'deny', 'revoke']) await delegated(choice);
+            if (demo) await delegated('deny', 'Owner QR');
+            for (const choice of ['allow', 'deny', 'revoke']) {
+                await delegated(choice, demo && choice !== 'deny' ? 'browser QR' : 'paste');
+            }
         }
     } finally {
         try { if (driver) await driver.quit(); } finally { lab.kill(); }

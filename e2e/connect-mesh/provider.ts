@@ -1,6 +1,8 @@
 import { ConnectVaultOwner } from '../../extensions/connect/app/mesh/owner';
+import { readInvitation } from '../../extensions/keewebx-mesh/invitation';
 import { hasMeshMembership } from '../../extensions/keewebx-mesh/store';
 import { openMesh } from './dependency';
+import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import type { ConnectMember } from '../../shared/mesh/src/connect';
 import { leaveDemoNetwork, openOwnerDirectory } from './directory';
 import { button, channel, comparison, confirmFill, invitation, status } from './endpoint';
@@ -39,9 +41,14 @@ async function start() {
         }
     }
 
+    const qr = document.querySelector<HTMLImageElement>('#owner-qr');
     const clearInvitation = () => {
         invitation.hidden = true;
         invitation.value = '';
+        if (qr) {
+            qr.hidden = true;
+            qr.removeAttribute('src');
+        }
     };
     button('lock').onclick = () => {
         member = db = undefined;
@@ -92,21 +99,37 @@ async function start() {
         button('invite').disabled = !!delegation;
         status('Revoked');
     };
-    button('invite').onclick = async event => {
+    const scan = document.querySelector<HTMLButtonElement>('#scan');
+    async function pair(event: MouseEvent) {
         if (!event.isTrusted || button('invite').disabled) return;
         button('invite').disabled = true;
+        if (scan) scan.disabled = true;
         try {
+            let browserRequest: string | undefined;
+            if (scan && event.currentTarget === scan) {
+                const input = document.querySelector<HTMLInputElement>('#image')!;
+                const image = input.files?.[0];
+                input.value = '';
+                if (image?.type !== 'image/png') throw Error('Expected a browser QR screenshot');
+                browserRequest = await readInvitation(image, () => !signal.aborted);
+                if (!browserRequest) throw Error('Unreadable browser QR');
+            }
             member = await owner.invite(__CONNECT_LAB_LOGIN__, {
                 invite(text) {
+                    if (browserRequest) throw Error('Unexpected Owner invitation');
                     invitation.value = text;
                     invitation.hidden = false;
-                    status('Copy the invitation to the Connect client tab');
+                    if (qr) {
+                        qr.src = invitationImage(text);
+                        qr.hidden = false;
+                    }
+                    status(qr ? 'Scan or paste the invitation in Connect' : 'Copy the invitation to the Connect client tab');
                 },
                 confirm(code, cancel) {
                     clearInvitation();
                     return comparison(code, cancel);
                 }
-            }, signal);
+            }, signal, browserRequest);
             if (signal.aborted) return;
             button('revoke').disabled = false;
             if (delegation) {
@@ -117,9 +140,15 @@ async function start() {
             if (!signal.aborted) {
                 status('Pairing ended');
                 button('invite').disabled = false;
+                if (scan) scan.disabled = false;
             }
         } finally { clearInvitation(); }
-    };
+    }
+    if (scan) {
+        scan.onclick = pair;
+        scan.disabled = false;
+    }
+    button('invite').onclick = pair;
     button('invite').disabled = false;
     status('Vault unlocked');
 }

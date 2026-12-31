@@ -39,8 +39,12 @@ const approval = `<section id="approval" hidden><p>Share this username and passw
 const invite = `<output>Opening KDBX</output>
     <p><button id="invite" disabled>Invite client</button><button id="revoke" disabled>Revoke</button></p>
     <textarea aria-label="Invitation" readonly hidden></textarea>${comparison}`;
-const delegation = `${invite}
-    <p>Open Member approval. After pairing, choose Receive grant in both the Member and Connect client tabs.</p>
+const scanner = `<img id="owner-qr" alt="Temporary Owner invitation" hidden>
+    <input type="file" id="image" accept="image/png" aria-label="Browser QR screenshot">
+    <button id="scan" disabled>Scan browser QR</button>`;
+const delegation = () => `${invite}${preview ? scanner : ''}
+    <p>Open Member approval. After pairing, choose Receive grant in
+    ${preview ? 'the Member tab' : 'both the Member and Connect client tabs'}.</p>
     <p>Authorize the Member to approve one login through Headless within two minutes.
     You can then close this tab. To cancel the grant, revoke it here before leaving.</p>
     <button id="delegate" disabled>Authorize once via Headless</button><button id="lock">Lock</button>`;
@@ -61,7 +65,7 @@ const pages = {
 
 function page(host: string, path: string): string {
     const title = path === '/delegate' ? 'Owner delegation' : titles[host];
-    const content = path === '/delegate' ? delegation : path === '/join' ? joinPage : pages[host];
+    const content = path === '/delegate' ? delegation() : path === '/join' ? joinPage : pages[host];
     const scope = host === login ? '' : `<p>Fill one approved login on <b id="site">${url(login)}</b>.
         No database sync or backups.</p>`;
     return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title} · KeeWebX</title>
@@ -96,7 +100,8 @@ const server = Bun.serve<Map<string, Filter>>({
         const response = (body: string, type = 'text/html') => new Response(body, { headers: {
             'Cache-Control': 'no-store', 'Content-Type': type + '; charset=utf-8',
             'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'" +
-                (host === provider || host === member ? " 'wasm-unsafe-eval'" : "") + "; connect-src 'self' wss://" +
+                (host === provider || host === member ? " 'wasm-unsafe-eval'" : "") +
+                (preview && host === provider && path === '/delegate' ? "; img-src blob: data:" : "") + "; connect-src 'self' wss://" +
                 host + ":" + server.port + "; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
         } });
         if (request.method === 'GET') {

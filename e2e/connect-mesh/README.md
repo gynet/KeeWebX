@@ -44,12 +44,18 @@ page and installer in a temporary directory. The lab substitutes local addresses
 in memory, including discovery and STUN, and recalculates the inline script's CSP
 hash. No public endpoint, fixed port or existing Firefox profile is required.
 
-The browser pairs and waits for its grant automatically. With the Owner tab
-closed, the test checks that a Member can approve or deny a request forwarded by
-native Headless. A third case revokes the grant from the Owner while the Member
-is reviewing it. The test also checks that the demo leaves IndexedDB and Web
-Storage empty and clears filled fields on navigation. The default run keeps
-the separate-origin direct and delegated checks.
+Firefox captures the displayed QR as a PNG in either direction. For an Owner
+scan, the Mesh image decoder reads the browser screenshot. For a browser scan,
+a simulated camera streams the Owner screenshot to the demo's video scanner.
+The test checks that the camera stops before code comparison. A separate case
+checks the fallback of pasting an Owner invitation.
+
+Both sides compare codes, then the browser waits for its grant automatically.
+With the Owner tab closed, the test checks that a Member can approve or deny a
+request forwarded by native Headless. Another case revokes the grant from the
+Owner during Member review. The test also checks that the demo leaves IndexedDB
+and Web Storage empty and clears filled fields on navigation. The default run
+keeps the separate-origin direct and delegated checks.
 
 ## Try the flow
 
