@@ -24,6 +24,16 @@ In the [Connect preview](../scripts/connect-beta), transfer invalidates browser 
 
 The owner can also **Dissolve network**. Other members can **Leave network**. Leaving, removal or dissolution stops future sync once a device learns of the change. Received vaults stay on that device as local copies, with their saved history and any pending conflicts. You can unlock a stopped copy with its usual credentials. Use **Mesh → Vaults → Local copies** to download a backup or explicitly delete that copy. Independent local backup connections keep their own settings.
 
+## Fill one test login with Connect (Beta preview)
+
+On the Beta build, enable **Connect → Autofill via Mesh**. Use [the Firefox test page](../scripts/connect-beta) with synthetic credentials only.
+
+1. The network owner opens **Mesh → Devices → Add Connect browser**. Either side can show the QR code. Verify the site and matching codes before approving.
+2. The vault owner opens **Mesh → Vaults**, expands a saved vault and checks the browser under **Allow autofill requests**. Match the browser’s key suffix with the one on the test page.
+3. For each request, review the site and account on an unlocked, authorized device. Choose **Allow once** or cancel. After permission updates arrive, an authorized member can approve while the owner is offline. Direct autofill works without Headless.
+
+This browser can request one login. It cannot receive the vault, its history or its backups. To withdraw permission, uncheck the browser in that vault. To remove it from the network, use **Mesh → Devices**. Offline members apply the change when it reaches them.
+
 ## Choose what to share
 
 Create a new test vault and save it in the browser. Mesh needs a writable browser vault. The built-in demo, WebDAV vaults and vaults linked to local files cannot be shared directly. On the device that owns the open vault, go to **Mesh → Vaults** and expand its card.

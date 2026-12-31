@@ -310,6 +310,25 @@ test('roster refresh serializes reads, coalesces identical snapshots and skips a
     } finally { pending.resolve('A'); sender.stop(); receiver.stop(); }
 });
 
+test('an unchanged full roster still delivers a separate permission withdrawal within the frame limit', async () => {
+    const full = 'é'.repeat(32 * 1024);
+    let policy = 'grant';
+    const left = Object.assign(rosterHost(full, true), { supplement: () => policy });
+    const right = rosterHost('phone', true);
+    const { wire, sender, receiver } = await rosterCatalogs(left, right);
+    try {
+        await wire.handshake();
+        policy = 'revoked';
+        await sender.refreshRoster();
+        await sender.refreshRoster();
+        await wire.drain();
+        expect(right.receive.mock.calls).toEqual([[full, true], ['grant', true], ['revoked', true]]);
+        expect(left.sent).toHaveBeenCalledTimes(1);
+        policy = full + 'x';
+        await expect(sender.refreshRoster()).rejects.toThrow('roster size');
+    } finally { sender.stop(); receiver.stop(); }
+});
+
 test('a failed roster dispatch never notifies the host to publish dependent updates', async () => {
     const left = rosterHost('A'), right = rosterHost();
     const { wire, sender, receiver } = await rosterCatalogs(left, right);

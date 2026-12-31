@@ -133,6 +133,7 @@ class RosterChannel {
     private remote?: Cursor;
     private withdrawn?: string;
     private outgoing?: { signature: string; introductions: boolean };
+    supplement?: string;
 
     constructor(private readonly me: Identity, private readonly link: Device, private readonly current: () => boolean,
         private readonly changed: RosterChanged, private readonly ownership?: OwnershipExchange,
@@ -192,6 +193,7 @@ class RosterChannel {
 
     async send(supported: boolean) {
         this.outgoing = undefined;
+        this.supplement = undefined;
         const directory = await this.read();
         const { peer, network } = directory;
         const snapshot = await this.snapshotFor(directory);
@@ -250,6 +252,10 @@ class RosterChannel {
         if (access) {
             const joined = JSON.stringify({ ...packet, access });
             if (new TextEncoder().encode(joined).length <= 64 * 1024) return joined;
+            // A large set of introductions must never crowd out a withdrawal.
+            // Do not repeat join requests, transfer receipts or private tickets.
+            this.supplement = JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey,
+                version: packet.version, access });
         }
         return JSON.stringify(packet);
     }
@@ -373,6 +379,7 @@ export function rosterSync(me: Identity, link: Device, current: () => boolean,
     const channel = new RosterChannel(me, link, current, changed, ownership, refresh, rosterSent, pendingConnections, fileForOffer);
     return {
         ownerTransfer: !!ownership,
+        supplement: () => channel.supplement,
         sent() { channel.sent(); },
         send: (supported: boolean) => serialized(() => channel.send(supported)),
         receive: (message: string, supported: boolean) => serialized(() => channel.receive(message, supported))

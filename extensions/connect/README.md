@@ -66,6 +66,13 @@ the browser in **Mesh → Devices**. Changes take effect on other devices when r
 Disabling the feature stops local approvals. Transferring network ownership or leaving
 the network clears the affected local Connect authorizations.
 
+The network owner sends a signed, recipient-specific list of browser admissions.
+Each vault owner signs a separate decision for the authorized two-way copies it
+has at grant time. A recipient pins that decision to its current copy grant.
+After adding a provider, send the device list again. After adding or re-sharing
+a vault copy, uncheck and recheck the browser to include the new copy. A stale
+snapshot cannot override a newer withdrawal from the same issuer and pairing.
+
 ### Browser storage and delivery
 
 Direct pairing lasts for the current tab by default. **Remember this browser** is
@@ -74,6 +81,10 @@ Beta origin’s IndexedDB. **Forget this browser** removes that local record. A 
 pairing never saves an approval, username, password or vault. The [preview
 script](client/userscript/mesh/demo.ts) receives the approved fields through a private
 `MessagePort`. It checks the empty fields and destination again and never submits the form.
+
+The remembered private key is a non-exportable Web Crypto key. Code running on
+the Beta origin may still be able to use that key. The destination page can read
+filled fields. Keep this experiment isolated from real passwords.
 
 ### Advanced one-time delegation
 

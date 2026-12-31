@@ -18,6 +18,8 @@ export interface CatalogRoster {
     /** Protocol support only. The host still validates identity, authority and contents. */
     ownerTransfer?: boolean;
     send(canTransferOwnership: boolean): Promise<string | undefined>;
+    /** Optional independently bounded update for the same authenticated roster channel. */
+    supplement?(): string | undefined;
     /** A new roster was dispatched on this channel. This is not an acknowledgement. */
     sent?(): void;
     receive(message: string, canTransferOwnership: boolean): Promise<void>;
@@ -142,6 +144,7 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     const canTransferOwnership = () => active && session.ownerTransfer === true && events.current();
     let rosterReady = false;
     let lastRoster: string | undefined;
+    let lastSupplement: string | undefined;
     let rosterQueue = Promise.resolve();
     let received: Offer | undefined;
     let requested: { offer: Offer; expiresAt: number } | undefined;
@@ -178,19 +181,30 @@ export async function catalog(transport: PairTransport, me: Identity, network: N
     }
     // Read and send snapshots in order. A delayed read must never publish
     // an older roster after a newer one. Before proof, ready will read it.
+    async function sendRosterFrame(message: string) {
+        check(message.length <= maxRosterBytes, 'roster size');
+        const bytes = new TextEncoder().encode(message);
+        check(bytes.byteLength <= maxRosterBytes, 'roster size');
+        await session.send(['roster'], bytes.buffer);
+    }
     function refreshRoster(): Promise<void> {
         if (!roster || !rosterReady) return Promise.resolve();
         const sent = rosterQueue.then(async () => {
             guard();
             const message = await roster.send(canTransferOwnership());
             guard();
-            if (!message || message === lastRoster) return;
-            check(message.length <= maxRosterBytes, 'roster size');
-            const bytes = new TextEncoder().encode(message);
-            check(bytes.byteLength <= maxRosterBytes, 'roster size');
-            await session.send(['roster'], bytes.buffer);
-            lastRoster = message;
-            roster.sent?.();
+            if (!message) return;
+            const supplement = roster.supplement?.();
+            if (message !== lastRoster) {
+                await sendRosterFrame(message);
+                lastRoster = message;
+                roster.sent?.();
+            }
+            if (supplement && supplement !== lastSupplement) {
+                guard();
+                await sendRosterFrame(supplement);
+            }
+            lastSupplement = supplement;
         });
         // Report failures to the caller while permitting a new snapshot
         // after a transient local read failure.

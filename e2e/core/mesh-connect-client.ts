@@ -36,14 +36,20 @@ button('join').onclick = async () => {
         });
         output.textContent = 'paired';
         const providers = await receiveDirectDirectory(channel, profile, signal);
-        if (providers.length !== 1 || providers[0] !== profile.link.ownerKey) throw Error('Unexpected directory');
+        if (!providers.includes(profile.link.ownerKey)) throw Error('Unexpected directory');
+        const device = document.createElement('select');
+        for (const key of providers) {
+            device.add(new Option(key === profile.link.ownerKey ? 'Owner' : 'Member', String(device.length)));
+        }
+        device.selectedIndex = providers.indexOf(profile.link.ownerKey);
+        document.body.append(device);
         output.textContent = 'ready';
         button('fill').disabled = false;
         button('fill').onclick = async () => {
             button('fill').disabled = true;
             output.textContent = 'requesting';
             try {
-                const entry = await requestDirectFill(channel, profile, location.origin, signal, providers[0]);
+                const entry = await requestDirectFill(channel, profile, location.origin, signal, providers[device.selectedIndex]);
                 output.textContent = entry === null ? 'denied' :
                     Object.keys(entry).length === 2 && entry.username === 'demo-user' &&
                         entry.password === 'synthetic-fill' ? 'filled' : 'unexpected entry';

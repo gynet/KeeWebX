@@ -386,3 +386,47 @@ test('Connect cannot admit a regular device, activate from an unsigned roster or
         await expect(s.b.direct()).rejects.toThrow();
     } finally { s.close(); }
 });
+
+test('the member who owns a different vault controls its autofill permission independently of the network owner', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey } = s;
+    try {
+        const { link } = await enrollBrowser(s);
+        const admission = (await sendAccess(s.owner.publicKey, phone))!;
+        // Reverse the vault direction while keeping the network roles unchanged.
+        const root = b.file.db.getDefaultGroup().uuid.id;
+        const id = await offerId(phone, root);
+        const source = { id, owner: await ownerTag(phone, id) };
+        Object.assign(a.info, { shareSource: source });
+        Object.assign(b.info, { shareSource: undefined });
+        a.storage.seed(vaultStateKey(a.file.id), { peers: [{ ...a.record.peers[0], source }] });
+        b.storage.seed(vaultStateKey(b.file.id), { peers: [{ ...b.record.peers[0], source: undefined }],
+            copyGrants: [{ key: s.owner.publicKey, id, sync: true }] });
+
+        const networkOwner = await a.direct();
+        await expect(networkOwner.grant(a.file, link.admission, true)).rejects.toThrow('Vault owner required');
+        expect(await networkOwner.allows(a.file, link.admission)).toBe(false);
+        await b.activate();
+        await receiveAccess(memberKey, laptop, admission, () => true, () => undefined);
+        const vaultOwner = await b.direct();
+        await vaultOwner.grant(b.file, link.admission, true);
+        const decision = (await sendAccess(memberKey, laptop))!;
+        expect(decision.clients).toEqual([]);
+        expect(decision.permissions).toHaveLength(1);
+        await a.activate();
+        const install = (packet: typeof decision) => receiveAccess(s.owner.publicKey, phone, packet, () => true, () => a.file.id);
+        await install(decision);
+        expect(await networkOwner.allows(a.file, link.admission)).toBe(true);
+
+        const saved = await b.direct();
+        await saved.grant(b.file, link.admission, false);
+        const revoked = (await sendAccess(memberKey, laptop))!;
+        await a.activate();
+        await install(revoked);
+        await install(decision);
+        expect(await networkOwner.allows(a.file, link.admission)).toBe(false);
+        a.lease.abort();
+        await expect(networkOwner.verify()).rejects.toThrow();
+        await expect(networkOwner.remove(link.admission)).rejects.toThrow();
+    } finally { s.close(); }
+});

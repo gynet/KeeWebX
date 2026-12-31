@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { relay } from './loopback-relay';
-import { activateVaultUtility, expandVaultDetails, selectMeshTab } from './vault-utilities';
+import { activateVaultUtility, expandVaultDetails, selectMeshTab, vaultSummary } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -12,11 +12,10 @@ const beta = 'https://beta.keewebx.app';
 const demo = beta + '/connect/demo.html';
 test.skip(process.env.KEEWEBX_CONNECT_MESH_BETA !== '1', 'Build and test with KEEWEBX_CONNECT_MESH_BETA=1.');
 
-async function localApp(page: Page, baseURL: string) {
+async function localApp(page: Page, baseURL: string, discovery = relay()) {
     // Keep the real Beta origin check. Serve only the local bundle and simulate discovery.
     const local = new URL(baseURL);
     expect(['localhost', '127.0.0.1']).toContain(local.hostname);
-    const discovery = relay();
     await discovery.install(page.context());
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
@@ -103,6 +102,50 @@ async function openSyntheticVault(page: Page) {
     await expect(page.locator('#sync-state')).toHaveText(/Saved in browser|Up to date/);
 }
 
+async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<typeof relay>) {
+    // Separate profile and storage. The fixture bundles only the client SDK and a synthetic form.
+    await discovery.install(client);
+    await client.route('**/*', route => route.request().url() !== demo ? route.abort() :
+        route.fulfill({ contentType: 'text/html', body: '<textarea></textarea><button id="join">Join</button>' +
+            '<code></code><button id="match" disabled>Match</button><button id="fill" disabled>Fill</button><output></output>' }));
+    const tab = await client.newPage();
+    await tab.goto(demo);
+    await tab.addScriptTag({ content: execFileSync('bun', ['build', resolve(__dirname, 'mesh-connect-client.ts'),
+        '--target=browser', '--format=iife', '--minify'], { encoding: 'utf8' }) });
+    return tab;
+}
+
+async function setupOwner(page: Page) {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await openSyntheticVault(page);
+    await activateVaultUtility(page, 'Extensions');
+    await button('KeeWebX Connect').click();
+    await page.getByLabel('Autofill via Mesh', { exact: true }).check();
+    await button('Open Mesh settings').click();
+    await useLoopback(page);
+    await page.getByLabel('Enable device sync', { exact: true }).check();
+    await selectMeshTab(page, 'Devices');
+    await button('Create network').click();
+}
+
+async function pairBrowser(page: Page, tab: Page) {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const result = tab.locator('output');
+    await button('Add Connect browser').click();
+    await button('Show QR code').click();
+    const pairing = page.locator('section').filter({ has: button('Cancel pairing') });
+    await tab.locator('textarea').fill(await pairing.locator('textarea').inputValue());
+    await tab.locator('#join').click();
+    await expect(tab.locator('code')).not.toBeEmpty({ timeout: 30000 });
+    await expect(pairing.locator('code')).toHaveText((await tab.locator('code').textContent())!);
+    await tab.locator('#match').click();
+    await page.bringToFront();
+    await button('Approve browser').click();
+    await expect(result).toHaveText('ready', { timeout: 30000 });
+    await expect(page.getByText(/Browser connected\. Choose/)).toBeVisible();
+    await button('Done').click();
+}
+
 test('a restricted browser needs an explicit vault grant and a fresh approval for every fill', async ({
     page, browser, baseURL
 }) => {
@@ -110,41 +153,13 @@ test('a restricted browser needs an explicit vault grant and a fresh approval fo
     const discovery = await localApp(page, baseURL!);
     const client = await browser.newContext({ serviceWorkers: 'block' });
     try {
-        // Separate profile and storage. The fixture bundles only the client SDK and a synthetic form.
-        await discovery.install(client);
-        await client.route('**/*', route => route.request().url() !== demo ? route.abort() :
-            route.fulfill({ contentType: 'text/html', body: '<textarea></textarea><button id="join">Join</button>' +
-                '<code></code><button id="match" disabled>Match</button><button id="fill" disabled>Fill</button><output></output>' }));
-        const tab = await client.newPage();
-        await tab.goto(demo);
-        await tab.addScriptTag({ content: execFileSync('bun', ['build', resolve(__dirname, 'mesh-connect-client.ts'),
-            '--target=browser', '--format=iife', '--minify'], { encoding: 'utf8' }) });
+        const tab = await restrictedBrowser(client, discovery);
         const result = tab.locator('output');
         const button = (name: string) => page.getByRole('button', { name, exact: true });
         await page.bringToFront();
-        await openSyntheticVault(page);
-        await activateVaultUtility(page, 'Extensions');
-        await button('KeeWebX Connect').click();
-        await page.getByLabel('Autofill via Mesh', { exact: true }).check();
-        await button('Open Mesh settings').click();
-        await useLoopback(page);
-        await page.getByLabel('Enable device sync', { exact: true }).check();
-        await selectMeshTab(page, 'Devices');
-        await button('Create network').click();
-        await button('Add Connect browser').click();
-        await button('Show QR code').click();
-        const pairing = page.locator('section').filter({ has: button('Cancel pairing') });
-        await tab.locator('textarea').fill(await pairing.locator('textarea').inputValue());
-        await tab.locator('#join').click();
-        await expect(tab.locator('code')).not.toBeEmpty({ timeout: 30000 });
-        await expect(pairing.locator('code')).toHaveText((await tab.locator('code').textContent())!);
-        await tab.locator('#match').click();
-        await page.bringToFront();
-        await button('Approve browser').click();
-        await expect(result).toHaveText('ready', { timeout: 30000 });
-        await expect(page.getByText(/Browser connected\. Choose/)).toBeVisible();
-        await button('Done').click();
-
+        await setupOwner(page);
+        await pairBrowser(page, tab);
+        await expect(tab.locator('option')).toHaveText(['Owner']);
         const vault = await expandVaultDetails(page, 'Travel');
         const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
         const prompt = page.getByRole('dialog', { name: 'Allow one autofill?' });
@@ -178,4 +193,79 @@ test('a restricted browser needs an explicit vault grant and a fresh approval fo
         await expect(prompt).toHaveCount(0);
         expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
     } finally { await client.close(); }
+});
+
+async function shareWithMember(owner: Page, member: Page) {
+    await member.getByRole('button', { name: 'Set up Mesh' }).click();
+    await useLoopback(member);
+    await member.getByLabel('Enable device sync', { exact: true }).check();
+    await selectMeshTab(member, 'Devices');
+    await owner.getByRole('button', { name: 'Invite device Show QR code' }).click();
+    const image = await owner.getByRole('img', { name: 'Private invitation code' }).screenshot();
+    await member.locator('.device-sync__setup input[type=file]:not([capture])').setInputFiles({
+        name: 'invite.png', mimeType: 'image/png', buffer: image
+    });
+    const codes = await Promise.all([owner, member].map(p => p.locator('.device-sync__code').innerText({ timeout: 30000 })));
+    expect(codes[0] === codes[1] && !!codes[0]).toBe(true);
+    await owner.getByRole('button', { name: 'Codes match. Connect' }).click();
+    await expect(member.locator('.device-sync__peer').first()).toBeVisible({ timeout: 20000 });
+    const vault = await selectMeshTab(owner, 'Vaults');
+    await vault.getByRole('checkbox', { name: 'Share Travel with all members', exact: true }).click();
+    await selectMeshTab(member, 'Vaults');
+    await member.getByRole('button', { name: 'Open shared vault' }).click({ timeout: 30000 });
+    await member.locator('#password').fill('synthetic-vault');
+    await member.locator('#unlock').click();
+    await expect(member.locator('.entry-row').first()).toBeVisible();
+    await expect(vaultSummary(member)).toHaveAttribute('title', 'Mesh · 1 of 1 confirmed', { timeout: 30000 });
+    await activateVaultUtility(member, 'Extensions');
+    await member.getByRole('button', { name: 'KeeWebX Connect', exact: true }).click();
+    await member.getByLabel('Autofill via Mesh', { exact: true }).check();
+    await member.getByRole('button', { name: 'Open Mesh settings' }).click();
+    await selectMeshTab(member, 'Devices');
+    await selectMeshTab(owner, 'Devices');
+}
+
+test('a shared member approves one restricted fill with the network owner offline', async ({
+    page, browser, baseURL
+}) => {
+    test.setTimeout(180000);
+    const discovery = await localApp(page, baseURL!);
+    const client = await browser.newContext({ serviceWorkers: 'block' });
+    const peer = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+        const member = await peer.newPage();
+        await localApp(member, baseURL!, discovery);
+        const tab = await restrictedBrowser(client, discovery);
+        await page.bringToFront();
+        await setupOwner(page);
+        await shareWithMember(page, member);
+        await page.bringToFront();
+        await pairBrowser(page, tab);
+        await expect(tab.locator('option')).toHaveText(['Owner', 'Member']);
+        await tab.locator('select').selectOption({ label: 'Member' });
+        await expect(member.locator('.mesh-browsers bdi')).toBeVisible({ timeout: 30000 });
+        await expect(member.getByRole('button', { name: 'Add Connect browser' })).toHaveCount(0);
+        const vault = await expandVaultDetails(page, 'Travel');
+        const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
+        await expect(grant).toBeEnabled();
+        await expect(grant).not.toBeChecked();
+        // Wait for the member's post-commit invalidation marker before closing the owner.
+        // A successful fill then verifies the actual grant, independent of the marker.
+        const update = () => member.evaluate(() => localStorage.getItem('keewebx-mesh-autofill-changed'));
+        const previous = await update();
+        await page.bringToFront();
+        await grant.click();
+        await expect(grant).toBeChecked();
+        await expect.poll(update, { timeout: 30000 }).not.toBe(previous);
+        await page.close();
+        await member.bringToFront();
+        await tab.locator('#fill').click();
+        await member.bringToFront();
+        const prompt = member.getByRole('dialog', { name: 'Allow one autofill?' });
+        await expect(prompt).toBeVisible({ timeout: 30000 });
+        await expect(prompt).toContainText('demo-user');
+        await prompt.getByRole('button', { name: 'Allow once' }).click();
+        await expect(tab.locator('output')).toHaveText('filled');
+        expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
+    } finally { await Promise.all([client.close(), peer.close()]); }
 });
