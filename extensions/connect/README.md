@@ -28,90 +28,65 @@ share the SDK and autofill helpers rather than importing each other's internals.
 * The SDK is an internal workspace. Release each affected consumer when a shared implementation
   changes. Adding a protocol requires positive negotiation or a separate versioned entry point.
 
-## Experimental Mesh fill
+## Autofill via Mesh (Beta)
 
-Connect lists `core.mesh` as an optional bundled dependency. The shared `@keewebx/mesh`
-library supplies protocol code to the prototype at build time. The existing browser connection
-switch, saved choices and Legacy protocol work with Mesh disabled or absent. Opening Connect
-never starts device sync or joins a network. No extra Marketplace package is required.
+Use a separate test Mesh and **synthetic credentials only**. The experimental Firefox
+userscript works on the [Beta demo](https://beta.keewebx.app/connect/demo.html) only.
+The [setup guide](../../scripts/connect-beta) covers the demo and build flags. No Headless
+node, companion site or Marketplace download is needed for direct autofill.
 
-The settings panel checks Mesh 0.2.0 or later, its identity, transport and membership
-capabilities, and this device's saved membership. If the profile cannot be read, access stays
-blocked until a successful check. Bringing the window back into focus retries a failed check.
-Joining Mesh does not authorize a password request. The [Userscript Beta](../../scripts/connect-beta)
-requires an opt-in Web build and a separate test Mesh. Use synthetic accounts only.
-The installer and the test form share the Beta App's host. QR pairing has not yet
-been deployed to the public Beta site.
+Connect declares `core.mesh` as an optional bundled dependency. The regular browser
+connection, existing installer and Legacy protocol keep working without Mesh. In an
+opt-in Beta build with Mesh installed, **Connect → Autofill via Mesh** is off by default.
+Enabling it allows the App to handle requests after it verifies Mesh membership.
+It does not create a network or grant access to any vault.
 
-Each provider binds a session to its own device's Mesh lifetime. Disabling Mesh, leaving the
-network or losing local permission cancels pending approvals on that device. Rejoining requires
-a fresh session. An offline owner does not interrupt an already authorized independent Member.
-Use the signed withdrawal flow to revoke a delegation on other devices.
+### Three separate permissions
 
-The [local browser lab](../../e2e/connect-mesh) uses four separate HTTPS origins. It exercises
-Mesh pairing over WebRTC and a synthetic encrypted KDBX 4 database. Keep real credentials and
-personal Mesh profiles out of the lab. The default Web build omits the approval panel and the regular installers keep their existing identities.
+| Decision | Who controls it | Effect |
+| --- | --- | --- |
+| **Mesh → Devices → Add Connect browser** | Network owner | Pair a restricted browser by scanning in either direction and comparing both codes. |
+| **Mesh → Vaults → Allow autofill requests** | Vault owner | In the saved vault’s sharing settings, check the individual browser that may request a login. |
+| **Allow once** | Person using an authorized, unlocked device | Review the browser, site and account on every request. Only the selected login is released. |
 
-### Pair once per owner session
+The [restricted membership](../../shared/mesh/src/connect.ts) binds a browser key to an
+origin and the `fill` role. Connect browsers stay separate from sync devices and cannot
+enumerate entries, receive vaults or backups, sync data or manage the network. The network
+owner cannot authorize a vault owned by another device.
 
-1. The [provider](app/mesh/owner.ts) uses the Network Owner's Mesh directory and identity.
-   The host selects one unlocked database it is authorized to serve. Network ownership alone
-   gives no access to a vault.
-2. In the Beta preview, the owner opens **Connect**, selects the unlocked
-   test vault, chooses **Check access** and selects a Headless node and trusted Member.
-3. Either side can choose **Show QR code**. If the requesting browser shows the
-   code, the owner chooses **Scan browser QR** in Connect. If the owner shows the
-   code, the browser user chooses **Scan owner QR** on the demo page. Scanning
-   requires camera support and permission. For manual pairing, the owner chooses
-   **Show QR code** and expands **Invitation** below the code. Paste that invitation
-   under **Enter invitation instead** in the requesting browser.
-4. Check the site and comparison code on both devices. Confirm on both only if they
-   match. The preview keeps the client key in the tab for one request. Resetting or
-   reloading requires pairing again.
-5. Whichever device displays the invitation, the owner signs a
-   [restricted membership](../../shared/mesh/src/connect.ts) for that client
-   and origin. The client stays outside the sync device roster. Its only permission is `fill`.
-   It cannot list entries, download a database or backup, sync, or admit other devices.
+The [Mesh host](../keewebx-mesh/autofill-host.ts) checks the saved grant and the
+underlying vault share. After permissions reach an authorized Member, it can approve
+requests directly while the owner is offline. Keep the approving App visible and the
+vault unlocked. The [listener](app/mesh/autofill-listener.tsx) requires one eligible
+match and rechecks access during approval. The [KDBX adapter](app/mesh/kdbx.ts) requires
+the exact URL `https://beta.keewebx.app/connect/demo.html` for the Beta host.
 
-Direct fills require the owner to be online with the selected vault unlocked. Locking that
-vault or closing the provider ends the direct session. Pair again for a fresh direct grant.
+Uncheck the browser in a vault to withdraw its permission. The network owner can remove
+the browser in **Mesh → Devices**. Changes take effect on other devices when received.
+Disabling the feature stops local approvals. Transferring network ownership or leaving
+the network clears the affected local Connect authorizations.
 
-### Let a trusted Member approve while the owner is offline
+### Browser storage and delivery
 
-The prototype also supports [one delegated fill](../../shared/connect#live-member-approval).
-While online, the owner selects one paired client, site, vault, forwarding node and Member.
-Both the client and the Member must be reachable during this setup. The owner can then go
-offline. The protocol allows up to 15 minutes. The Beta App limits each authorization
-to two minutes and one attempt.
+Direct pairing lasts for the current tab by default. **Remember this browser** is
+optional on the Beta demo. It saves the restricted profile and provider keys in the
+Beta origin’s IndexedDB. **Forget this browser** removes that local record. A saved
+pairing never saves an approval, username, password or vault. The [preview
+script](client/userscript/mesh/demo.ts) receives the approved fields through a private
+`MessagePort`. It checks the empty fields and destination again and never submits the form.
 
-The [Member](app/mesh/member.ts) needs the selected database unlocked, current read and
-forward permissions from its Vault Owner, and explicit local permission to serve this request.
-The Member reviews the site and account and approves or denies the request. The client gets
-one login only after approval. If no eligible Member responds, the request ends. Headless
-cannot unlock the database, answer from backups or save a password for the next request.
+### Advanced one-time delegation
 
-The Beta panel requires the same device to be Network Owner and Vault Owner and an
-accepted two-way share with the Member. A signed one-session permission never expands
-the underlying sync grant. Closing the owner panel ends its local session. Use **Revoke on
-Headless** and wait for acknowledgment to withdraw a pending delegation before expiry.
-The automated Firefox lab covers direct and delegated fills. Direct approval is lab-only.
+The older **One-time fill via Headless (Beta)** flow is available under the advanced
+options in **Mesh → Devices**. It uses a separate, single-use pairing and a short-lived
+authorization for an online Member. Headless forwards an encrypted request. A person on
+the Member device must approve using an unlocked vault. Headless cannot answer from a
+backup. See the [Beta guide](../../scripts/connect-beta#advanced-one-time-delegation)
+for the additional setup.
 
-### Approve each fill
-
-The [preview script](client/userscript/mesh/demo.ts) runs only on the exact Beta test
-page. One trusted click opens a private `MessagePort` to the in-page Mesh client. The
-script receives no private key, vault, backup or general site permission. It rechecks
-the empty fields and destination before filling and never submits the form.
-
-The [KDBX adapter](app/mesh/kdbx.ts) requires a unique eligible entry. For the Beta host
-it requires the literal URL `https://beta.keewebx.app/connect/demo.html`. Other accounts
-on that host are ineligible. The Member reviews the site and account before the adapter
-reads the protected password.
-
-The [cross-origin lab](../../e2e/connect-mesh) also exercises a separate
-[companion](client/mesh) on local test origins. That variant uses a profile in its own
-IndexedDB and a 45-second single-use ticket in script-manager storage. It matches
-exact HTTPS origins including non-default ports. Only the local lab builds this variant.
+The [Firefox lab](../../e2e/connect-mesh) includes separate-origin fixtures with a
+[companion](client/mesh) and a single-use ticket. Those fixtures do not describe the
+same-origin Beta demo.
 
 ### Trust boundaries
 

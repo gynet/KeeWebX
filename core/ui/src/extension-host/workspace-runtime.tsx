@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import type { AppModel } from 'models/app-model';
-import { NewProtocolUiHost, useCoreConnect } from '@keewebx/connect';
+import { vaultSync } from './vault-sync';
+import { ConnectAutofillListener, NewProtocolUiHost, useCoreConnect } from '@keewebx/connect';
 import { useThemeStorageSync, useWorkspaceTheme } from '@keewebx/themes';
 import { usePackRuntime } from './official-runtime';
 import { usePanelRuntime, type PanelContext, type PanelRuntime } from './bundled-panels';
@@ -28,7 +29,10 @@ export function useWorkspaceRuntime(model: AppModel, showUnlockView: () => void)
         connect: {
             sessions, control, requestsUnlock, cancelUnlock,
             cancelPrompts: () => prompts.cancel(),
-            dialogs: enabled && <NewProtocolUiHost controller={prompts} />
+            dialogs: enabled && <>
+                <NewProtocolUiHost controller={prompts} />
+                {control.meshAutofill && <ConnectAutofillListener model={model} sync={vaultSync} mesh={panels.connectMesh} />}
+            </>
         }
     };
 }

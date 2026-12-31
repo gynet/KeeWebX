@@ -401,7 +401,7 @@ export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
                             {via && <small class="muted">{t('Via {} · Last backup', deviceName(via))}</small>}
                         </span>
                         {listing.matches?.get(offer.id) === null ? <small>{t('Multiple local copies')}</small> :
-                            stored && withdrawn.has(stored.id) ? <small>{t('Delete the old copy under Pending cleanup before opening this vault again.')}</small> :
+                            stored && withdrawn.has(stored.id) ? <small>{t('A local copy already exists. Review it under Local copies before opening this offer.')}</small> :
                             stored ? <small>{t('Saved in this browser. Unlock it from your vaults.')}</small> :
                             requested ? <>
                                 <small role="status">{t('Opening shared vault…')}</small>

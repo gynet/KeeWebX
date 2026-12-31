@@ -8,6 +8,13 @@ import type { OwnershipExchange } from './ownership';
 import { acknowledgeOwnership, commitOwnership, deviceDirectory, recordDeviceActivity, storedRoster, storeRoster, updatePendingOffer,
     type Device, type DeviceDirectory, type StoredRoster } from './store';
 
+declare const __KW_CONNECT_MESH_BETA__: boolean;
+declare function require(module: './autofill-records'): typeof import('./autofill-records');
+function accessChannel() {
+    return typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
+        location.origin === 'https://beta.keewebx.app' ? require('./autofill-records') : undefined;
+}
+
 type Pinned = DeviceDirectory & { network: { ownerKey: string; networkId: string }; peer: Device };
 interface Cursor { ownerKey: string; version: number }
 export type RosterChanged = (withdrawn: string[], removed: boolean, displayOnly?: boolean) => void;
@@ -130,7 +137,8 @@ class RosterChannel {
     constructor(private readonly me: Identity, private readonly link: Device, private readonly current: () => boolean,
         private readonly changed: RosterChanged, private readonly ownership?: OwnershipExchange,
         private readonly refresh?: () => void, private readonly rosterSent?: (signature: string) => void,
-        pendingConnections?: (waiting: boolean) => void) {
+        pendingConnections?: (waiting: boolean) => void,
+        private readonly fileForOffer: (offer: string) => string | undefined = () => undefined) {
         this.joins = joinForwarding(me.publicKey, current);
         if (link.kind === 'headless' && pendingConnections) {
             this.delivery = new HeadlessDelivery(current, refresh, pendingConnections);
@@ -162,7 +170,7 @@ class RosterChannel {
             check(me.publicKey === network.ownerKey, 'owner required');
             if (snapshot?.roster.version !== network.revision) {
                 const issued = await publishRoster(me, network.networkId, network.revision, devices, snapshot);
-                await storeRoster(directory, snapshot, issued, current);
+                if (await storeRoster(directory, snapshot, issued, current)) accessChannel()?.notifyAccess();
                 snapshot = await storedRoster();
             }
             check(snapshot?.roster.version === network.revision, 'stale roster');
@@ -234,10 +242,16 @@ class RosterChannel {
         const query = resolving?.peerKey === peer.key ? resolving : undefined;
         const forwarding = !remote || remote.ownerKey === network.ownerKey ? await this.joins.send(directory) : undefined;
         const retry = this.outgoing?.introductions && this.outgoing.signature;
-        return JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey, form: browserForm(),
+        const packet = { ownership: 'sync', ownerKey: network.ownerKey, form: browserForm(),
             version: snapshot?.roster.version ?? 0, receipt, message,
             retryIntroductions: retry ? delivery?.retry(retry) : undefined,
-            resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding });
+            resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding };
+        const access = await accessChannel()?.sendAccess(me.publicKey, peer).catch(() => undefined);
+        if (access) {
+            const joined = JSON.stringify({ ...packet, access });
+            if (new TextEncoder().encode(joined).length <= 64 * 1024) return joined;
+        }
+        return JSON.stringify(packet);
     }
 
     private receiveCursor({ network, peer }: Pinned, previous: StoredRoster | undefined,
@@ -319,6 +333,10 @@ class RosterChannel {
                     this.withdrawn = packet.resolving;
                 }
             }
+            if (packet.access && remote.ownerKey === network.ownerKey && peer.kind !== 'headless') {
+                // A rejected optional frame must never interrupt ordinary sync.
+                await accessChannel()?.receiveAccess(me.publicKey, peer, packet.access, current, this.fileForOffer).catch(() => {});
+            }
             const respond = remote.ownerKey === network.ownerKey && await this.joins.receive(directory, packet);
             if (moved || this.withdrawn || respond) refresh?.();
             if (previous?.awaitingReceipt && peer.key === network.ownerKey && remote.ownerKey === peer.key &&
@@ -349,9 +367,10 @@ class RosterChannel {
 
 export function rosterSync(me: Identity, link: Device, current: () => boolean,
     changed: RosterChanged, ownership?: OwnershipExchange, refresh?: () => void,
-    rosterSent?: (signature: string) => void, pendingConnections?: (waiting: boolean) => void) {
+    rosterSent?: (signature: string) => void, pendingConnections?: (waiting: boolean) => void,
+    fileForOffer?: (offer: string) => string | undefined) {
     if (!link.roster) return;
-    const channel = new RosterChannel(me, link, current, changed, ownership, refresh, rosterSent, pendingConnections);
+    const channel = new RosterChannel(me, link, current, changed, ownership, refresh, rosterSent, pendingConnections, fileForOffer);
     return {
         ownerTransfer: !!ownership,
         sent() { channel.sent(); },

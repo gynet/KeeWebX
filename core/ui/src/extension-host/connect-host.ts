@@ -49,3 +49,31 @@ export interface ConnectVaultBinding {
     getMemberSecret(key: string): string;
     getOwnerSecret(): string;
 }
+
+// Internal, Beta-only. A restricted link is never a device secret or a sync peer.
+export interface AutofillLink {
+    readonly networkId: string;
+    readonly ownerKey: string;
+    readonly clientKey: string;
+    readonly origin: string;
+    readonly admission: string;
+    readonly secret: string;
+}
+
+export interface AutofillHost {
+    readonly identity: ConnectVaultBinding['identity'];
+    readonly network: ConnectNetwork;
+    readonly transport: ConnectTransport;
+    readonly signal: AbortSignal;
+    readonly owner: boolean;
+    readonly networkId: string;
+    readonly providers: readonly string[];
+    readonly clients: readonly AutofillLink[];
+    register(link: AutofillLink, routes: ReadonlyMap<string, string>): Promise<void>;
+    updateProviders(admission: string, routes: ReadonlyMap<string, string>): Promise<void>;
+    remove(admission: string): Promise<void>;
+    grant(file: import('models/file-model').FileModel, admission: string, allow: boolean): Promise<void>;
+    granted(file: import('models/file-model').FileModel, admission: string): Promise<boolean>;
+    allows(file: import('models/file-model').FileModel, admission: string): Promise<boolean>;
+    verify(): Promise<void>;
+}

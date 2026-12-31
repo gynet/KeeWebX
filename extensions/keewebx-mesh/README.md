@@ -28,6 +28,18 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 | `sync` | Exchange, receipts, live updates and runtime scheduling |
 | `headless` | Multi-editor KDBX scenarios, the SQLite receiver, continuous local copies, concurrent writers and backup recovery |
 
+## Browser pairing (Beta)
+
+Create a network on one device and choose **Join existing network** on the
+other. The owner can display an invitation or scan a joining device's code.
+The latter uses the `kwxj1` pairing scope, with the scanner's network ID
+delivered in the signed join message. Both users confirm before admission.
+A regular member's invitation still stages a request for the owner. The
+standard invitation and Headless formats remain compatible.
+
+The local `next-keewebx-mesh.spec.ts` browser tests exercise both directions
+through loopback discovery, QR images, camera simulation and invitation files.
+
 ## Sync between members (Beta)
 
 After two members have been introduced and both have accepted the shared

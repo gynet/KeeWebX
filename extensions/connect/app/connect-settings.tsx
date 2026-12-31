@@ -1,5 +1,5 @@
 import type { AppModel } from 'models/app-model';
-import type { SyncContribution } from 'app/extension-host/sync-contribution';
+import type { AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
 import { CONNECT_SETTINGS_ID } from 'ui-kit/connect/app-server';
 import { t } from 'app/i18n';
 import type { ConnectMeshAccess } from './mesh-dependency';
@@ -23,18 +23,15 @@ function meshHelp(status: ConnectMeshAccess['status']) {
     }
 }
 
-export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh, access, sync }: {
+export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh }: {
     model: AppModel;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
     mesh: ConnectMeshAccess['status'];
-    access?: ConnectMeshAccess;
-    sync?: Pick<SyncContribution, 'listConnectVaults' | 'openConnect'>;
     onOpenMesh?: (trigger: HTMLButtonElement) => void;
 }) {
-    const Approval = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
-        location.origin === 'https://beta.keewebx.app' && window.top === window
-        ? require('./mesh/settings').MeshApprovalSettings : undefined;
+    const preview = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
+        location.origin === 'https://beta.keewebx.app' && window.top === window;
     return <>
         {__KW_NEW_EXTENSION__ && <div class="cardlist">
             <label class="cardlist__row">
@@ -46,17 +43,34 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
                 }} />
             </label>
             {control.enabled && <div id={CONNECT_SETTINGS_ID}>
-                <p class="general-preferences__help">{t('To authorize the Connect userscript here, install it, allow it on this site and reload this tab.')}</p>
+                <p class="general-preferences__help">{preview ?
+                    t('For a legacy browser connection, install the Connect userscript, allow it on this site and reload this tab.') :
+                    t('To authorize the Connect userscript here, install it, allow it on this site and reload this tab.')}</p>
             </div>}
             {!control.enabled && !control.error && <p class="general-preferences__help" role="status">
                 {t('Browser connections are paused.')}
             </p>}
             {control.error && <p class="extension-error" role="alert">{control.error}</p>}
         </div>}
-        {__KW_NEW_EXTENSION__ && <section class="app-preferences">
-            <h3 class="group-title">{t('Mesh connection (Experimental)')}</h3>
+        {__KW_NEW_EXTENSION__ && mesh === 'missing' &&
+            <p class="general-preferences__help" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>}
+        {__KW_NEW_EXTENSION__ && mesh !== 'missing' && <section class="app-preferences">
+            <h3 class="group-title">{t('Mesh (Beta)')}</h3>
             <div class="cardlist">
-                <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>
+                {preview && control.setMeshAutofill && <label class="cardlist__row">
+                    <span>{t('Autofill via Mesh')}</span>
+                    <input type="checkbox" checked={!!control.meshAutofill} disabled={!control.enabled || mesh === 'incompatible'}
+                        onChange={event => {
+                            const allow = event.currentTarget.checked;
+                            event.currentTarget.checked = !!control.meshAutofill;
+                            if (event.isTrusted) control.setMeshAutofill?.(allow);
+                        }} />
+                </label>}
+                {preview && control.meshAutofill && mesh === 'ready' && <p class="general-preferences__help">
+                    {t('Add a Connect browser in Mesh → Devices. Choose which vaults it can use in Mesh → Vaults. Every fill needs your approval.')}
+                </p>}
+                {(!preview || mesh !== 'ready') &&
+                    <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>}
                 {onOpenMesh && (mesh === 'disabled' || mesh === 'not-joined' || mesh === 'ready') &&
                     <div class="cardlist__row">
                         <button type="button" class="link" onClick={event => onOpenMesh(event.currentTarget)}>
@@ -65,9 +79,29 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
                     </div>}
             </div>
         </section>}
-        {Approval && control.enabled && mesh === 'ready' && access && sync &&
-            <Approval model={model} mesh={access} sync={sync} />}
         <ExtensionPreferences enabled={__KW_NEW_EXTENSION__} />
         {sessions && <ExtensionSessions model={model} api={sessions} />}
     </>;
+}
+
+// Resolve only in the Beta build. The host binds these slots when both extensions are enabled.
+interface MeshSurface {
+    model: AppModel;
+    mesh: ConnectMeshAccess;
+    sync?: Pick<SyncContribution, 'openAutofill' | 'openConnect' | 'listConnectVaults'>;
+}
+export function ConnectAutofillPanel(props: MeshSurface & AutofillPanelProps) {
+    const Panel = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
+        location.origin === 'https://beta.keewebx.app' && window.top === window
+        ? require('./mesh/settings').AutofillPanel : undefined;
+    return Panel && props.mesh.status === 'ready' && props.sync?.openAutofill ?
+        <Panel {...props} mesh={props.mesh} sync={props.sync} open={props.sync.openAutofill} /> : null;
+}
+
+export function ConnectAutofillListener(props: MeshSurface) {
+    const Listener = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
+        location.origin === 'https://beta.keewebx.app' && window.top === window
+        ? require('./mesh/settings').AutofillListener : undefined;
+    return Listener && props.mesh.status === 'ready' && props.sync?.openAutofill ?
+        <Listener model={props.model} mesh={props.mesh} open={props.sync.openAutofill} /> : null;
 }

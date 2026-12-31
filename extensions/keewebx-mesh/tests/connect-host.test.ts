@@ -8,7 +8,8 @@ import { offerId, ownerTag } from '@keewebx/sync/catalog';
 import { pairConnect } from '../../../shared/connect/src/mesh/pair';
 import { approvalRoute, controlRoute, deliverGrant, issueFillGrant,
     receiveMemberGrant, sendControl, serveMemberFill } from '../../../shared/connect/src/mesh/provider';
-import { requestMemberFill } from '../../../shared/connect/src/mesh/client';
+import { joinConnect, receiveDirectDirectory, requestDirectFill, requestMemberFill } from '../../../shared/connect/src/mesh/client';
+import { providerLink, sendDirectDirectory, serveDirectFill } from '../../../shared/connect/src/mesh/provider';
 import { ConnectQueryService } from '../../../companions/headless/src/connect-query';
 import { makeReply, makeRequest } from '../../../shared/connect/src/mesh/live-box';
 import { wire } from '../../../shared/connect/tests/pair-wire';
@@ -28,13 +29,16 @@ const config = { network: { relays: ['wss://test.invalid'], stun: [] } };
 let bus = wire();
 mock.module('../runtime', () => ({
     runtime: ({ lease }: { lease: AbortController }) => ({
-        transport: bus.transport, config, dependency: { read: () => ({ signal: lease.signal }) }
+        transport: bus.transport, config, dependency: { read: () => ({ signal: lease.signal }) },
+        peerSessions: { broadcastRoster() {} }
     })
 }));
 const cache = transactionFixture();
 const { scope } = await import('../enrollment');
 const { grantSecret } = await import('../store');
 const { openConnect, listConnectVaults } = await import('../connect-host');
+const { openAutofill } = await import('../autofill-host');
+const { receiveAccess, sendAccess, testOrigin } = await import('../autofill-records');
 const origin = 'https://login.keewebx.test';
 const rosterKey = ['device-sync-roster', 1];
 
@@ -75,12 +79,20 @@ async function scenario() {
         storage.seed(['device-sync-devices', 1], [peer, { ...headless, secret: issuer ? headless.secret : memberNode }]);
         storage.seed(rosterKey, { roster });
         storage.seed(vaultStateKey(file.id), record);
-        const open = async () => {
+        const activate = async () => {
             const { Storage } = await import('storage');
-            Object.assign(Storage.cache.io!, { db: storage.db });
+            Object.assign(Storage.cache.io!, { db: storage.db, beginTransaction: (mode: IDBTransactionMode) =>
+                storage.db.transaction('files', mode) });
+        };
+        const open = async () => {
+            await activate();
             return openConnect(model, file, lease.signal);
         };
-        return { storage, model, info, file, events, lease, open, record, vaultId };
+        const direct = async () => {
+            await activate();
+            return openAutofill(model, lease.signal);
+        };
+        return { storage, model, info, file, events, lease, open, record, vaultId, direct, activate };
     }
     const a = await install('owner', phone, ownerKeys);
     const b = await install('member', laptop, memberKeys);
@@ -254,3 +266,123 @@ test('the Headless query service can relay one approved fill after the profile o
         expect(login).toEqual(example);
     } finally { service.close(); s.close(); }
 }, 15_000);
+
+async function enrollBrowser(s: Awaited<ReturnType<typeof scenario>>, scan = false) {
+    const host = await s.a.direct();
+    const channel = { network: config.network, transport: bus.transport };
+    const signal = new AbortController().signal;
+    const options = { ...channel, signal, origin: testOrigin, confirm: async () => true };
+    let invite!: (text: string) => void;
+    const invitation = new Promise<string>(resolve => { invite = resolve; });
+    const browser = scan && joinConnect({ ...options, showRequest: invite });
+    const request = scan ? await invitation : undefined;
+    const ready = pairConnect({ ...options, identity: host.identity, intent: { networkId: s.networkId, browserRequest: request }, invite,
+        prepareAdmission: () => host.verify() });
+    const profile = await (browser || joinConnect({ ...options, invitation: await invitation }));
+    const link = await ready;
+    const secret = (await providerLink(link, s.memberKey)).secret;
+    const routes = new Map([[s.memberKey, secret]]);
+    await host.register(link, routes);
+    const owner = await s.a.direct();
+    const [devices] = await Promise.all([
+        receiveDirectDirectory(channel, profile, signal),
+        sendDirectDirectory(channel, owner.identity, link, owner.providers, signal)
+    ]);
+    expect(devices).toEqual([s.owner.publicKey, s.memberKey]);
+    expect(owner.clients).toEqual([link]);
+    expect(await owner.allows(s.a.file, link.admission)).toBe(false);
+    return { channel, link, profile, signal, routes, owner, secret };
+}
+
+test('Connect needs distinct enrollment and vault permission, works with an offline owner, and rejects replay', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, headless, memberKey } = s;
+    try {
+        const { owner, channel, profile, link, signal, routes, secret } = await enrollBrowser(s);
+        const { admission } = link;
+        const issue = () => sendAccess(s.owner.publicKey, phone);
+        const install = (packet: NonNullable<Awaited<ReturnType<typeof issue>>>) =>
+            receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
+        expect(await sendAccess(s.owner.publicKey, headless)).toBeUndefined();
+        const first = (await issue())!;
+        expect(first.permissions).toEqual([]);
+        expect(JSON.stringify(first)).not.toContain(link.secret);
+        expect(first.clients[0].secret).toEqual(secret);
+        await owner.grant(a.file, admission, true);
+        await expect(owner.verify()).rejects.toThrow();
+        const granted = (await issue())!;
+        expect(await (await a.direct()).allows(a.file, admission)).toBe(true);
+        await b.activate();
+        await install(first);
+        const member = await b.direct();
+        expect(await member.allows(b.file, admission)).toBe(false);
+        await expect(member.remove(admission)).rejects.toThrow();
+        await expect(member.register(link, routes)).rejects.toThrow();
+        await expect(member.updateProviders(admission, routes)).rejects.toThrow();
+        await expect(member.grant(b.file, admission, true)).rejects.toThrow();
+        await expect(member.identity.sign(encode('roster', nonce()))).rejects.toThrow();
+        await expect(install({ ...granted, revision: 999 })).rejects.toThrow();
+        await install(granted);
+        await expect(member.verify()).rejects.toThrow();
+        const unlocked = await b.direct();
+        expect(unlocked.clients).toEqual([{ ...link, secret }]);
+        expect(await unlocked.allows(b.file, admission)).toBe(true);
+        const fixture = { username: 'demo', password: 'test only' };
+        // Only the browser and the unlocked member are on this transport.
+        const offline = wire();
+        const transport = offline.transport;
+        const result = await Promise.all([
+            serveDirectFill({ ...unlocked, transport, link: unlocked.clients[0], current: () => true,
+                allowOrigin: site => site === testOrigin, approve: async () => {
+                    await unlocked.verify();
+                    return await unlocked.allows(b.file, admission) ? { current: () => true, read: () => fixture } : null;
+                } }),
+            requestDirectFill({ ...channel, transport }, profile, testOrigin, signal, memberKey)
+        ]);
+        expect(result).toEqual(['sent', fixture]);
+        const newCopy = structuredClone(b.record);
+        newCopy.peers[0].grantId = nonce();
+        b.storage.seed(vaultStateKey(b.file.id), newCopy);
+        expect(await unlocked.allows(b.file, admission)).toBe(false);
+        b.storage.seed(vaultStateKey(b.file.id), { peers: [] });
+        expect(await unlocked.allows(b.file, admission)).toBe(false);
+        b.storage.seed(vaultStateKey(b.file.id), b.record);
+        const issuer = await a.direct();
+        Object.assign(a.file, { dirty: true });
+        expect(await issuer.granted(a.file, admission)).toBe(true);
+        expect(await issuer.allows(a.file, admission)).toBe(false);
+        await issuer.grant(a.file, admission, false);
+        Object.assign(a.file, { dirty: false });
+        const withdrawn = (await issue())!;
+        await b.activate();
+        await install(withdrawn);
+        await install(granted);
+        await expect(unlocked.verify()).rejects.toThrow();
+        expect(await (await b.direct()).allows(b.file, admission)).toBe(false);
+        await (await a.direct()).remove(admission);
+        const removed = (await issue())!;
+        await b.activate();
+        await install(removed);
+        await install(first);
+        expect((await b.direct()).clients).toEqual([]);
+    } finally { s.close(); }
+});
+
+test('Connect cannot admit a regular device, activate from an unsigned roster or auto-grant a new browser', async () => {
+    const s = await scenario();
+    try {
+        const { owner, link, routes } = await enrollBrowser(s, true);
+        await expect(owner.identity.sign(encode('message', nonce(), s.owner.publicKey, 1,
+            ['join', nonce(), nonce()], nonce()))).rejects.toThrow();
+        await expect(owner.register({ ...link, clientKey: s.nodeKey, admission: nonce() }, routes)).rejects.toThrow();
+        await owner.grant(s.a.file, link.admission, true);
+        await (await s.a.direct()).remove(link.admission);
+        const next = { ...link, admission: nonce() };
+        await (await s.a.direct()).register(next, routes);
+        expect(await (await s.a.direct()).allows(s.a.file, next.admission)).toBe(false);
+        s.a.storage.seed(rosterKey, { roster: { ...s.roster, signature: nonce() } });
+        await expect(s.a.direct()).rejects.toThrow();
+        s.b.storage.seed(deviceKey(), undefined);
+        await expect(s.b.direct()).rejects.toThrow();
+    } finally { s.close(); }
+});

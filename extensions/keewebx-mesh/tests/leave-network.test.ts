@@ -10,7 +10,7 @@ const model = { settings } as AppModel;
 let items: LeaveVault[];
 let root: Element;
 const inspect = mock(async () => items);
-const onLeave = mock(async (cleanup: () => Promise<void>) => cleanup());
+const onLeave = mock(async () => {});
 const onDone = mock(() => {});
 mock.module('../leave-vaults', () => ({ inspectLeaveVaults: inspect }));
 mock.module('app/i18n', () => ({ t: (text: string, value: string) => text.replace('{}', value) }));
@@ -54,47 +54,40 @@ beforeEach(() => {
 });
 afterEach(() => act(() => render(null, root)));
 
-test('blocked copies replace the checkbox with named steps, while downloads and rechecking remain available', async () => {
-    items = [copy('Work', { open: true }), copy('Home', { conflicts: true, blocked: true }), copy('Travel')];
+test('open, dirty and conflicting copies remain local without requiring removal permissions', async () => {
+    settings.canRemoveLatest = false;
+    items = [copy('Work', { open: true }), copy('Home', { conflicts: true, blocked: true }),
+        copy('Travel', { unknown: true, unsynced: true })];
     await show();
     await click('Leave network');
-    expect(inputs()).toHaveLength(0);
-    const submit = button('Confirm and leave');
-    expect(submit.hasAttribute('disabled')).toBe(true);
-    const reason = Array.from(root.getElementsByTagName('div')).find(el => el.getAttribute('id') === submit.getAttribute('aria-describedby'));
-    expect(reason?.textContent).toContain('Work · This vault is open.');
-    expect(reason?.textContent).toContain('Close database');
-    expect(reason?.textContent).toContain('Home · Resolve the conflicts');
-    expect(reason?.textContent).not.toContain('Travel');
+    expect(root.textContent).toContain('stay in this browser as local copies');
+    expect(root.textContent).toContain('Open on this device');
+    expect(root.textContent).toContain('Unresolved conflicts');
+    expect(root.textContent).toContain('Sync status unknown');
+    expect(root.textContent).toContain('Unsynced changes');
     await click('Confirm and leave');
     expect(onLeave).not.toHaveBeenCalled();
     await click('Download backup');
     expect(items[0].backup).toHaveBeenCalledTimes(1);
-    items = [copy('Work'), copy('Home'), copy('Travel')];
-    await click('Try again');
-    expect(inputs()).toHaveLength(1);
-    expect(inputs()[0].checked).toBe(false);
-    expect(button('Confirm and leave').hasAttribute('disabled')).toBe(true);
+    await confirm(true);
+    await click('Confirm and leave');
+    expect(onLeave.mock.calls[0]).toHaveLength(0);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    for (const item of items) expect(item.remove).not.toHaveBeenCalled();
 });
 
-test('inspection failures, blocked edits and disabled removal are distinct from advisory sync warnings', async () => {
-    items = [copy('Work', { blocked: true, unknown: true }), copy('Home', { blocked: true, unsynced: true })];
-    await show();
-    await click('Leave network');
-    expect(inputs()).toHaveLength(0);
-    expect(root.textContent).toContain('Work · Could not verify this copy');
-    expect(root.textContent).toContain('Home · Check for unsaved changes');
-    settings.canRemoveLatest = false;
-    await click('Try again');
-    expect(root.textContent).toContain('Removal from recent vaults is disabled.');
-    expect(inputs()).toHaveLength(0);
-    settings.canRemoveLatest = true;
-    items = [copy('Work', { unknown: true }), copy('Home', { unsynced: true })];
-    await click('Try again');
-    expect(root.textContent).toContain('Sync status unknown');
-    expect(root.textContent).toContain('Unsynced changes');
+test('an interrupted exit retries without invoking any local removal', async () => {
+    await show(false, true);
+    expect(root.textContent).not.toContain('Cancel');
+    onLeave.mockRejectedValueOnce(Error('storage'));
     await confirm(true);
-    expect(button('Confirm and leave').hasAttribute('disabled')).toBe(false);
+    await click('Finish leaving');
+    expect(onDone).not.toHaveBeenCalled();
+    expect(button('Finish leaving').hasAttribute('disabled')).toBe(true);
+    await confirm(true);
+    await click('Finish leaving');
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(items[0].remove).not.toHaveBeenCalled();
 });
 
 test('the label targets the checkbox, routine rerenders preserve selection and a different action requires new consent', async () => {
@@ -105,7 +98,7 @@ test('the label targets the checkbox, routine rerenders preserve selection and a
     expect(input.getAttribute('id')).toBeTruthy();
     expect(label.getAttribute('for')).toBe(input.getAttribute('id'));
     expect(input.parentNode).toBe(label);
-    expect(label.textContent).toContain('Remove the listed vaults');
+    expect(label.textContent).toContain('keep my local copies');
     await confirm(true);
     await show();
     expect(inputs()[0]).toBe(input);
@@ -135,21 +128,4 @@ test('a backup shows busy status and a failed download resets consent', async ()
     expect(inputs()[0].checked).toBe(false);
     expect(inputs()[0].hasAttribute('disabled')).toBe(false);
     expect(root.textContent).toContain('Could not download Travel');
-});
-
-test('a changed selection invalidates consent before removal, including when finishing an interrupted leave', async () => {
-    await show(false, true);
-    expect(root.textContent).not.toContain('Cancel');
-    await confirm(true);
-    const reviewed = items[0];
-    items = [reviewed, copy('New')];
-    await click('Finish leaving');
-    expect(onLeave).not.toHaveBeenCalled();
-    expect(reviewed.remove).not.toHaveBeenCalled();
-    expect(inputs()[0].checked).toBe(false);
-    expect(button('Finish leaving').hasAttribute('disabled')).toBe(true);
-    await confirm(true);
-    await click('Finish leaving');
-    expect(onDone).toHaveBeenCalledTimes(1);
-    for (const item of items) expect(item.remove).toHaveBeenCalledTimes(1);
 });

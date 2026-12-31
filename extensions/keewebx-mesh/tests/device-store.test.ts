@@ -16,8 +16,8 @@ const peer = { key: 'one', secret: 'original', name: 'Phone' };
 const current = () => true;
 const io = new IoBrowserCache({ cacheName: 'files', logger: new Logger('test', undefined, Logger.Level.Off) });
 mock.module('storage', () => ({ Storage: { cache: { io } } }));
-const { addDevice, devices, findDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
-    clearRemoval, deviceDirectory, grantSecret, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
+const { autofillNamespace, addDevice, devices, findDevice, saveDeviceLabel, saveProposedName, withdraw, beginLeave, finishLeave,
+    clearRemoval, deviceDirectory, grantSecret, hasGrant, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
     storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity,
     canCreateMeshWithBackup, createMeshWithBackup, hasLegacyLinks, hasMeshMembership } = await import('../store');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
@@ -332,7 +332,6 @@ test('a rolled-back proposal never reports a committed change', async () => {
 const owner = { key: '04' + 'a'.repeat(128), secret: nonce(), name: 'Owner' };
 const member = { key: '04' + 'b'.repeat(128), secret: nonce(), name: 'Member' };
 const otherMember = { key: '04' + 'c'.repeat(128), secret: nonce(), name: 'Other' };
-const cleaned = () => {};
 
 function snapshot(networkId: string, version: number) {
     return {
@@ -611,10 +610,10 @@ for (const via of ['voluntary leave', 'owner notice', 'signed roster'] as const)
         const pending = await beginLeave(await deviceDirectory(), current);
         expect(await devices()).toEqual([]);
         db.failCommit();
-        await expect(finishLeave(pending, current, cleaned)).rejects.toThrow();
+        await expect(finishLeave(pending, current)).rejects.toThrow();
         expect(db.vaults.get('local')).toStrictEqual(original);
         expect(db.notices()).toEqual([]);
-        await finishLeave(pending, current, cleaned);
+        await finishLeave(pending, current);
         expect(db.notices().map(row => row.key)).toEqual(via === 'voluntary leave' ? [owner.key] : []);
         const remaining = await deviceDirectory();
         expect(remaining.devices).toStrictEqual([local]);
@@ -695,7 +694,7 @@ test('a legacy upgrade cannot override an exit or adopt a row that acquired netw
     const leaving = await beginLeave(directory, current);
     await expect(createMeshWithBackup(directory, current)).rejects.toThrow();
     expect((await deviceDirectory()).network.phase).toBe('leaving');
-    await finishLeave(leaving, current, cleaned);
+    await finishLeave(leaving, current);
     expect((await deviceDirectory()).network.phase).toBe('detached');
     for (const metadata of [{ ownerKey: owner.key }, { networkId: nonce() }, { admission: nonce() }, { roster: true as const }]) {
         const { directory: before } = await legacyProfile(legacyNode);
@@ -729,7 +728,8 @@ for (const via of ['owner notice', 'signed roster']) {
         const network = db.join('member', owner.key);
         const directory = await deviceDirectory();
         const branch = new Uint8Array([1, 2, 3]).buffer;
-        const copies = { peers: [{ ...owner, pending: branch, pendingHead: nonce(), base: branch }], previous: branch };
+        const source = await prepareImport(owner, nonce());
+        const copies = { peers: [{ ...owner, source, pending: branch, pendingHead: nonce(), base: branch }], previous: branch };
         db.vaults.set('received', copies);
         if (via === 'owner notice') {
             await withdraw(owner, '', current);
@@ -746,14 +746,53 @@ for (const via of ['owner notice', 'signed roster']) {
         await expect(storeRoster(directory, undefined, snapshot(network.networkId!, 6), current,
             { devices: [owner], removed: false })).rejects.toThrow('membership changed');
         const pending = await beginLeave(reloaded, current);
-        await expect(finishLeave(pending, current, () => { throw Error('needs backup'); })).rejects.toThrow('needs backup');
+        await expect(finishLeave(pending, () => false)).rejects.toThrow('exit cancelled');
         expect(db.vaults.get('received')).toEqual(copies);
         expect(db.notices()).toEqual([]);
-        await finishLeave(pending, current, cleaned);
+        await finishLeave(pending, current);
+        expect(await receivedCopyStopped('received', source)).toBe(true);
+        expect(db.vaults.get('received')).toStrictEqual({
+            peers: [{ ...copies.peers[0], paused: true, removed: true }], previous: branch
+        });
         expect(db.notices()).toEqual([]);
         expect((await deviceDirectory()).network.phase).toBe('detached');
         expect(await storedRoster()).toBeUndefined();
         await expect(addDevice(owner, current)).rejects.toThrow('stale pairing');
+    });
+}
+
+for (const action of ['dissolve', 'leave', 'remove source'] as const) {
+    test(action + ' keeps the received copy and pending branches without exchange authority', async () => {
+        const db = profile(member, otherMember);
+        db.join(action === 'leave' ? 'member' : 'owner', action === 'leave' ? otherMember.key : owner.key);
+        const source = await prepareImport(member, nonce());
+        const scope = nonce();
+        const base = new Uint8Array([1, 2]).buffer;
+        const pending = new Uint8Array([3, 4]).buffer;
+        const peer = { ...member, source, scope, secret: await grantSecret(scope, member.secret), base, grantId: nonce() };
+        const editor = { ...otherMember, editor: nonce(), pending, pendingHead: nonce(), grantId: nonce() };
+        const copies = { peers: [peer, editor], previous: base };
+        db.vaults.set('received', copies);
+        db.vaults.set('local', { peers: [{ ...member, pending, pendingHead: nonce() }] });
+        expect(await hasGrant(member, scope)).toBe(true);
+        if (action === 'remove source') await removeDevice(member, current);
+        else {
+            const exit = await beginLeave(await deviceDirectory(), current);
+            expect(db.deleted).toContainEqual([autofillNamespace]);
+            db.failCommit();
+            await expect(finishLeave(exit, current)).rejects.toThrow();
+            expect(db.vaults.get('received')).toStrictEqual(copies);
+            expect(await receivedCopyStopped('received', source)).toBe(false);
+            await finishLeave(exit, current);
+        }
+        expect(await hasGrant(member, scope)).toBe(false);
+        expect(await receivedCopyStopped('received', source)).toBe(true);
+        expect(db.vaults.get('received')).toMatchObject({
+            peers: [{ paused: true, removed: true, source, base }, { paused: true, pending, pendingHead: editor.pendingHead }],
+            previous: base
+        });
+        expect(db.vaults.get('received')?.peers[0].grantId).toBeUndefined();
+        expect(db.vaults.get('local')?.peers[0]).toMatchObject({ pending, paused: true, removed: true });
     });
 }
 
@@ -762,13 +801,13 @@ test('a member leaving voluntarily notifies only the owner and can retry a faile
     db.join('member', owner.key);
     const pending = await beginLeave(await deviceDirectory(), current);
     db.failCommit();
-    await expect(finishLeave(pending, current, cleaned)).rejects.toThrow();
+    await expect(finishLeave(pending, current)).rejects.toThrow();
     expect(db.notices()).toEqual([]);
     const restored = await deviceDirectory();
     expect(restored.network).toEqual(pending);
-    await finishLeave(await beginLeave(restored, current), current, cleaned);
+    await finishLeave(await beginLeave(restored, current), current);
     expect(db.notices().map(row => row.key)).toEqual([owner.key]);
-    await expect(finishLeave(pending, current, cleaned)).rejects.toThrow('membership changed');
+    await expect(finishLeave(pending, current)).rejects.toThrow('membership changed');
     expect(db.notices()).toHaveLength(1);
 });
 
@@ -780,7 +819,7 @@ for (const role of ['owner', 'legacy'] as const) {
         expect(directory.network.role).toBe(role);
         await expect(beginLeave({ ...directory, devices: [member] }, current)).rejects.toThrow('members changed');
         const pending = await beginLeave(directory, current);
-        await finishLeave(pending, current, cleaned);
+        await finishLeave(pending, current);
         expect(db.notices().map(row => row.key)).toEqual([member.key, otherMember.key]);
         expect((await deviceDirectory()).network.phase).toBe('detached');
         await expect(beginLeave(directory, current)).rejects.toThrow('membership changed');
@@ -892,7 +931,8 @@ for (const view of ['owner', 'successor', 'member'] as const) {
         expect(saved?.inherited).toEqual(view === 'successor' ? next.members.map(member => member.admission) : undefined);
         expect(db.vaults).toEqual(vaults);
         expect(db.notices()).toEqual([]);
-        expect(db.deleted).toEqual([]);
+        // Restricted clients cannot inherit approval from the previous network owner.
+        expect(db.deleted).toEqual([[autofillNamespace]]);
         await expect(commit()).rejects.toThrow('membership changed');
         expect(await storedRoster()).toEqual(saved);
     });
@@ -1011,7 +1051,7 @@ for (const via of ['owner notice', 'signed roster']) {
         expect(reloaded.devices).toEqual([]);
         const pending = await beginLeave(reloaded, current);
         expect(db.vaults).toEqual(vaults);
-        await finishLeave(pending, current, cleaned);
+        await finishLeave(pending, current);
         expect((await deviceDirectory()).network.phase).toBe('detached');
         expect(await storedRoster()).toBeUndefined();
         expect(db.notices()).toEqual([]);
@@ -1278,7 +1318,7 @@ test('an early recovery request or a second tab cannot replace a live offer', as
     await expect(updatePendingOffer(directory, active, contact, nonce(), 'record', current, expiresAt))
         .rejects.toThrow('another offer is pending');
     const sender = new OwnershipExchange(current, () => {}, () => {});
-    const link = rosterSync(issuer, contact, current, cleaned, sender)!;
+    const link = rosterSync(issuer, contact, current, () => {}, sender)!;
     await link.receive(JSON.stringify({ ownership: 'sync', ownerKey: issuer.publicKey,
         version: active.roster.version, resolving: id }), true);
     expect(JSON.parse((await link.send(true))!).ownership).toBe('sync');
@@ -1293,7 +1333,7 @@ async function interruptedOwnership() {
     const { from, to, networkId, id } = transfer.offer;
     const recipientDb = io.db!;
     const recipient = new OwnershipExchange(current, () => {}, () => {});
-    const recipientLink = rosterSync(successor, contact, current, cleaned, recipient)!;
+    const recipientLink = rosterSync(successor, contact, current, () => {}, recipient)!;
     const phone = members.find(device => device.key === to)!;
     const source = profile(...members);
     source.join('owner', from, networkId);
@@ -1303,7 +1343,7 @@ async function interruptedOwnership() {
     expect(await storeRoster(directory, undefined, pending, current)).toBe(true);
     const commit = () => commitOwnership(directory, pending, from, transfer, current);
     const sender = new OwnershipExchange(current, () => {}, () => {});
-    const senderLink = rosterSync(issuer, phone, current, cleaned, sender)!;
+    const senderLink = rosterSync(issuer, phone, current, () => {}, sender)!;
     async function reconnect() {
         io.db = recipientDb;
         const query = (await recipientLink.send(true))!;

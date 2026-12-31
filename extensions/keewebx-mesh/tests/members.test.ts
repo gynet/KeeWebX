@@ -45,7 +45,7 @@ mock.module('app/i18n', () => ({
     currentLocale: () => 'en'
 }));
 const { Members, ThisDevice } = await import('../members');
-const { OwnershipNotice } = await import('../ownership-ui');
+const { OwnershipNotice, NetworkManagement } = await import('../ownership-ui');
 
 let root: Element;
 const props = {
@@ -54,6 +54,11 @@ const props = {
 };
 function show(extra: Partial<Parameters<typeof Members>[0]> = {}) {
     return act(() => render(h(Members, { ...props, ...extra }), root));
+}
+function management(owner = true, list = props.list) {
+    return act(() => render(h(NetworkManagement, {
+        owner, available: true, list, ownership, children: owner ? 'Dissolve network' : 'Leave network'
+    }), root));
 }
 function toggle(label = 'Mesh members') {
     const control = button(label);
@@ -426,13 +431,16 @@ test('a local backup does not block an ownership offer to an online Mesh member'
     await click('Device options for Laptop');
     expect(button('Remove device')).toBeDefined();
     expect(button('Disconnect backup')).toBeUndefined();
+    expect(button('Transfer ownership to Laptop')).toBeUndefined();
+    await management(true, [backup, laptop]);
+    expect(button('Transfer ownership to Mini')).toBeUndefined();
     await click('Transfer ownership to Laptop');
     await click('Send offer');
     expect(ownership.offer).toHaveBeenCalledTimes(1);
     expect(ownership.offer).toHaveBeenCalledWith(laptop);
 });
 
-test('the device list requires an explicit offer to an eligible device', async () => {
+test('network management allows only an owner to make an explicit offer to an eligible device', async () => {
     const options = { owner: true, justAdded: true };
     online.add(node.key);
     await show(options);
@@ -441,7 +449,7 @@ test('the device list requires an explicit offer to an eligible device', async (
     await click('Device options for Laptop');
     expect(button('Transfer ownership to Laptop')).toBeUndefined();
     online.add(laptop.key);
-    await show(options);
+    await management();
     await click('Transfer ownership to Laptop');
     expect(root.textContent).toContain('Transfer network ownership to Laptop?');
     expect(root.textContent).toContain('Once Laptop accepts, you’ll review join requests there. This device becomes a regular member.');
@@ -450,16 +458,20 @@ test('the device list requires an explicit offer to an eligible device', async (
     expect(button('Send offer')).toBeUndefined();
     await click('Transfer ownership to Laptop');
     online.delete(laptop.key);
-    await show(options);
+    await management();
     expect(button('Send offer')).toBeUndefined();
     online.add(laptop.key);
-    await show(options);
+    await management();
     expect(button('Send offer')).toBeUndefined();
     expect(ownership.offer).not.toHaveBeenCalled();
     await click('Transfer ownership to Laptop');
     await click('Send offer');
     expect(ownership.offer).toHaveBeenCalledTimes(1);
     expect(ownership.offer).toHaveBeenCalledWith(laptop);
+    await management(false);
+    expect(root.textContent).toContain('Leave network');
+    expect(root.textContent).not.toContain('Transfer network ownership');
+    expect(button('Transfer ownership to Laptop')).toBeUndefined();
     await show({ ...options, owner: false, ownerKey: laptop.key });
     expect(button('Transfer ownership to Laptop')).toBeUndefined();
     const labels = Array.from(memberList().getElementsByTagName('span'))

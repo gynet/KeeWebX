@@ -57,7 +57,7 @@ test('one explicit confirmation removes only the named local copy, independently
     const incoming = mock(async () => {});
     Object.assign(work, { owner: undefined, conflicts: true, unsynced: true, incoming: [incoming] });
     await show();
-    expect(root.textContent).toContain('Pending cleanup');
+    expect(root.textContent).toContain('Local copies');
     expect(root.textContent).toContain('Sharing stopped');
     expect(root.textContent).toContain('This local copy no longer receives updates.');
     expect(root.textContent).toContain('Original owner · Unknown owner');
@@ -84,7 +84,7 @@ test('open and incomplete copies remain visible for backup but cannot be deleted
     Object.assign(items[0], { open: true, blocked: true });
     Object.assign(items[1], { conflicts: true, incomplete: true, blocked: true });
     await show();
-    expect(root.textContent).toContain('Save and close this vault first.');
+    expect(root.textContent).toContain('Save and close this vault before deleting it.');
     expect(root.textContent).toContain('This incoming copy is incomplete.');
     for (const row of Array.from(root.getElementsByTagName('article'))) {
         expect(button('Delete local copy', row).hasAttribute('disabled')).toBe(true);

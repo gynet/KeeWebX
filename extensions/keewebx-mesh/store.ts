@@ -380,6 +380,31 @@ export async function storedRoster() {
     return transaction<StoredRoster | undefined>(publishedKey);
 }
 
+// A sole owner may pair a restricted browser before creating a device roster.
+// Read the existing identity without creating keys or adopting a legacy profile.
+export async function readAutofillDirectory(current: () => void) {
+    const db = await cacheDb();
+    const profile = await fileTransaction<{ keys: CryptoKeyPair; roster?: StoredRoster['roster'];
+        network: DeviceNetwork; devices: Device[] }>(db, deviceKey(), 'readonly', current, ({ store, read, finish }) => {
+        const membership = store.get(membershipKey);
+        const snapshot = store.get(publishedKey);
+        const keys = store.get(deviceKey());
+        read(store.get(devicesKey), (devices: Device[] = []) => {
+            validateDeviceList(devices);
+            const network = directoryNetwork(membership.result, devices);
+            const published: StoredRoster | undefined = snapshot.result;
+            check(keys.result && !published?.pendingOffer && !published?.awaitingReceipt &&
+                (published?.roster || (network.role === 'owner' && !networkDevices(devices).length)),
+                'Connect profile unavailable');
+            finish({ network, devices, keys: keys.result, roster: published?.roster });
+        });
+    });
+    const { keys, ...directory } = profile;
+    const me = await identity(keys);
+    current();
+    return { ...directory, me };
+}
+
 export interface ConnectSnapshot {
     network: DeviceNetwork;
     devices: Device[];
@@ -482,6 +507,13 @@ function retainLocalBackups(list: Device[], members: Device[], roster: Published
     return updated;
 }
 
+// Restricted client routes are pinned to one network authority. Never migrate
+// these credentials across dissolution or an ownership handoff.
+export const autofillNamespace = 'device-sync-connect-v1';
+function clearAutofillRecords(store: IDBObjectStore) {
+    store.delete(IDBKeyRange.bound([autofillNamespace], [autofillNamespace, []], false, true));
+}
+
 interface PendingExit {
     retiring: Device[];
     removedByOwner?: true;
@@ -493,6 +525,7 @@ interface PendingExit {
 function stageExit(store: IDBObjectStore, network: DeviceNetwork, retiring: Device[], removedByOwner = false) {
     check(network.phase === 'joined' && (!removedByOwner || network.role === 'member'), 'invalid exit');
     const leaving = beginNetworkExit(network);
+    clearAutofillRecords(store);
     store.delete(joinRequestsKey);
     store.put({ ...leaving, retiring, ...(removedByOwner && { removedByOwner: true }) }, membershipKey);
     store.put([], devicesKey);
@@ -615,6 +648,7 @@ export async function commitOwnership(directory: DeviceDirectory, previous: Stor
                 ...(issuing && { awaitingReceipt: offer.id }),
                 ...(takingOver && { inherited: next.members.map(member => member.admission) })
             };
+            clearAutofillRecords(store);
             store.put(readDeviceNetwork({ ...network, role: takingOver ? 'owner' : 'member', ownerKey: next.ownerKey,
                 revision: Math.max(network.revision + 1, next.version) }), membershipKey);
             store.put(updated, devicesKey);
@@ -625,8 +659,8 @@ export async function commitOwnership(directory: DeviceDirectory, previous: Stor
     if (committed) return { revoked: revoked.map(peer => peer.key), removed: result.removed };
 }
 
-// Quarantine the old roster before deleting anything. A reload can continue
-// the same exit but cannot start discovery, join another network or grant access.
+// Quarantine the old roster. A reload can resume the same exit but cannot
+// start discovery, join another network or grant access.
 export async function beginLeave(directory: DeviceDirectory, current: () => boolean) {
     let pending!: DeviceNetwork;
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
@@ -650,9 +684,9 @@ export async function beginLeave(directory: DeviceDirectory, current: () => bool
     return pending;
 }
 
-// Only the caller knows when the user-confirmed cleanup is complete.
 // Forget the old network and queue its disconnect notices in one commit.
-export async function finishLeave(pending: DeviceNetwork, current: () => boolean, cleaned: () => void) {
+// No KDBX, history, conflict bytes or recent-file entries are deleted here.
+export async function finishLeave(pending: DeviceNetwork, current: () => boolean) {
     const stored = await transaction<PendingExit>(membershipKey);
     assertNetworkCurrent(pending, readDeviceNetwork(stored));
     validateDeviceList(stored.retiring);
@@ -667,17 +701,13 @@ export async function finishLeave(pending: DeviceNetwork, current: () => boolean
         key: peer.key, address: await inbox(peer, peer.key)
     })));
     await transaction<Device[]>(devicesKey, (list = [], store, abort) => {
-        const guard = () => {
-            check(current(), 'exit cancelled');
-            cleaned();
-        };
+        const guard = () => check(current(), 'exit cancelled');
         const read = requestReader(guard, abort);
         read(store.get(membershipKey), value => {
             assertNetworkCurrent(pending, readDeviceNetwork(value));
             check(!list.length && value.removedByOwner === stored.removedByOwner &&
                 sameDirectory(value.retiring, stored.retiring), 'members changed');
-            // Vault cleanup may have queued scoped withdrawals. A network
-            // departure supersedes those, including on an interrupted retry.
+            // Network departure supersedes pending scoped withdrawals.
             for (const peer of pending.role === 'legacy' ? stored.retiring : retiring) {
                 store.delete(removalRange(peer.key));
                 store.delete(withdrawalKey(peer.key));
@@ -693,7 +723,8 @@ export async function finishLeave(pending: DeviceNetwork, current: () => boolean
                 delete record.historyShare;
                 delete record.editorPolicy;
                 delete record.editorWithdrawals;
-                record.peers = record.peers.filter(keep);
+                record.peers = record.peers.filter(peer => keep(peer) || retainLocalBranch(store, id, peer));
+                notifyReportCommit(store, id);
                 record.copyGrants = record.copyGrants?.filter(keep);
                 if (!record.copyGrants?.length) delete record.copyGrants;
                 if (record.previous || record.peers.length || record.copyGrants || record.storageGrants?.length) cursor.update(record);
@@ -880,6 +911,16 @@ export async function offlinePermissions(node: Device, includeGrants: boolean) {
     });
 }
 
+// A former source must not become a locally owned vault. Retain its
+// provenance and every unresolved encrypted branch without any active grant.
+function retainLocalBranch(store: IDBObjectStore, id: string, peer: Peer): boolean {
+    if (!peer.source && peer.pending === undefined && peer.pendingHead === undefined) return false;
+    peer.paused = peer.removed = true;
+    delete peer.grantId;
+    if (peer.source) store.put(true, receivedStatusKey(id, peer.source));
+    return true;
+}
+
 function revokeGroupGrants(store: IDBObjectStore, keys: Set<string>, current: () => boolean, abort: AbortWrite) {
     if (!keys.size) return;
     for (const key of keys) store.delete(withdrawalKey(key));
@@ -889,20 +930,8 @@ function revokeGroupGrants(store: IDBObjectStore, keys: Set<string>, current: ()
         discardLegacyVisibility(record);
         for (const key of keys) revokeUploads(store, id, record, key);
         if (record.peers.some(peer => peer.source && keys.has(peer.key))) stopEditors(record);
-        record.peers = record.peers.filter(peer => {
-            if (!keys.has(peer.key)) return true;
-            if (peer.editor && peer.pending) {
-                peer.paused = peer.removed = true;
-                return true;
-            }
-            if (!peer.source) return false;
-            // The source left the network. Retain the stopped local branch
-            // for the same backup and confirmation flow as a withdrawn share.
-            peer.paused = peer.removed = true;
-            store.put(true, receivedStatusKey(id, peer.source));
-            notifyReportCommit(store, id);
-            return true;
-        });
+        record.peers = record.peers.filter(peer => !keys.has(peer.key) || retainLocalBranch(store, id, peer));
+        notifyReportCommit(store, id);
         record.copyGrants = record.copyGrants?.filter(grant => !keys.has(grant.key));
         if (record.editorPolicy || record.peers.length || record.copyGrants?.length || record.storageGrants?.length || record.previous) cursor.update(record);
         else cursor.delete();

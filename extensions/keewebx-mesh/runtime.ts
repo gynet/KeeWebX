@@ -585,7 +585,7 @@ class Runtime {
             this.refresh();
         }
     }
-    async leaveNetwork(directory: DeviceDirectory, cleanup: () => Promise<void>, cleaned: () => void) {
+    async leaveNetwork(directory: DeviceDirectory) {
         check(!this.exiting && canAccessDevices(this.model), 'exit unavailable');
         this.exiting = true;
         this.dependency.refresh();
@@ -597,8 +597,7 @@ class Runtime {
             this.peerSessions.forgetActivity();
             this.profileChanged();
             check(current(), 'exit interrupted');
-            await cleanup();
-            await finishLeave(pending, current, cleaned);
+            await finishLeave(pending, current);
         } finally {
             this.exiting = false;
             this.profileChanged();
@@ -923,7 +922,8 @@ class Runtime {
         check(generation === this.generation && active() && events.current() &&
             network.phase !== 'leaving', 'inactive pairing');
         const memberInvite = network.role === 'member' && invitation === undefined;
-        check(network.phase === 'detached' ? invitation !== undefined : network.role === 'owner' || memberInvite,
+        check(events.showJoinCode ? network.phase === 'detached' && invitation === undefined :
+            network.phase === 'detached' ? invitation !== undefined : network.role === 'owner' || memberInvite,
             'invitation not allowed');
         const attempt = devicePairing({
             transport: this.transport, network: this.config.network, name: selfName(), active,

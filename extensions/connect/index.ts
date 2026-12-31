@@ -19,3 +19,5 @@ export { connectMeshAccess, type ConnectMeshAccess } from './app/mesh-dependency
 export { useCoreConnect, type BrowserConnectionControl } from './app/connect';
 export { NewProtocolUiHost } from './app/connect-prompts';
 export type { ExtensionSessionsApi } from './app/connect-sessions';
+
+export { ConnectAutofillListener, ConnectAutofillPanel } from './app/connect-settings';

@@ -332,7 +332,7 @@ test('leaving synchronously cancels dependency jobs and a new join never revives
         hasMeshMembership.mockResolvedValue(false);
         const leaving = sync.leaveNetwork({ devices: [], network: {
             phase: 'joined', role: 'member', revision: 1, networkId: nonce(), ownerKey: identity.publicKey
-        } }, async () => {}, () => {});
+        } });
         expect(initial.aborted).toBe(true);
         expect(sync.dependency.read().joined).toBe(false);
         await leaving;

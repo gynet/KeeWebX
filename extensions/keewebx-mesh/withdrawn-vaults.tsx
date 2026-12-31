@@ -62,8 +62,8 @@ function Review({ model, ids }: Props) {
     }
 
     if (!items?.length && !error) return null;
-    return <section class="kx-card device-sync__leave" aria-label={t('Pending cleanup')}>
-        <h3>{t('Pending cleanup')}</h3>
+    return <section class="kx-card device-sync__leave" aria-label={t('Local copies')}>
+        <h3>{t('Local copies')}</h3>
         {items?.map(item => <article key={item.id}>
             <div class="device-sync__leave-vault">
                 <strong>{item.name}</strong>
@@ -71,11 +71,11 @@ function Review({ model, ids }: Props) {
             </div>
             <small>{t('Original owner · {}', item.owner || t('Unknown owner'))}</small>
             <p>{item.pending ? t('Only the recent vaults list needs updating.')
-                : t('The owner stopped sharing this vault. This local copy no longer receives updates.')}</p>
+                : t('This local copy no longer receives updates. Keep it here or download an encrypted backup.')}</p>
             {(item.conflicts || item.unsynced) && <strong>{[
                 item.conflicts && t('Unresolved conflicts'), item.unsynced && t('Unsynced changes')
             ].filter(Boolean).join(' · ')}</strong>}
-            {item.open && <p>{t('Save and close this vault first.')}</p>}
+            {item.open && <p>{t('Save and close this vault before deleting it.')}</p>}
             {item.incomplete && <p role="alert">{t('This incoming copy is incomplete. Keep the local copy until it can be recovered.')}</p>}
             {item.blocked && !item.open && !item.incomplete &&
                 <p role="alert">{t('The vault changed or could not be removed. Review the latest copy and try again.')}</p>}

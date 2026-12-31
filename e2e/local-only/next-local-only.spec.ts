@@ -75,6 +75,7 @@ test('Connect keeps browser connections available in a build without Mesh', asyn
     await expect(dependency).toBeVisible();
     await expect(dependency).toHaveAttribute('data-connect-mesh', 'missing');
     await expect(page.getByRole('button', { name: 'Open Mesh settings', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: 'Autofill via Mesh', exact: true })).toHaveCount(0);
     const legacy = page.getByRole('checkbox', { name: 'Allow browser extension connections', exact: true });
     const receiver = page.locator('#keewebx-connect-userscript-settings');
     await expect(legacy).toBeChecked();

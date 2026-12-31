@@ -58,6 +58,24 @@
     border-radius: var(--kx-radius-control);
 }
 .device-sync .cardlist__row small { display: block; }
+.device-sync .mesh-browsers { padding: var(--mesh-inset); gap: var(--kx-space-3); }
+.mesh-browsers .device-sync__actions {
+    padding-block-start: var(--kx-space-2);
+    border-top: 1px solid var(--kx-line);
+}
+.mesh-browsers .device-sync__actions bdi { margin-inline-end: auto; }
+.mesh-browsers textarea { width: 100%; box-sizing: border-box; }
+.mesh-browsers code { font-size: 1.5em; letter-spacing: 0.1em; }
+.mesh-browsers small, .autofill-permissions small { color: var(--kx-muted); }
+.device-sync .autofill-permissions {
+    min-width: 0;
+    padding: var(--kx-space-2) var(--kx-space-3);
+    margin: 0;
+    border: 1px solid var(--kx-line);
+    border-radius: var(--kx-radius-control);
+}
+.autofill-permissions legend { font-weight: var(--kx-weight-label); }
+.autofill-permissions input { width: 22px; height: 22px; accent-color: var(--kx-acc); }
 .device-sync__copy {
     display: flex;
     flex-wrap: wrap;
@@ -253,7 +271,7 @@
 .mesh-join-requests > small { padding: 0 var(--mesh-inset) var(--mesh-inset); }
 .mesh-join-request { border-block-start: 1px solid var(--kx-divider); }
 .mesh-join-request [role=alert] { color: var(--kx-error); }
-.device-sync .mesh-ownership, .mesh-transfer-review, .mesh-join-request {
+.device-sync .mesh-ownership, .mesh-transfer-list, .mesh-transfer-review, .mesh-join-request {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--kx-space-2);
@@ -263,7 +281,9 @@
 .mesh-ownership h3 svg { color: var(--kx-acc); }
 .mesh-ownership[data-state="complete"] h3 svg { color: var(--kx-ok); }
 .mesh-ownership[data-state="failed"] h3 svg { color: var(--kx-error); }
-.device-sync :is(.mesh-ownership, .mesh-transfer-review, .mesh-join-request) button.link { min-height: var(--kx-hit); }
+.mesh-transfer-list > .device-sync__actions { justify-content: space-between; border-top: 1px solid var(--kx-divider); }
+.mesh-transfer-list > p { font-size: var(--kx-font-sm); }
+.device-sync :is(.mesh-ownership, .mesh-transfer-list, .mesh-join-request) button.link { min-height: var(--kx-hit); }
 .mesh-transfer-review {
     flex: 1 0 100%;
     box-sizing: border-box;
@@ -592,18 +612,12 @@
     align-items: center;
 }
 .device-sync__leave-vault small { display: block; color: var(--kx-muted); }
-.device-sync__leave-blocked, .device-sync__leave-confirm {
+.device-sync__leave-confirm {
     display: grid;
     gap: var(--kx-space-2);
     padding: var(--kx-space-3);
     border: 1px solid var(--kx-line);
     border-radius: var(--kx-radius-control);
-}
-.device-sync__leave-blocked {
-    background: var(--kx-soft);
-    font-size: var(--kx-font-ui);
-}
-.device-sync__leave-confirm {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     min-height: var(--kx-hit);

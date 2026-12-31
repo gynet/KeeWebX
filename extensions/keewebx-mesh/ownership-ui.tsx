@@ -1,9 +1,12 @@
+import type { ComponentChildren } from 'preact';
 import { useId, useState } from 'preact/hooks';
 import { t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import type { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName } from './member-presence';
+
+declare const __KW_CONNECT_MESH_BETA__: boolean;
 
 type Ownership = Pick<ReturnType<typeof runtime>['peerSessions']['ownership'], 'state' | 'accept' | 'cancel' | 'dismiss'>;
 
@@ -27,14 +30,34 @@ export function NetworkOwner({ owner, device, enabled }: { owner: boolean; devic
             <p>{t('The owner approves new devices and can remove members. A phone you carry is a good choice.')}</p>
             <p>{t('Members can sync while the network owner is offline. Each vault keeps its own owner and sharing settings.')}</p>
             <p>{owner
-                ? t('Before replacing this device or clearing site data, choose “Transfer ownership” in an online member’s menu. Headless devices can’t own a Mesh.')
-                : t('To make this device the owner, keep both devices online. On the current owner’s device, open the menu next to this device and choose “Transfer ownership”.')}</p>
+                ? t('Before replacing this device or clearing site data, choose an online member in Mesh → Settings → Network management. Headless devices can’t own a Mesh.')
+                : t('To make this device the owner, keep both devices online. On the current owner’s device, open Mesh → Settings → Network management and choose “Transfer ownership” next to this device.')}</p>
         </details>
         {!enabled && <small>{t('Enable device sync to invite another device.')}</small>}
     </div>;
 }
 
-export function OfferOwnership({ name, send }: { name: string; send(): void }) {
+type TransferControl = Pick<ReturnType<typeof runtime>['peerSessions']['ownership'], 'canOffer' | 'offer'>;
+
+export function NetworkManagement({ owner, available, list, ownership, children }: {
+    owner: boolean; available: boolean; list: readonly Device[]; ownership: TransferControl; children: ComponentChildren;
+}) {
+    const targets = owner && available ? list.filter(device => ownership.canOffer(device)) : [];
+    return <section class="mesh-management" aria-label={t('Network management')}>
+        <h3 class="mesh-section-title">{t('Network management')}</h3>
+        {owner && <div class="kx-card mesh-transfer-list">
+            <strong>{t('Transfer network ownership')}</strong>
+            {!targets.length && <p class="muted">{t('Keep both devices online. Only eligible browser members can accept ownership.')}</p>}
+            {targets.map(device => <div key={device.key} class="device-sync__actions">
+                <bdi>{deviceName(device)}</bdi>
+                <OfferOwnership name={deviceName(device)} send={() => ownership.offer(device)} />
+            </div>)}
+        </div>}
+        {children}
+    </section>;
+}
+
+function OfferOwnership({ name, send }: { name: string; send(): void }) {
     const [review, setReview] = useState(false);
     const hint = useId();
     if (!review) return <button type="button" class="link mesh-transfer" aria-label={t('Transfer ownership to {}', name)}
@@ -44,6 +67,8 @@ export function OfferOwnership({ name, send }: { name: string; send(): void }) {
     return <div class="mesh-transfer-review" role="group" aria-label={t('Network ownership')}>
         <strong>{t('Transfer network ownership to {}?', name)}</strong>
         <p id={hint}>{t('Once {} accepts, you’ll review join requests there. This device becomes a regular member. Vault ownership stays the same.', name)}</p>
+        {typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
+            <small>{t('Connect browsers will need to pair again with the new owner and receive new autofill permissions.')}</small>}
         <div class="device-sync__actions">
             <button type="button" class="pill pill--tinted" aria-describedby={hint}
                 onClick={() => { setReview(false); send(); }}>{t('Send offer')}</button>

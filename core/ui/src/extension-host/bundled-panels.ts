@@ -4,7 +4,7 @@ import { setOfficialTheme, useOfficialPacks } from './official-runtime';
 import type { AppModel } from 'models/app-model';
 import { RuntimeInfo } from 'const/runtime-info';
 import { t } from '../i18n';
-import { connectPanel, connectMeshAccess, type ConnectMeshAccess, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
+import { ConnectAutofillPanel, connectPanel, connectMeshAccess, type ConnectMeshAccess, type BrowserConnectionControl, type ExtensionSessionsApi } from '@keewebx/connect';
 import { languagesPanel } from '@keewebx/languages';
 import { useThemePacks } from './appearance-packs';
 import { useLanguagePacks } from './language-packs';
@@ -44,13 +44,13 @@ export function bundledVersion(version: string) {
 export const bundledPanels = createPanelRegistry([
     bind(webDavPanel, workspace),
     bind(linkedFilePanel, workspace),
-    ...(sync ? [bind(sync, ({ model, onManageLocalFile, syncTarget }) => ({
+    ...(sync ? [bind(sync, ({ model, onManageLocalFile, syncTarget, runtime, control }) => ({
+        autofill: control.enabled && control.meshAutofill && sync.openAutofill ?
+            props => h(ConnectAutofillPanel, { ...props, model, sync, mesh: runtime.connectMesh }) : undefined,
         model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
     }))] : []),
     bind(connectPanel, ({ model, sessions, control, runtime, onOpenMesh }) => ({
-        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh,
-        access: runtime.connectMesh,
-        sync: sync?.openConnect && { openConnect: sync.openConnect, listConnectVaults: sync.listConnectVaults }
+        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh
     })),
     bind(themesPanel, ({ onBrowse }) => ({ onBrowse })),
     bind({ ...languagesPanel, getSettings: () => LanguagePreference }, () => ({ id: 'extension-locale' }))

@@ -33,12 +33,6 @@ export interface LeaveVault {
 type Location = Partial<Pick<FileInfoModel, 'storage' | 'path' | 'shareSource'>>;
 const received = (row: Location) => !row.storage && !row.path && row.shareSource != null;
 
-// Check both the app and the latest persisted list. A different tab can
-// import a new copy after the user has confirmed the list in this tab.
-export function assertNoReceivedVaults(model: AppModel) {
-    check(!model.fileInfos.some(received) && !model.fileInfos.somePersisted(received), 'received vaults remain');
-}
-
 interface Snapshot {
     bytes: ArrayBuffer;
     record: VaultState;
@@ -103,8 +97,8 @@ async function incomingCopies(record: VaultState) {
     return { copies, incomplete };
 }
 
-async function inspect(model: AppModel, info: FileInfoModel, cleanup: ReceivedVaultRemoval,
-    session: () => void, withdrawn?: readonly Device[]): Promise<LeaveVault | undefined> {
+async function inspect(model: AppModel, info: FileInfoModel, session: () => void,
+    withdrawal?: { cleanup: ReceivedVaultRemoval; devices: readonly Device[] }): Promise<LeaveVault | undefined> {
     const { id, name, shareSource } = info;
     const source = { ...shareSource };
     const opened = info.openDate?.getTime();
@@ -137,7 +131,8 @@ async function inspect(model: AppModel, info: FileInfoModel, cleanup: ReceivedVa
     try {
         check(isDigest(source.id) && isDigest(source.owner), 'invalid vault source');
         current();
-        if (cleanup.pending) {
+        const cleanup = withdrawal?.cleanup;
+        if (cleanup?.pending) {
             removable();
             return { ...item, pending: true, blocked: false, unknown: false, async remove() {
                 removable();
@@ -147,12 +142,12 @@ async function inspect(model: AppModel, info: FileInfoModel, cleanup: ReceivedVa
         // Keep only a version identifier while the review is visible. Read
         // one saved KDBX again for each explicit download or removal.
         const { bytes, stamp, record } = await snapshot(id, current);
-        if (withdrawn && !await withdrawnByOwner({ id: source.id, owner: source.owner }, record)) return;
+        if (withdrawal && !await withdrawnByOwner({ id: source.id, owner: source.owner }, record)) return;
         const head = await hash(bytes);
         item.conflicts = record.peers.some(peer => peer.pending !== undefined || peer.pendingHead !== undefined);
         for (const peer of record.peers) {
             if (await ownerTag(peer, source.id) !== source.owner) continue;
-            if (withdrawn) item.owner = memberName(peer, withdrawn);
+            if (withdrawal) item.owner = memberName(peer, withdrawal.devices);
             item.unknown = !!peer.awaitingConsent || !isDigest(peer.head) || !confirmationDate(peer.confirmed);
             if (peer.head && peer.head !== head) item.unsynced = true;
         }
@@ -169,10 +164,10 @@ async function inspect(model: AppModel, info: FileInfoModel, cleanup: ReceivedVa
             check(model.settings.canSaveTo, 'download disabled');
             download(name.replace(/\.kdbx$/i, '') + '-backup-' + Date.now() + '.kdbx', copy.bytes);
         };
+        // Network management gets a read-only preview. Only the individual
+        // local-copy review can request removal after an explicit confirmation.
+        if (!cleanup) return item;
         if (item.conflicts) {
-            // Whole-network cleanup never silently includes a conflict. A
-            // withdrawn vault has its own explicit, single-copy confirmation.
-            if (!withdrawn) return item;
             const { copies, incomplete } = await incomingCopies(record);
             item.incomplete = incomplete;
             item.incoming = Array.from(copies.keys(), digest => async () => {
@@ -223,10 +218,9 @@ export async function inspectLeaveVaults(model: AppModel): Promise<LeaveVault[]>
     const ids = new Set(selected.map(info => info.id));
     check(!model.fileInfos.somePersisted(row => received(row) && !ids.has(row.id)), 'received vaults changed');
     if (!selected.length) return [];
-    const cleanup = await receivedVaultRemovals(model);
     const result: LeaveVault[] = [];
     for (const info of selected) {
-        const item = await inspect(model, info, cleanup(info.id), session);
+        const item = await inspect(model, info, session);
         check(item, 'received vaults changed');
         result.push(item);
     }
@@ -249,7 +243,7 @@ export async function inspectWithdrawnVaults(model: AppModel, ids: ReadonlySet<s
             check(active() && ids.has(info.id), 'withdrawal changed');
         };
         current();
-        const item = await inspect(model, info, cleanup(info.id), current, paired);
+        const item = await inspect(model, info, current, { cleanup: cleanup(info.id), devices: paired });
         if (item) result.push(item);
     }
     session();

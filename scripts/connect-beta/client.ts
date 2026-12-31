@@ -309,6 +309,7 @@ class Demo {
 
     private showProviders(profile: ConnectProfile, keys: readonly string[]) {
         const owner = profile.link.ownerKey;
+        element('browser-key').textContent = 'Connect browser · ' + profile.link.clientKey.slice(-10);
         this.providers = keys;
         const choices = keys.map((key, index) => new Option(
             (key === owner ? 'Network Owner' : 'Member') + ' · ' + key.slice(-10), String(index)));

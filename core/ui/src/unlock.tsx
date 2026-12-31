@@ -132,8 +132,11 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
         storage: fi.storage,
         path: fi.path
     }));
-    const recent = candidates.filter(file => !withdrawn.ids.has(file.id) &&
-        !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource));
+    // Stopped copies remain available for local use. Never offer one to an extension.
+    const recent = candidates.filter(file => {
+        if (!model.fileInfos.get(file.id)?.shareSource) return true;
+        return !withdrawn.loading && !(extensionRequest && (withdrawn.error || withdrawn.ids.has(file.id)));
+    });
     const [selection, setPane] = useState<Pane>(() => startup?.kind === 'webdav' && remoteAllowed()
         ? { kind: 'remote', url: startup.url } : !additional && candidates[0] ? { kind: 'recent', file: candidates[0] } : { kind: 'none' });
     // Keep the initial selection while checking a received copy, without
@@ -386,7 +389,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                     {withdrawn.error && <small role="alert">{t('Could not check received vaults. Check browser storage and try again.')}</small>}
                     {withdrawn.ids.size > 0 && !additional && !extensionRequest && onMesh &&
                         <button type="button" class="link" disabled={busy} onClick={e => launch(onMesh)?.(e.currentTarget)}>
-                            {t('Mesh')} · {t('Pending cleanup')} ({withdrawn.ids.size})
+                            {t('Mesh')} · {t('Local copies')} ({withdrawn.ids.size})
                         </button>}
                     {recent.length > 0 && <div class="start__vaults-heading">
                         <h2 class="start__heading">{t('Your vaults')}</h2>
@@ -396,6 +399,8 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                     {recent.length > 0 && <Card class="start__recent">
                         {recent.map((file) => {
                             const on = pane.kind === 'recent' && pane.file.id === file.id;
+                            const stopped = withdrawn.ids.has(file.id);
+                            const review = stopped || (withdrawn.error && model.fileInfos.get(file.id)?.shareSource);
                             const pending = cleanups?.get(file.id);
                             const retryable = pending && pending.isCurrent();
                             return <Fragment key={file.id}>
@@ -422,10 +427,10 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                                         <IconTile class="vault-row__icon" name={vaultLocationIcon(file.storage)} size={20} />
                                         <span class="vault-row__text">
                                             <span class="vault-row__name">{kdbxName(file.name)}</span>
-                                            <span class="vault-row__where">{where(file)}</span>
+                                            <span class="vault-row__where">{stopped ? t('Local copy · Sharing stopped') : where(file)}</span>
                                         </span>
                                     </button>
-                                    {!additional && model.settings.canRemoveLatest && <button class="round vault-row__remove"
+                                    {!additional && !review && model.settings.canRemoveLatest && <button class="round vault-row__remove"
                                         aria-label={t('Remove {} from this browser', kdbxName(file.name))}
                                         title={t(file.storage ? 'Forget this vault' : 'Remove local copy')}
                                         disabled={busy || !cleanups || retryable}

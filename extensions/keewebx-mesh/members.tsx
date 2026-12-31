@@ -7,7 +7,6 @@ import { connectionCacheMs, type ConnectionPath, type PathHint } from './connect
 import { groupDevices } from './device-groups';
 import { browserForm, browserKind, selfName, storedName } from './device-name';
 import { browserKinds, memberAlias, memberIcon, memberKind, memberNameLimit, type MemberKind } from './member-state';
-import { OfferOwnership } from './ownership-ui';
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName, nodePresence, sessionPresence, statusLabel } from './member-presence';
@@ -123,7 +122,6 @@ type MemberOptionsProps = Pick<MembersProps, 'model' | 'owner' | 'removed' | 'fa
 
 function MemberOptions({ model, device, owner, destinations, localBackup, removed, failed }: MemberOptionsProps) {
     const sync = runtime(model);
-    const { ownership } = sync.peerSessions;
     const [editing, edit] = useState(false);
     const [retrying, setRetrying] = useState<boolean>();
     const name = deviceName(device);
@@ -159,7 +157,6 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
         <button class="link" type="button" aria-label={t('Rename {}', name)} onClick={() => edit(true)}>
             <Icon name="edit" size={18} />{t('Rename')}
         </button>
-        {owner && ownership.canOffer(device) && <OfferOwnership name={name} send={() => ownership.offer(device)} />}
         {(owner || localBackup) && <button type="button" class="link device-sync__remove" onClick={() => {
             const prompt = localBackup ? t('Disconnect {} from this device only? Existing backups will be kept.', name) :
                 t('Remove {} from this network? Sharing and sync with this device will stop.', name);

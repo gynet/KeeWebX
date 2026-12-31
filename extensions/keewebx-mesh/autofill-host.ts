@@ -1,0 +1,178 @@
+import { check, isDigest, nonce, type Identity } from '@keewebx/crypto';
+import { ConnectMembers, verifyConnectMember } from '@keewebx/mesh/connect';
+import { assertNetworkCurrent, vaultMembership, verifyDeviceRoster } from '@keewebx/mesh';
+import type { AutofillHost, AutofillLink } from 'app/extension-host/sync-contribution';
+import { vaultRoot } from 'app/vault-sync-host';
+import type { AppModel } from 'models/app-model';
+import type { FileModel } from 'models/file-model';
+import { offerId } from '@keewebx/sync/catalog';
+import { scope, sourceDevice } from './enrollment';
+import { canAccessDevices, clean, ownsVault } from './host';
+import { isRosterMember } from './device-groups';
+import { runtime } from './runtime';
+import { cacheDb, readAutofillDirectory, readConnectSnapshot, state } from './store';
+import { verifiedShare } from './connect-profile';
+import { commitAccess, contact, localKey, localState, permitsCopy, remoteState, testOrigin, type Permission } from './autofill-records';
+
+// The bundled Connect adapter cannot sign a roster, vault grant, sync write or backup.
+function channelIdentity(me: Identity, owner: boolean, networkId: string, current: () => void): Identity {
+    return Object.freeze({
+        publicKey: me.publicKey,
+        async sign(input: Uint8Array<ArrayBuffer>) {
+            current();
+            const bytes = Uint8Array.from(input);
+            const frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+            check(Array.isArray(frame) && frame[0] === 'kwx/pair/1' && isDigest(frame[2]) && frame[3] === me.publicKey &&
+                (frame[1] === 'proof' || (frame[1] === 'message' && Array.isArray(frame[5]) &&
+                    (frame[5][0] === 'connect.fill.v2' ||
+                        (owner && ['approve', 'saved', 'directory'].includes(frame[5][0])) ||
+                        (owner && frame[5].length === 3 && frame[5][0] === 'join' &&
+                            isDigest(frame[5][1]) && frame[5][2] === networkId)))), 'Unsupported Connect signature');
+            const result = await me.sign(bytes);
+            current();
+            return result;
+        }
+    });
+}
+
+export async function openAutofill(model: AppModel, cancel: AbortSignal): Promise<AutofillHost> {
+    const sync = runtime(model);
+    const lease = sync.dependency.read().signal;
+    check(lease && canAccessDevices(model), 'Mesh unavailable');
+    const signal = AbortSignal.any([lease, cancel]);
+    function current() {
+        check(!signal.aborted && canAccessDevices(model) && sync.dependency.read().signal === lease,
+            'Mesh access changed');
+    }
+    current();
+    const directory = await readAutofillDirectory(current);
+    const { network, devices, me } = directory;
+    const { networkId, ownerKey, role } = network;
+    const owner = role === 'owner';
+    check(network.phase === 'joined' && networkId && ownerKey && (owner || role === 'member') &&
+        owner === (me.publicKey === ownerKey), 'Active network required');
+    const roster = directory.roster && await verifyDeviceRoster(directory.roster, { networkId, ownerKey });
+    const members = new Map(roster?.members.map(member => [member.key, member]));
+    const self = members.get(me.publicKey);
+    check(owner ? !roster || roster.version === network.revision : self && self.kind !== 'headless',
+        'Invalid Connect roster');
+    const peers = devices.filter(d => {
+        if (!isRosterMember(d) || d.key === me.publicKey || d.kind === 'headless' ||
+            d.networkId !== networkId || d.ownerKey !== ownerKey) return false;
+        const member = members.get(d.key);
+        return d.key === ownerKey ? d.admission === undefined :
+            member && member.kind !== 'headless' && member.admission === d.admission;
+    });
+    const issuer = peers.find(p => p.key === ownerKey);
+    check(owner || issuer, 'Unknown network owner');
+    const key = localKey(networkId, ownerKey, me.publicKey);
+    const local = await localState(key);
+    const remote = issuer && await remoteState(me.publicKey, issuer);
+    const clients: AutofillLink[] = [];
+    for (const { member, secret } of owner ? local.clients : remote?.clients ?? []) {
+        await verifyConnectMember(member, { ...member, ownerKey, networkId });
+        const { clientKey, admission, origin } = member;
+        check(!devices.some(d => d.key === clientKey) && !members.has(clientKey) && clientKey !== me.publicKey &&
+            isDigest(secret) && origin === testOrigin, 'Invalid restricted client');
+        clients.push(Object.freeze({ ownerKey, networkId, clientKey, admission, origin, secret }));
+    }
+    current();
+
+    async function verify() {
+        current();
+        const fresh = await readAutofillDirectory(current);
+        assertNetworkCurrent(network, fresh.network);
+        check(me.publicKey === fresh.me.publicKey && fresh.roster?.signature === roster?.signature &&
+            (await localState(key)).revision === local.revision &&
+            (!issuer || (await remoteState(me.publicKey, issuer))?.revision === remote?.revision), 'Access changed');
+        current();
+    }
+    async function commit(next: typeof local) {
+        await verify();
+        await commitAccess(key, me, peers, next, current);
+        sync.peerSessions.broadcastRoster();
+    }
+    const find = (admission: string) => clients.some(c => c.admission === admission);
+    const bindRoutes = (link: AutofillLink, routes: ReadonlyMap<string, string>) => Promise.all(peers.map(async peer => {
+        const secret = routes.get(peer.key);
+        check(isDigest(secret) && secret !== link.secret, 'Missing scoped route');
+        return { key: peer.key, binding: await contact(peer), secret };
+    }));
+    const host: AutofillHost = {
+        identity: channelIdentity(me, owner, networkId, current), network: sync.config.network, transport: sync.transport,
+        signal, owner, networkId, clients: Object.freeze(clients),
+        providers: Object.freeze([ownerKey, ...peers.filter(p => p.key !== ownerKey).map(p => p.key)]),
+        verify,
+        async register(link, routes) {
+            await verify();
+            check(owner && !members.has(link.clientKey) && isDigest(link.secret) && link.origin === testOrigin && !find(link.admission) &&
+                !clients.some(c => c.clientKey === link.clientKey), 'Restricted pairing refused');
+            const admissions = new ConnectMembers(me, () => directory);
+            try {
+                const { member } = await admissions.admit(link, signal);
+                const providers = await bindRoutes(link, routes);
+                await commit({ ...local, clients: [...local.clients, { member, secret: link.secret, providers }] });
+            } finally { admissions.close(); }
+        },
+        async updateProviders(admission, routes) {
+            const link = clients.find(c => c.admission === admission);
+            check(owner && link, 'Network owner required');
+            const providers = await bindRoutes(link, routes);
+            await commit({ ...local, clients: local.clients.map(c =>
+                c.member.admission === admission ? { ...c, providers } : c) });
+        },
+        async remove(admission) {
+            check(owner && find(admission), 'Network owner required');
+            await commit({ ...local, clients: local.clients.filter(c => c.member.admission !== admission),
+                permissions: local.permissions.filter(p => p.admission !== admission) });
+        },
+        async grant(file, admission, allow) {
+            check(ownsVault(model, file) && find(admission) && !file.demo, 'Vault owner required');
+            const permissions = local.permissions.filter(p => !(p.fileId === file.id && p.admission === admission));
+            if (allow) {
+                check(clean(model, file), 'Save the vault before sharing');
+                const root = vaultRoot(file);
+                const vaultId = await scope(file);
+                const record = await state(file.id);
+                const copies: Permission['copies'] = [];
+                for (const peer of peers) {
+                    if (await verifiedShare(record, peer, vaultId, root)) {
+                        copies.push({ key: peer.key, binding: await contact(peer), offer: await offerId(peer, root) });
+                    }
+                }
+                check(clean(model, file) && ownsVault(model, file) && vaultRoot(file) === root, 'Vault changed');
+                permissions.push({ decision: nonce(), fileId: file.id, vaultId, admission, copies });
+            }
+            await commit({ ...local, permissions });
+        },
+        async granted(file: FileModel, admission) {
+            if (!find(admission) || file.demo || !ownsVault(model, file)) return false;
+            const vaultId = await scope(file);
+            return local.permissions.some(p => p.admission === admission && p.vaultId === vaultId && p.fileId === file.id);
+        },
+        async allows(file: FileModel, admission) {
+            if (!find(admission) || file.demo || !clean(model, file)) return false;
+            if (ownsVault(model, file)) return host.granted(file, admission);
+            const vaultId = await scope(file);
+            const source = model.fileInfos.get(file.id)?.shareSource;
+            if (!source) return false;
+            const root = vaultRoot(file);
+            const peer = await sourceDevice(source, root, peers);
+            const policy = await remoteState(me.publicKey, peer);
+            const permission = policy?.permissions.find(p => p.admission === admission && p.offer === source.id);
+            if (!policy || !permission) return false;
+            const snapshot = await readConnectSnapshot(await cacheDb(), file.id, source, current);
+            assertNetworkCurrent(network, snapshot.network);
+            if (snapshot.head) {
+                const { checkpoint, list } = snapshot.head;
+                const acl = await vaultMembership(vaultId, peer.key, checkpoint).accept(list);
+                check(acl.checkpoint.digest === checkpoint.digest, 'Stale vault membership');
+                acl.guard(me.publicKey)('read');
+                acl.guard(me.publicKey)('forward');
+            }
+            const share = await verifiedShare(snapshot.record, peer, vaultId, root, source);
+            return !!share && permitsCopy(me.publicKey, peer, policy, permission.decision, share.grantId);
+        }
+    };
+    return Object.freeze(host);
+}

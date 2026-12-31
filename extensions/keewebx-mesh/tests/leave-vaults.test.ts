@@ -98,7 +98,7 @@ mock.module('comp/app/session-access', () => ({
     })
 }));
 mock.module('../download', () => ({ download }));
-const { inspectLeaveVaults, inspectWithdrawnVaults, assertNoReceivedVaults } = await import('../leave-vaults');
+const { inspectLeaveVaults, inspectWithdrawnVaults } = await import('../leave-vaults');
 const { receivedVaultRemovals } = await import('app/vault-sync-host');
 
 beforeEach(async () => {
@@ -127,20 +127,17 @@ test('the host independently refuses to remove owned vaults and external copies'
     expect(infos.map(info => info.id)).toEqual(rows.map(row => row.id));
 });
 
-test('review affects only received local copies and backup downloads the exact saved file', async () => {
+test('leaving offers read-only previews and downloads the exact saved file', async () => {
     const items = await inspectLeaveVaults(model);
     expect(items.map(item => item.name)).toEqual(['Received']);
-    expect(items[0]).toMatchObject({ blocked: false, open: false, unknown: false, unsynced: false, conflicts: false });
+    expect(items[0]).toMatchObject({ blocked: true, open: false, unknown: false, unsynced: false, conflicts: false });
     await items[0].backup();
     expect(download.mock.calls[0][0]).toMatch(/^Received-backup-\d+\.kdbx$/);
     expect(download.mock.calls[0][1]).toEqual(bytes);
     expect(writes).toBe(0);
-    await items[0].remove();
-    expect(writes).toBe(1);
-    expect(infos.map(info => info.id)).toEqual(['local', 'remote']);
-    expect(assertNoReceivedVaults(model)).toBeUndefined();
     await expect(items[0].remove()).rejects.toThrow();
-    expect(writes).toBe(1);
+    expect(writes).toBe(0);
+    expect(infos.map(info => info.id)).toEqual(['local', 'copy', 'remote']);
 });
 
 test('stale owner receipts and missing owner receipts are distinct from saved versions', async () => {
@@ -190,7 +187,8 @@ for (const [label, change] of [
     ['a policy change', () => { settings.canRemoveLatest = false; }]
 ] as const) {
     test(label + ' after review rolls back the entire removal transaction', async () => {
-        const [item] = await inspectLeaveVaults(model);
+        record.peers[0].removed = true;
+        const [item] = await withdrawn();
         beforeDelete = change;
         await expect(item.remove()).rejects.toThrow('rolled back');
         expect(writes).toBe(0);
@@ -209,27 +207,25 @@ test('receipt or version changes before backup and removal require a new review'
 
 test('an interrupted recent-list update resumes without deleting any bytes again', async () => {
     failList = true;
-    const [initial] = await inspectLeaveVaults(model);
+    record.peers[0].removed = true;
+    const [initial] = await withdrawn();
     await expect(initial.remove()).rejects.toThrow('recent list update pending');
     expect(writes).toBe(1);
-    const [pending] = await inspectLeaveVaults(model);
+    const [pending] = await withdrawn();
     expect(pending).toMatchObject({ pending: true, blocked: false });
     failList = false;
     await pending.remove();
     expect(writes).toBe(1);
-    assertNoReceivedVaults(model);
+    expect(infos.get('copy')).toBeUndefined();
 });
 
-test('a newly received copy in another tab or an unreadable list blocks the final network change', async () => {
-    expect(() => assertNoReceivedVaults(model)).toThrow();
+test('a newly received copy in another tab or an unreadable list invalidates the preview', async () => {
     infos.length = 0;
-    expect(() => assertNoReceivedVaults(model)).toThrow();
     await expect(inspectLeaveVaults(model)).rejects.toThrow();
     storage.fileInfo = '{';
-    expect(() => assertNoReceivedVaults(model)).toThrow();
     await expect(inspectLeaveVaults(model)).rejects.toThrow();
     Reflect.deleteProperty(storage, 'fileInfo');
-    expect(assertNoReceivedVaults(model)).toBeUndefined();
+    expect(await inspectLeaveVaults(model)).toEqual([]);
 });
 
 const withdrawn = (active = () => true) => inspectWithdrawnVaults(model, new Set(rows.map(row => row.id)), active);

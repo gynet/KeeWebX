@@ -12,6 +12,11 @@ export { coreConnectExtension } from './mesh-dependency';
 
 declare const __KW_NEW_EXTENSION__: boolean;
 
+const meshKey = storageKey('connectMeshAutofill');
+export function meshPreference() {
+    try { return localStorage.getItem(meshKey) === 'true'; } catch { return false; }
+}
+
 const settingsName = 'browserExtensionConnections';
 const browserConnectionsKey = storageKey(settingsName);
 function readBrowserConnectionPreference(): boolean {
@@ -24,12 +29,22 @@ function readBrowserConnectionPreference(): boolean {
 }
 
 export interface BrowserConnectionControl {
+    meshAutofill?: boolean;
+    setMeshAutofill?(allow: boolean): void;
     enabled: boolean;
     error: string;
     setEnabled(enabled: boolean): void;
 }
 
 export function useCoreConnect(model: AppModel, showUnlockView: () => void) {
+    const [meshAutofill, changeMesh] = useState(meshPreference);
+    useEffect(() => {
+        const changed = (event: StorageEvent) => {
+            if (event.key === meshKey || !event.key) changeMesh(meshPreference());
+        };
+        window.addEventListener('storage', changed);
+        return () => window.removeEventListener('storage', changed);
+    }, []);
     const [enabled, setEnabled] = useState(() => __KW_NEW_EXTENSION__ && readBrowserConnectionPreference());
     const [error, setError] = useState('');
     const prompts = useMemo(() => createNewProtocolUi(model, () => !!document.querySelector('dialog[open]')), [model]);
@@ -96,7 +111,16 @@ export function useCoreConnect(model: AppModel, showUnlockView: () => void) {
     }, [model, prompts, showUnlockView]);
 
     const control: BrowserConnectionControl = {
-        enabled, error,
+        enabled, error, meshAutofill,
+        setMeshAutofill(allow) {
+            if (!__KW_NEW_EXTENSION__ || !model.settings.canOpenSettings) return;
+            if (!allow) changeMesh(false);
+            try {
+                localStorage.setItem(meshKey, String(allow));
+                changeMesh(allow);
+                setError('');
+            } catch { setError(t('Could not save the Mesh autofill preference.')); }
+        },
         setEnabled(allow) {
             if (!__KW_NEW_EXTENSION__ || !model.settings.canOpenSettings) return;
             const reconcile = changeTransport.current;

@@ -7,11 +7,22 @@ The Beta site and the main site have separate browser storage and device identit
 ## Connect two devices
 
 1. Choose a device you usually have nearby, such as your phone. In **Mesh → Devices**, turn on **Enable device sync** and choose **Create network**. This device becomes the network owner and approves membership changes.
-2. Choose **Invite device**. On the other device, turn on **Enable device sync** and choose **Join existing network**. Scan the QR code or open the invitation file. Compare the codes on both screens. If they match, select **Codes match. Connect** on the inviting device. Otherwise cancel.
+2. On the other device, turn on **Enable device sync** and choose **Join existing network**. Either side can display the QR code. Compare the codes on both screens. Cancel if they differ.
+   - If the owner chooses **Invite device → Show QR code**, the joining device chooses **Scan QR code**. Confirm on the inviting device.
+   - If the joining device chooses **Show QR code**, the owner chooses **Add device → Scan QR code**. Confirm on both devices. The owner stays the same. On older builds, display the code on the owner instead.
+   - If a camera is unavailable, open the invitation file or use **Enter code manually** and paste the private invitation. Keep it private. Codes expire after ten minutes.
 3. If a member invited you, keep KeeWebX open on the inviting device and the owner's device so the request reaches the owner. The owner must approve it in **Mesh → Devices** within 24 hours. After approval, keep the new device and the owner's device online together to finish joining.
 4. Check **Mesh members**. The network has one member list and one transferable owner. The original owner of each vault still controls its sharing. Joining alone gives no access to a private vault.
 
 <img src="../screenshots/mesh-devices.png" width="640" alt="A laptop connected to the iPhone network owner and a Headless Mac mini">
+
+## Manage the network
+
+Open **Mesh → Settings → Network management**. The network owner can offer ownership to an eligible online browser member. The other device must accept. Transferring network ownership leaves each vault owner and its sharing permissions unchanged.
+
+In the [Connect preview](../scripts/connect-beta), transfer invalidates browser pairings and autofill permissions. Pair with the new network owner, then ask the vault owner to allow the browser again.
+
+The owner can also **Dissolve network**. Other members can **Leave network**. Leaving, removal or dissolution stops future sync once a device learns of the change. Received vaults stay on that device as local copies, with their saved history and any pending conflicts. You can unlock a stopped copy with its usual credentials. Use **Mesh → Vaults → Local copies** to download a backup or explicitly delete that copy. Independent local backup connections keep their own settings.
 
 ## Choose what to share
 

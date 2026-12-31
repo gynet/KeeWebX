@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { AutofillPanel as DirectPanel, type Surface } from './autofill';
+import type { AutofillPanelProps } from 'app/extension-host/sync-contribution';
 import type { SyncContribution, ConnectVaultBinding } from 'app/extension-host/sync-contribution';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
@@ -313,3 +315,16 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
         </>}
     </section>;
 }
+
+export function AutofillPanel(props: Props & Surface & AutofillPanelProps) {
+    const [advanced, expand] = useState(false);
+    if (props.file) return <DirectPanel {...props} />;
+    return <>
+        {!advanced && <DirectPanel {...props} />}
+        {props.sync.openConnect && <details onToggle={event => expand(event.currentTarget.open)}>
+            <summary>{t('One-time fill via Headless (Beta)')}</summary>
+            {advanced && <MeshApprovalSettings {...props} />}
+        </details>}
+    </>;
+}
+export { AutofillListener } from './autofill-listener';

@@ -206,6 +206,10 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
                     if (!active || file.db !== database || file.id !== fileId) throw Error('vault changed');
                 });
             }
+            // Leaving removes the old directory. The local provenance marker
+            // still identifies the stopped source without granting any access.
+            if (received) sharing.source = record.peers.find(peer => peer.removed &&
+                peer.source?.id === received.id && peer.source.owner === received.owner)?.key;
             if (received || record.copyGrants?.length) {
                 for (const device of directory) {
                     if (received) {
@@ -321,7 +325,7 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     const backupOnly = !received && nodes.length > 0 && record?.sharing?.shared.size === nodes.length;
     const direction = withdrawn ? t('Sharing stopped') : received ? t('Received') : backupOnly ? t('Backup only') :
         names ? t('Shared') : published ? t('History shared') : '';
-    const description = withdrawn ? t('The owner stopped sharing this vault. This local copy no longer receives updates.') :
+    const description = withdrawn ? t('Sharing has stopped. This local copy no longer receives updates.') :
         names ? received ? t('Received from {}', names) : backupOnly ? t('Back up to {}', names) :
             t('Shared with {}', names) : direction;
     return {

@@ -23,7 +23,7 @@ export interface ConnectProfile {
 
 // A valid signature alone is insufficient. Pin a two-way grant to the current
 // KDBX root, pairing secret and direction. Manual links cannot authorize a fill.
-async function share(record: VaultState, device: Device, vaultId: string, root: string, source?: ShareSource) {
+export async function verifiedShare(record: VaultState, device: Device, vaultId: string, root: string, source?: ShareSource) {
     const peers = record.peers.filter(p => p.key === device.key);
     const [peer] = peers;
     if (peers.length !== 1 || !peer || peer.scope !== vaultId || !isDigest(peer.grantId) ||
@@ -86,7 +86,7 @@ export async function verifyConnectProfile(snapshot: ConnectSnapshot, vaultId: s
         if (role === 'member' && device.key !== ownerKey) continue;
         const memberKey = role === 'owner' ? device.key : local;
         if (!permits(membership, memberKey)) continue;
-        const link = await share(record, device, vaultId, root, source);
+        const link = await verifiedShare(record, device, vaultId, root, source);
         if (link) shares.set(memberKey, link);
     }
     if (role === 'member') check(shares.has(local), 'No active shared copy');

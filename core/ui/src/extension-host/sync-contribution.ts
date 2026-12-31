@@ -7,7 +7,7 @@ import type { SyncDependencyState } from './dependency-contract';
 import type { ConnectVaultBinding } from './connect-host';
 import type { PanelContribution } from './panel-contribution';
 
-export type { ConnectVaultBinding } from './connect-host';
+export type { AutofillLink, AutofillHost, ConnectVaultBinding } from './connect-host';
 
 export interface ReceivedVault {
     source: { id: string; owner: string };
@@ -41,7 +41,13 @@ export type SyncStatusProps = Vault & {
     onOpen?(trigger: HTMLButtonElement, target: SyncVaultTarget): void;
 };
 
+export interface AutofillPanelProps {
+    file?: FileModel;
+    busy?(active: boolean): void;
+    methods?(show: (e: MouseEvent) => void, scan: (e: MouseEvent) => void): import('preact').ComponentChildren;
+}
 export type SyncSettingsProps = Workspace & {
+    autofill?: (props: AutofillPanelProps) => import('preact').ComponentChildren;
     onManageLocalFile(): void;
     versionLabel: string;
     target?: SyncVaultTarget;
@@ -73,6 +79,7 @@ export interface SyncContribution<Id extends CoreExtension['id'] = CoreExtension
     useDependency?(model: AppModel): SyncDependencyState;
     readDependency?(model: AppModel): SyncDependencyState;
     /** Internal bundled Connect adapter. Opt in per unlocked vault and session. */
+    openAutofill?(model: AppModel, signal: AbortSignal): Promise<import('./connect-host').AutofillHost>;
     listConnectVaults?(model: AppModel): readonly FileModel[];
     openConnect?(model: AppModel, file: FileModel, signal: AbortSignal): Promise<ConnectVaultBinding>;
     /** Access to the directory is independent of vault locks and invitation rights. */
@@ -108,6 +115,9 @@ export function registerSyncContribution<Id extends CoreExtension['id']>(
         for (const slot of ['useDependency', 'readDependency'] as const) {
             if (typeof provider[slot] !== 'function') throw Error(`Invalid sync contribution slot: ${slot}`);
         }
+    }
+    if (provider.openAutofill !== undefined && typeof provider.openAutofill !== 'function') {
+        throw Error('Invalid sync contribution slot: openAutofill');
     }
     if (provider.openConnect !== undefined || provider.listConnectVaults !== undefined) {
         for (const slot of ['openConnect', 'listConnectVaults'] as const) {

@@ -80,6 +80,7 @@ export function page(policy: string, script: string, styles: string, icon: strin
         </section>
         <section id="direct" hidden>
             <h2>Paired devices</h2>
+            <p id="browser-key"></p>
             <p id="device-hint"></p>
             <p>The vault owner must allow autofill for this browser in <strong>Mesh → Vaults</strong>.</p>
             <label for="provider" id="provider-label" hidden>Request from</label>
