@@ -1,14 +1,18 @@
 # KeeWebX Connect Mesh preview
 
-These instructions cover an opt-in Beta build. QR pairing has not yet been deployed
-to the public Beta site. Use **Firefox with Violentmonkey** and a separate test
-Mesh. The script runs only on the demo page. **Use synthetic data only.** The page
-can read filled values.
+Use **desktop Firefox with Violentmonkey** and a separate test Mesh for this
+opt-in Beta preview. The script runs only on the demo page. **Use synthetic
+data only.** The page can read filled values.
 
 ## Try one login
 
 1. In the requesting Firefox profile, open [Connect](https://beta.keewebx.app/connect/demo.html).
-   Choose **Install the test userscript** and reload this page. The requesting browser
+   If prompted, choose **Install the test userscript** and confirm in Violentmonkey.
+   Return to the original tab. It reloads once to pick up the script.
+   If **Pair this browser** does not appear, check that Violentmonkey lists
+   **KeeWebX Connect Mesh Beta** as enabled on this tab and has access to
+   `beta.keewebx.app`. Leave the injection mode at its default so the script runs
+   in the isolated content context. Choose **Reload and check**. The requesting browser
    does not need a vault or a regular Mesh membership. Keep the preview tab open.
    Disable any earlier experimental installer. The regular Connect installer is unchanged.
 2. The Network Owner must also own the test vault. Use separate devices or profiles

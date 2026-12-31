@@ -7,11 +7,16 @@ declare const GM_info: { injectInto?: string };
 // A disposable demo on the trusted Beta page. It has no manager storage,
 // private key, KDBX reader, clipboard, network API or cross-site permission.
 function install() {
-    if (!onDemoPage() || typeof GM_info === 'undefined' || GM_info.injectInto !== 'content') return;
-    const button = document.querySelector<HTMLButtonElement>('#fill');
+    if (!onDemoPage()) return;
     const notice = document.getElementById('missing');
-    if (!button || !notice) return;
-    notice.hidden = true;
+    if (!notice) return;
+    if (typeof GM_info === 'undefined' || GM_info?.injectInto !== 'content') {
+        // Report only the failed isolation check. No click handler or port in this world.
+        notice.setAttribute('data-connect-blocked', '');
+        return;
+    }
+    const button = document.querySelector<HTMLButtonElement>('#fill');
+    if (!button) return;
     button.addEventListener('click', event => {
         if (!event.isTrusted || event.target !== button || !onDemoPage() || button.disabled ||
             !document.hasFocus() || document.hidden) return;
@@ -65,6 +70,12 @@ function install() {
             notice.hidden = false;
         }
     });
+    notice.hidden = true;
 }
 
-install();
+// A per-script run-at override can start us before the demo has a body.
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install, { once: true });
+} else {
+    install();
+}

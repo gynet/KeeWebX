@@ -21,12 +21,21 @@ export function page(policy: string, script: string, styles: string, icon: strin
         <h1>Test one login</h1>
         <bdi id="site">${betaDemo}</bdi>
         <p class="warning"><strong>Use synthetic data only.</strong> This page can read filled values. Never use a real password.</p>
-        <p id="missing"><a href="/connect/keewebx-connect-mesh.user.js" target="_blank" rel="noopener noreferrer">Install the test userscript</a> in Violentmonkey for Firefox, then reload this page.</p>
         <div class="progress">
-            <output id="output" aria-live="polite">Pair this browser</output>
-            <button type="button" class="secondary" id="reset">Reset</button>
+            <output id="output" aria-live="polite">Checking for the test userscript…</output>
+            <button type="button" class="secondary" id="reset" hidden>Reset</button>
         </div>
-        <section id="pair">
+        <div id="setup" hidden>
+            <div id="missing">
+                <div id="install-help">
+                    <p><a id="install" href="/connect/keewebx-connect-mesh.user.js" target="_blank" rel="noopener noreferrer">Install the test userscript</a> in Violentmonkey for desktop Firefox, then return to this tab.</p>
+                    <p>Already installed? Open Violentmonkey on this tab. Check that <strong>KeeWebX Connect Mesh Beta</strong> is enabled, has access to beta.keewebx.app and uses the default injection mode.</p>
+                </div>
+                <p id="isolation-help" hidden>In Violentmonkey, open the settings for <strong>KeeWebX Connect Mesh Beta</strong>. Restore the default injection mode or select <strong>Content</strong>, then save.</p>
+                <button type="button" id="recheck">Reload and check</button>
+            </div>
+        </div>
+        <section id="pair" hidden>
             <div class="actions">
                 <button type="button" id="show-qr">Show QR code</button>
                 <button type="button" id="scan-qr" class="secondary">Scan owner QR</button>

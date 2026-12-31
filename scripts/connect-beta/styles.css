@@ -31,7 +31,8 @@ h2 { font-size: 1.12rem; }
 p { color: #42516b; margin: .6rem 0 1rem; }
 bdi { display: block; margin-top: .4rem; font-size: .88rem; color: #42516b; overflow-wrap: anywhere; }
 .warning, #missing { padding: .8rem 1rem; background: #fff6dc; color: #734407; border-radius: .65rem; font-size: .9rem; }
-#missing { color: #42516b; background: #f2f5fa; }
+#missing { margin-top: .8rem; color: #42516b; background: #f2f5fa; }
+#missing p:first-child { margin-top: 0; }
 output { color: #174798; font-weight: 640; }
 .progress { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 section { margin-top: 1.2rem; border-top: 1px solid #e2e8f1; padding-top: 1.2rem; }

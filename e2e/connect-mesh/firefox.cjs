@@ -43,6 +43,9 @@ async function main() {
         async function otherWindow(prefix) {
             return driver.wait(async () => {
                 for (const handle of await driver.getAllWindowHandles()) {
+                    // Focusing the demo while locating the installer would trigger
+                    // its one-time recheck before installation has finished.
+                    if (demo && handle === form && prefix === 'moz-extension://') continue;
                     await switchTo(handle);
                     const url = await driver.getCurrentUrl();
                     if (prefix === client + '/' ? url === prefix : url.startsWith(prefix)) return handle;
@@ -53,8 +56,34 @@ async function main() {
         await driver.sleep(1400);
         const form = await active();
         await driver.get(demo || login + '/install');
-        const download = await find(demo ? '#missing a' : 'a');
-        if (demo) assert.equal(await download.getAttribute('href'), login + '/connect/keewebx-connect-mesh.user.js');
+        if (demo) {
+            // The demo must never open a camera before the script is installed.
+            await driver.executeScript(`
+                window.testCameraRequests = 0;
+                Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+                    async value() {
+                        ++window.testCameraRequests;
+                        throw new DOMException('Denied', 'NotAllowedError');
+                    }
+                });
+            `);
+            const recheck = await find('#recheck');
+            await driver.wait(until.elementIsVisible(recheck), 6000);
+            assert(!(await (await find('#pair')).isDisplayed()), 'Pairing must wait for the userscript');
+            assert(!(await (await find('#scan-qr')).isDisplayed()));
+            assert(await driver.executeScript(`
+                return window.testCameraRequests === 0 && document.querySelector('#camera').hidden &&
+                    !document.querySelector('#preview').srcObject;
+            `));
+            await recheck.click();
+            await driver.wait(until.stalenessOf(recheck), 6000, 'Manual recheck did not reload the original tab');
+        }
+        const download = await find(demo ? '#install' : 'a');
+        if (demo) {
+            await driver.wait(until.elementIsVisible(download), 6000);
+            assert.equal(await download.getAttribute('href'), login + '/connect/keewebx-connect-mesh.user.js');
+            assert(!(await (await find('#pair')).isDisplayed()), 'Manual recheck must not bypass installation');
+        }
         await download.click();
         await otherWindow('moz-extension://');
         const install = await driver.wait(until.elementLocated(By.xpath("//button[normalize-space(.)='Install']")), 12000);
@@ -88,8 +117,20 @@ async function main() {
             await driver.wait(async () => (await element.getText()) === expected, 24000)
                 .catch(async () => { throw Error('Expected ' + expected + ', observed ' + await element.getText()); });
         }
+        async function expectDemoReady() {
+            await driver.wait(until.elementIsVisible(await find('#pair')), 6000, 'Pairing did not become available');
+            assert(!(await (await find('#missing')).isDisplayed()));
+            await expectStatus('output', 'Pair this browser');
+        }
         await switchTo(form);
-        if (!demo) {
+        if (demo) {
+            // The original tab must reload on return without a second user action.
+            await driver.wait(until.stalenessOf(download), 8000, 'Returning after installation did not reload the demo');
+            await expectDemoReady();
+            await driver.navigate().refresh();
+            await expectDemoReady();
+            console.log('PASS Firefox + Violentmonkey: manual recheck, automatic return and normal refresh');
+        } else {
             // A cross-origin destination must not even open the companion.
             await driver.get(login);
             const initial = await driver.getAllWindowHandles();
@@ -146,7 +187,9 @@ async function main() {
                 Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
                     async value({ video, audio }) {
                         if (!video || audio !== false) throw Error('Video only');
-                        if (++window.testCameraRequests === 1) return new Promise(() => {});
+                        const attempt = ++window.testCameraRequests;
+                        if (attempt === 1) throw new DOMException('Denied', 'NotAllowedError');
+                        if (attempt === 2) return new Promise(() => {});
                         await image.decode();
                         const canvas = document.createElement('canvas');
                         canvas.width = canvas.height = 640;
@@ -166,12 +209,20 @@ async function main() {
                     }
                 });
             `, png);
+            await click('scan-qr');
+            await expectStatus('output', 'Camera access denied. Allow camera access in Firefox or choose Show QR code.');
+            await driver.wait(until.elementIsVisible(await find('#show-qr')), 3000);
+            assert(await driver.executeScript(`
+                return window.testCameraRequests === 1 && document.querySelector('#camera').hidden &&
+                    !document.querySelector('#preview').srcObject && !window.testCameraTracks.length;
+            `));
             // Cancel must restore pairing even if the permission prompt never resolves.
             await click('scan-qr');
-            await driver.wait(() => driver.executeScript('return window.testCameraRequests === 1'), 3000);
+            await driver.wait(() => driver.executeScript('return window.testCameraRequests === 2'), 3000);
             await click('cancel-scan');
             await driver.wait(until.elementIsVisible(await find('#show-qr')), 3000);
             assert(await driver.executeScript("return document.querySelector('#camera').hidden && !window.testCameraTracks.length"));
+            console.log('PASS Firefox: camera denial and cancellation restore pairing');
             await click('scan-qr');
         }
         async function enroll({ delegated = false, mode = 'paste' } = {}) {
@@ -191,7 +242,7 @@ async function main() {
             }
             const clientTab = await newTab(demo || client + '/join');
             if (demo) {
-                await driver.wait(until.elementIsNotVisible(await find('#missing')), 6000);
+                await expectDemoReady();
                 initialStorage = await storage();
                 assert.deepEqual(initialStorage, { databases: [], local: 0, session: 0 });
             }

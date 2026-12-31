@@ -15,6 +15,78 @@ const invitation = element('invitation') as HTMLTextAreaElement;
 const qr = element('browser-qr') as HTMLImageElement;
 const fill = button('fill');
 
+// The installer hides the notice at document-idle. This controls the UI only.
+// Pairing, authorization and a trusted click are still required for a fill.
+class UserscriptSetup {
+    private readonly notice = element('missing');
+    private readonly lifetime = new AbortController();
+    private readonly observer: MutationObserver;
+    private readonly prompt: ReturnType<typeof setTimeout>;
+    private retry?: ReturnType<typeof setTimeout>;
+    private installing = false;
+
+    constructor(parent: AbortSignal) {
+        const signal = AbortSignal.any([parent, this.lifetime.signal]);
+        this.observer = new MutationObserver(this.detect);
+        this.observer.observe(this.notice, { attributeFilter: ['hidden', 'data-connect-blocked'] });
+        this.prompt = setTimeout(this.showHelp, 600);
+        signal.addEventListener('abort', () => {
+            this.observer.disconnect();
+            clearTimeout(this.prompt);
+            clearTimeout(this.retry);
+        }, { once: true });
+
+        // Only an explicit install arms a single reload. Nothing persists across navigation.
+        element('install').addEventListener('click', event => {
+            if (event.isTrusted && this.active()) this.installing = true;
+        }, { signal });
+        button('recheck').addEventListener('click', event => {
+            if (event.isTrusted) this.reload();
+        }, { signal });
+        // Firefox sometimes restores focus to the document alone after installation.
+        document.addEventListener('focus', this.returned, { signal });
+        window.addEventListener('focus', this.returned, { signal });
+        document.addEventListener('visibilitychange', this.returned, { signal });
+        this.detect();
+    }
+
+    private active() {
+        return onDemoPage() && !document.hidden && document.hasFocus();
+    }
+
+    private readonly returned = () => {
+        if (!this.installing || !this.active()) return;
+        clearTimeout(this.retry);
+        this.retry = setTimeout(this.reload, 300);
+    };
+
+    private readonly reload = () => {
+        if (this.notice.hidden || !this.active()) return;
+        this.lifetime.abort();
+        location.reload();
+    };
+
+    private readonly showHelp = () => {
+        const blocked = this.notice.hasAttribute('data-connect-blocked');
+        element('setup').hidden = false;
+        element('install-help').hidden = blocked;
+        element('isolation-help').hidden = !blocked;
+        output.textContent = blocked ? 'Userscript detected without content isolation' :
+            'Userscript not detected in this tab';
+    };
+
+    private readonly detect = () => {
+        if (!this.notice.hidden) {
+            if (this.notice.hasAttribute('data-connect-blocked')) this.showHelp();
+            return;
+        }
+        this.lifetime.abort();
+        element('setup').hidden = false; // The script also uses this area for form errors.
+        element('pair').hidden = button('reset').hidden = false;
+        output.textContent = 'Pair this browser';
+    };
+}
+
 // No durable profile on the shared App origin. The pairing key lives only in
 // this tab until one request, expiry, navigation or cancellation.
 class Demo {
@@ -44,6 +116,7 @@ class Demo {
                 if (this.liveClick(event) && !element('pair').hidden) void this.pair(id);
             };
         }
+        new UserscriptSetup(this.signal);
     }
 
     private hideRequest() {
@@ -71,8 +144,12 @@ class Demo {
             const text = await Promise.race([scan, canceled]);
             if (!signal.aborted && onDemoPage() && !document.hidden) return text;
         } catch (error) {
-            if (!signal.aborted) output.textContent = error instanceof Error && error.message === 'qr' ?
-                'Scan timed out. Try again.' : 'Camera unavailable. Allow access or choose another pairing option.';
+            if (!signal.aborted && error instanceof DOMException && error.name === 'NotAllowedError') {
+                output.textContent = 'Camera access denied. Allow camera access in Firefox or choose Show QR code.';
+            } else if (!signal.aborted) {
+                output.textContent = error instanceof Error && error.message === 'qr' ?
+                    'Scan timed out. Try again.' : 'Camera unavailable. Allow access or choose another pairing option.';
+            }
         } finally {
             signal.onabort = null;
             this.camera = undefined;
@@ -127,10 +204,6 @@ class Demo {
 
     private async pair(mode: 'show-qr' | 'scan-qr' | 'join') {
         if (mode === 'join' && !invitation.value.trim()) return invitation.focus();
-        if (!element('missing').hidden) {
-            output.textContent = 'Install the test userscript and reload before pairing.';
-            return;
-        }
         element('pair').hidden = true;
         const signal = this.signal;
         try {

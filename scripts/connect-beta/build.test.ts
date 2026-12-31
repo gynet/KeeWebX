@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { betaDemo, betaOrigin, betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { buildBeta } from './build';
@@ -38,6 +39,49 @@ test('the package contains only the single-page demo and the exact-URL installer
     expect(grants.filter(name => name !== 'GM_info')).toEqual([]);
     expect(script).not.toMatch(/\.keewebx\.test|unsafeWindow|indexedDB|connect\.fill\.v2|GM\.(get|set|delete)Value/);
     expect(html + script).not.toMatch(/(?:login|connect)-beta\.keewebx\.app|__CONNECT_LAB_/);
+});
+
+test('the installer waits for the form and rechecks the exact URL before attaching', async () => {
+    const script = await Bun.file(join(output, installer)).text();
+    for (const navigate of [false, true]) {
+        const location = { href: betaDemo };
+        const notice = { hidden: false };
+        const window = { isSecureContext: true };
+        Object.assign(window, { top: window });
+        let ready!: () => void;
+        let attached = 0;
+        const document = {
+            readyState: 'loading',
+            addEventListener(event: string, callback: () => void, options: { once: boolean }) {
+                expect(event).toBe('DOMContentLoaded');
+                expect(options.once).toBe(true);
+                ready = callback;
+            },
+            getElementById: () => notice,
+            querySelector: () => ({ addEventListener: () => attached++ })
+        };
+        runInNewContext(script, { document, window, location, GM_info: { injectInto: 'content' } });
+        expect(attached).toBe(0);
+        expect(notice.hidden).toBe(false);
+        if (navigate) location.href += '#changed';
+        ready();
+        expect(attached).toBe(navigate ? 0 : 1);
+        expect(notice.hidden).toBe(!navigate);
+    }
+});
+
+test('missing or page-world injection metadata reports a blocked script without attaching', async () => {
+    const script = await Bun.file(join(output, installer)).text();
+    for (const manager of [{}, { GM_info: {} }, { GM_info: { injectInto: 'page' } }]) {
+        const window = { isSecureContext: true };
+        Object.assign(window, { top: window });
+        const flags: string[] = [];
+        const notice = { hidden: false, setAttribute: (key: string) => flags.push(key) };
+        const document = { readyState: 'complete', getElementById: () => notice };
+        runInNewContext(script, { document, window, location: { href: betaDemo }, ...manager });
+        expect(flags).toEqual(['data-connect-blocked']);
+        expect(notice.hidden).toBe(false);
+    }
 });
 
 test('an existing package or symlink cannot be overwritten', async () => {
@@ -76,10 +120,13 @@ test('the invitation, comparison and reset controls are independent of the test 
     const body = html.split('<script>')[0];
     expect(body).toContain('Use synthetic data only');
     expect(body).toContain(`<bdi id="site">${betaDemo}</bdi>`);
-    expect(body).toContain('<p id="missing"><a href="/connect/keewebx-connect-mesh.user.js" target="_blank" rel="noopener noreferrer">Install the test userscript</a>');
-    expect(body).toContain('<output id="output"');
-    expect(body).toContain('id="reset"');
-    const pair = body.match(/<section id="pair">([\s\S]*?)<\/section>/)?.[1];
+    expect(body).toContain('<div id="setup" hidden>');
+    expect(body).toContain('<div id="missing">');
+    expect(body).toContain('<a id="install" href="/connect/keewebx-connect-mesh.user.js" target="_blank" rel="noopener noreferrer">Install the test userscript</a>');
+    expect(body).toContain('id="recheck">Reload and check</button>');
+    expect(body).toContain('<output id="output" aria-live="polite">Checking for the test userscript…</output>');
+    expect(body).toContain('id="reset" hidden');
+    const pair = body.match(/<section id="pair" hidden>([\s\S]*?)<\/section>/)?.[1];
     expect(pair).toContain('<textarea id="invitation"');
     expect(pair).toContain('id="join"');
     expect(pair).toContain('id="show-qr"');
