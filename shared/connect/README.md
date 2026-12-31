@@ -24,31 +24,39 @@ the legacy protocol.
 
 ### Pairing and authorization
 
-Supply a confidential, ordered Mesh transport and a network configuration on each side. The
-[owner adapter](../../extensions/connect/app/mesh/owner.ts) uses the joined Network Owner's
-identity and calls `pairConnect` with the active network ID. The browser calls `joinConnect`
-and generates a fresh, non-exportable signing key. Both hosts independently supply the same
-canonical HTTPS origin. Compare the site and codes and require explicit consent on both sides
-within two minutes. Either device can show the temporary code.
+Supply a confidential, ordered Mesh transport and a network configuration on each side.
+The browser calls `joinConnect` with its exact canonical HTTPS origin and gets a fresh,
+non-exportable signing key. Require explicit comparison and consent on both devices within
+two minutes. Either device can show the QR code.
 
-- When the owner displays an invitation, the browser accepts it through `invitation`.
-  The signed scope binds `kwx/connect-pair/1`, the network ID, a random admission ID and the
-  origin. This format also supports manual entry.
-- When the browser displays a request through `showRequest`, the owner scans it and supplies
-  `browserRequest`. The signed scope binds `kwx/connect-request/1`, the deadline and the origin.
-  After comparison the owner sends its network ID in the signed join. Both sides derive the
-  admission ID from the fresh pairing secret, network ID and origin.
+- Direct mode uses Mesh’s temporary `kwx4` QR. To display one on the browser, pass
+  `showRequest` and `temporary: true`. To scan or paste the owner’s code, pass `invitation`.
+  The QR alone gives no authority. The signed handshake binds the roles, owner key, network,
+  origin and code. Show the owner’s name and key suffix from the third argument to `confirm`.
+- The network owner checks the Connect role and allowed origin in `pairTemporary`. Derive
+  the scoped link with `temporaryConnectLink` only after approval. A dedicated Connect-only
+  provider can instead call `pairConnect` with `intent: { networkId, temporary: true, name }`,
+  adding `browserRequest` to scan the browser’s QR. That adapter rejects member enrollment.
+- The delegated lab and older clients keep their typed `kwx/connect-pair/1` and
+  `kwx/connect-request/1` envelopes. Omit `temporary` when generating one of these codes.
+  `isConnectOwnerInvitation(text, false)` limits the delegated scanner to legacy invitations.
+  `isConnectBrowserRequest` recognizes only legacy browser requests.
 
-Use `isConnectOwnerInvitation` on the browser and `isConnectBrowserRequest` on the owner
-to filter camera input locally. Both formats exclude the site, long-lived link secret, vault
-contents and credentials. Keep the temporary rendezvous information private.
+For direct camera input, `isConnectOwnerInvitation(text)` accepts a temporary code or a legacy
+owner envelope. Require the signed review even after this local format check. Never fall back
+to a different protocol after a refusal. Keep temporary rendezvous information private.
 
-Pairing establishes a private link. The [Mesh membership layer](../mesh/src/connect.ts) separately
-checks the owner and signs a session-specific `connect` membership with only the `fill` permission.
-The owner prepares the grant before sending its saved receipt and rolls it back if the exchange
-fails. The owner keeps the direct grant in memory and binds it to one selected unlocked vault. A signed
-record or a saved client profile cannot restore a revoked grant. The host must invalidate direct grants
-on lock, profile change or provider shutdown. Pair again to obtain a new grant.
+The [Mesh membership layer](../mesh/src/connect.ts) restricts a Connect browser
+to the `fill` permission. The App saves the browser registration separately
+from each vault owner's allowlist. An authorized, unlocked device must still
+approve every fill. Locking ends the active fill session. Remove the browser
+or withdraw its vault permission to revoke access. If pairing is interrupted
+after both approvals, check the owner’s device list before retrying because
+the final receipt may have been lost.
+
+The older in-memory direct adapter binds a grant to one unlocked vault. It
+rolls back provisional grants on failed exchange. Invalidate these grants on
+lock, profile change or provider shutdown. That adapter requires re-pairing.
 
 Keep the resulting `ConnectProfile` on the trusted companion origin. It contains key handles and
 a sensitive link secret. Do not expose it to form pages, userscript storage or discovery services.

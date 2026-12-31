@@ -45,7 +45,8 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
         }
         let admission: ConnectLease | undefined;
         const link = await pairConnect({
-            ...channel, identity, signal, origin, intent: { networkId: members.networkId, browserRequest },
+            ...channel, identity, signal, origin,
+            intent: { networkId: members.networkId, browserRequest, temporary: true, name: 'Lab owner' },
             invite(text) {
                 if (scanning) throw Error('Unexpected Owner invitation');
                 invitation.value = text;

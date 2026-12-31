@@ -1,4 +1,4 @@
-import { joinConnect, openConnectClient, receiveClientGrant, type ClientNetwork }
+import { isConnectOwnerInvitation, joinConnect, openConnectClient, receiveClientGrant, type ClientNetwork }
     from '@keewebx/connect-sdk/mesh/client';
 import { companion, login, pinned } from './handoff';
 import { startCompanion } from './companion';
@@ -79,6 +79,7 @@ export function mountClient(network: ClientNetwork, allowDirectLab = false) {
         join.disabled = true;
         report('Pairing');
         try {
+            if (!isConnectOwnerInvitation(text, direct)) throw Error('Invalid invitation');
             const profile = await joinConnect({ ...network, invitation: text, origin: login, signal, confirm });
             signal.throwIfAborted();
             await saveProfile(profile);

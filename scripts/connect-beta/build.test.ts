@@ -138,11 +138,14 @@ test('the invitation, comparison and reset controls are independent of the test 
     expect(body).toContain('<section id="direct" hidden>');
     expect(body).toContain('<select id="provider" hidden>');
     expect(body).toContain('id="refresh-providers">Refresh devices</button>');
-    expect(pair).toContain('Mesh → Devices → Add device → Scan QR code');
-    expect(pair).toContain('Show Connect QR instead');
+    expect(pair).toContain('Mesh → Devices → Add device');
+    expect(pair).toContain('Show the QR code on either screen');
+    expect(pair).toContain('Add device → Show QR code');
+    expect(pair).toContain('Private invitation code');
+    expect(body).toContain('<span data-once hidden>In the one-time panel, choose <strong>Scan browser QR</strong>.');
+    expect(body).not.toContain('Show Connect QR instead');
     const camera = body.match(/<section id="camera" hidden>([\s\S]*?)<\/section>/)?.[1];
     expect(camera).toContain('Add device → Show QR code');
-    expect(camera).toContain('Show Connect QR instead');
     expect(pair).toContain('Autofill via Mesh');
     expect(body).toContain('Send device list');
     expect(body).toContain('Mesh → Vaults');
@@ -154,6 +157,7 @@ test('the invitation, comparison and reset controls are independent of the test 
     expect(body).toContain('<img id="browser-qr" alt="Temporary Connect pairing code" draggable="false" hidden>');
     const compare = body.match(/<section id="compare" hidden>([\s\S]*?)<\/section>/)?.[1];
     expect(compare).toContain('<strong>autofill requests only</strong> with no vault access');
+    expect(compare).toContain('<bdi id="owner-details" hidden></bdi>');
     expect(compare).toContain('<code></code>');
     expect(compare).toContain('id="matches"');
     expect(compare).toContain('id="reject"');

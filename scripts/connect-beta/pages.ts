@@ -1,4 +1,4 @@
-import { betaDemo } from '../../extensions/connect/client/userscript/mesh/build';
+import { betaDemo, betaOrigin } from '../../extensions/connect/client/userscript/mesh/build';
 
 export function page(policy: string, script: string, styles: string, icon: string) {
     return `<!doctype html>
@@ -36,8 +36,9 @@ export function page(policy: string, script: string, styles: string, icon: strin
             </div>
         </div>
         <section id="pair" hidden>
-            <p>Choose <strong>Show QR code</strong> here. On the network owner’s device, open <strong>Mesh → Devices → Add device → Scan QR code</strong>.</p>
-            <small>Missing this option? In KeeWebX Connect settings, enable <strong>Autofill via Mesh</strong>.</small>
+            <p data-direct>On the network owner’s device, open <strong>Mesh → Devices → Add device</strong>. Show the QR code on either screen and scan it with the other.</p>
+            <p data-once hidden>On the network owner’s device, open <strong>Mesh → Devices</strong> and choose <strong>One-time fill via Headless</strong>.</p>
+            <small>In KeeWebX Connect settings, enable <strong>Autofill via Mesh</strong>.</small>
             <div class="actions">
                 <button type="button" id="show-qr">Show QR code</button>
                 <button type="button" id="scan-qr" class="secondary">Scan owner QR</button>
@@ -46,7 +47,8 @@ export function page(policy: string, script: string, styles: string, icon: strin
             <small id="storage-hint">Optional. Save the pairing on this device. Each fill still needs approval.</small>
             <details id="manual">
                 <summary>Enter invitation instead</summary>
-                <p>On the owner’s device, choose <strong>Add device → Show QR code</strong>, then <strong>Show Connect QR instead</strong>. Expand <strong>Invitation</strong> and paste the text below.</p>
+                <p data-direct>On the owner’s device, choose <strong>Add device → Show QR code</strong>. Expand <strong>Private invitation code</strong> and paste the text below.</p>
+                <p data-once hidden>In the one-time panel, choose <strong>Show QR code</strong>. Expand <strong>Invitation</strong> and paste the text below.</p>
                 <label for="invitation">Private invitation</label>
                 <textarea id="invitation" rows="2" maxlength="512" spellcheck="false" autocomplete="off"
                     autocapitalize="off" placeholder="Paste invitation"></textarea>
@@ -55,23 +57,25 @@ export function page(policy: string, script: string, styles: string, icon: strin
             <details id="other-mode">
                 <summary>Other connection options</summary>
                 <label class="option"><input type="checkbox" autocomplete="off" id="headless"> One-time fill via Headless</label>
-                <small>Use only with the one-time flow in KeeWebX Connect. This pairing lasts for one request.</small>
+                <small>This pairing lasts for one request and cannot be saved.</small>
             </details>
         </section>
         <section id="scan" hidden>
             <h2>Scan with KeeWebX</h2>
-            <p>On the owner’s device, choose <strong>Add device → Scan QR code</strong>. Keep this code private. It expires in two minutes.</p>
+            <p><span data-direct>On the owner’s device, choose <strong>Add device → Scan QR code</strong>.</span><span data-once hidden>In the one-time panel, choose <strong>Scan browser QR</strong>.</span> Keep this code private. It expires in two minutes.</p>
             <img id="browser-qr" alt="Temporary Connect pairing code" draggable="false" hidden>
         </section>
         <section id="camera" hidden>
             <h2>Scan the owner’s QR code</h2>
-            <p>On the owner’s device, choose <strong>Add device → Show QR code</strong>, then <strong>Show Connect QR instead</strong>.</p>
+            <p data-direct>On the owner’s device, choose <strong>Add device → Show QR code</strong>.</p>
+            <p data-once hidden>In the one-time panel, choose <strong>Show QR code</strong>.</p>
             <video id="preview" muted playsinline disablepictureinpicture disableremoteplayback></video>
             <button type="button" id="cancel-scan" class="secondary">Cancel</button>
         </section>
         <section id="compare" hidden>
             <h2>Compare both codes</h2>
-            <p>Check that KeeWebX shows <strong>autofill requests only</strong> with no vault access. Continue only if both devices show the same code and site.</p>
+            <bdi id="owner-details" hidden></bdi>
+            <p>Check that KeeWebX shows <strong>autofill requests only</strong> with no vault access. Confirm on both devices only if the full codes match and the site is <bdi>${betaOrigin}</bdi>.</p>
             <code></code>
             <div class="actions">
                 <button type="button" id="matches">Codes match</button>

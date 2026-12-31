@@ -263,6 +263,10 @@ async function main() {
                 await click('join');
             }
             await expectStatus('output', 'Compare both codes');
+            if (demo && !delegated) assert(await driver.executeScript(`
+                const owner = document.querySelector('#owner-details');
+                return !owner.hidden && /^Network owner · Lab owner · [0-9a-f]{10}$/.test(owner.textContent);
+            `), 'The browser must see the verified network owner before confirming');
             if (mode === 'browser QR') assert(await driver.executeScript(`
                 const qr = document.querySelector('#browser-qr');
                 return qr.hidden && !qr.hasAttribute('src');
@@ -287,6 +291,10 @@ async function main() {
             if (demo) {
                 if (!delegated) {
                     await expectStatus('output', paired);
+                    assert(await driver.executeScript(`
+                        const owner = document.querySelector('#owner-details');
+                        return owner.hidden && !owner.textContent && !document.querySelector('code').textContent;
+                    `), 'Clear owner details and comparison code after pairing');
                     assert.equal(await (await find('textarea')).getAttribute('value'), '');
                     return clientTab;
                 }

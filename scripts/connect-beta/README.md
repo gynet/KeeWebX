@@ -28,17 +28,15 @@ nor a regular Mesh membership. Direct autofill works without Headless.
    is enabled for this tab, has access to `beta.keewebx.app` and uses the default or
    **Content** injection mode. Disable older experimental installers and select
    **Reload and check**.
-4. In Firefox, optionally select **Remember this browser**, then choose **Show QR code**.
-   On the network owner’s device, open **Mesh → Devices → Add device → Scan QR code**
-   and scan the demo’s code. KeeWebX detects the browser role automatically.
-
-   If only Firefox has a camera, choose **Scan owner QR** there. On the owner’s
-   device, choose **Add device → Show QR code**, then **Show Connect QR instead**.
-   Without a camera, expand **Invitation** below the Connect QR code and paste
-   the private invitation under **Enter invitation instead** in Firefox.
-5. Check in KeeWebX that the browser can request autofill only and cannot download
-   a vault. Compare the site and code on both screens. If all checks pass, choose
-   **Codes match** in Firefox and **Approve browser** in KeeWebX. Cancel on any mismatch.
+4. On the network owner’s device, open **Mesh → Devices → Add device**.
+   In Firefox, optionally select **Remember this browser**. Choose **Show QR code**
+   on either device and scan it from the other with **Scan QR code** in Mesh
+   or **Scan owner QR** in Firefox. Both directions use the same pairing flow.
+   Without a camera, expand **Private invitation code** below the owner's QR
+   and paste it under **Enter invitation instead** in Firefox.
+5. Check the network owner’s name and key suffix in Firefox and verify that
+   KeeWebX shows autofill requests only. Compare the site and code on both
+   screens. Confirm on both devices within two minutes. Cancel on any mismatch.
 6. The vault owner opens **Mesh → Vaults**, expands the saved vault’s sharing
    settings and checks that browser under **Allow autofill requests**. Pairing
    alone grants no vault access. Keep the approving device online with KeeWebX
@@ -77,7 +75,8 @@ synchronize. A delivered password cannot be recalled.
 For the older delegated test, open the advanced options under **Mesh → Devices**
 and select **One-time fill via Headless (Beta)**. In the Firefox demo, expand
 **Other connection options** and check **One-time fill via Headless** before
-pairing. Remembering this pairing is disabled.
+pairing. Use the one-time panel’s QR controls for this mode. It uses the
+older Connect invitation format and disables **Remember this browser**.
 
 Use a separate test Headless node and an owner device that owns both the network
 and test vault. Share the vault with a trusted Member using two-way sync. Unlock

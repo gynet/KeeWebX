@@ -1,5 +1,5 @@
 import { isConnectOwnerInvitation, joinConnect, receiveClientGrant, receiveDirectDirectory,
-    type ClientNetwork, type ConnectProfile } from '../../shared/connect/src/mesh/client';
+    type ClientNetwork, type ConnectProfile, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { betaOrigin, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
@@ -118,6 +118,9 @@ class Demo {
         headless.onchange = () => {
             remember.checked = false;
             remember.disabled = headless.checked || !canRemember();
+            for (const hint of document.querySelectorAll<HTMLElement>('[data-direct], [data-once]')) {
+                hint.hidden = hint.hasAttribute('data-direct') === headless.checked;
+            }
         };
         button('cancel-scan').onclick = () => this.camera?.abort();
         document.addEventListener('visibilitychange', () => {
@@ -177,7 +180,7 @@ class Demo {
         element('scan').hidden = true;
     }
 
-    private async scanOwner() {
+    private async scanOwner(once: boolean) {
         const camera = this.camera = new AbortController();
         const signal = AbortSignal.any([this.signal, camera.signal]);
         const preview = element('preview') as HTMLVideoElement;
@@ -189,8 +192,9 @@ class Demo {
             // Restore the controls immediately. readCamera stops any late stream.
             const canceled = new Promise<undefined>(resolve => { signal.onabort = () => resolve(undefined); });
             const scan = readCamera(preview, signal, candidate => {
-                if (isConnectOwnerInvitation(candidate)) return true;
-                output.textContent = 'Scan a valid Connect invitation from the owner.';
+                if (isConnectOwnerInvitation(candidate, !once)) return true;
+                output.textContent = once ? 'Scan a one-time invitation from KeeWebX Connect.' :
+                    'Scan the QR code under Add device on the network owner’s device.';
                 return false;
             });
             const text = await Promise.race([scan, canceled]);
@@ -231,18 +235,23 @@ class Demo {
         for (const input of document.querySelectorAll('input')) input.value = '';
     }
 
-    private readonly compare = (code: string, active: AbortSignal) => new Promise<boolean>(resolve => {
+    private readonly compare = (code: string, active: AbortSignal, owner?: ConnectOwnerReview) => new Promise<boolean>(resolve => {
+        const details = element('owner-details');
         const signal = AbortSignal.any([this.signal, active]);
         const complete = (ok: boolean) => {
             signal.removeEventListener('abort', deny);
             button('matches').onclick = button('reject').onclick = null;
             document.querySelector('code')!.textContent = '';
+            details.textContent = '';
+            details.hidden = true;
             element('compare').hidden = true;
             resolve(ok && !signal.aborted);
         };
         const deny = () => complete(false);
         if (signal.aborted) return deny();
         this.hideRequest();
+        details.hidden = !owner;
+        if (owner) details.textContent = 'Network owner · ' + owner.name + ' · ' + owner.key.slice(-10);
         output.textContent = 'Compare both codes';
         document.querySelector('code')!.textContent = code;
         element('compare').hidden = false;
@@ -260,15 +269,22 @@ class Demo {
             const save = !once && remember.checked && !remember.disabled;
             const pasted = invitation.value.trim();
             invitation.value = '';
-            const token = mode === 'scan-qr' ? await this.scanOwner() : pasted;
+            const token = mode === 'scan-qr' ? await this.scanOwner(once) : pasted;
             if (token === undefined) {
                 if (!signal.aborted) element('pair').hidden = false;
                 return;
             }
             signal.throwIfAborted();
+            if (mode === 'join' && !isConnectOwnerInvitation(token, !once)) {
+                output.textContent = once ? 'Paste a one-time invitation from KeeWebX Connect.' :
+                    'Paste an unexpired invitation from the network owner.';
+                element('pair').hidden = false;
+                return;
+            }
             output.textContent = 'Pairing';
             const profile = await joinConnect({ ...this.client, origin: betaOrigin, signal, confirm: this.compare,
                 ...(mode === 'show-qr' ? {
+                    temporary: !once,
                     showRequest(text: string) {
                         signal.throwIfAborted();
                         qr.src = invitationImage(text);

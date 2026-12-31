@@ -1,6 +1,6 @@
 import { check, generateIdentity, identity } from '@keewebx/crypto';
 import type { PairTransport, Network } from '@keewebx/p2p/transport';
-import { connectRoute, pairConnect, providerLink, type ConnectLink } from './pair';
+import { connectRoute, pairConnect, providerLink, type ConnectLink, type ConnectOwnerReview } from './pair';
 import type { MeshFillClient } from './client';
 
 export interface ConnectProfile {
@@ -17,14 +17,15 @@ export interface ClientNetwork {
 export async function joinConnect(options: ClientNetwork & {
     origin: string;
     signal: AbortSignal;
-    confirm(code: string, signal: AbortSignal): Promise<boolean>;
-} & ({ invitation: string } | { showRequest(text: string): void })): Promise<ConnectProfile> {
+    confirm(code: string, signal: AbortSignal, owner?: ConnectOwnerReview): Promise<boolean>;
+} & ({ invitation: string } | { showRequest(text: string): void; temporary?: boolean })): Promise<ConnectProfile> {
     const { network, transport, origin, signal, confirm } = options;
     signal.throwIfAborted();
     const keys = await generateIdentity();
     const link = await pairConnect({
         identity: await identity(keys), network, transport, signal, origin,
-        intent: 'invitation' in options ? { invitation: options.invitation } : { showBrowserRequest: true },
+        intent: 'invitation' in options ? { invitation: options.invitation } :
+            { showBrowserRequest: true, temporary: options.temporary },
         confirm,
         invite(text) {
             check('showRequest' in options, 'unexpected invitation');

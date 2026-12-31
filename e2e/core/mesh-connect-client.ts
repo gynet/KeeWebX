@@ -21,12 +21,16 @@ async function pair(show: boolean) {
     const { signal } = stop;
     window.addEventListener('pagehide', () => stop.abort(), { once: true });
     const qr = document.querySelector('img')!;
-    const intent = show ? { showRequest(text: string) { qr.src = invitationImage(text); } } : { invitation: invitation.value };
+    const intent = show ? {
+        temporary: true,
+        showRequest(text: string) { qr.src = invitationImage(text); }
+    } : { invitation: invitation.value };
     invitation.value = '';
     try {
         const profile = await joinConnect({
             ...channel, signal, origin: location.origin, ...intent,
-            confirm(value, active) {
+            confirm(value, active, owner) {
+                if (!owner?.name || !owner.key) throw Error('Expected an authenticated network owner');
                 qr.removeAttribute('src');
                 code.textContent = value;
                 return new Promise(resolve => {

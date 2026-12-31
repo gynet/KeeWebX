@@ -117,7 +117,7 @@ export async function serveDirectFill(host: DirectFillProvider) {
 }
 
 export { connectRoute, type ConnectLink };
-export { pairConnect, providerLink, isConnectBrowserRequest } from './pair';
+export { pairConnect, providerLink, isConnectBrowserRequest, temporaryConnectLink } from './pair';
 export type { Network, PairTransport } from '@keewebx/p2p/transport';
 
 export { issueFillGrant, verifyFillGrant, maxDelegationMs, type FillGrant, type MemberTarget } from './delegation';

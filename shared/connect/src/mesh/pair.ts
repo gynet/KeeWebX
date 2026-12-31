@@ -1,5 +1,6 @@
 import { check, encode, hash, isDigest, nonce, type Identity } from '@keewebx/crypto';
-import { pair, parseInvitation, route, type Pair } from '@keewebx/p2p/pairing';
+import { isTemporaryInvitation, pair, pairTemporary, parseInvitation, route,
+    type Pair, type PairDeclaration, type PairReview } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport, Route } from '@keewebx/p2p/transport';
 import { isMeshFillOrigin } from './protocol';
 
@@ -13,15 +14,25 @@ export interface ConnectLink {
     readonly secret: string;
 }
 
+/** Display-only details from a verified temporary handshake. */
+export interface ConnectOwnerReview {
+    readonly name: string;
+    readonly key: string;
+}
+
+type OwnerIntent = { networkId: string; browserRequest?: string } &
+    ({ temporary?: false } | { temporary: true; name: string });
+
 interface PairInput {
     readonly transport: PairTransport;
     readonly network: Network;
     readonly identity: Identity;
     readonly origin: string;
     readonly signal: AbortSignal;
-    readonly intent: { networkId: string; browserRequest?: string } | { invitation: string } | { showBrowserRequest: true };
+    readonly intent: OwnerIntent | { invitation: string } |
+        { showBrowserRequest: true; temporary?: boolean };
     invite(text: string): void;
-    confirm(code: string, signal: AbortSignal): Promise<boolean>;
+    confirm(code: string, signal: AbortSignal, owner?: ConnectOwnerReview): Promise<boolean>;
     /** Owner only. Reject before sending the signed saved receipt if the grant cannot be issued. */
     prepareAdmission?(link: ConnectLink, signal: AbortSignal): Promise<void>;
 }
@@ -50,13 +61,15 @@ export function isConnectBrowserRequest(text: string) {
     try { readBrowserRequest(text); return true; } catch { return false; }
 }
 
-/** Browser-side camera filter for the existing owner-issued envelope. */
-export function isConnectOwnerInvitation(text: string) {
-    try { readIntent({ invitation: text }); return true; } catch { return false; }
+/** Filter camera input locally. A temporary code proves no role until the signed comparison. */
+export function isConnectOwnerInvitation(text: string, allowTemporary = true) {
+    try { return !readIntent({ invitation: text }).temporary || allowTemporary; } catch { return false; }
 }
 
 interface Intent {
     owner: boolean;
+    temporary?: boolean;
+    ownerName?: string;
     networkId?: string;
     admission?: string;
     invitation?: string;
@@ -66,6 +79,12 @@ interface Intent {
 function readIntent(intent: PairInput['intent']): Intent {
     if ('networkId' in intent) {
         check(!('invitation' in intent) && !('showBrowserRequest' in intent) && isDigest(intent.networkId), 'invalid network');
+        if (intent.temporary) {
+            check(intent.browserRequest === undefined || isTemporaryInvitation(intent.browserRequest),
+                'invalid temporary request');
+            return { owner: true, temporary: true, ownerName: intent.name,
+                networkId: intent.networkId, invitation: intent.browserRequest };
+        }
         if (intent.browserRequest !== undefined) {
             const { expires, invitation } = readBrowserRequest(intent.browserRequest);
             return { owner: true, networkId: intent.networkId, requestExpires: expires, invitation };
@@ -74,10 +93,11 @@ function readIntent(intent: PairInput['intent']): Intent {
     }
     if ('showBrowserRequest' in intent) {
         check(intent.showBrowserRequest === true && !('invitation' in intent), 'invalid request');
-        return { owner: false, requestExpires: Date.now() + lifetimeMs };
+        return { owner: false, temporary: intent.temporary === true, requestExpires: Date.now() + lifetimeMs };
     }
     const text = intent.invitation;
     check(typeof text === 'string' && text.length < 512, 'invalid invitation');
+    if (isTemporaryInvitation(text)) return { owner: false, temporary: true, invitation: text };
     const tuple = JSON.parse(text);
     check(Array.isArray(tuple) && tuple.length === 4 && JSON.stringify(tuple) === text, 'invalid invitation');
     const [tag, networkId, admission, invitation]: unknown[] = tuple;
@@ -96,6 +116,7 @@ class ConnectPairing {
     private job?: Awaited<ReturnType<typeof pair>>;
     private decision?: Promise<void>;
     private confirmed = false;
+    private reviewed?: PairReview;
     private staged?: ConnectLink;
     private reject!: (reason: Error) => void;
 
@@ -109,7 +130,8 @@ class ConnectPairing {
 
     private readonly current = () => !this.lifetime.signal.aborted && !this.input.signal.aborted &&
         this.input.identity.publicKey === this.local && Date.now() >= this.started &&
-        Date.now() < this.expires && performance.now() < this.deadline;
+        Date.now() < this.expires && performance.now() < this.deadline &&
+        (!this.reviewed || Date.now() < this.reviewed.expiry);
 
     private readonly fail = () => {
         if (this.lifetime.signal.aborted) return;
@@ -118,69 +140,107 @@ class ConnectPairing {
         this.reject(Error('Connect pairing unavailable'));
     };
 
-    private async compare(code: string) {
+    private approvedReview(review: PairReview) {
+        // The transport reuses its frozen, signed review for approval and save.
+        return this.current() && this.confirmed && review === this.reviewed;
+    }
+
+    private async compare(code: string, review?: PairReview) {
         check(this.current() && !this.decision, 'unexpected comparison');
-        const approved = await this.input.confirm(code, this.lifetime.signal);
+        let owner: ConnectOwnerReview | undefined;
+        if (this.intent.temporary) {
+            check(review && review.kind === 'connect' && review.origin === this.input.origin &&
+                validKey(review.key) && review.key !== this.local && isDigest(review.networkId) &&
+                Date.now() < review.expiry, 'invalid pairing');
+            if (this.intent.owner) {
+                check(review.remote.role === 'connect' && review.remote.origin === this.input.origin &&
+                    review.ownerKey === this.local && review.networkId === this.intent.networkId, 'invalid browser');
+            } else {
+                check(review.remote.role === 'owner' && review.key === review.ownerKey, 'invalid owner');
+                owner = { name: review.remote.name, key: review.key };
+            }
+            this.reviewed = review;
+        }
+        const approved = await this.input.confirm(code, this.lifetime.signal, owner);
         check(approved === true && this.current(), 'pairing refused');
         this.confirmed = true;
-        if (this.intent.invitation === undefined) {
+        if (this.intent.temporary || this.intent.invitation === undefined) {
             check(this.job?.accept, 'missing approval');
             await this.job.accept();
         }
     }
 
-    private async stage(peer: Pair) {
+    private async stage(peer: Pair, review?: PairReview) {
         check(this.current() && this.confirmed && !this.staged && validKey(peer.key) &&
             peer.key !== this.local && isDigest(peer.secret), 'invalid peer');
-        const { networkId, owner } = this.intent;
+        if (this.intent.temporary) {
+            check(review && this.approvedReview(review) && peer.key === review.key, 'peer changed');
+        }
+        const { owner } = this.intent;
+        const networkId = review?.networkId ?? this.intent.networkId;
         check(isDigest(networkId), 'missing network');
-        // A browser cannot choose its own admission ID. Both peers contribute
-        // fresh randomness to the pairing secret after comparing codes.
-        const admission = this.intent.admission ??
-            await hash(encode(requestPurpose, peer.secret, networkId, this.input.origin).buffer);
+        const ownerKey = owner ? this.local : peer.key, clientKey = owner ? peer.key : this.local;
+        const { origin } = this.input;
+        const link = this.intent.admission ? checkedLink({
+            networkId, admission: this.intent.admission, secret: peer.secret, origin, ownerKey, clientKey
+        }) : await temporaryConnectLink(peer.secret, networkId, ownerKey, clientKey, origin);
         check(this.current(), 'pairing expired');
-        const link = Object.freeze({
-            networkId, admission, secret: peer.secret, origin: this.input.origin,
-            ownerKey: owner ? this.local : peer.key, clientKey: owner ? peer.key : this.local
-        });
         if (owner) await this.input.prepareAdmission?.(link, this.lifetime.signal);
         check(this.current(), 'pairing expired');
         this.staged = link;
     }
 
-    async run(): Promise<ConnectLink> {
-        const { identity, network, origin, signal, transport } = this.input;
+    private start(complete: () => void) {
+        const { identity, network, origin, transport } = this.input;
         const { networkId, admission, invitation, requestExpires } = this.intent;
+        const common = { current: this.current, complete, failed: this.fail };
+        if (this.intent.temporary) {
+            let declaration: PairDeclaration = { role: 'connect', origin };
+            if (this.intent.owner) {
+                check(this.intent.ownerName && networkId, 'missing owner');
+                declaration = { role: 'owner', networkId, ownerKey: this.local, name: this.intent.ownerName };
+            }
+            return pairTemporary(transport, identity, network, invitation, {
+                ...common, declaration, connectOrigin: this.intent.owner ? origin : undefined,
+                invite: text => { if (this.current()) this.input.invite(text); },
+                compare: (code, review) => { this.decision = this.compare(code, review).catch(this.fail); },
+                beforeAccept: async review => this.approvedReview(review),
+                paired: (peer, review) => this.stage(peer, review)
+            });
+        }
         // Both hosts supply the origin independently. pair() binds this purpose,
         // the issuer tag, the two keys and channel bindings before comparison.
         const scope = JSON.stringify(requestExpires ? [requestPurpose, requestExpires, origin] :
             [purpose, networkId, admission, origin]);
+        return pair(transport, identity, scope, network, invitation, {
+            ...common,
+            invite: text => this.input.invite(JSON.stringify(requestExpires ?
+                [requestPurpose, requestExpires, text] : [purpose, networkId, admission, text])),
+            // In QR mode only the scanning Owner knows the network.
+            // Send its ID after consent, outside device enrollment.
+            joinContext: requestExpires ? networkId ?? (id => { this.intent.networkId = id; }) : undefined,
+            compare: code => { this.decision = this.compare(code).catch(this.fail); },
+            // Only the issuer has an accept button in the transport API.
+            // The scanner must also consent before it sends a signed join.
+            beforeJoin: async () => {
+                await this.decision;
+                return this.confirmed && this.current();
+            },
+            paired: peer => this.stage(peer)
+        });
+    }
+
+    async run(): Promise<ConnectLink> {
+        const { signal } = this.input;
         const timer = setTimeout(this.fail, this.expires - Date.now());
         try {
             return await new Promise<ConnectLink>((resolve, reject) => {
                 this.reject = reject;
                 if (!this.current()) return this.fail();
                 signal.addEventListener('abort', this.fail, { once: true });
-                void pair(transport, identity, scope, network, invitation, {
-                    current: this.current,
-                    invite: text => this.input.invite(JSON.stringify(requestExpires ?
-                        [requestPurpose, requestExpires, text] : [purpose, networkId, admission, text])),
-                    // In QR mode only the scanning Owner knows the network.
-                    // Send its ID after consent, outside device enrollment.
-                    joinContext: requestExpires ? networkId ?? (id => { this.intent.networkId = id; }) : undefined,
-                    compare: code => { this.decision = this.compare(code).catch(this.fail); },
-                    // Only the issuer has an accept button in the transport API.
-                    // The scanner must also consent before it sends a signed join.
-                    beforeJoin: async () => {
-                        await this.decision;
-                        return this.confirmed && this.current();
-                    },
-                    paired: peer => this.stage(peer),
-                    complete: () => {
-                        if (this.current() && this.staged) resolve(this.staged);
-                        else this.fail();
-                    },
-                    failed: this.fail
+                void this.start(() => {
+                    if (this.current() && this.staged) resolve(this.staged);
+                    else this.fail();
                 }).then(job => {
                     this.job = job;
                     if (!this.current()) job.stop();
@@ -210,6 +270,14 @@ export function checkedLink(link: ConnectLink): ConnectLink {
     check(isDigest(networkId) && validKey(ownerKey) && validKey(clientKey) && ownerKey !== clientKey &&
         isDigest(admission) && isDigest(secret) && isMeshFillOrigin(origin), 'invalid Connect link');
     return Object.freeze({ networkId, ownerKey, clientKey, admission, secret, origin });
+}
+
+/** Both endpoints derive the same admission from the fresh pairing secret.
+ * Only a verified pairing and a separate signed grant authorize a browser. */
+export async function temporaryConnectLink(secret: string, networkId: string, ownerKey: string,
+    clientKey: string, origin: string): Promise<ConnectLink> {
+    const admission = await hash(encode(requestPurpose, secret, networkId, origin).buffer);
+    return checkedLink({ networkId, ownerKey, clientKey, origin, admission, secret });
 }
 
 /** Deliver only this scoped link to an authorized provider. The original
