@@ -70,9 +70,11 @@ setting to enable, clear the QR and offer a fresh attempt without a reset. After
 the owner enables autofill, the same tabs retry with a new QR. Both sides compare
 codes and the network owner sends the device list. The fixture enables the optional
 **Remember this browser** setting, checks the saved pairing, reloads the page and
-refreshes the device list without an owner-side button. The browser must verify a
-signed presence reply before the first fill. The test then approves, denies and
-approves separate requests. It checks that revoking access during review leaves
+refreshes the device list without an owner-side button. A separate signed grant
+enables account suggestions in the local provider fixture. The browser cancels
+one search, selects an account with the keyboard, then gets approval, denial and
+approval on separate requests. The pasted invitation checks older fill-only access
+and a signed presence reply. Revoking access during review must leave
 the form empty and that navigation clears previously filled fields.
 Each request needs a new decision. The test checks the actual form fields, clears the demo
 and uses **Forget this browser** to verify that the pairing is gone. The [Beta build

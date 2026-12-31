@@ -1,3 +1,4 @@
+import { lookupStatus } from './picker';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -127,22 +128,46 @@ test('direct pairing exposes both vault authorization paths without opening trou
     expect(guide).toContain('vault owner’s device');
     expect(guide).toContain('Original owner');
     expect(guide).toContain('Mesh → Devices → Mesh members');
+    expect(guide).toContain('Allow account suggestions');
     expect(guide).toContain('id="browser-key"');
     expect(guide).toContain('Manage autofill access');
     expect(guide).toContain('select the open vault');
     expect(guide).toContain('Mesh → Vaults → Open vaults');
     expect(guide).not.toContain('expand it');
-    expect(guide).toContain('Allow autofill requests');
-    expect(guide).toContain('exactly one test entry');
+    expect(guide).toContain('Allow Autofill');
+    expect(guide).toContain('each test entry');
     expect(guide).toContain(`<bdi id="entry-url">${betaDemo}</bdi>`);
     expect(guide).toContain('The path is required');
     expect(guide).toContain('trailing slash, query string or fragment');
     expect(body.match(/id="browser-key"/g)).toHaveLength(1);
     const help = direct.match(/<details id="fill-help">([\s\S]*?)<\/details>/)?.[1];
-    expect(help).toContain('may lack vault access');
-    expect(help).toContain('no entry or several entries');
-    expect(help).toContain('declined the request');
+    expect(help).toContain('Check that Autofill via Mesh is on');
+    expect(help).toContain('Check the exact URL');
+    expect(help).toContain('Older fill-only access');
     expect(help).toContain('Auto-Type');
+});
+
+test('the picker has an explicit cancel and compatibility mode never replaces an empty search', () => {
+    const body = html.split('<script>')[0];
+    expect(body).toContain('id="cancel-fill"');
+    expect(body).toContain('<div id="choices"></div>');
+    expect(body).toContain('id="legacy-mode"');
+    expect(body).not.toContain('Request from');
+    expect(html).toContain('connect.lookup.v1');
+});
+
+test('only an authenticated response can report an empty match, without identifying a vault', () => {
+    const source = { provider: { id: 'private-key-id', name: 'Private provider' }, matches: [] };
+    const empty = { checking: false, sources: [], accounts: [] };
+    expect(lookupStatus({ ...empty, checking: true })).toMatch(/Checking/);
+    expect(lookupStatus(empty)).toMatch(/No device available/);
+    const partial = lookupStatus({ ...empty, sources: [
+        { ...source, status: 'ready' }, { ...source, status: 'timeout' }
+    ] });
+    expect(partial).toMatch(/No matching login.*full test URL.*timed out/);
+    expect(partial).not.toMatch(/private|denied|locked vault/i);
+    expect(lookupStatus({ ...empty, sources: [{ ...source, status: 'unavailable' }] }))
+        .not.toMatch(/No matching login|private|denied|locked vault/i);
 });
 
 test('device list refresh is optional and requires no action in the owner app', () => {
@@ -182,7 +207,8 @@ test('the invitation, comparison and reset controls are independent of the test 
     expect(pair).toContain('<input type="checkbox" autocomplete="off" id="remember"> Remember this browser');
     expect(body).toContain('<section id="direct" hidden>');
     expect(body).toContain('<select id="provider" autocomplete="off">');
-    expect(body).toContain('<summary>Switch device</summary>');
+    expect(body).toContain('<div id="switch-device" hidden>');
+    expect(body).toContain('Use older fill-only access');
     expect(body).toContain('id="check-devices" hidden>Check again</button>');
     expect(pair).toContain('Mesh → Devices → Add device');
     expect(pair).toContain('Show the QR code on either screen');
@@ -220,7 +246,7 @@ test('exactly two empty fields are hidden until pairing and the fill button cann
     expect(form).toContain('id="username" type="text" autocomplete="off"');
     expect(form).toContain('id="password" type="password" autocomplete="off"');
     expect(form).not.toMatch(/<button|value=|formtarget=|formaction=|name=|type="submit"/i);
-    expect(login).toContain('<button type="button" id="fill" disabled>Fill test login</button>');
+    expect(login).toContain('<button type="button" id="fill" disabled>Find logins</button>');
 });
 
 test('remembering a direct pairing projects only the exact-site profile and pinned keys', async () => {

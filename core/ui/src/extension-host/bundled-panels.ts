@@ -13,7 +13,8 @@ import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@
 import { webDavPanel } from '@keewebx/webdav';
 import { bindPanel, createPanelRegistry, type DependencyResolution } from './panel-contribution';
 import type { ConnectOptIn, SyncVaultTarget } from './sync-contribution';
-import { vaultSync } from './vault-sync';
+import { useWithdrawnCopies, vaultSync } from './vault-sync';
+import { canSyncVault } from '../vault-sync-host';
 
 export interface PanelRuntime {
     readonly graph: DependencyResolution;
@@ -47,6 +48,18 @@ function connectOptIn({ runtime, control, onOpenConnect }: PanelContext): Connec
     return { disabled, openSettings: onOpenConnect };
 }
 
+// Connect shows the same restricted rows without mounting a second pairing flow.
+// These are presentation hints only. Mesh rechecks ownership and saved state on every grant.
+function ConnectDevices({ model, mesh }: { model: AppModel; mesh: ConnectMeshAccess }) {
+    const withdrawn = useWithdrawnCopies(model);
+    const vaults = model.files.filter(file => canSyncVault(model, file) && !withdrawn.ids.has(file.id) &&
+        !(withdrawn.loading && model.fileInfos.get(file.id)?.shareSource)).map(file => {
+        const info = model.fileInfos.get(file.id);
+        return { file, owned: !!info && !info.shareSource };
+    });
+    return h(ConnectAutofillPanel, { model, mesh, sync, vaults });
+}
+
 const workspace = ({ model }: PanelContext) => ({ model });
 
 export function bundledVersion(version: string) {
@@ -68,7 +81,9 @@ export const bundledPanels = createPanelRegistry([
         };
     })] : []),
     bind(connectPanel, ({ model, sessions, control, runtime, onOpenMesh }) => ({
-        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh
+        model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh,
+        browsers: control.enabled && control.meshAutofill && sync?.openAutofill && runtime.connectMesh.status === 'ready'
+            ? h(ConnectDevices, { model, mesh: runtime.connectMesh }) : undefined
     })),
     bind(themesPanel, ({ onBrowse }) => ({ onBrowse })),
     bind({ ...languagesPanel, getSettings: () => LanguagePreference }, () => ({ id: 'extension-locale' }))

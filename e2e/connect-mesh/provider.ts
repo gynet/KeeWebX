@@ -7,7 +7,7 @@ import type { ConnectMember } from '../../shared/mesh/src/connect';
 import { leaveDemoNetwork, openOwnerDirectory } from './directory';
 import { button, channel, comparison, confirmFill, invitation, status } from './endpoint';
 import { openDelegatingOwner } from './owner-fixture';
-import { editDemoVault, openDemoVault } from './vault';
+import { editDemoVault, openDemoSnapshot, openDemoVault } from './vault';
 import { openDirectProvider } from './direct';
 
 declare const __CONNECT_LAB_LOGIN__: string;
@@ -16,8 +16,10 @@ async function start() {
     const lifetime = new AbortController();
     const { signal } = lifetime;
     window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
+    if (location.pathname === '/direct') {
+        return openDirectProvider(await openDemoSnapshot(__CONNECT_LAB_LOGIN__), __CONNECT_LAB_LOGIN__, signal);
+    }
     let db: Awaited<ReturnType<typeof openDemoVault>> | undefined = await openDemoVault(__CONNECT_LAB_LOGIN__);
-    if (location.pathname === '/direct') return openDirectProvider(db, __CONNECT_LAB_LOGIN__, signal);
     const delegation = location.pathname === '/delegate' ? await openDelegatingOwner(signal) : undefined;
     const directory = delegation ?? await openOwnerDirectory();
     const mesh = await openMesh(signal, delegation ?

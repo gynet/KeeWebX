@@ -175,7 +175,7 @@ function SyncVault({ model, file, list, offline, register, listings, initialSect
         </h3>
         {sync.config.enabled && sharing && <VaultSharing model={model} file={file} listings={listings}
             list={list} sharing={sharing} offline={offline} />}
-        {sync.config.enabled && ownsVault(model, file) && !report.received && autofill?.({ file })}
+        {sync.config.enabled && autofill?.({ file, readOnly: !!report.received || !ownsVault(model, file) })}
         {expanded && <>
             {here && <small class="muted">{t('Already here. Manage sync below.')}</small>}
             {!report.received && <small class="vault-owner">{t('Original owner · {}', owner)}</small>}

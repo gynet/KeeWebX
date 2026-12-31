@@ -19,18 +19,29 @@ export async function fixture<T>(path: string, data: unknown, signal: AbortSigna
     return response.json();
 }
 
-export const confirmFill: ApprovalHost['confirm'] = async (request, pin, cancel) => {
+export const confirmFill: ApprovalHost['confirm'] = (request, pin, cancel) =>
+    confirmAccount(request.origin, pin.account, cancel);
+
+export async function confirmAccount(origin: string, username: string, cancel: AbortSignal, details?: string) {
+    const panel = document.getElementById('approval')!;
+    if (!panel.hidden || cancel.aborted) return false;
     status('Approval required');
     const site = document.querySelector('strong')!;
     const account = document.querySelector('span')!;
-    site.textContent = request.origin;
-    account.textContent = pin.account;
+    site.textContent = origin;
+    account.textContent = username;
+    const labels = document.createElement('bdi');
+    if (details) {
+        labels.textContent = details;
+        panel.prepend(labels);
+    }
     try {
-        return await decide(document.getElementById('approval')!, 'allow', 'deny', cancel);
+        return await decide(panel, 'allow', 'deny', cancel);
     } finally {
+        labels.remove();
         site.textContent = account.textContent = '';
     }
-};
+}
 
 export function decide(panel: HTMLElement, yes: string, no: string, signal: AbortSignal): Promise<boolean> {
     signal.throwIfAborted();

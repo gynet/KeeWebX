@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { once } = require('node:events');
 const { resolve } = require('node:path');
-const { Builder, By, until } = require('selenium-webdriver');
+const { Builder, By, until, Key } = require('selenium-webdriver');
 const firefox = require('selenium-webdriver/firefox');
 
 async function main() {
@@ -519,7 +519,8 @@ async function main() {
                 await driver.wait(async () => (await (await find('#device-hint')).getText()).endsWith(' · Online'),
                     12000, 'Owner must answer a signed presence check');
             };
-            await expectOnline();
+            const lookup = mode !== 'paste';
+            assert(!(await (await find('#provider')).isDisplayed()));
             const checkPairing = async () => {
                 assert.match(await (await find('#browser-key')).getText(), /^Connect browser · [0-9a-f]{10}$/);
                 assert.equal(await (await find('#entry-url')).getText(), demo);
@@ -557,31 +558,54 @@ async function main() {
             if (remember) {
                 await driver.navigate().refresh();
                 await expectStatus('output', paired);
-                await expectOnline();
                 await checkPairing();
             }
             await switchTo(app);
             await expectStatus('output', 'Listening');
+            if (lookup) {
+                await click('lookup');
+                await expectStatus('output', 'Lookup enabled');
+            }
             await switchTo(join);
             if (remember) {
                 await (await find('#device-recovery summary')).click();
                 await click('refresh-providers');
                 await expectStatus('output', paired);
+            }
+            if (!lookup) {
+                await click('legacy-mode');
                 await expectOnline();
             }
             await driver.executeScript("document.querySelector('#fill').click()");
             await expectStatus('output', paired);
+            async function choose(cancel = false) {
+                await click('fill');
+                if (!lookup) return;
+                await expectStatus('output', 'Choose a login.');
+                assert(await driver.executeScript(empty));
+                assert(await driver.executeScript(`
+                    return document.activeElement === document.getElementById('choices') &&
+                        !document.activeElement.shadowRoot &&
+                        !/demo@example|Demo login|Connect lab|demo-only-123/.test(document.body.innerText)
+                `), 'The focused picker must not copy account metadata into the form document');
+                if (cancel) {
+                    await click('cancel-fill');
+                    await expectStatus('output', 'Request cancelled.');
+                    assert(await driver.executeScript(empty));
+                } else await driver.actions().sendKeys(Key.ENTER).perform();
+            }
+            if (remember) await choose(true);
             const choices = remember ? ['allow', 'deny', 'allow'] : mode === 'Owner QR' ? ['allow', 'revoke'] : ['allow'];
             for (const choice of choices) {
                 assert(await driver.executeScript(empty));
-                await click('fill');
+                await choose();
                 await expectStatus('output', 'Waiting for approval');
-                assert.match(await (await find('#device-hint')).getText(), / · Online$/);
                 assert(!(await (await find('#fill')).isEnabled()), 'Only one pending request at a time');
                 await switchTo(app);
                 await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
                 assert.equal(await (await find('strong')).getText(), login);
                 assert.equal(await (await find('span')).getText(), 'demo@example.test');
+                if (lookup) assert.equal(await (await find('#approval bdi')).getText(), 'Demo login · Connect lab');
                 await click(choice);
                 if (choice === 'revoke') {
                     await driver.wait(until.elementIsNotVisible(await find('#approval')), 6000);
@@ -609,9 +633,9 @@ async function main() {
                     await expectStatus('output', paired);
                 } else if (choice === 'revoke') {
                     await driver.wait(until.elementIsEnabled(await find('#fill')), 24000);
-                    assert.match(await (await find('output')).getText(), /^(No login shared|The connection to the selected device did not finish)\./);
+                    assert.match(await (await find('output')).getText(), /^(Request declined|The connection to the selected device did not finish)/);
                 } else {
-                    await expectStatus('output', 'No login shared. Check the exact URL and vault access in KeeWebX.');
+                    await expectStatus('output', 'Request declined or no longer available. No login was shared.');
                     assert(await driver.executeScript("return document.querySelector('#fill-help').open"));
                     assert(await (await find('#fill')).isEnabled(), 'Denial must allow a fresh request');
                 }
@@ -630,7 +654,7 @@ async function main() {
             await switchTo(app);
             await driver.close();
             await switchTo(form);
-            console.log('PASS Firefox + Violentmonkey: direct owner,', mode, remember ?
+            console.log('PASS Firefox + Violentmonkey:', lookup ? 'account picker' : 'fill-only', mode, remember ?
                 '(remember, reload, directory refresh, allow/deny/allow, clear and forget)' :
                 mode === 'paste' ? '(allow, clear on navigation)' : '(allow, clear, revoke during approval and reset without persistence)');
         }

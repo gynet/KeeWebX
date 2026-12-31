@@ -2,11 +2,16 @@
 // records stay in this origin, including during enrollment and approval.
 import { Consts, Credentials, CryptoEngine, Kdbx, ProtectedValue } from '../../core/db';
 import { argon2 } from '../../core/db/test/test-support/argon2';
+import { hash } from '../../shared/crypto/src';
 
 declare const __CONNECT_LAB_SINGLE_PAGE__: boolean;
 const account = 'demo@example.test';
 
 export async function openDemoVault(origin: string): Promise<Kdbx> {
+    return (await openDemoSnapshot(origin)).db;
+}
+
+export async function openDemoSnapshot(origin: string) {
     const site = new URL(origin);
     if (site.protocol !== 'https:' || site.origin !== origin) throw Error('Expected HTTPS origin');
 
@@ -40,7 +45,8 @@ export async function openDemoVault(origin: string): Promise<Kdbx> {
 
     // Always exercise the encrypted file reader before allowing any lookup.
     const encrypted = await source.save();
-    return Kdbx.load(encrypted, new Credentials(master));
+    const head = await hash(encrypted);
+    return { db: await Kdbx.load(encrypted, new Credentials(master)), head };
 }
 
 export function editDemoVault(db: Kdbx): void {

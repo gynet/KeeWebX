@@ -49,7 +49,10 @@ const delegation = `${invite}
     You can then close this tab. To cancel the grant, revoke it here before leaving.</p>
     <button id="delegate" disabled>Authorize once via Headless</button><button id="lock">Lock</button>`;
 const direct = `<label><input type="checkbox" id="autofill" checked> Autofill via Mesh</label>
-    ${invite}${scanner}${approval}`;
+    ${invite}${scanner}
+    <p>Share matching titles, usernames and the vault name with this paired test browser.</p>
+    <button id="lookup" disabled>Allow account lookup</button>
+    ${approval}`;
 const pages = {
     [login]: `<p>Pair the Connect client first. Leave both fields empty and approve the request on the selected device.</p>
         <form method="post"><label>Username<input autocomplete="username"></label>

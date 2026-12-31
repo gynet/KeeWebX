@@ -20,7 +20,7 @@ App device. If no authorized device is available, unlock one and try again.
    or join a test Mesh. In **Connect**, enable browser connections and turn on
    **Autofill via Mesh**. This opt-in switch is off by default. Enable it on each
    App device that will take part.
-2. Save a test vault in the browser. Set the **URL** of exactly one entry to
+2. Save a test vault in the browser. Set the **URL** of each matching test entry to
    `https://beta.keewebx.app/connect/demo.html`. The full path is required.
    Do not add a trailing slash, query string or fragment. Click the highlighted
    URL after pairing to select it for copying. Use a plain username and a
@@ -43,21 +43,22 @@ App device. If no authorized device is available, unlock one and try again.
 6. Authorize the browser on the **vault owner’s device**. This may differ from
    the network owner’s device. If the vault lists another device as
    **Original owner**, open the saved test vault on that device.
-   - Under **Mesh → Devices → Mesh members**, match the last ten characters
+   - Under **Mesh → Devices → Mesh members** or **Connect → Connect devices**, match the last ten characters
      of **Connect browser** to the ones shown in Firefox. Choose
      **Manage autofill access** for that browser and select the open vault.
      This view lists open, saved vaults on that device. For received copies
      it shows availability and leaves permission changes to the original owner.
    - Alternatively, go to **Mesh → Vaults → Open vaults**. Under
-     **Allow autofill requests** for the test vault, check the browser with
+     **Allow Autofill** for the test vault, check the browser with
      the matching suffix.
-7. The browser checks which paired devices respond and selects one automatically.
-   Check the suffix under **Selected device**. Use **Switch device** to pick another
-   one or **Check again** to refresh availability. Keep KeeWebX visible on that
-   device with the saved test vault unlocked.
-   Leave both fields empty and choose **Fill test login**. Review the browser,
-   site and account in KeeWebX. Choose **Allow once** to fill that login. The
-   script never submits the form. Every new fill needs fresh approval.
+7. Leave both fields empty and choose **Find logins**. Compare the username,
+   entry title, vault and approval device. Select the account to request a fill.
+   To choose another copy of the same version, expand **Other approval devices**.
+   If versions conflict or a device did not respond, verify the copy first and
+   choose the device explicitly under **Review devices**. Cancel if unsure.
+8. Review the browser, site and account in KeeWebX. Choose **Allow once**.
+   Only the selected device gets a fill request. Each request needs approval.
+   The script never submits the form.
 
 The same device can own the network and the vault. To test approval while the
 owner is offline, first share the test vault with a trusted browser Member.
@@ -65,13 +66,18 @@ Accept and save that copy, then grant the Connect browser permission and let the
 devices exchange the updates. Keep the Member’s App visible and its copy unlocked.
 The Connect browser cannot sync, download or back up the vault.
 
-**Online** means the paired device answered a signed probe. The probe contains
-no URL, account, vault name or login request. The check uses the device keys
-supplied by the network owner. A missing response is **Unconfirmed**, including
-older versions that do not answer probes. Results expire after 30 seconds.
-Automatic selection favors the last successful device in this page session if it
-responds. A manual choice takes precedence. Only the selected device receives
-a fill request. A refusal never sends the request to another device.
+**Find logins** contacts registered devices in parallel. Account suggestions
+require a signed permission for this browser and vault. The trusted demo shows
+matching labels before approval. A password requires selecting one account and
+approving the request on its device. The picker prefers a direct connection
+when the same verified version is available on multiple devices. It identifies
+devices by role and key suffix. Cancelling or waiting 45 seconds ends the request.
+
+For a previous grant, the owner can choose **Allow account suggestions**.
+To keep using it unchanged, choose **Use older fill-only access** and select
+a device with exactly one matching entry. In that mode **Online** means a
+signed presence probe succeeded in the last 30 seconds. A refusal never switches
+devices or changes modes.
 
 ## If the request stops
 
@@ -83,12 +89,12 @@ a fill request. A refusal never sends the request to another device.
   **Autofill via Mesh**, then scan a fresh code. No reset is needed.
 - **No approval prompt.** Check the browser suffix and vault permission in
   step 6. Keep the selected provider in the foreground with the test vault
-  saved and unlocked. Use one eligible test
+  saved and unlocked. Use a saved test
   entry whose URL is exactly `https://beta.keewebx.app/connect/demo.html`.
   The domain alone, the App URL and the built-in demo vault will not work.
-- **No login shared.** The browser gets the same refusal for a denied request,
-  inaccessible vault, missing entry or ambiguous match. This keeps vault
-  contents private. A new request always requires a new approval.
+- **No login shared.** An empty search only describes responding devices.
+  The browser cannot determine whether a silent device is locked, offline or
+  missing permission. Check access in KeeWebX on that device.
 - **Timeout or interrupted connection.** Check the selected device and network.
   The test page supports direct connections. A fresh request does not need a
   new pairing while the existing pairing remains valid.
@@ -105,7 +111,7 @@ code running on that origin. Use a disposable profile.
 unused registrations to free up space when the eight-browser limit is reached. To stop access to one vault,
 uncheck the browser in that vault’s sharing settings. To remove the browser
 from the network, the network owner chooses **Remove → Confirm removal** under
-**Mesh → Devices → Mesh members**. Changes reach other devices when they
+**Mesh → Devices**. Changes reach other devices when they
 synchronize. A delivered password cannot be recalled.
 
 ## Enable on Beta

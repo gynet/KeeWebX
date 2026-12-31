@@ -66,7 +66,14 @@ code { display: block; font-size: 1.45rem; margin: .5rem 0 1rem; overflow-wrap: 
     margin: -.45rem 0 .4rem;
 }
 details { margin-top: 1rem; }
-summary { cursor: pointer; color: #174798; }
+summary { cursor: pointer; color: #174798; min-height: 44px; padding: .6rem 0; }
+#legacy-mode { margin-top: 1rem; font-size: .88rem; }
+.account { margin: 1rem 0; padding: .9rem; border: 1px solid #b3c6e2; border-radius: .8rem; }
+.account bdi { display: inline; color: inherit; font-size: inherit; overflow-wrap: anywhere; }
+.account span { display: block; }
+.account button { display: block; width: 100%; margin-top: .7rem; }
+.account button small { color: inherit; }
+.account details { margin-top: .4rem; }
 #browser-qr { width: min(100%, 21rem); height: auto; image-rendering: pixelated; }
 #browser-qr:not([hidden]) { display: block; margin: 0 auto; }
 #preview { display: block; width: min(100%, 20rem, 42vh); aspect-ratio: 1; object-fit: cover; background: #111; border-radius: .65rem; margin: 0 auto 1rem; }

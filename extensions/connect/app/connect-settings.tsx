@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import type { AppModel } from 'models/app-model';
 import type { AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
 import { CONNECT_SETTINGS_ID } from 'ui-kit/connect/app-server';
@@ -23,11 +24,12 @@ function meshHelp(status: ConnectMeshAccess['status']) {
     }
 }
 
-export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh }: {
+export function CoreConnectSettings({ model, sessions, control, mesh, browsers, onOpenMesh }: {
     model: AppModel;
     sessions?: ExtensionSessionsApi;
     control: BrowserConnectionControl;
     mesh: ConnectMeshAccess['status'];
+    browsers?: ComponentChildren;
     onOpenMesh?: (trigger: HTMLButtonElement) => void;
 }) {
     const preview = typeof __KW_CONNECT_MESH_BETA__ !== 'undefined' && __KW_CONNECT_MESH_BETA__ &&
@@ -66,9 +68,20 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
                             if (event.isTrusted) control.setMeshAutofill?.(allow);
                         }} />
                 </label>}
-                {preview && control.meshAutofill && mesh === 'ready' && <p class="general-preferences__help">
-                    {t('In Mesh → Devices → Add device, show or scan the QR code. Check the autofill-only role and confirm on both devices. Choose Manage autofill access to select vaults. Every fill needs approval.')}
-                </p>}
+                {preview && control.setMeshAutofill && (!control.enabled || !control.meshAutofill) &&
+                    <p class="general-preferences__help">
+                        {!control.enabled ? t('Enable browser extension connections first.') :
+                            t('Enable Autofill via Mesh to manage paired browsers and receive requests.')}
+                    </p>}
+                {preview && control.enabled && control.meshAutofill && mesh === 'ready' && <>
+                    <p class="general-preferences__help">
+                        {t('Pair a browser in Mesh → Devices → Add device. Check the autofill-only role and confirm on both devices.')}
+                    </p>
+                    {browsers && <section class="device-sync" aria-label={t('Connect devices')}>
+                        <h3 class="mesh-section-title">{t('Connect devices')}</h3>
+                        {browsers}
+                    </section>}
+                </>}
                 {(!preview || mesh !== 'ready') &&
                     <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>}
                 {onOpenMesh && (mesh === 'disabled' || mesh === 'not-joined' || mesh === 'ready') &&

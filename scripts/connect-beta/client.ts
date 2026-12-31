@@ -21,7 +21,8 @@ const qr = element('browser-qr') as HTMLImageElement;
 const fill = button('fill');
 const remember = element('remember') as HTMLInputElement;
 const provider = element('provider') as HTMLSelectElement;
-const switchDevice = element('switch-device') as HTMLDetailsElement;
+const switchDevice = element('switch-device');
+const legacy = button('legacy-mode');
 const refresh = button('refresh-providers');
 const recovery = element('device-recovery') as HTMLDetailsElement;
 
@@ -333,6 +334,16 @@ class Demo {
         element('browser-key').textContent = 'Connect browser · ' + profile.link.clientKey.slice(-10);
         element('direct').hidden = false;
         const recheck = button('check-devices');
+        legacy.addEventListener('click', event => {
+            if (!this.liveClick(event) || refresh.disabled || legacy.disabled) return;
+            switchDevice.hidden = !switchDevice.hidden;
+            legacy.textContent = switchDevice.hidden ? 'Use older fill-only access' : 'Back to account selection';
+            fill.textContent = switchDevice.hidden ? 'Find logins' : 'Request one fill';
+            if (switchDevice.hidden) this.stopChecking();
+            else this.checkDevices(profile);
+            this.showSelection(profile);
+            output.textContent = pairedStatus;
+        }, { signal });
         recheck.addEventListener('click', event => {
             if (this.liveClick(event) && !refresh.disabled && !recheck.disabled) this.checkDevices(profile);
         }, { signal });
@@ -350,6 +361,7 @@ class Demo {
             this.showSelection(profile);
         }, { signal });
         new FillControl({ channel: this.client, profile, signal,
+            providers: () => this.providers.keys,
             selected: () => provider.selectedIndex === this.providers.index ? this.providers.ready : undefined,
             start: () => {
                 // Stop competing connections, but keep confirmed results until their original deadline.
@@ -381,7 +393,7 @@ class Demo {
     private checkDevices(profile: ConnectProfile) {
         this.stopChecking();
         const keys = this.providers.keys;
-        if (!keys.length || document.hidden || this.signal.aborted) return;
+        if (switchDevice.hidden || !keys.length || document.hidden || this.signal.aborted) return;
         const job = this.presence = new AbortController();
         const signal = AbortSignal.any([job.signal, this.signal]);
         button('check-devices').disabled = true;
@@ -407,15 +419,13 @@ class Demo {
         const selected = provider.selectedOptions[0];
         element('device-hint').textContent = selected ? 'Selected device · ' + selected.text : '';
         // The pending request or filled form owns the controls until it is cleared.
-        if (!refresh.disabled && !this.signal.aborted) fill.disabled = !this.providers.ready;
+        if (!refresh.disabled && !this.signal.aborted) fill.disabled = !switchDevice.hidden && !this.providers.ready;
     }
 
     private showProviders(profile: ConnectProfile, keys: readonly string[]) {
         this.providers.refresh(keys, profile.link.ownerKey);
         provider.replaceChildren(...keys.map((_, i) => new Option('', String(i))));
         provider.size = Math.min(5, keys.length || 1);
-        switchDevice.hidden = keys.length < 2;
-        switchDevice.open = keys.length > 1;
         button('check-devices').hidden = !keys.length;
         this.showSelection(profile);
         recovery.open = !keys.length;

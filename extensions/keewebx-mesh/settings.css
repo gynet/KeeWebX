@@ -65,6 +65,14 @@
 }
 .mesh-browsers .device-sync__member { grid-template-columns: auto minmax(0, 1fr); flex: 1 0 100%; margin: 0; }
 .mesh-browsers .device-sync__member-name strong { white-space: normal; overflow-wrap: anywhere; }
+.mesh-browsers .connect-vault-summary {
+    flex: 1 0 100%;
+    display: grid;
+    gap: var(--kx-space-1);
+    overflow-wrap: anywhere;
+}
+.connect-vault-summary bdi { color: var(--kx-text); }
+.mesh-browsers button.link { min-height: var(--kx-hit); }
 .mesh-browsers textarea { width: 100%; box-sizing: border-box; }
 .mesh-browsers code { font-size: 1.5em; letter-spacing: 0.1em; }
 .mesh-browsers small, .autofill-permissions small { color: var(--kx-muted); }
@@ -77,7 +85,9 @@
     border: 1px solid var(--kx-line);
     border-radius: var(--kx-radius-control);
 }
-.autofill-permissions legend { font-weight: var(--kx-weight-label); }
+.autofill-permissions legend { font-weight: var(--kx-weight-title); color: var(--kx-acc); }
+.autofill-permissions .pill { margin-block: var(--kx-space-2); }
+.autofill-permissions p { padding-block: var(--kx-space-2); }
 .autofill-permissions .cardlist__row { min-height: var(--kx-hit); cursor: pointer; }
 .autofill-permissions .cardlist__row span { overflow-wrap: anywhere; min-width: 0; }
 .autofill-permissions input { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--kx-acc); }

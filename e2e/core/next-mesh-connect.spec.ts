@@ -51,6 +51,8 @@ test('Beta Connect uses one cancellable Mesh QR and rejects browsers without opt
     await button('KeeWebX Connect').click();
     await expect(autofill).toBeVisible();
     await expect(autofill).not.toBeChecked();
+    await expect(panel).toContainText('Enable Autofill via Mesh');
+    await expect(panel.getByRole('region', { name: 'Connect devices' })).toHaveCount(0);
     await autofill.check();
     await expect(autofill).toBeChecked();
 
@@ -134,6 +136,7 @@ test('Beta Connect recovery from the Mesh shortcut preserves both opt-ins across
     await button('Open Connect settings').click();
     await expect(connections).not.toBeChecked();
     await expect(autofill).toBeDisabled();
+    await expect(page.getByText('Enable browser extension connections first.')).toBeVisible();
     await expect(autofill).not.toBeChecked();
 
     await connections.check();
@@ -277,7 +280,7 @@ async function pairBrowser(page: Page, tab: Page, issuer: 'owner' | 'browser' = 
 async function expectBrowserInDirectory(page: Page, regularPeers: number) {
     const members = page.getByRole('region', { name: 'Mesh members', exact: true });
     const browsers = members.locator('.mesh-browsers');
-    await expect(browsers.locator('bdi')).toBeVisible({ timeout: 30000 });
+    await expect(browsers.locator('strong bdi')).toBeVisible({ timeout: 30000 });
     await expect(members).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Connect browsers', exact: true })).toHaveCount(0);
     await expect(page.getByText('No other devices in this browser profile.', { exact: true })).toHaveCount(0);
@@ -306,8 +309,10 @@ test('Add device lists a browser as an autofill-only Mesh member without sync ac
         const access = browsers.getByRole('checkbox', { name: /^Allow Connect browser .* from Travel$/ });
         await expect(access).toBeEnabled();
         await expect(access).not.toBeChecked();
-        await access.click();
+        await expect(browsers).toContainText('Travel · Not authorized');
+        await access.press('Space');
         await expect(access).toBeChecked();
+        await expect(browsers).toContainText('Travel · Authorized');
         const vault = (await selectMeshTab(page, 'Vaults')).getByRole('region', { name: 'Travel', exact: true });
         const details = vault.getByRole('button', { name: 'Vault settings' });
         await expect(details).toHaveAttribute('aria-expanded', 'true');
@@ -315,6 +320,7 @@ test('Add device lists a browser as an autofill-only Mesh member without sync ac
         const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
         await expect(grant).toBeVisible();
         await expect(grant).toBeChecked();
+        await expect(vault.getByRole('group', { name: 'Allow Autofill' })).toBeVisible();
         await tab.locator('#refresh').click();
         await expect(tab.locator('output')).toHaveText('refreshed', { timeout: 30000 });
         await tab.locator('#fill').click();
@@ -329,6 +335,80 @@ test('Add device lists a browser as an autofill-only Mesh member without sync ac
         await selectMeshTab(page, 'Devices');
         await expect(access).toBeEnabled();
         await expect(access).not.toBeChecked();
+    } finally { await client.close(); }
+});
+
+test('Connect and Mesh show the same browser, role and per-vault authorization', async ({
+    page, browser, baseURL, hasTouch
+}, testInfo) => {
+    test.setTimeout(100000);
+    const discovery = await localApp(page, baseURL!);
+    const client = await browser.newContext({ serviceWorkers: 'block' });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const capture = async (name: string) => testInfo.attach(name, {
+        body: await page.screenshot(), contentType: 'image/png'
+    });
+    try {
+        const tab = await restrictedBrowser(client, discovery);
+        await page.bringToFront();
+        await setupOwner(page);
+        await pairBrowser(page, tab);
+        const rows = await expectBrowserInDirectory(page, 0);
+        const name = await rows.locator('bdi').first().innerText();
+        await expect(rows).toContainText('Travel · Not authorized');
+        await button('Back to extensions').click();
+        const devices = page.getByRole('region', { name: 'Connect devices' });
+        await expect(devices).toContainText(name);
+        await expect(devices).toContainText('Travel · Not authorized');
+        await expect(devices.getByText('Autofill only', { exact: true })).toBeVisible();
+        await expect(devices.getByText('Paired', { exact: true })).toBeVisible();
+        await expect(devices.getByText(/online|Send device list|Headless|Remove/)).toHaveCount(0);
+        const manage = devices.getByRole('button', { name: 'Manage autofill access' });
+        if (hasTouch) await manage.tap();
+        else await manage.press('Enter');
+        const grant = devices.getByRole('checkbox', { name: /^Allow Connect browser .* from Travel$/ });
+        await expect(grant).toBeEnabled();
+        await expect(grant).not.toBeChecked();
+        await expect(devices).toContainText('matching usernames, entry titles and vault names');
+        await expect(devices).toContainText('Each fill requires approval.');
+        await expect(devices.locator('.autofill-permissions')).toBeVisible();
+        if (hasTouch) await grant.tap();
+        else {
+            await manage.focus();
+            await page.keyboard.press('Tab');
+            await expect(grant).toBeFocused();
+            await page.keyboard.press('Space');
+        }
+        await expect(grant).toBeChecked();
+        await expect(devices).toContainText('Travel · Authorized');
+        expect(await devices.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await devices.evaluate(node => node.scrollIntoView({ block: 'center' }));
+        await capture('connect-devices');
+        await button('Open Mesh settings').click();
+        await selectMeshTab(page, 'Devices');
+        await expect(rows).toContainText(name);
+        await expect(rows).toContainText('Travel · Authorized');
+        await rows.evaluate(node => node.scrollIntoView({ block: 'center' }));
+        await capture('mesh-devices');
+        const vault = await expandVaultDetails(page, 'Travel');
+        const toggle = vault.getByRole('button', { name: 'Vault settings' });
+        expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        if (hasTouch) await toggle.tap();
+        else await toggle.press('Enter');
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        const allow = vault.getByRole('group', { name: 'Allow Autofill' });
+        const sharedGrant = allow.getByRole('checkbox', { name: /^Allow Connect browser/ });
+        await expect(sharedGrant).toBeChecked();
+        await vault.evaluate(node => node.scrollIntoView({ block: 'center' }));
+        await capture('mesh-vaults');
+        if (hasTouch) await sharedGrant.tap();
+        else await sharedGrant.press('Space');
+        await expect(sharedGrant).toBeEnabled();
+        await expect(sharedGrant).not.toBeChecked();
+        await button('Back to extensions').click();
+        await expect(devices).toContainText('Travel · Not authorized');
+        await page.getByLabel('Autofill via Mesh', { exact: true }).uncheck();
+        await expect(devices).toHaveCount(0);
     } finally { await client.close(); }
 });
 
@@ -442,6 +522,11 @@ test('a shared member approves one restricted fill with the network owner offlin
         await expect(testUrl).toBeVisible();
         await expect(browsers).toContainText('Only the original owner of Travel');
         await expect(browsers.locator('input[type=checkbox]')).toHaveCount(0);
+        const copies = await selectMeshTab(member, 'Vaults');
+        const readOnly = copies.getByRole('group', { name: 'Autofill access' });
+        await expect(readOnly).toContainText('Only the original owner of Travel');
+        await expect(readOnly.getByRole('checkbox')).toHaveCount(0);
+        await selectMeshTab(member, 'Devices');
         const { setup, invite, back } = meshSetup(member);
         await invite();
         await expect(setup.getByRole('img', { name: 'Private invitation code' })).toBeVisible();

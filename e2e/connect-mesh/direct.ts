@@ -1,17 +1,23 @@
 import type { Kdbx } from '../../core/db';
 import { pairConnect, serveDirectFill } from '../../shared/connect/src/mesh/provider';
+import { nonce } from '../../shared/crypto/src';
 import { ConnectMembers, type ConnectLease } from '../../shared/mesh/src/connect';
 import { pairTemporary } from '../../shared/p2p/src/pairing';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { readInvitation } from '../../extensions/keewebx-mesh/invitation';
+import { lookupAudience, signLookup, verifyLookup } from '../../extensions/keewebx-mesh/autofill-records';
+import { lookupReferences, lookupVersion } from '../../extensions/keewebx-mesh/lookup-references';
 import { AppFillApproval } from '../../extensions/connect/app/mesh/approval';
 import { serveDirectories } from '../../extensions/connect/app/mesh/directory';
 import { KdbxFillSource } from '../../extensions/connect/app/mesh/kdbx';
-import { button, channel, comparison, confirmFill, invitation, status } from './endpoint';
+import { serveKdbxLookup } from '../../extensions/connect/app/mesh/kdbx-lookup';
+import { LookupInactive, type LookupHost } from '../../extensions/connect/app/mesh/lookup';
+import { button, channel, comparison, confirmAccount, confirmFill, invitation, status } from './endpoint';
 import { openOwnerDirectory } from './directory';
 
-// Isolated owner and KDBX. No Headless fixture, query service or delegated grant.
-export async function openDirectProvider(db: Kdbx, origin: string, signal: AbortSignal) {
+// The local owner may grant metadata access separately from pairing and direct fill.
+export async function openDirectProvider(file: { db: Kdbx; head: string }, origin: string, signal: AbortSignal) {
+    const { db } = file;
     const { identity, directory, verifyDirectory } = await openOwnerDirectory();
     const members = new ConnectMembers(identity, directory);
     signal.addEventListener('abort', () => members.close(), { once: true });
@@ -20,6 +26,7 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
     const autofill = document.querySelector<HTMLInputElement>('#autofill')!;
     const qr = document.querySelector<HTMLImageElement>('#owner-qr')!;
     const revoke = button('revoke');
+    const lookup = button('lookup');
     invite.disabled = scan.disabled = false;
     status('Vault unlocked');
     invite.onclick = scan.onclick = event => {
@@ -105,7 +112,52 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
         revoke.onclick = event => {
             if (!event.isTrusted) return;
             members.revoke(lease.member);
-            revoke.disabled = true;
+            lookup.disabled = revoke.disabled = true;
+            status('Revoked');
+        };
+        // Keep the grant local to this disposable owner, admission and encrypted save.
+        async function listenLookup() {
+            const audience = await lookupAudience(link);
+            const permission = { admission: link.admission, decision: nonce(), fileId: nonce(), vaultId: nonce(), copies: [] };
+            const grant = { ...permission, lookup: await signLookup(identity, permission, audience) };
+            const scope = { issuer: identity.publicKey, vaultId: grant.vaultId, decision: grant.decision,
+                audience, head: file.head };
+            const host: LookupHost<typeof file> = {
+                ...channel,
+                async lookup(id, session) {
+                    if (id !== grant.admission || !current()) throw Error('Inactive lookup');
+                    const live = () => !session.aborted && current();
+                    return {
+                        identity, link, files: [file], signal: session, current: live,
+                        async verify() {
+                            await verifyDirectory();
+                            await verifyLookup(identity.publicKey, grant);
+                            if (!live()) throw Error('Inactive lookup');
+                        },
+                        references: (_file, queryId, entryId) => lookupReferences(scope, queryId, entryId),
+                        version: (_file, queryId) => lookupVersion(scope, queryId, { ancestors: [], complete: true })
+                    };
+                }
+            };
+            while (current()) {
+                status('Lookup enabled');
+                try {
+                    await serveKdbxLookup(host, link.admission, active, {
+                        name: vault => vault.db.meta.name!,
+                        confirm: async (row, cancel) => current() && row.clientKey === link.clientKey && row.origin === origin &&
+                            confirmAccount(origin, row.username, cancel, row.title + ' · ' + row.vaultName)
+                    });
+                } catch (error) {
+                    if (!current() || error instanceof LookupInactive) return;
+                    await new Promise(resolve => setTimeout(resolve, 1200));
+                }
+            }
+        }
+        lookup.disabled = false;
+        lookup.onclick = event => {
+            if (!event.isTrusted || lookup.disabled || !current()) return;
+            lookup.disabled = true;
+            void listenLookup().catch(() => status('Lookup unavailable'));
         };
         const providers = [identity.publicKey];
         void serveDirectories({
@@ -117,12 +169,18 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
                 return providers;
             }
         }, active, current);
+        status('Listening');
         while (current()) {
-            status('Listening');
-            await serveDirectFill({
-                ...channel, link, identity, signal: active, current, allowOrigin: site => site === origin,
-                approve: (request, cancel) => approval.decide(request, cancel)
-            });
+            try {
+                await serveDirectFill({
+                    ...channel, link, identity, signal: active, current, allowOrigin: site => site === origin,
+                    approve: (request, cancel) => approval.decide(request, cancel)
+                });
+                if (!lookup.disabled && current()) status('Listening');
+            } catch {
+                // The direct listener can time out while the picker uses its own route.
+                if (current()) await new Promise(resolve => setTimeout(resolve, 1200));
+            }
         }
     }
 }

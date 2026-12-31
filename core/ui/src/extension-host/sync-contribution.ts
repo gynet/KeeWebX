@@ -59,6 +59,7 @@ export interface BrowserDirectoryState {
 export interface AutofillPanelProps {
     registerPairing?(action: BrowserPairAction | undefined): void;
     file?: FileModel;
+    readOnly?: boolean;
     /** Display hints for the browser view. The host rechecks ownership on every change. */
     vaults?: readonly { file: FileModel; owned: boolean }[];
     /** Presentation only. No client keys or sync membership cross this boundary. */

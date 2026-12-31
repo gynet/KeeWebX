@@ -3,7 +3,7 @@ import { Events } from 'framework/events';
 import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink, AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
-import { vaultDisplayName } from 'app/vault-location';
+import { browser, Permissions, VaultSummary } from './vault-permissions';
 import { isConnectBrowserRequest, pairConnect, temporaryConnectLink } from '@keewebx/connect-sdk/mesh/provider';
 import type { ConnectMeshAccess } from '../mesh-dependency';
 import { betaDemo, betaOrigin } from './beta';
@@ -65,100 +65,6 @@ export function useAutofillHost({ model, mesh, open }: Surface) {
 }
 
 const live = (event: Event) => event.isTrusted && !document.hidden && document.hasFocus();
-const browser = (link: AutofillLink) => t('Connect browser · {}', link.clientKey.slice(-10));
-
-type Vault = NonNullable<AutofillPanelProps['file']>;
-interface AccessProps {
-    model: AppModel;
-    host: AutofillHost;
-}
-
-function Grant({ host, model, client, file, byVault, busy, change }: AccessProps & {
-    client: AutofillLink; file: Vault; byVault: boolean; busy: boolean;
-    change(file: Vault, client: AutofillLink, allow: boolean): void;
-}) {
-    const [permission, setPermission] = useState<'fill' | 'connect.lookup.v1' | 'none'>();
-    const allowed = permission === undefined ? undefined : permission !== 'none';
-    const [failed, fail] = useState(false);
-    useEffect(() => {
-        let active = true;
-        setPermission(undefined);
-        fail(false);
-        void host.permission(file, client.admission)
-            .then(value => { if (active && !host.signal.aborted) setPermission(value ?? 'none'); })
-            .catch(() => { if (active && !host.signal.aborted) fail(true); });
-        return () => { active = false; };
-    }, [host, file, client.admission]);
-    const name = vaultDisplayName(model, file);
-    return <label class="cardlist__row">
-        <span>{byVault ? name : browser(client)}
-            {permission === 'fill' && <small>{t('Fill only. Turn off and back on to allow account suggestions.')}</small>}
-            {failed && <small role="alert">{t('Could not check access. Reopen the saved vault.')}</small>}
-        </span>
-        <input type="checkbox" aria-label={t('Allow {} to request autofill from {}', browser(client), name)}
-            checked={allowed === true} disabled={busy || allowed === undefined}
-            onChange={event => {
-                const allow = event.currentTarget.checked;
-                event.currentTarget.checked = allowed === true;
-                if (live(event) && !host.signal.aborted && !busy && allowed !== undefined) change(file, client, allow);
-            }} />
-    </label>;
-}
-
-// A received vault can serve a request, but only its original owner can grant access.
-function ReceivedVaultAccess({ model, host, client, file }: AccessProps & { client: AutofillLink; file: Vault }) {
-    const [status, setStatus] = useState<'checking' | 'available' | 'unavailable' | 'unknown'>('checking');
-    useEffect(() => {
-        let active = true;
-        setStatus('checking');
-        void host.allows(file, client.admission, 'inspect').then(allowed => {
-            if (active && !host.signal.aborted) setStatus(allowed ? 'available' : 'unavailable');
-        }).catch(() => {
-            if (active && !host.signal.aborted) setStatus('unknown');
-        });
-        return () => { active = false; };
-    }, [host, file, file.editSeq, file.dirty, client.admission]);
-    return <p>
-        {t('Only the original owner of {} can grant access.', vaultDisplayName(model, file))}{' '}
-        <span role="status">{status === 'checking' ? t('Checking autofill…') :
-            status === 'available' ? t('Autofill is available on this device.') :
-            status === 'unavailable' ? t('Autofill is currently unavailable on this device.') :
-            t('Could not check autofill availability.')}</span>
-    </p>;
-}
-
-// One permission, editable from either end of the browser ↔ vault relationship.
-function Permissions({ model, host, file, client, vaults = [] }: AccessProps & AutofillPanelProps & { client?: AutofillLink }) {
-    const [error, fail] = useState(false);
-    const [busy, setBusy] = useState(false);
-    const panel = useRef<HTMLFieldSetElement>(null);
-    useLayoutEffect(() => {
-        if (client && panel.current?.getClientRects().length) panel.current.scrollIntoView({ block: 'nearest' });
-    }, [client?.admission]);
-    if (!host.clients.length) return null;
-    function change(file: Vault, client: AutofillLink, allow: boolean) {
-        setBusy(true);
-        fail(false);
-        void host.grant(file, client.admission, allow, 'connect.lookup.v1')
-            .catch(() => fail(true)).finally(() => setBusy(false));
-    }
-    const common = { model, host, change, busy };
-    return <fieldset ref={panel} class="autofill-permissions">
-        <legend>{t('Allow autofill requests')}</legend>
-        <small>
-            {client && !!vaults.length && t('Only open, saved vaults on this device are shown.') + ' '}
-            {t('New grants let this browser see matching usernames, entry titles and vault names for the paired site before approval.')}{' '}
-            {t('Each fill requires approval. Browsers cannot sync or back up this database.')}
-        </small>
-        {file && host.clients.map(link => <Grant key={link.admission} {...common} file={file} client={link} byVault={false} />)}
-        {client && !vaults.length && <p>{t('Open a vault saved in this browser to manage access. The built-in demo vault cannot provide logins.')}</p>}
-        {client && vaults.map(({ file, owned }) => owned ?
-            <Grant key={file.id} {...common} file={file} client={client} byVault /> :
-            <ReceivedVaultAccess key={file.id} model={model} host={host} file={file} client={client} />)}
-        {error && <small role="alert">{t('Could not change access. Save the database and try again.')}</small>}
-    </fieldset>;
-}
-
 function TestUrl() {
     return <small class="connect-test-url">{t('For this Beta, set one test entry’s URL to this exact address, including the path.')}
         <span dir="ltr">{betaDemo}</span>
@@ -312,7 +218,8 @@ function BrowserPair({ surface, busy, suspended, registerPairing, vaults, direct
     </section>;
     if (!host) return unavailable ?
         <p role="status">{t('Connect is waiting for the current Mesh member list. Keep KeeWebX open and try again.')}</p> : null;
-    if (!host.clients.length && !status) return null;
+    if (!host.clients.length && !status) return directory ? null :
+        <p class="muted">{t('No Connect browsers paired yet.')}</p>;
     return <div class="mesh-browsers">
         {host.clients.map(link => <div class="device-sync__actions" key={link.admission}>
             <div class="device-sync__member">
@@ -322,11 +229,12 @@ function BrowserPair({ surface, busy, suspended, registerPairing, vaults, direct
                     <span class="mesh-member-meta"><span>{t('Autofill only')}</span><span>{t('Paired')}</span></span>
                 </span>
             </div>
-            <button type="button" class="pill" aria-expanded={editing === link.admission}
+            <VaultSummary model={model} host={host} client={link} vaults={vaults} />
+            <button type="button" class="pill pill--tinted" aria-expanded={editing === link.admission}
                 onClick={() => edit(editing === link.admission ? undefined : link.admission)}>
                 {t('Manage autofill access')}
             </button>
-            {host.owner && (remove === link.admission ? <>
+            {directory && host.owner && (remove === link.admission ? <>
                 <button type="button" class="pill" onClick={event => {
                     if (live(event)) void host.remove(link.admission).then(() => select(undefined))
                         .catch(() => report(t('Removal failed. Try again.')));
@@ -351,5 +259,5 @@ export function AutofillPanel(props: Surface & AutofillPanelProps) {
 
 function VaultPanel(props: Surface & AutofillPanelProps) {
     const { host } = useAutofillHost(props);
-    return host && props.file ? <Permissions file={props.file} host={host} model={props.model} /> : null;
+    return host && props.file ? <Permissions file={props.file} host={host} model={props.model} readOnly={props.readOnly} /> : null;
 }

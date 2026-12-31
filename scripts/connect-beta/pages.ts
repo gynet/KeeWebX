@@ -81,24 +81,16 @@ export function page(policy: string, script: string, styles: string, icon: strin
                 <li>In <strong>Mesh → Devices → Mesh members</strong>, find <strong id="browser-key"></strong>.</li>
                 <li>Choose <strong>Manage autofill access</strong> and select the open vault.</li>
             </ol>
-            <small>Or go to <strong>Mesh → Vaults → Open vaults</strong>. Under <strong>Allow autofill requests</strong> for the test vault, select the same browser.</small>
-            <p>Set the <strong>URL</strong> field of exactly one test entry to this full address.</p>
+            <small>Or go to <strong>Mesh → Vaults → Open vaults</strong>. Select the same browser under <strong>Allow Autofill</strong> for the test vault. For older grants, choose <strong>Allow account suggestions</strong> to see matching accounts.</small>
+            <p>Set each test entry’s <strong>URL</strong> field to this full address.</p>
             <bdi id="entry-url">${betaDemo}</bdi>
             <small>The path is required. Do not add a trailing slash, query string or fragment.</small>
             <details id="fill-help">
                 <summary>Why wasn’t a login shared?</summary>
-                <p>The browser may lack vault access, no entry or several entries may match the URL, or someone may have declined the request.</p>
-                <p>On the selected device, keep KeeWebX visible with the test vault saved and unlocked.</p>
+                <p>Check that Autofill via Mesh is on. This browser needs Allow Autofill for the vault. Keep it saved and unlocked on an online device.</p>
+                <p>Check the exact URL above. Older fill-only access works with a single match. Ask the vault owner to renew access to enable account selection.</p>
                 <p>Use a plain username and a protected test password. Enable search and Auto-Type. The built-in demo vault cannot provide logins.</p>
             </details>
-            <p id="device-hint" aria-live="polite"></p>
-            <details id="switch-device" hidden>
-                <summary>Switch device</summary>
-                <label for="provider">Choose a device</label>
-                <select id="provider" autocomplete="off"></select>
-            </details>
-            <small>Online devices can receive requests. Keep the vault unlocked and approve on the selected device.</small>
-            <button type="button" class="secondary" id="check-devices" hidden>Check again</button>
             <details id="device-recovery">
                 <summary>Missing a device?</summary>
                 <p>Pairing sends the device list automatically. Only refresh if a device is missing or the list is out of date.</p>
@@ -108,17 +100,26 @@ export function page(policy: string, script: string, styles: string, icon: strin
             <p id="storage-status" hidden></p>
         </section>
         <section id="login" hidden>
-            <h2>Request one fill</h2>
-            <p>Leave both fields empty. Choose <strong>Fill test login</strong>, then review the request in KeeWebX. This form does not submit.</p>
+            <h2>Choose a login</h2>
+            <p>Leave both fields empty. Find logins, select one account and approve on the device shown. This form does not submit.</p>
             <form method="post" action="/connect/demo.html" autocomplete="off">
                 <label for="username">Username</label>
                 <input id="username" type="text" autocomplete="off" spellcheck="false" autocapitalize="off">
                 <label for="password">Password</label>
                 <input id="password" type="password" autocomplete="off">
             </form>
-            <button type="button" id="fill" disabled>Fill test login</button>
+            <div id="switch-device" hidden>
+                <label for="provider">Choose a device for older fill-only access</label>
+                <select id="provider" autocomplete="off"></select>
+                <p id="device-hint" aria-live="polite"></p>
+                <button type="button" class="secondary" id="check-devices" hidden>Check again</button>
+            </div>
+            <button type="button" id="fill" disabled>Find logins</button>
+            <button type="button" id="cancel-fill" class="secondary" hidden>Cancel</button>
             <button type="button" id="clear" class="secondary" hidden>Clear fields</button>
+            <div id="choices"></div>
             <small id="clear-hint" hidden>Filled fields clear automatically after 30 seconds.</small>
+            <button type="button" class="secondary" id="legacy-mode">Use older fill-only access</button>
         </section>
     </main>
     <script>${script}</script>
