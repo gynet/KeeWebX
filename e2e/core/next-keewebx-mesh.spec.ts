@@ -116,9 +116,8 @@ async function configure(p: Page, name: string, fresh = false, stun = '') {
     else await openMeshFromExtensions(p);
     await selectMeshTab(p, 'Settings');
     await p.getByText('Advanced settings', { exact: true }).click();
-    const inputs = p.locator('.device-sync textarea');
-    await inputs.first().fill('wss://relay.example.test');
-    await inputs.last().fill(stun);
+    await p.getByLabel('Device discovery relays (wss://)').fill('wss://relay.example.test');
+    await p.getByLabel('STUN servers (stun:)').fill(stun);
     await button(p, 'Save connection settings').click();
     await p.getByLabel('Enable device sync').check();
     if (!name) {
@@ -478,8 +477,8 @@ test('enabling uses the displayed services and changing them releases the old re
         await openMeshFromExtensions(p);
         await selectMeshTab(p, 'Settings');
         await p.getByText('Advanced settings', { exact: true }).click();
-        const relays = p.locator('.device-sync textarea').first();
-        const stun = p.locator('.device-sync textarea').last();
+        const relays = p.getByLabel('Device discovery relays (wss://)');
+        const stun = p.getByLabel('STUN servers (stun:)');
         const toggle = p.getByLabel('Enable device sync');
         const save = button(p, 'Save connection settings');
         const panel = p.locator('.device-sync__network');
@@ -684,7 +683,7 @@ test('TURN needs explicit consent, forgets drafts and returns to direct only on 
         await expect(direct).toBeChecked();
         // Applying a TURN grant must never use an old discovery service while
         // the user is editing its replacement.
-        await p.locator('.device-sync textarea').first().fill('wss://relay.example.test/next');
+        await p.getByLabel('Device discovery relays (wss://)').fill('wss://relay.example.test/next');
         await expect(mode).toHaveCount(0);
         await button(p, 'Save connection settings').click();
         await expect(direct).toBeChecked();
@@ -1101,7 +1100,7 @@ test('a member can join another network only after leaving its current network',
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
-test('leaving a network previews and removes only received vaults after explicit confirmation', async ({ browser, browserName, baseURL }) => {
+test('leaving a network keeps received vaults available locally after explicit confirmation', async ({ browser, browserName, baseURL }) => {
     test.setTimeout(105000);
     const server = relay();
     const contexts = await Promise.all([false, true].map(hasTouch => browser.newContext({ baseURL, serviceWorkers: 'block', hasTouch })));
@@ -1138,12 +1137,8 @@ test('leaving a network previews and removes only received vaults after explicit
         await openMeshFromExtensions(phone);
         await selectMeshTab(phone, 'Settings');
         await button(phone, 'Leave network').click();
-        await expect(listed).toContainText('Save and close this vault first.');
-        const blocked = preview.locator('.device-sync__leave-blocked');
-        await expect(blocked).toBeVisible();
-        await expect(blocked).toContainText('Before you can confirm');
-        await expect(confirm).toHaveAccessibleDescription(/Travel.*Close database/);
-        await expect(consent).toHaveCount(0);
+        await expect(listed).toContainText('Open on this device');
+        await expect(consent).toBeEnabled();
         await expect(confirm).toBeDisabled();
         await cancel.click();
         await backFromSyncPanel(phone);
@@ -1159,11 +1154,10 @@ test('leaving a network previews and removes only received vaults after explicit
             await expect(listed).toContainText('Travel');
             await expect(listed).not.toContainText('Personal');
             await expect(download).toBeEnabled();
-            await expect(blocked).toHaveCount(0);
             await expect(consent).toBeEnabled();
             await expect(consent).not.toBeChecked();
             await expect(confirm).toBeDisabled();
-            const label = preview.getByText(/^Remove the listed vaults from this browser/);
+            const label = preview.getByText(/^Stop syncing with this network and keep my local copies/);
             await label.tap();
             await expect(consent).toBeChecked();
             await expect(confirm).toBeEnabled();
@@ -1191,11 +1185,15 @@ test('leaving a network previews and removes only received vaults after explicit
         await selectMeshTab(phone, 'Devices');
         await expect(phone.getByText('No other devices in this browser profile.')).toBeVisible();
         await phone.reload();
-        await expect(saved).toHaveCount(1);
-        await expect(saved).toHaveAttribute('data-vault', 'Personal');
+        await expect(saved).toHaveCount(2);
+        await expect(phone.locator('.vault-row[data-vault="Personal"]')).toBeVisible();
+        const local = saved.filter({ hasText: 'Travel' });
+        await expect(local).toContainText('Local copy · Sharing stopped');
+        await local.click();
         await phone.locator('#password').fill(password);
         await phone.locator('#unlock').click();
-        await expect(row(phone, 'Personal Maps')).toBeVisible();
+        await expect(row(phone, 'Travel Maps')).toBeVisible();
+        await expect(phone.locator('.list__vault .vault-share')).toHaveText('Sharing stopped');
         await openMeshFromExtensions(phone);
         await expect(phone.getByText('No other devices in this browser profile.')).toBeVisible();
         await backFromSyncPanel(owner);
@@ -2459,8 +2457,11 @@ cleanupTest('locked apps can decline and retry network ownership without losing 
                 if (page === owner) {
                     await expect(button(page, 'Invite device Show QR code')).toBeVisible();
                     await expect(button(page, 'Remove device')).toBeVisible();
+                    await expect(button(page, 'Transfer ownership to ' + peer)).toHaveCount(0);
+                    await selectMeshTab(page, 'Settings');
                     // This action only appears after both live sessions negotiate ownerTransfer.
                     await expect(button(page, 'Transfer ownership to ' + peer)).toBeVisible({ timeout: 30000 });
+                    await selectMeshTab(page, 'Devices');
                 } else {
                     await expectMemberInvite(page);
                     await expect(page.getByRole('button', {
@@ -2471,8 +2472,10 @@ cleanupTest('locked apps can decline and retry network ownership without losing 
         }
         async function offer() {
             await checkRoles(laptop);
+            await selectMeshTab(laptop, 'Settings');
             await button(laptop, 'Transfer ownership to ' + alias).click();
             await button(laptop, 'Send offer').click();
+            await selectMeshTab(laptop, 'Devices');
             await expect(notice(laptop)).toContainText('Waiting for Office phone to accept ownership.');
             await expect(notice(phone).getByRole('alert')).toContainText('Laptop wants this device to become the network owner.');
             await expect(ownerLabel(laptop)).toHaveText('This device');
@@ -2572,7 +2575,7 @@ cleanupTest('empty device can open a shared vault and sync with its owner but ca
         await expect(syncWithLaptop).toBeChecked();
 
         // A withdrawal moves only the received copy out of the regular vault list.
-        const cleanup = b.getByRole('region', { name: 'Pending cleanup', exact: true });
+        const cleanup = b.getByRole('region', { name: 'Local copies', exact: true });
         const copy = cleanup.getByRole('article').filter({ hasText: 'Travel' });
         const download = copy.getByRole('button', { name: 'Download backup', exact: true });
         const remove = copy.getByRole('button', { name: 'Delete local copy', exact: true });
@@ -2583,7 +2586,7 @@ cleanupTest('empty device can open a shared vault and sync with its owner but ca
         await expect(checkbox(a, 'Travel')).not.toBeChecked();
         await expect(copy).toContainText('Sharing stopped');
         await expect(copy).toContainText('Original owner · Laptop');
-        await expect(copy).toContainText('Save and close this vault first.');
+        await expect(copy).toContainText('Save and close this vault before deleting it.');
         await expect(download).toBeEnabled();
         await expect(remove).toBeDisabled();
         await expect(vaultPanel(b, 'Travel')).toHaveCount(0);
@@ -2599,12 +2602,12 @@ cleanupTest('empty device can open a shared vault and sync with its owner but ca
         await edit(a, 'Travel Transit', 'Laptop tickets');
         await expect(row(b, 'Travel Transit')).toBeVisible();
         await activateVaultUtility(b, 'Lock');
-        const shortcut = button(b, 'Mesh · Pending cleanup (1)');
+        const shortcut = button(b, 'Mesh · Local copies (1)');
         await expect(shortcut).toBeVisible();
         await b.reload();
         await expect(shortcut).toBeVisible();
-        await expect(b.locator('.vault-row')).toHaveCount(0);
-        await expect(b.locator('#password')).not.toBeVisible();
+        await expect(b.locator('.vault-row')).toContainText('Local copy · Sharing stopped');
+        await expect(b.locator('.vault-row__remove')).toHaveCount(0);
         await shortcut.click();
         await selectMeshTab(b, 'Vaults');
         await expect(remove).toBeEnabled();
@@ -2620,7 +2623,7 @@ cleanupTest('empty device can open a shared vault and sync with its owner but ca
         await expect(a.getByText('1 selected · 1 synced before · 0 confirmed this version')).toBeVisible();
         const offer = b.locator('.vault-offer');
         await expect(offer).toContainText('Original owner · Laptop', { timeout: 30000 });
-        await expect(offer).toContainText('Delete the old copy under Pending cleanup before opening this vault again.');
+        await expect(offer).toContainText('A local copy already exists. Review it under Local copies before opening this offer.');
         await expect(openShared).toHaveCount(0);
         await expect(copy).toContainText('Sharing stopped');
         await expect(vaultPanel(b, 'Travel')).toHaveCount(0);
@@ -2733,6 +2736,7 @@ cleanupTest('only the owner can dissolve a network and the original vault surviv
         await expect(finish).toBeVisible({ timeout: 35000 });
         await expect(openShared).toHaveCount(0);
         await finish.click();
+        await selectMeshTab(phone, 'Devices');
         await expect(joinNetwork(phone)).toBeVisible();
         await owner.reload();
         await owner.locator('#password').fill(password);
@@ -3061,6 +3065,90 @@ for (const legacy of [false, true]) {
     });
 }
 
+test('switching Join QR direction releases the previous camera or invitation', async ({ page }) => {
+    test.setTimeout(100000);
+    const discovery = relay();
+    await discovery.install(page.context());
+    await page.goto('/next.html');
+    await configure(page, '', true);
+    await selectMeshTab(page, 'Devices');
+    const tracks = await page.evaluateHandle(() => {
+        const tracks: MediaStreamTrack[] = [];
+        Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+            async value() {
+                const stream = document.createElement('canvas').captureStream(1);
+                tracks.push(...stream.getVideoTracks());
+                return stream;
+            }
+        });
+        return tracks;
+    });
+    const states = () => tracks.evaluate(list => list.map(track => track.readyState));
+    await joinNetwork(page).click();
+    await button(page, 'Scan QR code').click();
+    await expect.poll(states).toEqual(['live']);
+    await button(page, 'Show QR code instead').click();
+    await expect.poll(states).toEqual(['ended']);
+    const image = page.getByRole('img', { name: 'Private invitation code' });
+    await expect(image).toBeVisible();
+    await expect.poll(() => discovery.clients.size).toBeGreaterThan(0);
+    await button(page, 'Scan QR code instead').click();
+    await expect(image).toHaveCount(0);
+    await expect.poll(() => discovery.clients.size).toBe(0);
+    await expect.poll(states).toEqual(['ended', 'live']);
+    await button(page, 'Cancel').click();
+    await expect.poll(states).toEqual(['ended', 'ended']);
+    await page.getByText('Enter code manually', { exact: true }).click();
+    const input = page.getByLabel('Private invitation code', { exact: true });
+    await input.fill('invalid');
+    await button(page, 'Use invitation').click();
+    await expect(page.getByRole('alert')).toContainText('Use the QR code');
+    await expect(input).toHaveValue('');
+    await button(page, 'Cancel').click();
+    await expect(button(page, 'Create network')).toBeVisible();
+    await expect(joinNetwork(page)).toBeVisible();
+    await expect(page.getByLabel('Enable device sync')).toBeChecked();
+});
+
+test('a mobile owner scans a desktop Join QR and both devices must confirm', async ({ browser, baseURL }) => {
+    test.setTimeout(100000);
+    const server = relay();
+    const owner = await browser.newContext({ baseURL, serviceWorkers: 'block', hasTouch: true,
+        viewport: { width: 390, height: 844 } });
+    const guest = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+    try {
+        const [phone, laptop] = await Promise.all([owner, guest].map(async (ctx, index) => {
+            await server.install(ctx);
+            const page = await ctx.newPage();
+            await page.goto('/next.html');
+            await configure(page, index ? 'Laptop' : 'Phone', true);
+            await selectMeshTab(page, 'Devices');
+            return page;
+        }));
+        await createNetwork(phone);
+        await expect(phone.locator('.device-sync__choices button').first()).toContainText('Scan QR code');
+        await joinNetwork(laptop).click();
+        await expect(laptop.locator('.device-sync__choices button').first()).toContainText('Show QR code');
+        await button(laptop, 'Show QR code').click();
+        const image = await laptop.getByRole('img', { name: 'Private invitation code' }).screenshot();
+        await invitationInput(phone).setInputFiles({ name: 'join.png', mimeType: 'image/png', buffer: image });
+        const codes = await Promise.all([phone, laptop].map(async page => {
+            const code = page.locator('.device-sync__code');
+            await expect(code).toBeVisible({ timeout: comparisonMs });
+            return code.innerText();
+        }));
+        expect(codes[0] === codes[1] && /^[A-F0-9]{5} [A-F0-9]{5}$/.test(codes[0])).toBe(true);
+        await button(laptop, 'Codes match. Connect').click();
+        await expect(laptop.getByText('Waiting for the other device to confirm…')).toBeVisible();
+        await expect(phone.locator('.device-sync__peer')).toHaveCount(0);
+        await button(phone, 'Codes match. Connect').click();
+        await expectMembers(laptop, ['Phone']);
+        await expectMembers(phone, ['Laptop']);
+        await expect(phone.locator('.device-sync__role strong')).toHaveText('This device');
+        await expectMemberInvite(laptop);
+    } finally { await Promise.all([owner.close(), guest.close()]); }
+});
+
 test('mobile photo returns before visibility and a small QR survives camera downscaling', async ({ browser, baseURL }) => {
     test.setTimeout(105000);
     const server = relay();
@@ -3158,13 +3246,14 @@ for (const mode of ['live camera', 'iOS Files']) {
                 return { ctx, tracks };
             }, mode === 'iOS Files');
             const states = () => capture.evaluate(({ tracks }) => tracks.map(track => track.readyState));
-            const scan = button(b, 'Join existing network Scan QR code');
+            await joinNetwork(b).click();
+            const scan = button(b, 'Scan QR code');
             let started: number;
             expect(await states()).toEqual([]);
             await scan.click();
             if (mode === 'iOS Files') {
                 await expect(b.getByRole('alert')).toContainText('Camera unavailable');
-                await expect(button(b, 'Join existing network Take a QR photo')).toBeVisible();
+                await expect(button(b, 'Take a QR photo')).toBeVisible();
                 const choose = async () => {
                     const dialog = b.waitForEvent('filechooser');
                     await button(b, 'Choose QR photo or file').click();
@@ -3208,6 +3297,7 @@ for (const mode of ['live camera', 'iOS Files']) {
                 await expect.poll(states).toEqual(['ended', 'ended', 'ended']);
                 await expect(b.locator('.device-sync video')).toHaveCount(0);
                 await button(b, 'Set up Mesh').click();
+                await joinNetwork(b).click();
                 expect(server.addresses.size).toBe(0);
                 await button(a, 'Invite device Show QR code').click();
                 const src = await a.locator('.device-sync img').getAttribute('src');
@@ -3368,7 +3458,7 @@ cleanupTest('an offline member learns the new owner from the restarted successor
             expectRoster(laptop, ['Phone', 'Tablet'], 1),
             expectRoster(phone, ['Laptop', 'Tablet'], 1)
         ]);
-        await expandDeviceOptions(laptop, 'Phone');
+        await selectMeshTab(laptop, 'Settings');
         const transfer = button(laptop, 'Transfer ownership to Phone');
         await expect(transfer).toBeVisible({ timeout: 30000 });
         await transfer.click();

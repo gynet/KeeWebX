@@ -22,10 +22,12 @@ function hide(hidden: boolean) {
     page.dispatchEvent(new Event('visibilitychange'));
 }
 
-function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost> & { network?: Network }) {
+function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost> &
+        { network?: Network; showJoinCode?: boolean }) {
     const devices = { find: mock(async () => undefined), commit: mock(async (device: Device) => device) };
     const installed = mock(() => {});
     const events = {
+        showJoinCode: options.showJoinCode,
         current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string) => {}),
         verifying: mock(() => {}), paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
     };
@@ -43,8 +45,77 @@ function browser(transport: PairTransport, identity: Identity, options: Partial<
         expect(installed).not.toHaveBeenCalled();
         expect(events.paired).not.toHaveBeenCalled();
     }
-    return { ...attempt, ...events, saveRequest, expectNoDevice };
+    return { ...attempt, ...events, saveRequest, expectNoDevice, installed, devices };
 }
+
+async function reversePair() {
+    const wire = link();
+    const transport: PairTransport = {
+        open: (...args) => ({ ...wire.transport.open(...args), deviceNames: true })
+    };
+    const [owner, applicant] = await Promise.all([me(), me()]);
+    const membership = { networkId: nonce(), ownerKey: owner.publicKey };
+    const joining = browser(transport, applicant, { name: 'Laptop', showJoinCode: true });
+    const inviting = browser(transport, owner, { name: 'Phone', membership });
+    const qr = await joining.start();
+    const text = joining.invite.mock.calls[0][0];
+    const scanner = await inviting.start(text);
+    return { wire, qr, scanner, joining, inviting, membership, owner, applicant, text };
+}
+
+test('the owner can scan a joining browser without reversing network ownership', async () => {
+    const { wire, qr, scanner, joining, inviting, membership, owner, applicant, text } = await reversePair();
+    try {
+        expect(parseDeviceInvitation(text)).toMatchObject({ role: 'applicant', version: 'kwxj1' });
+        expect(text).not.toContain(owner.publicKey);
+        expect(text).not.toContain(membership.networkId);
+        await wire.handshake();
+        expect(joining.compare.mock.calls[0][0]).toEqual(inviting.compare.mock.calls[0][0]);
+        await scanner.accept!();
+        joining.expectNoDevice();
+        inviting.expectNoDevice();
+        await qr.accept!();
+        await wire.drain();
+        const local = inviting.devices.commit.mock.calls[0][0];
+        const remote = joining.devices.commit.mock.calls[0][0];
+        expect(local).toMatchObject({ ...membership, key: applicant.publicKey, roster: true });
+        expect(remote).toMatchObject({ ...membership, key: owner.publicKey, roster: true, secret: local.secret });
+        expect(text).not.toContain(local.secret);
+        expect(inviting.saveRequest).not.toHaveBeenCalled();
+        expect(joining.saveRequest).not.toHaveBeenCalled();
+        expect(joining.paired).toHaveBeenCalledTimes(1);
+    } finally { qr.stop(); scanner.stop(); }
+});
+
+test('a Join QR alone cannot bypass the owner comparison or commit after cancellation', async () => {
+    const { wire, qr, scanner, joining, inviting } = await reversePair();
+    try {
+        await wire.handshake();
+        await qr.accept!();
+        const signedApproval = wire.step();
+        await Bun.sleep(5);
+        joining.expectNoDevice();
+        inviting.expectNoDevice();
+        scanner.stop();
+        await scanner.accept!();
+        await signedApproval;
+        joining.expectNoDevice();
+        inviting.expectNoDevice();
+    } finally { qr.stop(); scanner.stop(); }
+});
+
+test('only an owner can scan a Join QR, only a detached device can display one', async () => {
+    const { qr, scanner, text, membership, owner, applicant } = await reversePair();
+    qr.stop(); scanner.stop();
+    const { transport, endpoints } = link();
+    await expect(browser(transport, applicant, {}).start(text)).rejects.toThrow();
+    await expect(browser(transport, applicant, { membership }).start(text)).rejects.toThrow();
+    await expect(browser(transport, owner, { membership, showJoinCode: true }).start()).rejects.toThrow();
+    const raw = JSON.parse(text)[1];
+    expect(() => parseDeviceInvitation(JSON.stringify(['kwxj1', raw, nonce()]))).toThrow();
+    expect(() => parseDeviceInvitation(JSON.stringify(['kwxj1', text]))).toThrow();
+    expect(endpoints).toHaveLength(0);
+});
 
 function pairingEvents() {
     return connectionLog.summary().split('\n').slice(1).map(row => JSON.parse(row).event);

@@ -5,6 +5,7 @@ import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import { requestLifetime, validateJoinRequest, type JoinRequest } from './join-request';
 
 const version = 'kwxm1';
+export const applicantVersion = 'kwxj1';
 export const maxDeviceInvitationBytes = 512;
 
 function checkNetwork(networkId: unknown, ownerKey: unknown) {
@@ -16,6 +17,13 @@ function checkNetwork(networkId: unknown, ownerKey: unknown) {
 export function parseDeviceInvitation(text: string) {
     check(text.length <= maxDeviceInvitationBytes, 'invitation');
     const fields = JSON.parse(text);
+    if (Array.isArray(fields) && fields[0] === applicantVersion) {
+        const [, invitation] = fields;
+        check(fields.length === 2 && typeof invitation === 'string', 'invitation');
+        const inner = parseInvitation(invitation);
+        check(inner.version === 'kwx2', 'invitation');
+        return { version: applicantVersion, role: 'applicant', expiry: inner.expiry, invitation } as const;
+    }
     if (!Array.isArray(fields) || fields[0] !== version) return parseInvitation(text);
     const [, networkId, ownerKey, expiry, invitation] = fields;
     check(fields.length === 5 && typeof invitation === 'string', 'invalid member invitation');

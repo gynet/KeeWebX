@@ -1,7 +1,8 @@
 import type { Identity } from '@keewebx/crypto';
 import { pair, type PairEvents, type PairFailure, type PairStage } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
+import { applicantVersion, pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
+import { pairApplicant } from './applicant-pairing';
 import { PairingFocus } from './pairing-focus';
 import { pairingDiagnostics } from './pairing-diagnostics';
 import type { PairLogEvent } from './connection-log';
@@ -9,6 +10,7 @@ import { pairingRecord, type ConfirmReplacement, type PairingFailure, type Pairi
 import type { Device } from './store';
 
 export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'compare' | 'negotiating' | 'retrying'> {
+    showJoinCode?: boolean;
     verifying?(): void;
     confirmReplacement?: ConfirmReplacement;
     awaitingForeground?(): void;
@@ -104,30 +106,36 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                         events.requested?.();
                     }
                 });
-            } else job = await pair(host.transport, identity, 'device', trace.network, invitation, {
-                ...common, role: 'browser', deviceName: host.name, membership: host.membership,
-                async beforeJoin(key, kind) {
-                    try {
-                        if (kind === 'headless' && host.membership && !host.membership.networkId) {
-                            stop('pair.failed.create-first');
-                            events.failed('create-first');
-                            return false;
-                        }
-                        const meshInvitation = scanned?.version === 'kwx3' && scanned.role === 'headless' &&
-                            host.membership?.ownerKey === identity.publicKey;
-                        return await foreground() && await record.beforeJoin(key, kind, meshInvitation) && visible();
-                    } finally { focus.stop(); }
-                },
-                async paired(peer, kind, proposed) {
-                    const { device, replaced } = await record.save(peer, kind, proposed);
-                    host.installed(device, replaced);
-                },
-                complete() {
-                    if (!record.installed || !visible()) return cancel();
-                    stop('pair.complete');
-                    events.paired(record.installed);
-                }
-            });
+            } else {
+                const device: PairEvents = {
+                    ...common, deviceName: host.name,
+                    async beforeJoin(key, kind) {
+                        try {
+                            if (kind === 'headless' && host.membership && !host.membership.networkId) {
+                                stop('pair.failed.create-first');
+                                events.failed('create-first');
+                                return false;
+                            }
+                            const meshInvitation = scanned?.version === 'kwx3' && scanned.role === 'headless' &&
+                                host.membership?.ownerKey === identity.publicKey;
+                            return await foreground() && await record.beforeJoin(key, kind, meshInvitation) && visible();
+                        } finally { focus.stop(); }
+                    },
+                    async paired(peer, kind, proposed) {
+                        const { device, replaced } = await record.save(peer, kind, proposed);
+                        host.installed(device, replaced);
+                    },
+                    complete() {
+                        if (!record.installed || !visible()) return cancel();
+                        stop('pair.complete');
+                        events.paired(record.installed);
+                    }
+                };
+                job = events.showJoinCode || scanned?.version === applicantVersion
+                    ? await pairApplicant(host.transport, identity, trace.network, host.membership, scanned, device, visible)
+                    : await pair(host.transport, identity, 'device', trace.network, invitation,
+                        { ...device, role: 'browser', membership: host.membership });
+            }
             if (stopped) job.stop();
             return { stop: () => stop('pair.cancelled'), accept: job.accept };
         } catch (error) {
