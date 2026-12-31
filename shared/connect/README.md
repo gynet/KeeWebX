@@ -10,6 +10,7 @@ adapters. The Mesh prototype and the released legacy transport have separate pub
 | `/legacy` | Browser extension and classic userscript | Existing encrypted protocol, transport and runtime interfaces, conversion helpers |
 | `/mesh/client` | Trusted companion | `joinConnect` creates a site-specific profile, `openConnectClient` checks it, and `requestMeshFill` or `requestMemberFill` requests one fill |
 | `/mesh/query` | Trusted client | Negotiate `connect.lookup.v1`, list metadata and request one selected login |
+| `/mesh/discovery` | Trusted client | Refresh the authenticated directory and query eligible App members in parallel |
 | `/mesh/query-provider` | Unlocked App adapter | Filter candidates and obtain local approval for one selection |
 | `/mesh/provider` | App | `pairConnect` pairs peers, `connectRoute` derives their private route, and `serveMeshFill` or `serveMemberFill` runs one approval exchange |
 | `/mesh/headless` | Opt-in node | Check the signed scope, forward one request and verify the encrypted response |
@@ -80,7 +81,43 @@ template entries are excluded. Matching logins keep separate random references p
 even when their labels coincide. The limit of 32 applies across all files on this provider.
 After selection, the App rechecks the bound file, entry, revision and permissions during
 approval and before delivery. Local tests use synthetic KDBX files and signed in-memory
-sessions. The browser picker and multi-provider discovery are separate integration steps.
+sessions. The development App listens while enabled, visible and unlocked. A fill-only grant
+opens no lookup listener. A lock, edit or withdrawal cancels the affected session.
+
+## Multi-provider discovery
+
+Create one `ConnectDiscovery` for a trusted picker and its original document. Pass the paired
+profile and its last authenticated provider keys together. An empty list starts with directory
+discovery only. Never accept keys, hints or a target origin from form scripts.
+
+```ts
+import { ConnectDiscovery } from '@keewebx/connect-sdk/mesh/discovery';
+
+const discovery = new ConnectDiscovery({
+    ...channel, profile, providers, presence, origin, signal, current, deliver,
+    onChange: snapshot => renderTrustedChoices(snapshot)
+});
+await discovery.refresh();
+// A user action may select an original row as soon as it arrives.
+// Call discovery.close() on dismissal. Abort the signal on navigation.
+```
+
+- Each refresh retires all old choices before starting. A signed directory update runs
+  alongside cached member sessions. A newly verified list replaces the previous one,
+  including when empty. An offline owner cannot add new routes, but already registered
+  members can still serve their locally verified grants. Headless has no lookup role.
+- The optional presence adapter prioritizes live peers and skips known offline ones.
+  Unknown peers can still prove availability. Only the signed lookup-ready exchange on
+  a scoped route permits a site query. The directory itself shares only public keys.
+  Device labels currently use the role and a short suffix of the verified key.
+- Up to four probes negotiate or query at once. Each gets up to eight seconds by default,
+  sharing a scan budget of at most 30 seconds. Successful choices stay on their original
+  channels until cancelled, disconnected or expired (60 seconds from refresh by default).
+  Use `onChange` for partial results and withdrawals. Replace all displayed rows on each
+  update. A ready source with no matches is different from a timeout or unavailable peer.
+- Probing never sends a selection. Only an explicit `requestFill(row)` can consume one
+  original live choice. Other sessions are closed and a denial never reroutes. This API
+  returns separate results per source. Aggregation and browser picker UI are separate work.
 
 ## Mesh prototype
 

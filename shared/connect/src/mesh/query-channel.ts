@@ -179,7 +179,7 @@ export function receiveOffer(endpoint: MeshFillEndpoint, verify: (input: FillGra
 
 // The private directory advertises only provider keys. It confers no vault
 // access. Both hosts must still enforce their local grants on each request.
-function providerKeys(input: unknown, clientKey: string): string[] {
+export function providerKeys(input: unknown, clientKey: string): string[] {
     check(Array.isArray(input) && input.length <= 64, 'invalid directory');
     const keys = [...input];
     check(keys.every(key => queryKey(key) && key !== clientKey) &&

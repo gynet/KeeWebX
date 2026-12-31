@@ -14,6 +14,7 @@ import { ConnectQueryService } from '../../../companions/headless/src/connect-qu
 import { makeReply, makeRequest } from '../../../shared/connect/src/mesh/live-box';
 import { wire } from '../../../shared/connect/tests/pair-wire';
 import { withLookupClient } from '../../../shared/connect/src/mesh/lookup-client';
+import { ConnectDiscovery } from '../../../shared/connect/src/mesh/discovery';
 import { maxMatches } from '../../../shared/connect/src/mesh/query-provider';
 import { serveAppLookup } from '../../connect/app/mesh/lookup';
 import { serveKdbxLookup } from '../../connect/app/mesh/kdbx-lookup';
@@ -302,7 +303,7 @@ async function enrollBrowser(s: Awaited<ReturnType<typeof scenario>>, scan = fal
     expect(devices).toEqual([s.owner.publicKey, s.memberKey]);
     expect(owner.clients).toEqual([link]);
     expect(await owner.allows(s.a.file, link.admission)).toBe(false);
-    return { channel, link, profile, signal, routes, owner, secret };
+    return { channel, link, profile, signal, routes, owner, secret, devices };
 }
 
 test('automatic owner directory updates bind only new signed members, once, without granting a vault', async () => {
@@ -833,6 +834,61 @@ test('a member vault owner can withdraw lookup from the network owner and an old
         await expect(fresh.verify()).rejects.toThrow();
         expect(fresh.signal.aborted).toBe(true);
     } finally { s.close(); }
+});
+
+test('a member serves the signed directory independently and a received withdrawal removes its open choices', async () => {
+    const s = await scenario();
+    const { a, b, phone, laptop, memberKey, nodeKey } = s;
+    let discovery: ConnectDiscovery | undefined;
+    try {
+        const { channel, profile, owner, devices, link, signal } = await enrollBrowser(s);
+        expect(devices).not.toContain(nodeKey);
+        const { admission, ownerKey } = link;
+        await owner.grant(a.file, admission, true, lookupProtocol);
+        const allowed = (await sendAccess(ownerKey, phone))!;
+        await (await a.direct()).grant(a.file, admission, false);
+        const withdrawn = (await sendAccess(ownerKey, phone))!;
+        a.lease.abort();
+        await b.activate();
+        const install = (packet: typeof allowed) => receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
+        await install(allowed);
+        const entry = b.file.db.createEntry(b.file.db.getDefaultGroup());
+        let reads = 0, prompts = 0, deliveries = 0;
+        const password = ProtectedValue.fromString('synthetic');
+        const read = password.getBinary.bind(password);
+        password.getBinary = () => { reads++; return read(); };
+        entry.fields.set('URL', testOrigin + '/connect/demo.html');
+        entry.fields.set('UserName', 'demo');
+        entry.fields.set('Title', 'Site');
+        entry.fields.set('Password', password);
+        const server = Promise.allSettled([serveKdbxLookup(await b.direct(), admission, signal, {
+            name: file => file.id, async confirm() { prompts++; return true; }
+        })]);
+        const listed = Promise.withResolvers<void>(), removed = Promise.withResolvers<void>();
+        discovery = new ConnectDiscovery({
+            ...channel, profile, signal, providers: devices, origin: testOrigin, current: () => true,
+            timeoutMs: 1500, async deliver() { deliveries++; },
+            onChange({ sources }) {
+                const source = sources.find(item => item.provider.id === memberKey);
+                if (source?.matches.length) listed.resolve();
+                if (source?.status === 'unavailable') removed.resolve();
+            }
+        });
+        const scan = discovery.refresh();
+        await listed.promise;
+        const rows = discovery.snapshot.sources.flatMap(source => source.matches);
+        expect(rows.map(row => row.provider.id)).toEqual([memberKey]);
+        await install(withdrawn);
+        await Promise.all([removed.promise, server]);
+        expect(discovery.snapshot.sources.flatMap(source => source.matches)).toEqual([]);
+        await expect(discovery.requestFill(rows[0])).rejects.toThrow();
+        expect([reads, prompts, deliveries]).toEqual([0, 0, 0]);
+        discovery.close();
+        await scan;
+    } finally {
+        discovery?.close();
+        s.close();
+    }
 });
 
 // The network owner is disconnected during the entire session. The delayed withdrawal

@@ -12,6 +12,7 @@
     "./mesh": "./src/mesh/index.ts",
     "./mesh/client": "./src/mesh/client.ts",
     "./mesh/query": "./src/mesh/lookup-client.ts",
+    "./mesh/discovery": "./src/mesh/discovery.ts",
     "./mesh/query-provider": "./src/mesh/lookup-provider.ts",
     "./mesh/headless": "./src/mesh/headless.ts",
     "./mesh/provider": "./src/mesh/provider.ts"

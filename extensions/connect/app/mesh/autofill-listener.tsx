@@ -7,14 +7,17 @@ import { PromptDialog } from 'app/prompt-dialog';
 import { vaultDisplayName } from 'app/vault-location';
 import { t } from 'app/i18n';
 import { serveDirectFill } from '@keewebx/connect-sdk/mesh/provider';
-import { AppFillApproval, type EntryPin } from './approval';
+import { AppFillApproval } from './approval';
 import { KdbxFillSource } from './kdbx';
+import { serveKdbxLookup } from './kdbx-lookup';
+import { LookupInactive } from './lookup';
 import { guardedChannel, serveDirectories } from './directory';
 import { betaDemo, betaOrigin } from './beta';
 import { useAutofillHost, type Surface } from './autofill';
 
 interface Review {
     client: string;
+    title?: string;
     account: string;
     vault: string;
     answer(allow: boolean): void;
@@ -36,6 +39,7 @@ function explanation(reason: Notice) {
 class AutofillService {
     private readonly stop = new AbortController();
     private readonly signal: AbortSignal;
+    private lookupStop?: AbortController;
     private pending?: Review;
 
     constructor(private readonly model: AppModel, private readonly host: AutofillHost,
@@ -43,25 +47,26 @@ class AutofillService {
         this.signal = AbortSignal.any([this.stop.signal, host.signal]);
         this.signal.addEventListener('abort', this.cancel, { once: true });
         for (const link of host.clients) void this.listen(link);
-        if (host.owner) void serveDirectories(host, this.signal,
-            () => !document.hidden && getSessionAccess(model).state === 'open');
+        this.refreshLookups();
+        if (host.owner) void serveDirectories(host, this.signal, this.current);
     }
 
+    private readonly current = () => !this.signal.aborted && !document.hidden && getSessionAccess(this.model).state === 'open';
     private readonly cancel = () => this.pending?.answer(false);
     close() { this.stop.abort(); }
 
-    private review(link: AutofillLink, entry: EntryPin, vault: string, signal: AbortSignal) {
+    private review(link: AutofillLink, account: string, vault: string, signal: AbortSignal, title?: string) {
         return new Promise<boolean>(resolve => {
-            if (this.pending || signal.aborted || document.hidden) return resolve(false);
+            if (this.pending || signal.aborted || !this.current()) return resolve(false);
             const deny = () => prompt.answer(false);
             const prompt: Review = {
-                client: link.clientKey.slice(-10), account: entry.account, vault,
+                client: link.clientKey.slice(-10), account, vault, title,
                 answer: allow => {
                     if (this.pending !== prompt) return;
                     signal.removeEventListener('abort', deny);
                     this.pending = undefined;
                     this.display();
-                    resolve(allow && !signal.aborted && !document.hidden && document.hasFocus());
+                    resolve(allow && !signal.aborted && this.current() && document.hasFocus());
                 }
             };
             this.pending = prompt;
@@ -107,7 +112,7 @@ class AutofillService {
             permits: (peer, origin) => current() && peer === link.clientKey && origin === link.origin,
             select: origin => source.select(origin),
             confirm: async (_request, pin, cancel) => {
-                if (!current() || !await this.review(link, pin, vaultDisplayName(model, file), cancel)) return false;
+                if (!current() || !await this.review(link, pin.account, vaultDisplayName(model, file), cancel)) return false;
                 await host.verify();
                 return current() && await host.allows(file, link.admission);
             },
@@ -116,9 +121,38 @@ class AutofillService {
         return approval.decide(request, signal);
     }
 
+    // A saved vault may become eligible again without a grant change. Renew
+    // only the lookup sessions, leaving direct fills and the directory alone.
+    refreshLookups() {
+        this.lookupStop?.abort();
+        if (!this.current()) return;
+        this.lookupStop = new AbortController();
+        const signal = AbortSignal.any([this.signal, this.lookupStop.signal]);
+        for (const link of this.host.clients) {
+            if (link.origin === betaOrigin) void this.listenLookup(link, signal);
+        }
+    }
+
+    private async listenLookup(link: AutofillLink, signal: AbortSignal) {
+        // A picker refresh can follow a completed list immediately. Each
+        // session needs its own lease. Only transport failures need a delay.
+        while (!signal.aborted && this.current()) {
+            try {
+                await serveKdbxLookup(this.host, link.admission, signal, {
+                    // The local display suffix can reveal other open, unshared vaults.
+                    name: file => file.name,
+                    confirm: async (row, active) => row.clientKey === link.clientKey && row.origin === link.origin &&
+                        this.review(link, row.username, row.vaultName, active, row.title)
+                });
+            } catch (error) {
+                if (signal.aborted || error instanceof LookupInactive) return;
+                await new Promise(resolve => setTimeout(resolve, 1200));
+            }
+        }
+    }
+
     private async listen(link: AutofillLink) {
-        const { host, signal } = this;
-        const current = () => !signal.aborted && !document.hidden && getSessionAccess(this.model).state === 'open';
+        const { host, signal, current } = this;
         const channel = guardedChannel(host, current);
         while (current()) {
             try { await host.verify(); }
@@ -166,8 +200,9 @@ export function AutofillListener(props: Surface) {
             recent.current.set(reason, now + 30_000);
             setNotice(reason);
         };
+        const access = getSessionAccess(model);
         const visible = () => {
-            if (document.hidden) stop();
+            if (document.hidden || access.state !== 'open') stop();
             else if (!service && !host.signal.aborted) service = new AutofillService(model, host, prompt => {
                 setNotice(undefined);
                 display(prompt);
@@ -176,17 +211,24 @@ export function AutofillListener(props: Surface) {
         const events = ['lock-workspace', 'user-idle', 'all-files-closed', 'one-file-closed'];
         events.forEach(name => Events.on(name, stop));
         Events.on('file-opened', visible);
-        const unsubscribe = getSessionAccess(model).subscribeInvalidation(stop);
+        const refresh = () => service?.refreshLookups();
+        Events.on('file-changed', refresh);
+        Events.on('draft-changed', refresh);
+        const unsubscribe = access.subscribeInvalidation(visible);
         document.addEventListener('visibilitychange', visible);
         window.addEventListener('pagehide', stop);
+        window.addEventListener('pageshow', visible);
         host.signal.addEventListener('abort', stop, { once: true });
         visible();
         return () => {
             unsubscribe();
             events.forEach(name => Events.off(name, stop));
             Events.off('file-opened', visible);
+            Events.off('file-changed', refresh);
+            Events.off('draft-changed', refresh);
             document.removeEventListener('visibilitychange', visible);
             window.removeEventListener('pagehide', stop);
+            window.removeEventListener('pageshow', visible);
             host.signal.removeEventListener('abort', stop);
             stop();
         };
@@ -202,6 +244,7 @@ export function AutofillListener(props: Surface) {
     return <PromptDialog title={t('Allow one autofill?')} icon="key" cancel={() => review.answer(false)}>
         <p><bdi>{betaDemo}</bdi></p>
         <p>{t('Connect browser · {}', review.client)}</p>
+        {review.title && <p><bdi>{review.title}</bdi></p>}
         <p><bdi>{review.vault}</bdi> · <bdi>{review.account}</bdi></p>
         <p>{t('Use test credentials only. The page can read the filled login.')}</p>
         <button type="button" class="pill pill--primary" onClick={e => {

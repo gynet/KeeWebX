@@ -12,6 +12,9 @@ export interface LookupHost<Vault> extends Pick<LookupProviderOptions, 'network'
     lookup(admission: string, signal: AbortSignal): Promise<LookupLease<Vault>>;
 }
 
+/** Wait for a local access change instead of polling a fill-only grant. */
+export class LookupInactive extends Error {}
+
 /** Only the trusted App supplies a source. A browser cannot name a file, peer key or grant. */
 export interface LookupContext {
     readonly clientKey: string;
@@ -27,7 +30,11 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
     find: FindInVault<Vault>) {
     const stop = new AbortController();
     try {
-        const lease = await host.lookup(admission, AbortSignal.any([stop.signal, cancel]));
+        let lease: LookupLease<Vault>;
+        try {
+            lease = await host.lookup(admission, AbortSignal.any([stop.signal, cancel]));
+        } catch { throw new LookupInactive(); }
+        if (cancel.aborted || !lease.files.length || !lease.current()) throw new LookupInactive();
         await serveLookup({
             network: host.network, transport: host.transport, identity: lease.identity, link: lease.link,
             adapter: {

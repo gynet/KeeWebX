@@ -264,6 +264,8 @@ test('first responding paired device wins while an explicit choice survives dire
     expect(selection.current).toBe('member');
     expect(selection.status('owner')).toBe('Unconfirmed');
     expect(selection.status('member')).toBe('Online');
+    expect(selection.connection('owner')).toBe('unknown');
+    expect(selection.connection('member')).toBe('online');
     selection.choose(2);
     selection.refresh(['member', 'another', 'owner'], 'owner');
     await run();
@@ -274,6 +276,7 @@ test('first responding paired device wins while an explicit choice survives dire
     await run();
     expect(selection.current).toBe('another');
     selection.expire();
+    expect(selection.connection('member')).toBe('unknown');
     expect(selection.status('another')).toBe('Unconfirmed');
     expect(selection.current).toBe('another');
     selection.refresh(['owner', 'member'], 'owner');

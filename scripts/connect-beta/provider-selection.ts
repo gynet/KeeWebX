@@ -15,12 +15,16 @@ export class ProviderSelection {
     }
     get index() { return this.current ? this.directory.indexOf(this.current) : -1; }
     get checking() { return this.pending.size > 0; }
+    /** A failed legacy ping cannot exclude a lookup-capable peer. */
+    connection(key: string) {
+        return this.online.has(key) ? 'online' : 'unknown';
+    }
     get ready() {
         const key = this.current;
         return key && !this.pending.has(key) ? key : undefined;
     }
     status(key: string) {
-        return this.online.has(key) ? 'Online' : this.pending.has(key) ? 'Checking…' : 'Unconfirmed';
+        return this.connection(key) === 'online' ? 'Online' : this.pending.has(key) ? 'Checking…' : 'Unconfirmed';
     }
 
     refresh(keys: readonly string[], owner: string) {
