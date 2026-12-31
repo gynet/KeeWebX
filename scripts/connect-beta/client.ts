@@ -10,6 +10,8 @@ import { readCamera } from '../../shared/p2p/src/browser/camera';
 import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-store';
 import { FillControl, pairedStatus } from './fill';
 import { ProviderSelection } from './provider-selection';
+import { ConnectConnection, preference, relayAllowed } from './connection';
+import { relayProvider } from './relay-provider';
 
 declare const __CONNECT_STUN__: string[];
 
@@ -26,7 +28,7 @@ const legacy = button('legacy-mode');
 const refresh = button('refresh-providers');
 const recovery = element('device-recovery') as HTMLDetailsElement;
 
-function pairingHint(error: unknown) {
+function pairingHint(error: unknown, relay?: ConnectConnection) {
     const reason = error instanceof ConnectPairingError ? error.reason : undefined;
     switch (reason) {
         case 'connect-disabled':
@@ -36,6 +38,9 @@ function pairingHint(error: unknown) {
         case 'expired':
             return 'Pairing expired. Show a new QR code and confirm on both devices within two minutes.';
         case 'peer': case 'timeout': case 'relay':
+            if (relay) return relay.enabled ?
+                'Could not connect. Allow KeeWebX Relay on the owner’s device too, keep both pages open and try a new code.' :
+                'Direct connection failed. Open Connection and allow KeeWebX Relay on both devices, then try a new code.';
             return 'Could not connect to the other device. Keep both pages open, check the network and try a new code.';
         case 'handshake':
             return 'Could not verify the other device. Try a new code and compare it on both screens.';
@@ -125,7 +130,36 @@ class Demo {
     private stale?: ReturnType<typeof setTimeout>;
     private readonly signal = this.lifetime.signal;
 
-    constructor(private readonly client: ClientNetwork) {
+    private readonly client: ClientNetwork;
+    private readonly connection?: ConnectConnection;
+
+    constructor() {
+        const network = { relays: defaultDiscoveryRelays(), stun: __CONNECT_STUN__ };
+        if (relayProvider) {
+            const settings = element('connection') as HTMLDetailsElement;
+            const toggle = element('allow-relay') as HTMLInputElement;
+            const connection = this.connection = new ConnectConnection(network, relayProvider, this.signal,
+                text => { element('connection-status').textContent = text; });
+            connection.configure(relayAllowed());
+            toggle.checked = connection.enabled;
+            toggle.addEventListener('change', event => {
+                if (!event.isTrusted || !onDemoPage() || document.hidden || !document.hasFocus()) {
+                    toggle.checked = connection.enabled;
+                    return;
+                }
+                connection.configure(toggle.checked);
+                try { localStorage.setItem(preference, String(connection.enabled)); }
+                catch { element('relay-help').textContent = 'Change applies only to this tab. Allow the relay on both devices.'; }
+            }, { signal: this.signal });
+            window.addEventListener('storage', event => {
+                if ((event.key === preference || event.key === null) && !relayAllowed()) {
+                    connection.configure(false);
+                    toggle.checked = false;
+                }
+            }, { signal: this.signal });
+            settings.hidden = false;
+        }
+        this.client = { network, transport: temporaryBrowserTransport(this.connection?.observed) };
         // Keep clearing fields on navigation even after a successful fill ends the session.
         for (const name of ['pagehide', 'popstate', 'hashchange']) {
             window.addEventListener(name, () => this.clear(), { once: true });
@@ -323,7 +357,11 @@ class Demo {
             // and a new invitation without reloading the tab or touching saved pairings.
             this.hideRequest();
             button('reset').hidden = true;
-            output.textContent = this.declined ? 'Pairing canceled.' : pairingHint(error);
+            output.textContent = this.declined ? 'Pairing canceled.' : pairingHint(error, this.connection);
+            if (this.connection && !this.declined && error instanceof ConnectPairingError &&
+                ['peer', 'timeout', 'relay'].includes(error.reason ?? '')) {
+                (element('connection') as HTMLDetailsElement).open = true;
+            }
             element('pair').hidden = false;
             output.scrollIntoView({ block: 'nearest' });
         }
@@ -398,7 +436,7 @@ class Demo {
         const signal = AbortSignal.any([job.signal, this.signal]);
         button('check-devices').disabled = true;
         void this.providers.check(signal, (key, active) => probeDirectProvider(this.client, profile, active, key),
-            () => this.showSelection(profile)).then(() => {
+            () => this.showSelection(profile), this.client.network.requestRelay ? 20_000 : 8000).then(() => {
             if (!signal.aborted) button('check-devices').disabled = false;
         });
         // Preserve the selected key, but never present a stale observation as online.
@@ -468,9 +506,7 @@ class Demo {
 }
 
 if (onDemoPage()) {
-    new Demo({ transport: temporaryBrowserTransport(), network: {
-        relays: defaultDiscoveryRelays(), stun: __CONNECT_STUN__
-    } });
+    new Demo();
 } else {
     button('show-qr').disabled = button('scan-qr').disabled = button('join').disabled = true;
     output.textContent = 'Open Connect from the Beta App in a separate tab.';

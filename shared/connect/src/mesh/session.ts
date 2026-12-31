@@ -56,6 +56,7 @@ export abstract class FillSession<T> {
                 const scope = this.purpose ?? (this.role === 'client' ?
                     fillScope(local, this.peerKey) : fillScope(this.peerKey, local));
                 this.session = connect(transport, route, identity, scope, this.peerKey, {
+                    fastFallback: true,
                     check: () => this.guard(),
                     beforeHandshake: async () => this.guard(),
                     ready: async key => {

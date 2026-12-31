@@ -55,7 +55,8 @@ export class ProviderSelection {
     }
 
     /** Only probe paired keys. No automatic fills or retries, even when a host is unavailable. */
-    async check(signal: AbortSignal, probe: (key: string, active: AbortSignal) => Promise<void>, render: () => void) {
+    async check(signal: AbortSignal, probe: (key: string, active: AbortSignal) => Promise<void>,
+        render: () => void, timeoutMs = 8000) {
         const queue = [...this.directory];
         if (this.successful) queue.unshift(...queue.splice(queue.indexOf(this.successful), 1));
         this.expire();
@@ -64,7 +65,7 @@ export class ProviderSelection {
         const worker = async () => {
             while (queue.length && !signal.aborted) {
                 const key = queue.shift()!;
-                const active = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+                const active = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
                 try {
                     await probe(key, active);
                     if (!active.aborted) this.online.add(key);

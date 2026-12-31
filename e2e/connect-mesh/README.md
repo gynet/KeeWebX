@@ -28,9 +28,13 @@ Use the repository's Bun and Node dependencies. Build the database workspace if
 ```sh
 bun run --filter @keewebx/db build
 bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/kdbx-lookup.test.ts ./extensions/connect/tests/mesh-approval.test.ts
-bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./versions.test.ts ./routing.test.ts ./permissions.test.ts ./headless.test.ts
+bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./versions.test.ts ./routing.test.ts ./turn.test.ts ./permissions.test.ts ./headless.test.ts
 core/ui/node_modules/.bin/tsc -p e2e/connect-mesh
 ```
+
+The TURN regression simulates blocked ICE and temporary grants. It exercises the
+Mesh fallback, both QR directions, presence, the signed directory and a single
+KDBX selection. It does not contact a TURN service.
 
 For the full run, supply OpenSSL, a compatible Firefox and geckodriver and a locally downloaded
 Mozilla-signed Violentmonkey XPI. Use absolute paths. This command runs the KDBX and permission

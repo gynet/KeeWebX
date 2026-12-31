@@ -32,6 +32,7 @@ App device. If no authorized device is available, unlock one and try again.
    **Content** injection mode. Disable older experimental installers and select
    **Reload and check**.
 4. On the network owner’s device, open **Mesh → Devices → Add device**.
+   For networks that block direct WebRTC, first follow the [relay steps](#restricted-networks).
    In Firefox, optionally select **Remember this browser**. Choose **Show QR code**
    on either device and scan it from the other with **Scan QR code** in Mesh
    or **Scan owner QR** in Firefox. Both directions use the same pairing flow.
@@ -79,6 +80,29 @@ To keep using it unchanged, choose **Use older fill-only access** and select
 a device with exactly one matching entry. In that mode **Online** means a
 signed presence probe succeeded in the last 30 seconds. A refusal never switches
 devices or changes modes.
+
+## Restricted networks
+
+Desktop Firefox and the approving App each control their own TURN permission.
+Before showing a QR code on the hosted Beta, open **Connection** on the demo
+and check **Allow KeeWebX Relay (TURN)**. In the App, allow the relay under
+**Mesh → Settings** on the network owner and each responding device. Start a
+fresh pairing if you changed the setting during a scan. Keep both pages visible.
+
+Discovery still needs to reach a signaling service. After the peers find each
+other, Mesh tries direct WebRTC first. If the direct negotiation stalls, the
+devices can switch to TURN after about four seconds. Initial discovery and
+gathering the answer can take longer. A relay can see network addresses and
+traffic timing. Signed identity checks, vault grants and approval still apply.
+
+The demo stores only a relay preference for this setting. Temporary credentials
+stay in memory. **Last connection** describes the most recently verified send,
+which may be a directory or presence check. Use the path on an account choice
+to check its specific device. A failed request never switches approval devices.
+Older grants and the legacy fill flow remain available.
+
+The static build has no official relay provider. The installer never requests
+TURN credentials or network permissions. The hosted demo handles networking.
 
 ## Preview limits
 

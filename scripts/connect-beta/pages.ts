@@ -25,6 +25,11 @@ export function page(policy: string, script: string, styles: string, icon: strin
             <output id="output" aria-live="polite">Checking for the test userscript…</output>
             <button type="button" class="secondary" id="reset" hidden>Reset</button>
         </div>
+        <details id="connection" hidden>
+            <summary>Connection · <span id="connection-status" aria-live="polite">Direct only</span></summary>
+            <label class="option"><input type="checkbox" autocomplete="off" id="allow-relay"> Allow KeeWebX Relay (TURN)</label>
+            <small id="relay-help">Try direct first. If it fails, a relay can forward encrypted traffic and see your IP address. Enable it on both devices before pairing. This browser remembers your choice.</small>
+        </details>
         <div id="setup" hidden>
             <div id="missing">
                 <div id="install-help">

@@ -1,6 +1,6 @@
 {
   "name": "keewebx",
-  "version": "0.5.2-beta.7",
+  "version": "0.5.2-beta.8",
   "private": true,
   "description": "A KeePass-compatible password manager for your browser. Open and edit KDBX 4 files locally, even offline.",
   "license": "MIT",
@@ -39,7 +39,7 @@
     "test:e2e:pair": "bun run build:e2e:pair && bunx playwright test -c e2e/offline/pair.config.ts",
     "test:e2e:replay": "bun run build && bun run --filter @keewebx/client-extension build-chrome && bun x playwright test -c e2e/replay.playwright.config.ts",
     "test:e2e:live": "bunx playwright test --project=live",
-    "test:e2e:connect-mesh": "bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./versions.test.ts ./routing.test.ts ./permissions.test.ts ./headless.test.ts && node e2e/connect-mesh/firefox.cjs",
+    "test:e2e:connect-mesh": "bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./versions.test.ts ./routing.test.ts ./turn.test.ts ./permissions.test.ts ./headless.test.ts && node e2e/connect-mesh/firefox.cjs",
     "test:e2e:ext": "cd extensions/connect/client && bunx playwright test",
     "report": "bunx playwright show-report"
   },

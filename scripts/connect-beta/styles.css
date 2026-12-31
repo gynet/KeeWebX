@@ -36,6 +36,10 @@ bdi { display: block; margin-top: .4rem; font-size: .88rem; color: #42516b; over
 #missing p:first-child { margin-top: 0; }
 output { color: #174798; font-weight: 640; }
 .progress { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+#connection { font-size: .9rem; color: #42516b; margin-top: .35rem; }
+#connection summary { color: #174798; cursor: pointer; padding: .6rem 0; }
+#connection label { margin: 0; }
+#connection small { font-size: .85rem; }
 section { margin-top: 1.2rem; border-top: 1px solid #e2e8f1; padding-top: 1.2rem; }
 label { font-weight: 620; display: block; }
 input, textarea, button, select { font: inherit; padding: .65rem .9rem; border-radius: .65rem; }

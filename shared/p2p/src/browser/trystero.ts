@@ -46,9 +46,11 @@ export const { transport: trystero, diagnostics: rtcDiagnostics } = rtcTransport
     () => routes.emit('relay'), () => routes.emit('direct'), discovery.emit);
 
 /** Disposable clients must not create or reuse the App's IndexedDB transport identity. */
-export function temporaryBrowserTransport(): PairTransport {
+export function temporaryBrowserTransport(onPath?: (path: 'direct' | 'relay') => void): PairTransport {
     const monitor = createRtcDiagnostics(() => typeof globalThis.RTCPeerConnection === 'function');
-    return { discovery: discoveryPolicy, open: roomOpener(monitor, { identity: 'none' }) };
+    return { discovery: discoveryPolicy, open: roomOpener(monitor, {
+        identity: 'none', onDirect: () => onPath?.('direct'), onRelay: () => onPath?.('relay')
+    }) };
 }
 
 // Keep each capability a separate one-byte inline action. Trystero drops

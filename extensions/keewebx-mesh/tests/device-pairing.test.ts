@@ -170,8 +170,11 @@ test.each(['stop', 'lock', 'role change'])('a delayed temporary approval is disc
     expect(wire.endpoints.at(-1)!.closed).toBe(true);
 });
 
-async function specialClient(role: 'headless' | 'connect', ownerShows: boolean, policy: 'ready' | 'off' | 'missing' = 'ready') {
-    const wire = link();
+async function specialClient(role: 'headless' | 'connect', ownerShows: boolean, policy: 'ready' | 'off' | 'missing' = 'ready',
+    relay?: ReturnType<typeof relayFixture>) {
+    const wire = relay?.wire ?? link();
+    const transport = relay?.transport ?? wire.transport;
+    const config = relay?.config ?? network;
     const [owner, client] = await Promise.all([me(), me()]);
     const origin = 'https://login.example.org';
     const membership = { networkId: nonce(), ownerKey: owner.publicKey };
@@ -183,14 +186,14 @@ async function specialClient(role: 'headless' | 'connect', ownerShows: boolean, 
             return deliver;
         })
     };
-    const hosting = browser(wire.transport, owner, { membership }, {
+    const hosting = browser(transport, owner, { membership, network: config }, {
         browser: policy === 'ready' ? provider : undefined, connectDisabled: policy === 'off' || undefined
     });
     const clientFailed = mock(() => {});
     const saved = mock(async (_peer: Pair) => {});
     let text = '';
     const host = () => hosting.start(text || undefined);
-    const special = () => pairTemporary(wire.transport, client, network, text || undefined, {
+    const special = () => pairTemporary(transport, client, config, text || undefined, {
         declaration: role === 'connect' ? { role, origin } : { role, name: 'Backup' },
         invite(value) { text = value; }, current: () => true, compare() {}, complete() {}, failed: clientFailed, paired: saved
     });
@@ -442,7 +445,7 @@ function pairingEvents() {
     return connectionLog.summary().split('\n').slice(1).map(row => JSON.parse(row).event);
 }
 
-test('pairing logs distinguish a TURN grant from a connected channel and never copy invitation material', async () => {
+function relayFixture() {
     connectionLog.clear();
     const wire = link();
     const ready = Promise.withResolvers<void>();
@@ -458,6 +461,49 @@ test('pairing logs distinguish a TURN grant from a connected channel and never c
         }
     };
     const config = { ...network, requestRelay: mock(async () => grant) };
+    return {
+        config, transport, wire,
+        async failDirect() {
+            expect(config.requestRelay).not.toHaveBeenCalled();
+            // Ignore passive retry rooms without a remote description.
+            const peers = wire.endpoints.filter(side => side.address.room === wire.endpoints[0].address.room);
+            expect(peers).toHaveLength(2);
+            for (const side of peers) {
+                side.events.negotiating!();
+                side.events.unreachable!('peer');
+            }
+            await ready.promise;
+            expect(config.requestRelay).toHaveBeenCalledTimes(2);
+        },
+        [Symbol.dispose]() { grant.revoke(); connectionLog.clear(); }
+    };
+}
+
+test.each(['owner', 'browser'])('a Connect QR uses the Mesh fallback and still requires both approvals (%s shows QR)',
+    async issuer => {
+        using relay = relayFixture();
+        using session = await specialClient('connect', issuer === 'owner', 'ready', relay);
+        const { wire, hosting, local, remote, provider, saved, client } = session;
+        await relay.failDirect();
+        expect(hosting.compare).not.toHaveBeenCalled();
+        await wire.handshake();
+        expect(pairingEvents()).toContain('pair.turn_connected');
+        expect(hosting.compare.mock.calls[0][1]).toMatchObject({ kind: 'connect', key: client.publicKey });
+        await local.accept!();
+        await wire.drain();
+        expect(provider.register).not.toHaveBeenCalled();
+        expect(saved).not.toHaveBeenCalled();
+        await remote.accept!();
+        await wire.drain();
+        wire.endpoints.at(-1)!.events.closed();
+        expect(provider.register).toHaveBeenCalledTimes(1);
+        expect(saved).toHaveBeenCalledTimes(1);
+        hosting.expectNoDevice();
+    });
+
+test('pairing logs distinguish a TURN grant from a connected channel and never copy invitation material', async () => {
+    using relay = relayFixture();
+    const { wire, config, transport } = relay;
     const [owner, applicant] = await Promise.all([me(), me()]);
     const inviting = browser(transport, owner, { network: config, membership: { networkId: nonce(), ownerKey: owner.publicKey } });
     const joining = browser(transport, applicant, { network: config });
@@ -466,12 +512,7 @@ test('pairing logs distinguish a TURN grant from a connected channel and never c
         const text = inviting.invite.mock.calls[0][0];
         await joining.start(text);
         expect(pairingEvents()).toEqual(['pair.inviting', 'pair.fallback_allowed', 'pair.joining', 'pair.fallback_allowed']);
-        expect(config.requestRelay).not.toHaveBeenCalled();
-        for (const side of [wire.endpoints[0], wire.endpoints[2]]) {
-            side.events.negotiating!();
-            side.events.unreachable!('peer');
-        }
-        await ready.promise;
+        await relay.failDirect();
         expect(inviting.verifying).not.toHaveBeenCalled();
         expect(joining.verifying).not.toHaveBeenCalled();
         expect(pairingEvents().slice(4)).toEqual([
@@ -486,7 +527,7 @@ test('pairing logs distinguish a TURN grant from a connected channel and never c
         for (const value of [text, inviting.compare.mock.calls[0][0], 'synthetic-', 'example.org', owner.publicKey]) {
             expect(output).not.toContain(value);
         }
-    } finally { inviting.cancel(); joining.cancel(); grant.revoke(); connectionLog.clear(); }
+    } finally { inviting.cancel(); joining.cancel(); }
 });
 
 async function memberInvite(names = true) {

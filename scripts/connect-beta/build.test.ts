@@ -11,7 +11,10 @@ import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { generateIdentity, identity, nonce } from '../../shared/crypto/src';
 import { pairingRecord } from './pairing-store';
 import { ProviderSelection } from './provider-selection';
-import { buildBeta } from './build';
+import { buildBeta, connectSources } from './build';
+import { ConnectConnection, relayAllowed } from './connection';
+import type { Network } from '../../shared/p2p/src/transport';
+import type { RelayProvider } from './relay-provider';
 import { betaDemo as appDemo } from '../../extensions/connect/app/mesh/beta';
 
 let temp: string;
@@ -386,4 +389,86 @@ test('discard late replies after cancellation without losing a manual selection 
     expect(selection.status('b')).toBe('Unconfirmed');
     expect(seen).not.toContain('e');
     expect(selection.checking).toBe(false);
+});
+
+test('the hosted relay can add one exact same-origin endpoint to the discovery policy', () => {
+    const direct = defaultDiscoveryRelays().join(' ');
+    expect(connectSources()).toBe(direct);
+    expect(connectSources('/test/grant')).toBe(direct + ' ' + betaOrigin + '/test/grant');
+    for (const path of ['/', '//other.host', '/test/grant https:', '/test/grant; script-src *', '/test/..', '/test/grant?']) {
+        expect(() => connectSources(path)).toThrow();
+    }
+    expect(html).toContain('<details id="connection" hidden>');
+    expect(html).toContain('id="allow-relay"');
+});
+
+test('relay permission is lazy, scoped to this tab and unavailable to a stale channel', async () => {
+    const original = new Map(['window', 'document', 'location', 'localStorage'].map(key =>
+        [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const));
+    const location = { href: betaDemo };
+    const document = { hidden: false };
+    const window = { isSecureContext: true, get top() { return this; } };
+    let stored = 'false';
+    const localStorage = { getItem: () => stored };
+    for (const [key, value] of Object.entries({ window, document, location, localStorage })) {
+        Object.defineProperty(globalThis, key, { configurable: true, value });
+    }
+    const session = new AbortController();
+    try {
+        let closed = 0, requests = 0, label = '';
+        const network: Network = { relays: [], stun: [] };
+        const provider: RelayProvider = {
+            path: '/test/grant',
+            create(available) {
+                return {
+                    state: 'idle',
+                    async request() {
+                        if (!available()) throw Error('unavailable');
+                        requests++;
+                        throw Error('synthetic request');
+                    },
+                    close() { closed++; }
+                };
+            }
+        };
+        const connection = new ConnectConnection(network, provider, session.signal, text => { label = text; });
+        connection.configure(relayAllowed());
+        expect(network.requestRelay).toBeUndefined();
+        expect(label).toBe('Direct only');
+        stored = 'true';
+        connection.configure(relayAllowed());
+        expect(label).toBe('Relay allowed');
+        expect(requests).toBe(0);
+        const request = network.requestRelay!;
+        const active = new AbortController().signal;
+        document.hidden = true;
+        await expect(request(active)).rejects.toThrow('unavailable');
+        document.hidden = false;
+        location.href = betaDemo + '#changed';
+        await expect(request(active)).rejects.toThrow('unavailable');
+        location.href = betaDemo;
+        expect(requests).toBe(0);
+        await expect(request(active)).rejects.toThrow('synthetic request');
+        expect(requests).toBe(1);
+        connection.observed('relay');
+        expect(label).toContain('Last connection: Relay');
+        connection.configure(false);
+        expect(network.requestRelay).toBeUndefined();
+        expect(closed).toBe(1);
+        connection.configure(true);
+        await expect(request(active)).rejects.toThrow('unavailable');
+        connection.observed('direct');
+        expect(label).toContain('Last connection: Direct');
+        session.abort();
+        expect(closed).toBe(2);
+        expect(network.requestRelay).toBeUndefined();
+        connection.configure(true);
+        expect(connection.enabled).toBe(false);
+    } finally {
+        session.abort();
+        for (const [name, descriptor] of original) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+            else Reflect.deleteProperty(globalThis, name);
+        }
+    }
 });

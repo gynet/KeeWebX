@@ -1,0 +1,56 @@
+import { onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
+import type { Network } from '../../shared/p2p/src/transport';
+import type { RelayAccess, RelayProvider } from './relay-provider';
+
+export const preference = 'keewebx.connect.beta.allowRelay';
+
+export function relayAllowed() {
+    try { return localStorage.getItem(preference) === 'true'; }
+    catch { return false; }
+}
+
+/** One disposable provider for all channels on this page. A captured
+ * request callback must not regain authority after disabling and re-enabling. */
+export class ConnectConnection {
+    private access?: RelayAccess;
+    private last?: 'direct' | 'relay';
+
+    constructor(private readonly network: Network, private readonly provider: RelayProvider,
+        private readonly signal: AbortSignal, private readonly render: (message: string) => void) {
+        signal.addEventListener('abort', () => this.configure(false), { once: true });
+    }
+
+    get enabled() { return !!this.access; }
+
+    configure(allow: boolean) {
+        const previous = this.access;
+        this.access = undefined;
+        delete this.network.requestRelay;
+        previous?.close();
+        this.last = undefined;
+        if (allow && !this.signal.aborted && onDemoPage()) {
+            const access: RelayAccess = this.provider.create(
+                () => this.access === access && !this.signal.aborted && !document.hidden && onDemoPage(), this.update);
+            this.access = access;
+            this.network.requestRelay = signal => access.request(signal);
+        }
+        this.update();
+    }
+
+    readonly observed = (path: 'direct' | 'relay') => {
+        if (this.signal.aborted || (path === 'relay' && !this.access)) return;
+        this.last = path;
+        this.update();
+    };
+
+    private readonly update = () => {
+        if (this.signal.aborted) return;
+        const state = this.access?.state;
+        const mode = this.access ? 'Relay allowed' : 'Direct only';
+        if (state === 'pending') return this.render('Requesting relay access…');
+        if (state === 'limit') return this.render('Relay limit reached. Try again later.');
+        if (state === 'missing' || state === 'error') return this.render('Relay unavailable. Try again later.');
+        const last = this.last === 'relay' ? 'Relay' : 'Direct';
+        this.render(this.last ? mode + ' · Last connection: ' + last : mode);
+    };
+}

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
+import { betaOrigin, betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
+import { relayProvider } from './relay-provider';
 import { defaultNetwork } from '../../extensions/keewebx-mesh/services';
 import { page } from './pages';
 
@@ -28,6 +29,13 @@ function inline(text: string) {
 
 const hash = (text: string) => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'";
 
+export function connectSources(path?: string) {
+    const sources = defaultNetwork().relays;
+    if (path === undefined) return sources.join(' ');
+    if (!/^\/[a-z0-9-]+\/[a-z0-9-]+$/.test(path)) throw Error('Invalid same-site relay endpoint');
+    return [...sources, betaOrigin + path].join(' ');
+}
+
 export async function buildBeta(directory: string) {
     if (!directory?.trim()) throw Error('Usage: bun run scripts/connect-beta/build.ts <output-directory>');
     const output = resolve(directory);
@@ -42,7 +50,7 @@ export async function buildBeta(directory: string) {
     if (/<\/style/i.test(styles)) throw Error('Unexpected HTML terminator in demo stylesheet');
     const policy = [
         "default-src 'none'", "base-uri 'none'", "form-action 'none'", 'img-src data:',
-        'style-src ' + hash(styles), 'script-src ' + hash(script), 'connect-src ' + defaultNetwork().relays.join(' ')
+        'style-src ' + hash(styles), 'script-src ' + hash(script), 'connect-src ' + connectSources(relayProvider?.path)
     ].join('; ');
     const html = page(policy, script, styles, 'data:image/svg+xml;base64,' + Buffer.from(icon).toString('base64'));
     await mkdir(join(output, 'connect'));

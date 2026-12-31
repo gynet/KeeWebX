@@ -67,6 +67,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
         offlineVaults?: boolean;
         offlineRole?: ChannelEvents['offlineRole'];
         negotiating?: ChannelEvents['negotiating'];
+        fastFallback?: boolean;
         relaying?(): void;
         unreachable?: ChannelEvents['unreachable'];
         connected?(): void;
@@ -216,6 +217,7 @@ export function connect(transport: PairTransport, route: Route, me: Identity, sc
     }, mode, {
         // Pairing is interactive. All subsequent sessions already pin a peer.
         pairing: peer === undefined,
+        fastFallback: events.fastFallback,
         current: guard,
         relaying: events.relaying,
         select(next) { route = next; }

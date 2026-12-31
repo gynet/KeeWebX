@@ -50,6 +50,8 @@ export class LoginPicker {
                 const action = document.createElement('button');
                 action.type = 'button';
                 action.append(label('span', account.recommended ? 'Request from ' : 'Use this copy from ', row.provider.name));
+                const path = view.sources.find(source => source.provider.id === row.provider.id)?.path;
+                if (path) action.append(label('small', 'Connection · ', path === 'relay' ? 'Relay' : 'Direct'));
                 if (row.vaultName !== account.vaultName) action.append(label('small', 'Vault · ', row.vaultName));
                 action.onclick = event => {
                     if (event.isTrusted && action.isConnected && !document.hidden && document.hasFocus()) select(account, row);

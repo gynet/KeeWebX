@@ -16,6 +16,8 @@ type Connection = 'online' | 'offline' | 'unknown';
 
 export interface DiscoverySource {
     readonly provider: Provider;
+    /** Observed on this lookup channel. Scheduling hints never populate this field. */
+    readonly path?: 'direct' | 'relay';
     readonly status: 'pending' | 'ready' | 'timeout' | 'unavailable';
     readonly matches: readonly EntryMatch[];
 }
@@ -54,6 +56,7 @@ class Source {
     readonly stop = new AbortController();
     readonly provider: Provider;
     status: DiscoverySource['status'] = 'pending';
+    path?: DiscoverySource['path'];
     matches: readonly EntryMatch[] = emptyMatches;
     job?: Promise<Outcome | undefined>;
     select?: (row: EntryMatch) => void;
@@ -66,13 +69,15 @@ class Source {
     retire(status: 'timeout' | 'unavailable') {
         clearTimeout(this.timer);
         this.status = status;
+        this.path = undefined;
         this.select = undefined;
         this.matches = emptyMatches;
         this.stop.abort();
     }
 
     view(): DiscoverySource {
-        return Object.freeze({ provider: this.provider, status: this.status, matches: this.matches });
+        return Object.freeze({ provider: this.provider, status: this.status, matches: this.matches,
+            ...(this.path && { path: this.path }) });
     }
 }
 
@@ -132,7 +137,8 @@ export class ConnectDiscovery {
         const link = checkedLink(options.profile.link);
         requireQuery(link.origin === options.origin, 'forbidden');
         this.#keys = providerKeys(options.providers, link.clientKey);
-        this.timeout = options.timeoutMs ?? 8000;
+        // Allow ICE, a short-lived relay grant and a second negotiation inside the existing scan cap.
+        this.timeout = options.timeoutMs ?? (options.network.requestRelay ? 20_000 : 8000);
         this.lifetime = options.lifetimeMs ?? 60_000;
         requireQuery(Number.isSafeInteger(this.timeout) && this.timeout > 0 && this.timeout <= 30_000 &&
             Number.isSafeInteger(this.lifetime) && this.lifetime > 0 && this.lifetime <= 120_000);
@@ -285,6 +291,7 @@ export class ConnectDiscovery {
             const { matches, versions } = await client.queryVersions(host.origin, round.queryId);
             requireQuery(current() && !signal.aborted, 'stale');
             round.versions.record(s.provider.id, versions, matches);
+            s.path = path;
             round.paths.set(s.provider.id, path ?? host.presence?.quality?.(s.provider.id) ?? 'unknown');
             clearTimeout(s.timer);
             s.status = 'ready';

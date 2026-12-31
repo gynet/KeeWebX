@@ -1,6 +1,6 @@
 import { betaDemo } from './demo-contract';
 export { betaDemo, betaOrigin } from './demo-contract';
-export const betaVersion = '0.1.0-beta.5';
+export const betaVersion = '0.1.0-beta.6';
 
 // An exact URL for the public preview. Only our disposable cross-origin
 // Firefox lab can build a second variant that uses manager storage.

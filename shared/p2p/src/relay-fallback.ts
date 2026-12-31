@@ -14,6 +14,8 @@ export class UnansweredRelay extends ChannelInterrupted {}
 
 interface Attempt {
     readonly pairing: boolean;
+    /** Interactive requests with an already pinned peer use the pairing ICE budget. */
+    readonly fastFallback?: boolean;
     current(): void;
     relaying?(): void;
     select(route: Route): void;
@@ -116,7 +118,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 // Only consult the local hint after matching. Long discovery,
                 // a network change or manual refresh can invalidate it.
                 const expedited = !attempt.pairing && recentRelay?.() === true;
-                const fastDirect = attempt.pairing || backupCatalog || expedited;
+                const fastDirect = attempt.pairing || attempt.fastFallback || backupCatalog || expedited;
                 const directWindow = expedited ? 1500 : fastDirect ? pairingDirectMs : directMs;
                 if (fastDirect && localAnswer) {
                     // The offerer cannot start its direct window until we send the answer.
