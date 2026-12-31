@@ -41,8 +41,21 @@ test('the package contains only the single-page demo and the exact-URL installer
     expect(script.match(/^\/\/ @match\s+.*$/gm)?.map(line => line.split(/\s+/).at(-1))).toEqual([betaDemo]);
     const grants = [...script.matchAll(/^\/\/ @grant\s+(\S+)/gm)].map(match => match[1]);
     expect(grants.filter(name => name !== 'GM_info')).toEqual([]);
-    expect(script).not.toMatch(/\.keewebx\.test|unsafeWindow|indexedDB|connect\.fill\.v2|GM\.(get|set|delete)Value/);
+    expect(script).not.toMatch(/\.keewebx\.test|unsafeWindow|indexedDB|connect\.(fill\.v2|lookup\.v1)|GM\.(get|set|delete)Value/);
+    expect(script).not.toMatch(/localStorage|sessionStorage|matchToken|queryId|privateKey|console\.|WebSocket|fetch\(/);
     expect(html + script).not.toMatch(/(?:login|connect)-beta\.keewebx\.app|__CONNECT_LAB_/);
+});
+
+test('nested frames, opener windows, insecure contexts and changed sites never acquire the demo bridge', async () => {
+    const script = await Bun.file(join(output, installer)).text();
+    for (const variant of ['frame', 'opener', 'insecure', 'port', 'origin', 'query']) {
+        const location = { href: variant === 'port' ? betaDemo.replace('.app/', '.app:8443/') :
+            variant === 'origin' ? betaDemo.replace('beta.', 'other.') : variant === 'query' ? betaDemo + '?site' : betaDemo };
+        const window = { isSecureContext: variant !== 'insecure', opener: variant === 'opener' ? {} : null };
+        Object.assign(window, { top: variant === 'frame' ? {} : window });
+        const document = { readyState: 'complete', getElementById() { throw Error('Unexpected bridge'); } };
+        runInNewContext(script, { document, window, location, GM_info: { injectInto: 'content' } });
+    }
 });
 
 test('the installer waits for the form and rechecks the exact URL before attaching', async () => {

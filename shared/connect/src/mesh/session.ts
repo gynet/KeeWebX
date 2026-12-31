@@ -30,7 +30,7 @@ export abstract class FillSession<T> {
     private timer?: ReturnType<typeof setTimeout>;
     private deadline = 0;
     private monotonicDeadline = 0;
-    private readonly started = Date.now();
+    private lastWallTime = Date.now();
     private resolve!: (result: T) => void;
     private reject!: (error: Error) => void;
 
@@ -48,7 +48,7 @@ export abstract class FillSession<T> {
                 const local = identity.publicKey;
                 check(pin(local) && pin(this.peerKey) && local !== this.peerKey, 'invalid pin');
                 check(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 120_000, 'invalid deadline');
-                this.deadline = this.started + timeoutMs;
+                this.deadline = this.lastWallTime + timeoutMs;
                 this.monotonicDeadline = performance.now() + timeoutMs;
                 this.guard();
                 signal?.addEventListener('abort', this.fail, { once: true });
@@ -83,12 +83,18 @@ export abstract class FillSession<T> {
     // A clean transport close by itself never authenticates a receipt.
     protected eof() { this.fail(); }
 
-    protected guard() {
-        // The wall clock accounts for sleep, the monotonic clock bounds clock adjustments.
+    protected sessionCurrent() {
+        // Account for sleep, reject a backward jump even within the original lifetime,
+        // and use the monotonic deadline if the wall clock stalls.
         const now = Date.now();
-        check(!this.signal.aborted && !this.endpoint.signal?.aborted && now >= this.started &&
-            now < this.deadline && performance.now() < this.monotonicDeadline &&
-            this.endpoint.current() === true, 'expired');
+        if (now < this.lastWallTime) return false;
+        this.lastWallTime = now;
+        return !this.signal.aborted && !this.endpoint.signal?.aborted &&
+            now < this.deadline && performance.now() < this.monotonicDeadline && this.endpoint.current() === true;
+    }
+
+    protected guard() {
+        check(this.sessionCurrent(), 'expired');
     }
 
     protected async send(operation: Operation, id: string, body?: string[], checkGrant?: () => void) {

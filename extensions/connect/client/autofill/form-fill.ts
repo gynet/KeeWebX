@@ -22,7 +22,7 @@ export function findLoginInput(): HTMLInputElement | undefined {
     return pass;
 }
 
-export function setInputText(input: HTMLInputElement, text: string) {
+export function setInputText(input: HTMLInputElement, text: string, includeEventData = true) {
     // Bypass per-element value setters so framework value trackers observe the input event.
     const nativeValueSetter = Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
@@ -34,7 +34,7 @@ export function setInputText(input: HTMLInputElement, text: string) {
         input.value = text;
     }
     input.dispatchEvent(
-        new InputEvent('input', { inputType: 'insertFromPaste', data: text, bubbles: true })
+        new InputEvent('input', { inputType: 'insertFromPaste', data: includeEventData ? text : null, bubbles: true })
     );
     input.dispatchEvent(new Event('change', { bubbles: true }));
 }

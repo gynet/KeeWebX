@@ -79,6 +79,21 @@ a device with exactly one matching entry. In that mode **Online** means a
 signed presence probe succeeded in the last 30 seconds. A refusal never switches
 devices or changes modes.
 
+## Preview limits
+
+The providing App allows ten searches per browser key in a rolling minute.
+Lookup and older direct fills share that limit. Presence checks and approval
+of an existing selection do not consume another search. The counter lives in
+one App window and resets on reload. A lookup covers at most 32 authorized
+vaults and 32 matches. Larger sets fail without returning a partial list.
+
+The demo and the content script each check the original form and document.
+Replacing an input or leaving the page cancels the request. The script has
+no pairing store or account directory. Only the final approved login travels
+over a temporary message port. The demo page and its origin must be trusted.
+The picker does not protect against malicious code running on that origin.
+Keep using disposable accounts. Never enter production credentials.
+
 ## If the request stops
 
 - **Missing a device?** Only refresh if a device is missing or the list is

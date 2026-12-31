@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { connect } from '@keewebx/p2p/session';
 import { withLookupClient, queryProtocol, type ConnectQueryClient, type LookupClientOptions }
@@ -22,8 +22,10 @@ async function fixture(member = false) {
     const provider = member ? await identity(await generateIdentity()) : owner;
     const { transport, endpoints } = wire();
     const frames: string[][] = [];
+    const vaultRef = nonce();
     const hooks = {
         before(_op: string) {},
+        approve() {},
         drop(_op: string) { return false; }
     };
     const open = transport.open;
@@ -57,10 +59,11 @@ async function fixture(member = false) {
         async find() {
             calls.find++;
             return [{
-                metadata: { title: 'Test', vaultRef: nonce(), entryRef: nonce(), versionRef: nonce(),
+                metadata: { title: 'Test', vaultRef, entryRef: nonce(), versionRef: nonce(),
                     username: sample.username, vaultName: 'Personal' },
                 async approve() {
                     calls.approve++;
+                    hooks.approve();
                     return state.approved ? {
                         current: () => state.revision,
                         read() { calls.read++; return sample; }
@@ -72,7 +75,7 @@ async function fixture(member = false) {
     const host: LookupProviderOptions = { identity: provider, network, transport, timeoutMs: 1000,
         link: await providerLink(link, provider.publicKey), adapter: new Adapter() };
     const run = () => Promise.allSettled([serveLookup(host), withLookupClient(client, fill)]);
-    return { client, host, calls, state, hooks, frames, endpoints, cancel, browser, run };
+    return { client, host, calls, state, hooks, frames, endpoints, cancel, browser, run, vaultRef };
 }
 
 test('a scoped provider signs the lookup capability and confirms both responses before release', async () => {
@@ -146,6 +149,60 @@ test('a revision change before dispatch or final confirmation suppresses deliver
         expect(frames.filter(f => f[1] === 'done')).toHaveLength(1);
         expect(calls.delivered).toEqual([]);
     }
+});
+
+for (const change of ['expiry', 'rollback']) {
+    test('clock ' + change + ' during approval blocks the read before the timer fires', async () => {
+        const { hooks, calls, run, frames } = await fixture();
+        const start = Date.now();
+        const clock = spyOn(Date, 'now').mockReturnValue(start);
+        try {
+            hooks.before = op => { if (op === 'matches') clock.mockReturnValue(start + 200); };
+            // Roll back within the original lifetime, without crossing the start time.
+            hooks.approve = () => clock.mockReturnValue(start + (change === 'expiry' ? 1000 : 100));
+            expect((await run()).map(r => r.status)).toEqual(['rejected', 'rejected']);
+            expect(calls).toEqual({ find: 1, approve: 1, read: 0, delivered: [] });
+            expect(frames.map(f => f[1])).not.toContain('result');
+        } finally { clock.mockRestore(); }
+    });
+}
+
+for (const stage of ['result', 'done']) {
+    test('a changed or superseded snapshot at buffered ' + stage + ' suppresses delivery', async () => {
+        for (const change of ['superseded', 'replacement']) {
+            const { client, host, hooks, calls, frames, vaultRef } = await fixture();
+            const queryId = nonce();
+            const version = { vaultRef, head: nonce(), ancestors: [], complete: true, superseded: false };
+            host.adapter.versions = async request => request.queryId === queryId ? [version] : [];
+            hooks.before = op => {
+                if (op !== stage || !calls.read) return;
+                if (change === 'superseded') version.superseded = true;
+                else version.head = nonce();
+            };
+            const results = await Promise.allSettled([serveLookup(host), withLookupClient(client, async session => {
+                const { matches } = await session.queryVersions(origin, queryId);
+                return session.requestFill(matches[0]);
+            })]);
+            expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+            expect(calls).toEqual({ find: 1, approve: 1, read: 1, delivered: [] });
+            expect(frames.filter(f => f[1] === 'result')).toHaveLength(stage === 'result' ? 0 : 1);
+            expect(frames.filter(f => f[1] === 'done')).toHaveLength(1);
+        }
+    });
+}
+
+test('only the chosen vault must retain its head through delivery', async () => {
+    const { client, host, hooks, calls, vaultRef } = await fixture();
+    const chosen = { vaultRef, head: nonce(), ancestors: [nonce()], complete: true, superseded: false };
+    const other = { ...chosen, vaultRef: nonce(), head: nonce() };
+    host.adapter.versions = async () => [other, chosen];
+    hooks.before = op => { if (op === 'result') other.superseded = true; };
+    const [outcome] = await Promise.all([withLookupClient(client, async session => {
+        const { matches } = await session.queryVersions(origin, nonce());
+        return session.requestFill(matches[0]);
+    }), serveLookup(host)]);
+    expect(outcome).toBe('filled');
+    expect(calls).toEqual({ find: 1, approve: 1, read: 1, delivered: [sample.password] });
 });
 
 test('a missing signed completion times out without delivering the pending result', async () => {

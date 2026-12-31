@@ -74,8 +74,11 @@ refreshes the device list without an owner-side button. A separate signed grant
 enables account suggestions in the local provider fixture. The browser cancels
 one search, selects an account with the keyboard, then gets approval, denial and
 approval on separate requests. The pasted invitation checks older fill-only access
-and a signed presence reply. Revoking access during review must leave
-the form empty and that navigation clears previously filled fields.
+and a signed presence reply. Revoking access, replacing a field or changing
+the URL during review must leave the form empty and dismiss approval.
+Replaying the request marker cannot start a search. The fixture checks that
+window messages and synthetic input events contain no login values, and
+navigation clears previously filled fields.
 Each request needs a new decision. The test checks the actual form fields, clears the demo
 and uses **Forget this browser** to verify that the pairing is gone. The [Beta build
 tests](../../scripts/connect-beta/build.test.ts) also check that the saved profile

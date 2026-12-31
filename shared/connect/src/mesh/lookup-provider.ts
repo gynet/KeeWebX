@@ -24,14 +24,15 @@ class LookupProvider extends FillSession<void> {
         super(endpoint, 'provider', purpose);
         this.provider = new ConnectQueryProvider({
             origin: adapter.origin, signal: AbortSignal.any([this.signal, adapter.signal]),
-            current: () => adapter.current(), allowsMetadata: () => adapter.allowsMetadata(),
+            // The approval can resume after sleep before the timeout callback runs.
+            current: () => this.sessionCurrent() && adapter.current(), allowsMetadata: () => adapter.allowsMetadata(),
             verify: () => adapter.verify(), find: (request, signal) => adapter.find(request, signal),
             versions: adapter.versions?.bind(adapter)
         });
     }
 
     protected override guard() {
-        super.guard();
+        // The same binding guards both transport operations and protected reads.
         requireQuery(this.provider.current());
     }
 

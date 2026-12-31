@@ -30,7 +30,7 @@ export function writeLogin(target: Targets, data: unknown, check: (user: string,
             // action, target, submitter or either field between writes.
             check(writes === 0 ? '' : user);
             writes++;
-        });
+        }, { includeEventData: false });
         check(user, result.password);
     } catch (error) {
         // Undo only our unchanged writes. Never clear a replacement

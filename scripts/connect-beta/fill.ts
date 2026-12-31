@@ -1,6 +1,7 @@
 import { requestDirectFill, type ClientNetwork, type ConnectProfile } from '../../shared/connect/src/mesh/client';
 import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
 import { LoginPicker, lookupStatus } from './picker';
+import { DemoTarget } from '../../extensions/connect/client/userscript/mesh/demo-target';
 import { betaOrigin, fillDeadline, onDemoPage, requestDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 
 const fill = document.getElementById('fill') as HTMLButtonElement;
@@ -41,7 +42,7 @@ const messages: Record<Outcome, string> = {
 };
 
 export class FillControl {
-    private clicked?: { at: number; key?: string };
+    private clicked?: { target: DemoTarget; key?: string };
     private readonly picker = new LoginPicker();
     private pending?: AbortController;
     private clearTimer?: ReturnType<typeof setTimeout>;
@@ -53,7 +54,15 @@ export class FillControl {
             if (event.isTrusted && event.target === fill && !fill.disabled && onDemoPage() &&
                 document.hasFocus() && !document.hidden && !this.pending) {
                 const key = switchDevice.hidden ? undefined : context.selected();
-                if (switchDevice.hidden || key) this.clicked = { at: performance.now(), key };
+                if (switchDevice.hidden || key) {
+                    try {
+                        const target = new DemoTarget(fill);
+                        this.clicked = { target, key };
+                        setTimeout(() => {
+                            if (this.clicked?.target === target) this.clicked = undefined;
+                        }, 2000);
+                    } catch { output.textContent = messages.form; }
+                }
             }
         }, { capture: true, signal });
         window.addEventListener('message', this.receive, { signal });
@@ -66,6 +75,7 @@ export class FillControl {
             if (event.isTrusted && !this.pending && onDemoPage()) this.resetFields();
         }, { signal });
         signal.addEventListener('abort', () => {
+            this.clicked = undefined;
             clearTimeout(this.clearTimer);
             this.pending?.abort();
             fill.disabled = true;
@@ -87,18 +97,26 @@ export class FillControl {
         const clicked = this.clicked;
         if (!event.isTrusted || event.source !== window || event.origin !== betaOrigin ||
             event.data !== requestDemo || event.ports.length !== 1 || !clicked ||
-            performance.now() - clicked.at > 2000 || this.pending || !onDemoPage()) return;
+            clicked.target.remaining() < fillDeadline - 2000 || this.pending || !onDemoPage()) return;
         this.clicked = undefined;
         const { channel, profile } = this.context;
-        if (clicked.key !== (switchDevice.hidden ? undefined : this.context.selected()) || refresh.disabled) return;
-        this.context.start();
+        const { target } = clicked;
         const port = event.ports[0];
+        const stillSelected = () => clicked.key ? !switchDevice.hidden && clicked.key === this.context.selected() : switchDevice.hidden;
+        const bound = () => {
+            try { target.check(); return stillSelected(); } catch { return false; }
+        };
+        if (refresh.disabled || !bound()) {
+            port.postMessage(null);
+            port.close();
+            if (!refresh.disabled) fill.disabled = false;
+            return;
+        }
+        this.context.start();
         const request = this.pending = new AbortController();
         const { signal } = request;
-        const left = Math.ceil(fillDeadline - (performance.now() - clicked.at));
-        const expires = Date.now() + left;
-        const current = () => !signal.aborted && onDemoPage() && performance.now() - clicked.at < fillDeadline &&
-            Date.now() < expires;
+        const left = target.remaining();
+        const current = () => !signal.aborted && bound();
         fill.disabled = clear.disabled = refresh.disabled = provider.disabled = legacy.disabled = true;
         cancel.hidden = false;
         output.textContent = clicked.key ? 'Waiting for approval' : 'Checking your devices…';
@@ -112,10 +130,10 @@ export class FillControl {
             port.close();
         }, { once: true });
         let sent = false;
-        port.onmessage = ({ data }) => {
+        port.onmessage = ({ data, ports, isTrusted }) => {
             // The userscript's own deadline starts at the click, before it posts this port.
-            if (sent && data === true) return this.complete(request, 'filled', clicked.key);
-            this.complete(request, performance.now() - clicked.at >= fillDeadline ? 'timeout' : 'form');
+            if (isTrusted && !ports.length && sent && data === true) return this.complete(request, 'filled', clicked.key);
+            this.complete(request, target.remaining() ? 'form' : 'timeout');
         };
         port.onmessageerror = () => this.complete(request, 'form');
         const deliver = (result: { username: string; password: string }) => {
@@ -123,7 +141,7 @@ export class FillControl {
             port.postMessage({ username: result.username, password: result.password });
             sent = true;
         };
-        const interrupted = () => this.complete(request, current() ? 'interrupted' : 'timeout');
+        const interrupted = () => this.complete(request, !target.remaining() ? 'timeout' : current() ? 'interrupted' : 'form');
         if (clicked.key) {
             void requestDirectFill(channel, profile, betaOrigin, signal, clicked.key)
                 .then(result => result ? deliver(result) : this.complete(request, 'denied')).catch(interrupted);

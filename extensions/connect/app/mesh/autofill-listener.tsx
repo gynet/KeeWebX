@@ -11,6 +11,7 @@ import { AppFillApproval } from './approval';
 import { KdbxFillSource } from './kdbx';
 import { serveKdbxLookup } from './kdbx-lookup';
 import { LookupInactive } from './lookup';
+import { allowVaultSearch } from './lookup-budget';
 import { guardedChannel, serveDirectories } from './directory';
 import { betaDemo, betaOrigin } from './beta';
 import { useAutofillHost, type Surface } from './autofill';
@@ -82,7 +83,7 @@ class AutofillService {
         if (request.peerKey !== link.clientKey || request.origin !== betaOrigin || link.origin !== betaOrigin ||
             signal.aborted || document.hidden || this.pending || getSessionAccess(model).state !== 'open') return null;
         const files = [...model.files].filter(file => file.active && !file.demo);
-        if (!files.length) return null;
+        if (!allowVaultSearch(request.peerKey, files.length)) return null;
         const matches = [];
         let allowed = false, ambiguous = false;
         for (const file of files) {

@@ -102,6 +102,18 @@ for (const stage of ['selection', 'approval']) {
     });
 }
 
+test('a superseded snapshot cannot become selectable again in the same query', async () => {
+    const { client, host, candidates, calls } = fixture();
+    const versions = candidates.map(({ metadata }) => ({
+        vaultRef: metadata.vaultRef, head: nonce(), ancestors: [], complete: true, superseded: true
+    }));
+    host.versions = async () => versions;
+    const { matches } = await client.queryVersions(origin, nonce());
+    versions[0].superseded = false;
+    await expect(client.requestFill(matches[0])).rejects.toThrow('stale');
+    expect(calls).toEqual({ find: 1, approve: [], read: 0, delivered: [] });
+});
+
 test('a different origin is rejected before the provider searches', async () => {
     const { client, server, calls } = fixture();
     await expect(client.query(other)).rejects.toThrow('forbidden');

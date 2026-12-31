@@ -1,5 +1,6 @@
 import type { MatchMetadata, QueryRequest, VaultVersion } from '@keewebx/connect-sdk/mesh/query';
 import { maxMatches, serveLookup, type LookupProviderOptions, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
+import { allowVaultSearch, maxLookupVaults } from './lookup-budget';
 
 type References = Pick<MatchMetadata, 'vaultRef' | 'entryRef' | 'versionRef'>;
 
@@ -39,7 +40,11 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
         try {
             lease = await host.lookup(admission, AbortSignal.any([stop.signal, cancel]));
         } catch { throw new LookupInactive(); }
-        if (cancel.aborted || !lease.files.length || !lease.current()) throw new LookupInactive();
+        if (cancel.aborted || !lease.files.length || lease.files.length > maxLookupVaults || !lease.current()) {
+            throw new LookupInactive();
+        }
+        const files = lease.files.slice();
+        const { clientKey } = lease.link;
         await serveLookup({
             network: host.network, transport: host.transport, identity: lease.identity, link: lease.link,
             adapter: {
@@ -47,22 +52,24 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
                 current: lease.current, allowsMetadata: lease.current, verify: lease.verify,
                 // A newer scoped search can have no eligible rows after a deletion or URL edit.
                 versions: lease.version && (async request => {
-                    if (lease.files.length > 32) throw Error('Too many lookup vaults');
                     const versions: VaultVersion[] = [];
-                    for (const file of lease.files) {
+                    for (const file of files) {
                         if (!lease.current()) throw Error('Inactive lookup');
                         versions.push(await lease.version!(file, request.queryId));
                     }
                     return versions;
                 }),
                 async find(request, signal) {
+                    // Only a verified query spends a slot. Opening the listener and
+                    // revalidating a selected row do not start another vault search.
+                    if (!allowVaultSearch(clientKey, files.length)) throw Error('Lookup unavailable');
                     const matches: QueryCandidate[] = [];
-                    for (const file of lease.files) {
+                    for (const file of files) {
                         signal.throwIfAborted();
                         if (!lease.current()) throw Error('Inactive lookup');
                         const remaining = maxMatches - matches.length;
                         const rows = await find(file, request, signal, {
-                            clientKey: lease.link.clientKey, current: lease.current, remaining,
+                            clientKey, current: lease.current, remaining,
                             references: lease.references?.bind(lease, file, request.queryId)
                         });
                         if (rows.length > remaining) throw Error('Too many matches');

@@ -35,15 +35,16 @@ export function assertTargets(target: Targets): void {
         throw new Error('The login page or form changed. Select an account again.');
     }
 }
-export function fill(target: Targets, values: Record<string, string>, assertLive: () => void = () => {}): void {
+export function fill(target: Targets, values: Record<string, string>, assertLive: () => void = () => {},
+    { includeEventData = true } = {}): void {
     if (target.user && typeof values.user !== 'string') throw new Error('KeeWebX did not return a username.');
     if (target.password && typeof values.password !== 'string') throw new Error('KeeWebX did not return a password.');
     assertLive(); assertTargets(target);
-    if (target.user && typeof values.user === 'string') setInputText(target.user, values.user);
+    if (target.user && typeof values.user === 'string') setInputText(target.user, values.user, includeEventData);
     // Input/change handlers can synchronously navigate or replace the form.
     // Check the destination and operation again after those handlers return.
     assertLive(); assertTargets(target);
     if (target.password) {
-        setInputText(target.password, values.password);
+        setInputText(target.password, values.password, includeEventData);
     }
 }

@@ -1,6 +1,6 @@
 import { betaDemo } from './demo-contract';
 export { betaDemo, betaOrigin } from './demo-contract';
-export const betaVersion = '0.1.0-beta.4';
+export const betaVersion = '0.1.0-beta.5';
 
 // An exact URL for the public preview. Only our disposable cross-origin
 // Firefox lab can build a second variant that uses manager storage.
@@ -15,7 +15,7 @@ export async function buildInstaller(site?: string, client?: string): Promise<st
     });
     if (!result.success || result.outputs.length !== 1) throw Error('Cannot build the restricted installer');
     const script = await result.outputs[0].text();
-    if (/demo-only-123|generateIdentity|requestMeshFill|sign\.detached|indexedDB|connect\.fill\.v2|openDemoVault|KdbxFillSource|unsafeWindow/.test(script)) {
+    if (/demo-only-123|generateIdentity|requestMeshFill|sign\.detached|indexedDB|connect\.(fill\.v2|lookup\.v1)|openDemoVault|KdbxFillSource|unsafeWindow/.test(script)) {
         throw Error('Unexpected privileged code in the installer');
     }
     return `// ==UserScript==

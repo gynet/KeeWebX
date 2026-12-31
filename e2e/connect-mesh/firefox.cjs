@@ -578,6 +578,21 @@ async function main() {
             }
             await driver.executeScript("document.querySelector('#fill').click()");
             await expectStatus('output', paired);
+            // Keep only counts and a boolean. No login or message payload goes back to the driver.
+            await driver.executeScript(`
+                window.safety = { clicks: 0, writes: 0, clean: true };
+                window.addEventListener('message', event => {
+                    if (event.source !== window) return;
+                    const marker = event.data === 'keewebx/connect/demo/request/1' &&
+                        event.origin === location.origin && event.ports.length === 1;
+                    window.safety.clean &&= marker;
+                    if (marker) window.safety.clicks++;
+                });
+                document.querySelector('form').addEventListener('input', event => {
+                    window.safety.clean &&= event.data === null;
+                    window.safety.writes++;
+                });
+            `);
             async function choose(cancel = false) {
                 await click('fill');
                 if (!lookup) return;
@@ -594,7 +609,23 @@ async function main() {
                     assert(await driver.executeScript(empty));
                 } else await driver.actions().sendKeys(Key.ENTER).perform();
             }
-            if (remember) await choose(true);
+            if (remember) {
+                await choose(true);
+                assert(await driver.executeScript('return safety.clicks === 1 && safety.clean && !safety.writes'));
+                // Replaying the public marker without a fresh trusted click must not start discovery.
+                assert(await driver.executeAsyncScript(`
+                    const done = arguments[0], ports = new MessageChannel();
+                    let replied = false;
+                    ports.port1.onmessage = () => { replied = true; };
+                    window.postMessage('keewebx/connect/demo/request/1', location.origin, [ports.port2]);
+                    setTimeout(() => {
+                        ports.port1.close();
+                        done(!replied && !document.getElementById('fill').disabled && safety.clicks === 2);
+                    }, 200);
+                `));
+                await expectStatus('output', 'Request cancelled.');
+            }
+            let writes = 0;
             const choices = remember ? ['allow', 'deny', 'allow'] : mode === 'Owner QR' ? ['allow', 'revoke'] : ['allow'];
             for (const choice of choices) {
                 assert(await driver.executeScript(empty));
@@ -614,6 +645,8 @@ async function main() {
                 await switchTo(join);
                 if (choice === 'allow') {
                     await expectStatus('output', 'Filled. Review the test login.');
+                    writes += 2;
+                    assert(await driver.executeScript('return safety.clean && safety.writes === arguments[0]', writes));
                     assert(!(await (await find('#fill')).isEnabled()), 'Clear the filled credentials before another request');
                     assert(await driver.executeScript(`return document.querySelector('#password').value==='demo-only-123'
                         && document.querySelector('#username').value==='demo@example.test' && typeof window.GM==='undefined'`));
@@ -640,7 +673,39 @@ async function main() {
                     assert(await (await find('#fill')).isEnabled(), 'Denial must allow a fresh request');
                 }
                 assert(await driver.executeScript(empty));
+                assert(await driver.executeScript('return safety.clean && safety.writes === arguments[0]', writes));
                 await checkPairing();
+            }
+            if (remember) {
+                for (const change of ['replace', 'navigate']) {
+                    await choose();
+                    await expectStatus('output', 'Waiting for approval');
+                    await switchTo(app);
+                    await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
+                    await switchTo(join);
+                    if (change === 'replace') {
+                        await driver.executeScript(`
+                            const field = document.getElementById('password');
+                            field.replaceWith(field.cloneNode());
+                        `);
+                        await driver.wait(until.elementIsEnabled(await find('#fill')), 6000);
+                    } else {
+                        await driver.executeScript("location.hash = 'other-document'");
+                        await expectStatus('output', 'Session ended');
+                    }
+                    await switchTo(app);
+                    await driver.wait(until.elementIsNotVisible(await find('#approval')), 12000);
+                    await switchTo(join);
+                    assert(await driver.executeScript(empty));
+                    assert(await driver.executeScript('return safety.clean && safety.writes === arguments[0]', writes));
+                    if (change === 'navigate') {
+                        await driver.get(demo);
+                        await driver.navigate().refresh();
+                        await expectStatus('output', paired);
+                        await checkPairing();
+                    }
+                }
+                console.log('PASS Firefox: replay, field replacement, changed URL and message isolation');
             }
             if (mode === 'paste') await driver.get(demo);
             else {
