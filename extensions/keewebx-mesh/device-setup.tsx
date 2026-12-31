@@ -5,7 +5,7 @@ import { InvitationImage } from './invitation-image';
 import { PairingConnection, type PairingPhase } from './pairing-connection';
 import { PairingMethods } from './pairing-methods';
 import { OwnerChoice } from './ownership-ui';
-import { applicantVersion, maxDeviceInvitationBytes, parseDeviceInvitation } from './member-invitation';
+import { applicantVersion, memberApplicantVersion, maxDeviceInvitationBytes, parseDeviceInvitation } from './member-invitation';
 import { invitationFileAccept } from 'app/database-file-accept';
 import { readCamera } from '@keewebx/p2p/camera';
 import { connectionLog } from './connection-log';
@@ -40,7 +40,10 @@ function pairingError(reason?: PairingFailure, mode: ReturnType<typeof pairingMo
 function inviteError(error: unknown) {
     const reason = error instanceof Error ? error.message : '';
     if (reason === 'camera') return t('Camera unavailable. Allow camera access, show your QR code or choose a file.');
-    if (reason === 'owner-only') return t('Only the network owner can scan a join request. Scan the owner’s invitation instead.');
+    if (reason === 'owner-only') return t('Ask the network owner to scan this code.');
+    if (reason === 'member-only') return t('Ask a network member to scan this code.');
+    if (reason === 'member-request') return t('On the new device, choose “Show to a member instead” and scan the new code.');
+    if (reason === 'owner-request') return t('On the new device, choose “Show to the owner instead” and scan the new code.');
     if (reason === 'qr') return t('No QR code found. Center the code, move closer and keep all four corners in the photo.');
     if (reason === 'size') return t('Choose a photo smaller than 18 MB or use the invitation file.');
     if (reason === 'expired') return pairingError(reason);
@@ -67,7 +70,9 @@ function Comparison({ code, needsApproval, bothConfirm, accepted, onConfirm }: {
         {needsApproval && <small class="muted">{t('The network owner must approve this request within 24 hours.')}</small>}
         {onConfirm && (accepted ? <p role="status">{bothConfirm ? t('Waiting for the other device to confirm…') :
             needsApproval ? t('Submitting request…') : t('Adding device…')}</p> :
-            <button type="button" class="pill pill--primary" onClick={onConfirm}>{t('Codes match. Connect')}</button>)}
+            <button type="button" class="pill pill--primary" onClick={onConfirm}>
+                {needsApproval ? t('Codes match. Request approval') : t('Codes match. Connect')}
+            </button>)}
     </div>;
 }
 
@@ -173,12 +178,12 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
         if (liveCamera) void start('camera');
         else (touch ? camera : picker).current?.click();
     }
-    async function start(source?: File | 'camera' | { text: string }) {
-        const showJoinCode = !canInvite && !source;
-        if (creating || (source && member) || (showJoinCode && !joining)) return;
+    async function start(source?: File | 'camera' | { text: string }, target: 'owner' | 'member' = 'owner') {
+        const showJoinCode = !canInvite && !source ? target : undefined;
+        if (creating || (showJoinCode && !joining)) return;
         cancel();
         onStart();
-        setReverse(showJoinCode);
+        setReverse(!!showJoinCode);
         setBusy(true); setError('');
         const attempt = generation.current;
         const current = () => attempt === generation.current;
@@ -188,7 +193,7 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
             setError(pairingError(reason, pairingMode(sync.config.network)));
         };
         let text: string | undefined;
-        let request = member;
+        let request = member || showJoinCode === 'member';
         if (source) {
             try {
                 if (source === 'camera') {
@@ -209,11 +214,14 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
                 }
                 if (!current()) return;
                 const invitation = parseDeviceInvitation(text);
+                if (canInvite && invitation.role === 'browser') return failed('different-network');
+                if (member && invitation.role === 'headless') throw Error('owner-only');
+                if (member && invitation.version !== memberApplicantVersion) throw Error('member-request');
                 if (!owner && invitation.role === 'headless') return failed('create-first');
                 if (!owner && invitation.version === applicantVersion) throw Error('owner-only');
-                if (owner && invitation.role === 'browser') return failed('different-network');
-                setReverse(invitation.version === applicantVersion);
-                request = invitation.version === 'kwxm1';
+                if (!member && invitation.version === memberApplicantVersion) throw Error(owner ? 'owner-request' : 'member-only');
+                setReverse(invitation.role === 'applicant');
+                request = member || invitation.version === 'kwxm1';
                 setScanning(false);
                 setReading(false);
             } catch (error) {
@@ -284,8 +292,13 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
             } : undefined} />;
         if (invite) return <>
             <InvitationImage text={invite} alt={t('Private invitation code')} />
-            <p>{reverse ? t('On the network owner’s device, open Mesh and choose Scan QR code. This request expires in 10 minutes.') :
-                t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.')}</p>
+            <p>{!reverse ? t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.') :
+                needsApproval ? t('Ask a member to scan this code in Mesh within 10 minutes. The network owner must approve your request.') :
+                t('On the network owner’s device, open Mesh and choose Scan QR code. This request expires in 10 minutes.')}</p>
+            {reverse && phase === 'discovery' && <button type="button" class="link"
+                onClick={() => void start(undefined, needsApproval ? 'owner' : 'member')}>
+                {needsApproval ? t('Show to the owner instead') : t('Show to a member instead')}
+            </button>}
             <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
             <details>
                 <summary>{t('Private invitation code')}</summary>
@@ -306,7 +319,7 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
         </div>}
         {connecting && <PairingConnection network={sync.config.network} phase={busy ? phase : undefined}
             onSettings={onSettings} />}
-        {busy && !member && connecting && phase === 'discovery' && (scanning || (invite && liveCamera)) &&
+        {busy && connecting && phase === 'discovery' && (scanning || (invite && liveCamera)) &&
             <button type="button" class="link" onClick={() => {
                 if (!canInvite) setJoining(true);
                 if (scanning) void start();
@@ -328,25 +341,19 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
                     </button>
                 </div>
             </>}
-            {member ? <div class="device-sync__choices">
-                <button type="button" class="pill pill--primary" onClick={() => void start()}>
-                    <Icon name="qrcode" size={24} />
-                    <strong>{t('Invite device')}</strong>
-                    <small>{t('Show QR code')}</small>
-                </button>
-            </div> : (owner || joining) && <>
-                {!owner && <div class="device-sync__actions">
+            {(canInvite || joining) && <>
+                {!canInvite && <div class="device-sync__actions">
                     <strong>{t('Join existing network')}</strong>
                     <button type="button" class="link" onClick={() => {
                         cancel(); setError(''); setJoining(false);
                     }}>{t('Cancel')}</button>
                 </div>}
                 <PairingMethods show={() => void start()} scan={scanCode} disabled={creating}
-                    showTitle={owner ? t('Invite device') : undefined}
-                    scanTitle={owner ? t('Add device') : undefined}
+                    showTitle={canInvite ? t('Invite device') : undefined}
+                    scanTitle={owner ? t('Add device') : member ? t('Join request') : undefined}
                     scanLabel={t(liveCamera ? 'Scan QR code' : touch ? 'Take a QR photo' : 'Open invitation')} />
             </>}
-            {!member && <div class="device-sync__options">
+            <div class="device-sync__options">
                 {owner && <button type="button" class="link" onClick={scanCode}>
                     <Icon name="camera" size={18} />{t('Add Headless')}
                 </button>}
@@ -355,8 +362,8 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
                 </button>
                 <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={e => selected(e.currentTarget)} />
                 <input ref={picker} type="file" hidden accept={invitationFileAccept(navigator)} onChange={e => selected(e.currentTarget)} />
-            </div>}
-            {!member && (owner || joining) && <details>
+            </div>
+            {(canInvite || joining) && <details>
                 <summary>{t('Enter code manually')}</summary>
                 <textarea class="input" ref={manual} aria-label={t('Private invitation code')}
                     maxLength={maxDeviceInvitationBytes} autoComplete="off" autoCapitalize="off" spellcheck={false} />
@@ -373,7 +380,7 @@ export function DeviceSetup({ model, role, joining, setJoining, onCreate, onAdde
                 </>}
             </small>
         </>}
-        {!member && liveCamera &&
+        {liveCamera &&
             <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />}
         {busy && activeStep()}
         {error && <p role="alert">{error}</p>}

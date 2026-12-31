@@ -123,6 +123,9 @@ export interface PairEvents {
     /** Optional application digest on the signed join. Scanner sends, issuer receives.
      * Never interpreted as a device membership or persisted on Pair. */
     joinContext?: string | ((digest: string) => void);
+    /** A member can name the destination of an approval request on the signed
+     * channel. This does not bind either peer to the network or set Pair fields. */
+    requestTarget?: Required<PairMembership> | ((target: Required<PairMembership>) => void);
     /** Persist the local pairing. The peer may still fail to save or acknowledge it. */
     paired(pair: Pair, kind?: 'headless', name?: string): Promise<void>;
     /** Called only after local persistence and a verified receipt from the peer. */
@@ -133,6 +136,12 @@ export interface PairEvents {
     /** Only a failed direct attempt reports a relay switch. Ordinary discovery retries omit the reason. */
     retrying?(reason?: 'relay'): void;
     failed(reason?: PairFailure): void;
+}
+
+function requestDestination(networkId: string, ownerKey: string) {
+    check(isDigest(networkId) && typeof ownerKey === 'string' && /^04[0-9a-f]{128}$/.test(ownerKey),
+        'invalid request destination');
+    return { networkId, ownerKey };
 }
 
 export async function pair(transport: PairTransport, me: Identity, scope: string, network: Network,
@@ -159,6 +168,17 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     if (joinContext !== undefined) {
         check(!membership && !role && scope !== 'device' &&
             (issuing ? typeof joinContext === 'function' : isDigest(joinContext)), 'invalid join context');
+    }
+    const { requestTarget } = events;
+    let destination: Required<PairMembership> | undefined;
+    if (requestTarget !== undefined) {
+        check(!membership && !role && scope !== 'device' && joinContext === undefined &&
+            (issuing ? typeof requestTarget === 'function' : !!requestTarget && typeof requestTarget === 'object'),
+            'invalid request target');
+        if (typeof requestTarget !== 'function') {
+            destination = requestDestination(requestTarget.networkId, requestTarget.ownerKey);
+            check(destination.ownerKey !== me.publicKey, 'owner cannot relay a request');
+        }
     }
     let networkId = invited.networkId;
     function current() {
@@ -382,6 +402,9 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                 } else if (typeof joinContext === 'function') {
                     check(fields.length === 3 && isDigest(fields[2]), 'missing join context');
                     joinContext(fields[2]);
+                } else if (typeof requestTarget === 'function') {
+                    check(fields.length === 4 && fields[3] !== key && fields[3] !== me.publicKey, 'invalid request target');
+                    requestTarget(requestDestination(fields[2], fields[3]));
                 } else check(fields.length === 2 || identified, 'pair');
                 if (identified) kind = 'headless';
                 remote = fields[1];
@@ -404,6 +427,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                             check(networkId, 'missing device network');
                             join.push(networkId);
                         } else if (typeof joinContext === 'string') join.push(joinContext);
+                        else if (destination) join.push(destination.networkId, destination.ownerKey);
                         await session.send(join);
                         if (finished) return;
                     } catch { return fail('interrupted'); }

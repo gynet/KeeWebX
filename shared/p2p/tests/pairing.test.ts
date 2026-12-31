@@ -42,6 +42,31 @@ test('an application join context must match its direction and cannot be used fo
     expect(endpoints).toHaveLength(0);
 });
 
+test('request destinations cannot be used to admit a device or change the join context', async () => {
+    const { transport, endpoints } = link();
+    const [key, owner] = await Promise.all([me(), me()]);
+    const events: PairEvents = {
+        current: () => true, invite() {}, failed() {}, complete() {}, compare() {}, async paired() {}
+    };
+    const target = { networkId: nonce(), ownerKey: owner.publicKey };
+    const receive = () => {};
+    const raw = JSON.stringify(['kwx2', Date.now() + 60000, nonce(), nonce()]);
+    const scan = (options: Partial<PairEvents>) =>
+        pair(transport, key, 'request', network, raw, { ...events, requestTarget: target, ...options });
+    for (const invalid of [receive, { ...target, networkId: '' }, { ...target, ownerKey: nonce() },
+        { ...target, ownerKey: key.publicKey }]) {
+        await expect(scan({ requestTarget: invalid })).rejects.toThrow();
+    }
+    await expect(scan({ joinContext: nonce() })).rejects.toThrow();
+    await expect(scan({ role: 'browser' })).rejects.toThrow();
+    await expect(pair(transport, key, 'request', network, undefined, { ...events, requestTarget: target })).rejects.toThrow();
+    await expect(pair(transport, key, 'device', network, raw, { ...events, requestTarget: target })).rejects.toThrow();
+    await expect(pair(transport, key, 'device', network, undefined, {
+        ...events, membership: {}, requestTarget: receive
+    })).rejects.toThrow();
+    expect(endpoints).toHaveLength(0);
+});
+
 test('an issued invitation has a ten-minute lifetime', async () => {
     const { transport } = link();
     const identity = await me();

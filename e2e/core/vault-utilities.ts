@@ -53,11 +53,12 @@ export async function expectMemberInvite(page: Page) {
     await expect(invite).toBeEnabled();
     await expect(setup.getByText('The network owner must approve new devices. You can invite another browser.',
         { exact: true })).toBeVisible();
+    await expect(setup.getByRole('button', { name: /^Join request / })).toBeEnabled();
+    await expect(setup.getByRole('button', { name: 'Choose QR photo or file' })).toBeEnabled();
     await expect(page.getByRole('button', {
-        name: /^(Add device|Create network|Join existing network|Add Headless|Choose QR photo or file)/,
+        name: /^(Add device|Create network|Join existing network|Add Headless)/,
         includeHidden: true
     })).toHaveCount(0);
-    await expect(setup.locator('input[type=file]')).toHaveCount(0);
 }
 
 async function ensureExpanded(toggle: Locator) {

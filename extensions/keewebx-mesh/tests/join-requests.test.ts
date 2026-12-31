@@ -216,9 +216,9 @@ test('an applicant cannot start another setup before canceling, dismissing a ref
     expect(root.textContent).toBe('');
 });
 
-function showSetup(role: 'owner' | 'member' | 'detached') {
+function showSetup(role: 'owner' | 'member' | 'detached', joining = false) {
     return act(() => render(h(DeviceSetup, {
-        role, model: {} as AppModel, onStart() {}, onAdded: added, onCreate: create, onSettings: settings
+        role, joining, setJoining() {}, model: {} as AppModel, onStart() {}, onAdded: added, onCreate: create, onSettings: settings
     }), root));
 }
 function memberCode() {
@@ -298,9 +298,10 @@ test('a custom grant takes precedence and the UI never requests a hosted relay',
 
 test('members can only invite another browser and confirming the code cannot add a device', async () => {
     await showSetup('member');
-    expect(buttons()).toEqual(['Connection settings', 'Invite deviceShow QR code']);
+    expect(buttons()).toEqual(['Connection settings', 'Invite deviceShow QR code', 'Join requestOpen invitation',
+        'Choose QR photo or file', 'Use invitation']);
     expect(root.textContent).toContain('The network owner must approve new devices.');
-    expect(root.getElementsByTagName('input')).toHaveLength(0);
+    expect(root.getElementsByTagName('input')).toHaveLength(2);
     await click('Invite device');
     expect(setup.mock.calls[0][0]).toBeUndefined();
     await act(() => events.invite(memberCode()));
@@ -310,7 +311,7 @@ test('members can only invite another browser and confirming the code cannot add
     expect(reveal).toHaveBeenCalledWith({ block: 'nearest', behavior: 'instant' });
     expect(root.textContent).toContain('12345 67890');
     expect(root.textContent).toContain('within 24 hours');
-    await click('Codes match. Connect');
+    await click('Codes match. Request approval');
     expect(accept).toHaveBeenCalledTimes(1);
     expect(root.textContent).toContain('Submitting request…');
     expect(reveal).toHaveBeenCalledTimes(1);
@@ -319,6 +320,71 @@ test('members can only invite another browser and confirming the code cannot add
     await act(() => events.paired(inviter));
     expect(added).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+});
+
+function joinCode(version: 'kwxj1' | 'kwxjm1') {
+    return JSON.stringify([version, JSON.stringify(['kwx2', Date.now() + 60_000, nonce(), nonce()])]);
+}
+
+test('changing who scans a Join QR retires the old request and stops once negotiation starts', async () => {
+    await showSetup('detached', true);
+    await click('Show QR code');
+    expect(events.showJoinCode).toBe('owner');
+    const prior = events;
+    await act(() => prior.invite(joinCode('kwxj1')));
+    await click('Show to a member instead');
+    expect(prior.current()).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(events.showJoinCode).toBe('member');
+    await act(() => events.invite(joinCode('kwxjm1')));
+    await act(() => prior.compare('1234567890'));
+    expect(root.textContent).not.toContain('12345');
+    expect(root.textContent).toContain('Ask a member to scan');
+    await click('Show to the owner instead');
+    expect(events.showJoinCode).toBe('owner');
+    expect(stop).toHaveBeenCalledTimes(2);
+    await act(() => events.invite(joinCode('kwxj1')));
+    await act(() => events.negotiating?.());
+    expect(buttons()).not.toContain('Show to a member instead');
+    expect(added).not.toHaveBeenCalled();
+});
+
+test('a member scans only a request QR and cannot report the applicant as added', async () => {
+    await showSetup('member');
+    const code = joinCode('kwxjm1');
+    const manual = root.getElementsByTagName('textarea')[0];
+    manual.value = code;
+    await click('Use invitation');
+    expect(setup.mock.calls[0][0]).toBe(code);
+    expect(events.showJoinCode).toBeUndefined();
+    await act(() => events.compare('1234567890'));
+    expect(root.textContent).toContain('confirm on both devices');
+    expect(root.textContent).toContain('within 24 hours');
+    await click('Codes match. Request approval');
+    expect(accept).toHaveBeenCalledTimes(1);
+    await act(() => events.paired(inviter));
+    expect(added).not.toHaveBeenCalled();
+});
+
+test('a mismatched QR role never starts discovery', async () => {
+    await showSetup('member');
+    for (const code of [joinCode('kwxj1'), memberCode(), JSON.parse(memberCode())[4]]) {
+        root.getElementsByTagName('textarea')[0].value = code;
+        await click('Use invitation');
+    }
+    root.getElementsByTagName('textarea')[0].value =
+        JSON.stringify(['kwx3', Date.now() + 60_000, nonce(), nonce(), 'headless', null]);
+    await click('Use invitation');
+    expect(root.textContent).toContain('Ask the network owner to scan');
+    await showSetup('owner');
+    root.getElementsByTagName('textarea')[0].value = joinCode('kwxjm1');
+    await click('Use invitation');
+    expect(root.textContent).toContain('Show to the owner instead');
+    await showSetup('detached', true);
+    root.getElementsByTagName('textarea')[0].value = joinCode('kwxjm1');
+    await click('Use invitation');
+    expect(root.textContent).toContain('Ask a network member to scan');
+    expect(setup).not.toHaveBeenCalled();
 });
 
 test('a detached browser accepts a member invitation file without reporting membership', async () => {

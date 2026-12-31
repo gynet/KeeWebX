@@ -23,7 +23,7 @@ function hide(hidden: boolean) {
 }
 
 function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost> &
-        { network?: Network; showJoinCode?: boolean }) {
+        { network?: Network; showJoinCode?: 'member' | 'owner' }) {
     const devices = { find: mock(async () => undefined), commit: mock(async (device: Device) => device) };
     const installed = mock(() => {});
     const events = {
@@ -48,19 +48,40 @@ function browser(transport: PairTransport, identity: Identity, options: Partial<
     return { ...attempt, ...events, saveRequest, expectNoDevice, installed, devices };
 }
 
-async function reversePair() {
+function expectStagedRequest(member: ReturnType<typeof browser>, joining: ReturnType<typeof browser>,
+    expected: Omit<JoinRequest, 'secret'>, text: string) {
+    for (const side of [member, joining]) {
+        expect(side.saveRequest).toHaveBeenCalledTimes(1);
+        expect(side.requested).toHaveBeenCalledTimes(1);
+        expect(side.failed).not.toHaveBeenCalled();
+        side.expectNoDevice();
+    }
+    const [request, current] = member.saveRequest.mock.calls[0];
+    expect(current()).toBe(false);
+    expect(request).toEqual(joining.saveRequest.mock.calls[0][0]);
+    expect(request).toEqual({ ...expected, secret: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(text).not.toContain(request.secret);
+}
+
+async function reverseInvitation(showJoinCode: 'member' | 'owner') {
     const wire = link();
     const transport: PairTransport = {
         open: (...args) => ({ ...wire.transport.open(...args), deviceNames: true })
     };
     const [owner, applicant] = await Promise.all([me(), me()]);
     const membership = { networkId: nonce(), ownerKey: owner.publicKey };
-    const joining = browser(transport, applicant, { name: 'Laptop', showJoinCode: true });
-    const inviting = browser(transport, owner, { name: 'Phone', membership });
+    const joining = browser(transport, applicant, { name: 'Laptop', showJoinCode });
     const qr = await joining.start();
     const text = joining.invite.mock.calls[0][0];
+    return { wire, transport, qr, joining, membership, owner, applicant, text };
+}
+
+async function reversePair() {
+    const invitation = await reverseInvitation('owner');
+    const { transport, owner, membership, text } = invitation;
+    const inviting = browser(transport, owner, { name: 'Phone', membership });
     const scanner = await inviting.start(text);
-    return { wire, qr, scanner, joining, inviting, membership, owner, applicant, text };
+    return { ...invitation, scanner, inviting };
 }
 
 test('the owner can scan a joining browser without reversing network ownership', async () => {
@@ -110,11 +131,95 @@ test('only an owner can scan a Join QR, only a detached device can display one',
     const { transport, endpoints } = link();
     await expect(browser(transport, applicant, {}).start(text)).rejects.toThrow();
     await expect(browser(transport, applicant, { membership }).start(text)).rejects.toThrow();
-    await expect(browser(transport, owner, { membership, showJoinCode: true }).start()).rejects.toThrow();
+    await expect(browser(transport, owner, { membership, showJoinCode: 'owner' }).start()).rejects.toThrow();
+    await expect(browser(transport, applicant, { membership, memberInvite: true }).start(text)).rejects.toThrow();
     const raw = JSON.parse(text)[1];
     expect(() => parseDeviceInvitation(JSON.stringify(['kwxj1', raw, nonce()]))).toThrow();
     expect(() => parseDeviceInvitation(JSON.stringify(['kwxj1', text]))).toThrow();
     expect(endpoints).toHaveLength(0);
+});
+
+test('a member scanning the applicant QR can only stage the same request after both confirmations', async () => {
+    const { wire, transport, qr, joining, membership, applicant, text } = await reverseInvitation('member');
+    const inviter = await me();
+    const member = browser(transport, inviter, { memberInvite: true, membership, name: 'Phone' });
+    try {
+        const parsed = parseDeviceInvitation(text);
+        expect(parsed).toMatchObject({ role: 'applicant', version: 'kwxjm1' });
+        const scanner = await member.start(text);
+        await wire.handshake();
+        expect(joining.compare.mock.calls[0][0]).toBe(member.compare.mock.calls[0][0]);
+        await scanner.accept!();
+        await wire.drain();
+        for (const side of [member, joining]) {
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+        await qr.accept!();
+        while (wire.queue.length && !joining.saveRequest.mock.calls.length) await wire.step();
+        for (const side of [member, joining]) expect(side.requested).not.toHaveBeenCalled();
+        await wire.drain();
+        wire.endpoints.at(-1)!.events.closed();
+        expectStagedRequest(member, joining, {
+            ...membership, inviterKey: inviter.publicKey, applicantKey: applicant.publicKey, applicantName: 'Laptop',
+            expiresAt: parsed.expiry + requestLifetime
+        }, text);
+    } finally { member.cancel(); joining.cancel(); }
+});
+
+test('a cancelled member scan cannot submit a request on late confirmation', async () => {
+    const { wire, transport, qr, joining, membership, text } = await reverseInvitation('member');
+    const member = browser(transport, await me(), { memberInvite: true, membership });
+    try {
+        const scanner = await member.start(text);
+        await wire.handshake();
+        await qr.accept!();
+        const approval = wire.step();
+        await Bun.sleep(5);
+        scanner.stop();
+        await scanner.accept!();
+        await approval;
+        for (const side of [member, joining]) {
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            expect(side.requested).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+    } finally { member.cancel(); joining.cancel(); }
+});
+
+test('a request QR requires a detached issuer and a non-owner member scanner', async () => {
+    const { wire, transport, joining, membership, owner, text } = await reverseInvitation('member');
+    const member = await me();
+    const initial = wire.endpoints.length;
+    try {
+        for (const [identity, options, code] of [
+            [owner, { membership }, text],
+            [owner, { membership, memberInvite: true }, text],
+            [member, {}, text],
+            [member, { memberInvite: true }, text],
+            [member, { membership, showJoinCode: 'member' }, undefined]
+        ] as const) {
+            const side = browser(transport, identity, options);
+            await expect(side.start(code)).rejects.toThrow();
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+        expect(wire.endpoints).toHaveLength(initial);
+    } finally { joining.cancel(); }
+});
+
+test('changing the request QR wrapper cannot promote it to direct owner enrollment', async () => {
+    const { wire, transport, joining, membership, owner, text } = await reverseInvitation('member');
+    const inviting = browser(transport, owner, { membership });
+    try {
+        await inviting.start(text.replace('kwxjm1', 'kwxj1'));
+        await expect(wire.handshake()).rejects.toThrow('signature');
+        for (const side of [inviting, joining]) {
+            expect(side.compare).not.toHaveBeenCalled();
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            side.expectNoDevice();
+        }
+    } finally { inviting.cancel(); joining.cancel(); }
 });
 
 function pairingEvents() {
@@ -200,20 +305,10 @@ test('member and applicant stage the same request and report it only after mutua
         expect(joining.requested).not.toHaveBeenCalled();
         await wire.drain();
         wire.endpoints.at(-1)!.events.closed();
-        for (const side of [member, joining]) {
-            expect(side.saveRequest).toHaveBeenCalledTimes(1);
-            expect(side.requested).toHaveBeenCalledTimes(1);
-            expect(side.failed).not.toHaveBeenCalled();
-            side.expectNoDevice();
-        }
-        const [request, current] = member.saveRequest.mock.calls[0];
-        expect(current()).toBe(false);
-        expect(request).toEqual(joining.saveRequest.mock.calls[0][0]);
-        expect(request).toEqual({
+        expectStagedRequest(member, joining, {
             ...membership, inviterKey: inviter.publicKey, applicantKey: applicant.publicKey, applicantName: 'Mobile',
-            expiresAt: parsed.expiry + requestLifetime, secret: expect.stringMatching(/^[a-f0-9]{64}$/)
-        });
-        expect(text).not.toContain(request.secret);
+            expiresAt: parsed.expiry + requestLifetime
+        }, text);
     } finally { member.cancel(); joining.cancel(); }
 });
 

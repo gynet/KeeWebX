@@ -34,8 +34,12 @@ Create a network on one device and choose **Join existing network** on the
 other. The owner can display an invitation or scan a joining device's code.
 The latter uses the `kwxj1` pairing scope, with the scanner's network ID
 delivered in the signed join message. Both users confirm before admission.
-A regular member's invitation still stages a request for the owner. The
-standard invitation and Headless formats remain compatible.
+A regular member can display a `kwxm1` invitation or scan a `kwxjm1`
+request. Both directions stage the same pending request for the owner.
+The latter sends the network ID and owner key only after both code
+confirmations, on the authenticated channel. The request has a separate
+pairing scope and cannot create a device record. The standard invitation
+and Headless formats remain compatible.
 
 The local `next-keewebx-mesh.spec.ts` browser tests exercise both directions
 through loopback discovery, QR images, camera simulation and invitation files.

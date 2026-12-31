@@ -1,7 +1,7 @@
 import type { Identity } from '@keewebx/crypto';
 import { pair, type PairEvents, type PairFailure, type PairStage } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
-import { applicantVersion, pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
+import { applicantVersion, memberApplicantVersion, pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
 import { pairApplicant } from './applicant-pairing';
 import { PairingFocus } from './pairing-focus';
 import { pairingDiagnostics } from './pairing-diagnostics';
@@ -10,7 +10,7 @@ import { pairingRecord, type ConfirmReplacement, type PairingFailure, type Pairi
 import type { Device } from './store';
 
 export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'compare' | 'negotiating' | 'retrying'> {
-    showJoinCode?: boolean;
+    showJoinCode?: 'owner' | 'member';
     verifying?(): void;
     confirmReplacement?: ConfirmReplacement;
     awaitingForeground?(): void;
@@ -93,9 +93,10 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                     events.failed(failure);
                 }
             };
-            if (host.memberInvite || scanned?.version === 'kwxm1') {
+            if (host.memberInvite || events.showJoinCode === 'member' || scanned?.version === 'kwxm1' ||
+                scanned?.version === memberApplicantVersion) {
                 job = await pairForRequest(host.transport, identity, trace.network, host, scanned, {
-                    ...common, visible,
+                    ...common, visible, showRequest: events.showJoinCode === 'member',
                     async beforeJoin() {
                         try { return await foreground() && visible(); }
                         finally { focus.stop(); }

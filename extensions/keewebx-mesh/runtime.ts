@@ -921,7 +921,9 @@ class Runtime {
         const { network } = await deviceDirectory();
         check(generation === this.generation && active() && events.current() &&
             network.phase !== 'leaving', 'inactive pairing');
-        const memberInvite = network.role === 'member' && invitation === undefined;
+        // Members can display an invitation or scan a request. The request-only
+        // handshake rejects every other code before opening a connection.
+        const memberInvite = network.role === 'member';
         check(events.showJoinCode ? network.phase === 'detached' && invitation === undefined :
             network.phase === 'detached' ? invitation !== undefined : network.role === 'owner' || memberInvite,
             'invitation not allowed');

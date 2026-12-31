@@ -1061,7 +1061,10 @@ test('a member can join another network only after leaving its current network',
         await button(work, 'Invite device Show QR code').click();
         const qr = work.locator('.device-sync__setup img');
         const photo = { name: 'work.png', mimeType: 'image/png', buffer: await qr.screenshot() };
-        await expect(invitationInput(phone)).toHaveCount(0);
+        await invitationInput(phone).setInputFiles(photo);
+        await expect(phone.locator('.device-sync__setup [role=alert]'))
+            .toHaveText('Leave your current network before joining another one.');
+        await expect(phone.locator('.device-sync__code, .mesh-join-request')).toHaveCount(0);
         await expect(work.locator('.device-sync__peer')).toHaveCount(0);
         await expect(members).toHaveText(['Home']);
         await expect(home.locator('.device-sync__member-name strong')).toHaveText(['Phone']);
@@ -3147,6 +3150,50 @@ test('a mobile owner scans a desktop Join QR and both devices must confirm', asy
         await expect(phone.locator('.device-sync__role strong')).toHaveText('This device');
         await expectMemberInvite(laptop);
     } finally { await Promise.all([owner.close(), guest.close()]); }
+});
+
+test('a member scans an applicant QR but only the owner can approve admission', async ({ browser, baseURL }) => {
+    test.setTimeout(150000);
+    const server = relay();
+    const names = ['Laptop', 'Phone', 'Tablet'];
+    const contexts = await Promise.all(names.map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
+    try {
+        const pages = await Promise.all(contexts.map(async (context, index) => {
+            await server.install(context);
+            const page = await context.newPage();
+            await page.goto('/next.html');
+            await configure(page, names[index], true);
+            return page;
+        }));
+        const [owner, member, applicant] = pages;
+        await pair(owner, member);
+        await selectMeshTab(applicant, 'Devices');
+        await joinNetwork(applicant).click();
+        await button(applicant, 'Show QR code').click();
+        await button(applicant, 'Show to a member instead').click();
+        await expect(button(applicant, 'Show to the owner instead')).toBeVisible();
+        const image = await applicant.getByRole('img', { name: 'Private invitation code' }).screenshot();
+        await invitationInput(member).setInputFiles({ name: 'request.png', mimeType: 'image/png', buffer: image });
+        const codes = await Promise.all([applicant, member].map(async page => {
+            const code = page.locator('.device-sync__code');
+            await expect(code).toBeVisible({ timeout: comparisonMs });
+            await expect(page.getByText('The network owner must approve this request within 24 hours.')).toBeVisible();
+            return code.innerText();
+        }));
+        expect(codes[0] === codes[1] && /^[A-F0-9]{5} [A-F0-9]{5}$/.test(codes[0])).toBe(true);
+        await button(applicant, 'Codes match. Request approval').click();
+        await expect(applicant.getByText('Waiting for the other device to confirm…')).toBeVisible();
+        await button(member, 'Codes match. Request approval').click();
+        await expect(applicant.getByText('Request to join Mesh')).toBeVisible({ timeout: 15000 });
+        const request = owner.locator('.mesh-join-request');
+        await expect(request.getByText('Invited by Phone')).toBeVisible({ timeout: 30000 });
+        await expect(request.getByText('Tablet', { exact: true })).toBeVisible();
+        await expect(applicant.locator('.device-sync__peer')).toHaveCount(0);
+        await expect(button(member, 'Approve')).toHaveCount(0);
+        await expectMembers(member, ['Laptop']);
+        await request.getByRole('button', { name: 'Approve', exact: true }).click();
+        await expectThreeConnected(pages, names);
+    } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
 test('mobile photo returns before visibility and a small QR survives camera downscaling', async ({ browser, baseURL }) => {
