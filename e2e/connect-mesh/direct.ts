@@ -1,6 +1,8 @@
 import type { Kdbx } from '../../core/db';
 import { pairConnect, sendDirectDirectory, serveDirectFill } from '../../shared/connect/src/mesh/provider';
 import { ConnectMembers, type ConnectLease } from '../../shared/mesh/src/connect';
+import { invitationImage } from '../../shared/p2p/src/qr-encode';
+import { readInvitation } from '../../extensions/keewebx-mesh/invitation';
 import { AppFillApproval } from '../../extensions/connect/app/mesh/approval';
 import { KdbxFillSource } from '../../extensions/connect/app/mesh/kdbx';
 import { button, channel, comparison, confirmFill, invitation, status } from './endpoint';
@@ -12,26 +14,46 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
     const members = new ConnectMembers(identity, directory);
     signal.addEventListener('abort', () => members.close(), { once: true });
     const invite = button('invite');
+    const scan = button('scan');
+    const qr = document.querySelector<HTMLImageElement>('#owner-qr')!;
     const publish = button('directory');
     const revoke = button('revoke');
-    invite.disabled = false;
+    invite.disabled = scan.disabled = false;
     status('Vault unlocked');
-    invite.onclick = event => {
+    invite.onclick = scan.onclick = event => {
         if (!event.isTrusted || invite.disabled) return;
-        invite.disabled = true;
-        void run().catch(() => status('Direct session ended'));
+        invite.disabled = scan.disabled = true;
+        void run(event.currentTarget === scan).catch(() => {
+            clearInvitation();
+            status('Direct session ended');
+        });
     };
-    async function run() {
+    function clearInvitation() {
+        invitation.value = '';
+        invitation.hidden = qr.hidden = true;
+        qr.removeAttribute('src');
+    }
+    async function run(scanning: boolean) {
+        let browserRequest: string | undefined;
+        if (scanning) {
+            const input = document.querySelector<HTMLInputElement>('#image')!;
+            const image = input.files?.[0];
+            input.value = '';
+            if (image?.type !== 'image/png') throw Error('Expected a browser QR screenshot');
+            browserRequest = await readInvitation(image, () => !signal.aborted);
+            if (!browserRequest) throw Error('Unreadable browser QR');
+        }
         let admission: ConnectLease | undefined;
         const link = await pairConnect({
-            ...channel, identity, signal, origin, intent: { networkId: members.networkId },
+            ...channel, identity, signal, origin, intent: { networkId: members.networkId, browserRequest },
             invite(text) {
+                if (scanning) throw Error('Unexpected Owner invitation');
                 invitation.value = text;
-                invitation.hidden = false;
+                qr.src = invitationImage(text);
+                invitation.hidden = qr.hidden = false;
             },
             confirm(code, active) {
-                invitation.value = '';
-                invitation.hidden = true;
+                clearInvitation();
                 return comparison(code, active);
             },
             async prepareAdmission(candidate, active) {

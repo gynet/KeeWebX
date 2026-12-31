@@ -7,7 +7,7 @@ import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { readCamera } from '../../shared/p2p/src/camera';
 
 import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-store';
-import { FillControl } from './fill';
+import { FillControl, pairedStatus } from './fill';
 
 declare const __CONNECT_STUN__: string[];
 
@@ -318,15 +318,15 @@ class Demo {
         element('provider-label').hidden = provider.hidden = keys.length < 2;
         element('device-hint').textContent = keys.length === 1 ? choices[0].text : keys.length ?
             'Choose an unlocked device. Check its key suffix in Mesh.' :
-            'Ask the vault owner to allow autofill for this browser, then refresh devices.';
+            'Ask the network owner to send the device list, then refresh devices.';
         element('direct').hidden = false;
         element('login').hidden = fill.disabled = !keys.length;
-        output.textContent = keys.length ? 'Ready for autofill' : 'No approved devices';
+        output.textContent = keys.length ? pairedStatus : 'No devices listed';
     }
 
     private async updateDirectory(profile: ConnectProfile, save: boolean) {
         refresh.disabled = provider.disabled = fill.disabled = button('clear').disabled = true;
-        output.textContent = 'Paired. Waiting for approved devices.';
+        output.textContent = 'Paired. Waiting for the device list.';
         try {
             const providers = await receiveDirectDirectory(this.client, profile, this.signal);
             this.signal.throwIfAborted();

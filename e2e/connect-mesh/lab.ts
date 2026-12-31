@@ -48,7 +48,7 @@ const delegation = () => `${invite}${preview ? scanner : ''}
     <p>Authorize the Member to approve one login through Headless within two minutes.
     You can then close this tab. To cancel the grant, revoke it here before leaving.</p>
     <button id="delegate" disabled>Authorize once via Headless</button><button id="lock">Lock</button>`;
-const direct = `${invite}${approval}<button id="directory" disabled>Send device list</button>`;
+const direct = `${invite}${scanner}${approval}<button id="directory" disabled>Send device list</button>`;
 const pages = {
     [login]: `<p>Pair the Connect client first. Leave both fields empty and approve the request on the selected device.</p>
         <form method="post"><label>Username<input autocomplete="username"></label>
@@ -102,7 +102,7 @@ const server = Bun.serve<Map<string, Filter>>({
             'Cache-Control': 'no-store', 'Content-Type': type + '; charset=utf-8',
             'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'" +
                 (host === provider || host === member ? " 'wasm-unsafe-eval'" : "") +
-                (preview && host === provider && path === '/delegate' ? "; img-src blob: data:" : "") + "; connect-src 'self' wss://" +
+                (preview && host === provider && (path === '/delegate' || path === '/direct') ? "; img-src blob: data:" : "") + "; connect-src 'self' wss://" +
                 host + ":" + server.port + "; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
         } });
         if (request.method === 'GET') {

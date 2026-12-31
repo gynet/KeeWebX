@@ -430,3 +430,20 @@ test('the member who owns a different vault controls its autofill permission ind
         await expect(networkOwner.remove(link.admission)).rejects.toThrow();
     } finally { s.close(); }
 });
+
+test('a full Connect roster blocks pairing until the owner removes a browser', async () => {
+    const s = await scenario();
+    try {
+        const { link, routes, owner } = await enrollBrowser(s, false);
+        expect(owner.atBrowserLimit).toBe(false);
+        for (let i = 1; i < 8; i++) {
+            const clientKey = (await identity(await generateIdentity())).publicKey;
+            await (await s.a.direct()).register({ ...link, clientKey, admission: nonce(), secret: nonce() }, routes);
+        }
+        const full = await s.a.direct();
+        expect(full.atBrowserLimit).toBe(true);
+        await expect(full.register(link, routes)).rejects.toThrow('Connect browser limit reached');
+        await full.remove(link.admission);
+        expect((await s.a.direct()).atBrowserLimit).toBe(false);
+    } finally { s.close(); }
+});

@@ -150,6 +150,7 @@ async function main() {
             }), () => done(null));
         `);
         let app, initialStorage;
+        const paired = 'Paired. Each fill needs vault access and approval.';
         const click = async id => (await find('#' + id)).click();
         async function captureQr(id) {
             const qr = await find('img#' + id);
@@ -275,13 +276,18 @@ async function main() {
             assert(code.length > 0);
             await switchTo(app);
             await expectStatus('output', 'Compare both codes');
+            if (mode === 'Owner QR') assert(await driver.executeScript(`
+                const qr = document.querySelector('#owner-qr');
+                return qr.hidden && !qr.hasAttribute('src');
+            `), 'The owner QR must be cleared before comparison');
             assert.equal(await (await find('code')).getText(), code);
             await click('matches');
             await switchTo(clientTab);
             await click('matches');
             if (demo) {
                 if (!delegated) {
-                    await expectStatus('output', 'Ready for autofill');
+                    await expectStatus('output', paired);
+                    assert.equal(await (await find('textarea')).getAttribute('value'), '');
                     return clientTab;
                 }
                 await expectStatus('output', 'Paired. On the Member choose Receive one request, then authorize on the owner.');
@@ -506,11 +512,16 @@ async function main() {
             await switchTo(form);
             console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, mode, offline ? '(owner offline)' : '');
         }
-        async function direct() {
+        async function direct(mode, remember = false) {
             app = await newTab(provider + '/direct');
-            const join = await enroll({ remember: true });
+            const join = await enroll({ mode, remember });
             const empty = "return [...document.querySelectorAll('form input')].every(input => !input.value)";
             const checkPairing = async () => {
+                if (!remember) {
+                    await expectStatus('#reset', 'Reset');
+                    assert.deepEqual(await storage(), initialStorage);
+                    return;
+                }
                 await expectStatus('#reset', 'Forget this browser');
                 assert.deepEqual(await storage(), { databases: [['keewebx.connect.demo.v1', 1]], local: 0, session: 0 });
                 // Return a boolean only. Never transfer keys or records to WebDriver.
@@ -533,18 +544,22 @@ async function main() {
                 `));
             };
             await checkPairing();
-            await driver.navigate().refresh();
-            await expectStatus('output', 'Ready for autofill');
-            await checkPairing();
+            if (remember) {
+                await driver.navigate().refresh();
+                await expectStatus('output', paired);
+                await checkPairing();
+            }
             await switchTo(app);
             await expectStatus('output', 'Listening');
-            await click('directory');
+            if (remember) await click('directory');
             await switchTo(join);
-            await click('refresh-providers');
-            await expectStatus('output', 'Ready for autofill');
+            if (remember) {
+                await click('refresh-providers');
+                await expectStatus('output', paired);
+            }
             await driver.executeScript("document.querySelector('#fill').click()");
-            await expectStatus('output', 'Ready for autofill');
-            for (const choice of ['allow', 'deny', 'allow']) {
+            await expectStatus('output', paired);
+            for (const choice of remember ? ['allow', 'deny', 'allow'] : ['allow']) {
                 assert(await driver.executeScript(empty));
                 await click('fill');
                 await expectStatus('output', 'Waiting for approval');
@@ -559,23 +574,29 @@ async function main() {
                     assert(await driver.executeScript(`return document.querySelector('#password').value==='demo-only-123'
                         && document.querySelector('#username').value==='demo@example.test' && typeof window.GM==='undefined'`));
                     await click('clear');
-                    await expectStatus('output', 'Ready for autofill');
+                    await expectStatus('output', paired);
                 } else await expectStatus('output', 'Not filled. Check the selected device and try again.');
                 assert(await driver.executeScript(empty));
                 await checkPairing();
             }
-            const forget = await find('#reset');
-            await forget.click();
-            await driver.wait(until.stalenessOf(forget), 8000);
+            const reset = await find('#reset');
+            await reset.click();
+            await driver.wait(until.stalenessOf(reset), 8000);
             await expectDemoReady();
             assert.deepEqual(await storage(), initialStorage);
             await driver.close();
             await switchTo(app);
             await driver.close();
             await switchTo(form);
-            console.log('PASS Firefox + Violentmonkey: direct owner, remember, reload, directory refresh, allow/deny/allow, clear and forget');
+            console.log('PASS Firefox + Violentmonkey: direct owner,', mode, remember ?
+                '(remember, reload, directory refresh, allow/deny/allow, clear and forget)' :
+                '(allow, clear and reset without persistence)');
         }
-        if (demo && !process.argv.includes('--delegated')) await direct();
+        if (demo && !process.argv.includes('--delegated')) {
+            await direct('browser QR', true);
+            await direct('Owner QR');
+            await direct('paste');
+        }
         if (!process.argv.includes('--direct-only')) {
             if (demo) await delegated('deny', 'Owner QR');
             for (const choice of ['allow', 'deny', 'revoke']) {

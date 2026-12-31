@@ -69,6 +69,7 @@ export interface AutofillHost {
     readonly networkId: string;
     readonly providers: readonly string[];
     readonly clients: readonly AutofillLink[];
+    readonly atBrowserLimit: boolean;
     register(link: AutofillLink, routes: ReadonlyMap<string, string>): Promise<void>;
     updateProviders(admission: string, routes: ReadonlyMap<string, string>): Promise<void>;
     remove(admission: string): Promise<void>;

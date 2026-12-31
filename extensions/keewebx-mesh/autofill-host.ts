@@ -12,7 +12,7 @@ import { isRosterMember } from './device-groups';
 import { runtime } from './runtime';
 import { cacheDb, readAutofillDirectory, readConnectSnapshot, state } from './store';
 import { verifiedShare } from './connect-profile';
-import { commitAccess, contact, localKey, localState, permitsCopy, remoteState, testOrigin, type Permission } from './autofill-records';
+import { commitAccess, contact, localKey, localState, maxConnectBrowsers, permitsCopy, remoteState, testOrigin, type Permission } from './autofill-records';
 
 // The bundled Connect adapter cannot sign a roster, vault grant, sync write or backup.
 function channelIdentity(me: Identity, owner: boolean, networkId: string, current: () => void): Identity {
@@ -98,13 +98,15 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         check(isDigest(secret) && secret !== link.secret, 'Missing scoped route');
         return { key: peer.key, binding: await contact(peer), secret };
     }));
+    const atBrowserLimit = clients.length >= maxConnectBrowsers;
     const host: AutofillHost = {
         identity: channelIdentity(me, owner, networkId, current), network: sync.config.network, transport: sync.transport,
-        signal, owner, networkId, clients: Object.freeze(clients),
+        signal, owner, networkId, clients: Object.freeze(clients), atBrowserLimit,
         providers: Object.freeze([ownerKey, ...peers.filter(p => p.key !== ownerKey).map(p => p.key)]),
         verify,
         async register(link, routes) {
             await verify();
+            check(!atBrowserLimit, 'Connect browser limit reached');
             check(owner && !members.has(link.clientKey) && isDigest(link.secret) && link.origin === testOrigin && !find(link.admission) &&
                 !clients.some(c => c.clientKey === link.clientKey), 'Restricted pairing refused');
             const admissions = new ConnectMembers(me, () => directory);

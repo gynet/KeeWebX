@@ -98,7 +98,7 @@ function Permissions({ model, file, host }: { model: AppModel; file: NonNullable
     </fieldset>;
 }
 
-type Step = 'choose' | 'scan' | 'pair' | 'done';
+type Step = 'choose' | 'scan' | 'pair' | 'saving' | 'sending' | 'done';
 interface Decision { code: string; answer(yes: boolean): void }
 
 function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface: Surface }) {
@@ -125,13 +125,18 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
         const routes = new Map<string, string>();
         for (const key of host.providers) routes.set(key, (await providerLink(link, key)).secret);
         signal.throwIfAborted();
-        if (register) await host.register(link, routes);
-        else await host.updateProviders(link.admission, routes);
+        if (register) {
+            move('saving');
+            await host.register(link, routes);
+        } else await host.updateProviders(link.admission, routes);
+        if (signal.aborted) return;
+        move('sending');
         report(t('Sending device list…'));
-        const saved = await open(model, signal);
-        if (!saved.clients.some(c => c.admission === link.admission)) throw Error('Stale browser');
         try {
+            const saved = await open(model, signal);
+            if (!saved.clients.some(c => c.admission === link.admission)) throw Error('Stale browser');
             await sendDirectDirectory(saved, saved.identity, link, host.providers, saved.signal);
+            if (signal.aborted) return;
             report(register ? t('Browser connected. Choose its autofill permissions in Vaults.') : t('Device list sent.'));
         } catch {
             if (!signal.aborted) report(t('Browser paired. Select Refresh devices in the browser and Send device list here.'));
@@ -196,7 +201,9 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
                 if (live(e)) decision.answer(true);
             }}>{t('Approve browser')}</button>
         </div>}
-        <button type="button" class="pill" onClick={close}>{step === 'done' ? t('Done') : t('Cancel pairing')}</button>
+        {step !== 'saving' && <button type="button" class="pill" onClick={close}>
+            {step === 'done' ? t('Done') : step === 'sending' ? t('Close') : t('Cancel pairing')}
+        </button>}
     </section>;
     if (!host) return unavailable ?
         <p role="status">{t('Connect is waiting for the current Mesh member list. Keep KeeWebX open and try again.')}</p> : null;
@@ -204,9 +211,10 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
         <h3>{t('Connect browsers')}</h3>
         <small>{t('This device · {}', host.identity.publicKey.slice(-10))}</small>
         {host.owner ? <>
-            <p>{t('Pair a browser for autofill, then grant access to individual vaults.')}</p>
-            <button type="button" class="pill" onClick={event => {
-                if (!live(event) || session.current) return;
+            <p>{host.atBrowserLimit ? t('Browser limit reached. Remove an unused browser to pair another.') :
+                t('Pair a browser for autofill, then grant access to individual vaults.')}</p>
+            <button type="button" class="pill" disabled={host.atBrowserLimit} onClick={event => {
+                if (!live(event) || session.current || host.atBrowserLimit) return;
                 session.current = new AbortController();
                 move('choose');
                 begin(session.current);
@@ -227,7 +235,7 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
                     const job = session.current = new AbortController();
                     begin(job);
                     busy?.(true);
-                    move('pair');
+                    move('sending');
                     report(t('Sending device list…'));
                     void sendDirectory(host, link, AbortSignal.any([mesh.signal, job.signal]), false).catch(() => {
                         if (job.signal.aborted) return;

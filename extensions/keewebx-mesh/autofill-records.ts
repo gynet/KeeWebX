@@ -5,6 +5,7 @@ import { check, encode, hash, isDigest, verify, type Identity } from '@keewebx/c
 import { verifyConnectMember, type ConnectMember } from '@keewebx/mesh/connect';
 import { cacheDb, autofillNamespace as namespace, state, type Device } from './store';
 
+export const maxConnectBrowsers = 8;
 export const autofillChanged = 'keewebx-mesh-autofill-changed';
 export const testOrigin = 'https://beta.keewebx.app';
 export interface Registration {
@@ -76,7 +77,7 @@ export async function commitAccess(key: string[], me: Identity, peers: readonly 
     current: () => void) {
     const [, network, owner, local] = key;
     const revision = value.revision + 1;
-    check(local === me.publicKey && Number.isSafeInteger(revision) && value.clients.length <= 8 &&
+    check(local === me.publicKey && Number.isSafeInteger(revision) && value.clients.length <= maxConnectBrowsers &&
         value.permissions.length <= 64, 'Connect capacity reached');
     const outgoing: Record<string, Packet> = {};
     for (const peer of peers) {
@@ -119,7 +120,7 @@ export async function validateAccess(me: string, peer: Device, packet: Packet) {
     const { networkId, ownerKey } = peer;
     check(networkId && ownerKey && peer.kind !== 'headless' && packet.binding === await contact(peer) &&
         Number.isSafeInteger(packet.revision) && packet.revision > 0 && Array.isArray(packet.clients) &&
-        packet.clients.length <= 8 && (peer.key === ownerKey || !packet.clients.length) &&
+        packet.clients.length <= maxConnectBrowsers && (peer.key === ownerKey || !packet.clients.length) &&
         Array.isArray(packet.permissions) && packet.permissions.length <= 64 &&
         packet.permissions.every(p => isDigest(p.decision) && isDigest(p.admission) && isDigest(p.offer)), 'Invalid Connect policy');
     await verify(peer.key, transcript(networkId, ownerKey, peer.key, me, packet), packet.signature);

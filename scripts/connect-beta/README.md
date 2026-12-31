@@ -4,6 +4,11 @@ Use **desktop Firefox with Violentmonkey** and a separate test Mesh for this
 opt-in Beta preview. The script runs only on the demo page. **Use synthetic
 data only.** The page can read filled values.
 
+The KeeWebX App is the **provider**. The test browser is the **requester**.
+Mesh connects them. Seeing a device in the list only means you can send it a
+request. The vault owner chooses which browsers can use each vault, and the
+provider asks for approval on every fill.
+
 ## Try one login
 
 Start with two browser profiles or devices. One runs KeeWebX with an unlocked
@@ -63,7 +68,8 @@ Beta origin. The script receives no private key. Approval decisions and login
 values are never part of the pairing. A non-exportable key can still be used by
 code running on that origin. Use a disposable profile.
 
-**Forget this browser** clears the local pairing. To stop access to one vault,
+**Forget this browser** clears the local pairing. The network owner can remove
+unused registrations to free up space when the eight-browser limit is reached. To stop access to one vault,
 uncheck the browser in that vault’s sharing settings. To remove the browser
 from the network, the network owner chooses **Remove → Confirm removal** under
 **Mesh → Devices → Connect browsers**. Changes reach other devices when they

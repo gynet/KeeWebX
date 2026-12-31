@@ -19,6 +19,8 @@ interface Context {
 
 // One trusted button click authorizes at most one private port exchange.
 // Neither the provider key nor the requested site comes from the form script.
+export const pairedStatus = 'Paired. Each fill needs vault access and approval.';
+
 export class FillControl {
     private clicked?: { at: number; key?: string };
     private pending?: AbortController;
@@ -57,7 +59,7 @@ export class FillControl {
         this.clicked = undefined;
         provider.disabled = refresh.disabled = false;
         fill.disabled = !this.context.selected();
-        if (!fill.disabled) output.textContent = 'Ready for autofill';
+        if (!fill.disabled) output.textContent = pairedStatus;
     }
 
     private readonly receive = (event: MessageEvent) => {

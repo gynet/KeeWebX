@@ -41,6 +41,15 @@ opt-in Beta build with Mesh installed, **Connect → Autofill via Mesh** is off 
 Enabling it allows the App to handle requests after it verifies Mesh membership.
 It does not create a network or grant access to any vault.
 
+### Provider and requester
+
+The App side of Connect is an **autofill provider**. It checks for one matching
+login in an authorized, unlocked vault and asks the user to approve the request.
+The browser client is the **requester**. The demo talks to the provider over
+Mesh and hands the approved fields to the userscript for filling. Mesh handles
+device identity, membership and transport. A browser on the device list still
+needs a separate grant from the vault owner.
+
 ### Three separate permissions
 
 | Decision | Who controls it | Effect |
