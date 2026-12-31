@@ -176,7 +176,10 @@ test('first start resolves the profile, store and invitation relative to the sel
     expect(result.closed).toBe(result.opened);
     expect(result.output).toContain('Direct first. For KeeWebX Relay (TURN) fallback, allow it in the browser too.');
     expect(result.output).not.toContain('Direct connection failed.');
-    expect(statSync(join(folder, 'invitation.kwx-pair')).size).toBeGreaterThan(0);
+    expect(result.output).toContain('Mesh → Devices → Add device');
+    const invitation = JSON.parse(readFileSync(join(folder, 'invitation.kwx-pair'), 'utf8'));
+    expect(invitation).toHaveLength(4);
+    expect(invitation[0]).toBe('kwx4');
     const entries = diagnostics(join(folder, 'device'));
     expect(entries).toContainEqual(expect.objectContaining({ event: 'pairing.started' }));
     expect(JSON.stringify(entries)).not.toContain(readFileSync(join(folder, 'invitation.kwx-pair'), 'utf8'));

@@ -94,7 +94,8 @@ test('a pipe must explicitly confirm on its first complete line', () => {
         expect(result.status).toBe(0);
         expect(result.error).toBe('');
         expect(result.out.split('\n')).toEqual([
-            'Compare code: ABCDE 12345', expect.stringContaining('Type yes'),
+            'The network owner is adding this device as a Headless backup node.',
+            'Compare code: ABCDE 12345', expect.stringContaining('Type yes and confirm in the browser'),
             String(input === 'yes\n' || input === 'yes\r\n'), ''
         ]);
     }

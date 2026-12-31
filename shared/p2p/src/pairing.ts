@@ -171,7 +171,8 @@ export async function pairTemporary(transport: PairTransport, me: Identity, netw
     const consent = new TemporaryConsent(events, me.publicKey);
     const { current, invite, failed, complete, negotiating, retrying, progress } = events;
     const job = await runPair(transport, me, 'kwx/pair/4', network, invitation,
-        { current, invite, failed, complete, negotiating, retrying, progress, consent });
+        { current, invite, complete, negotiating, retrying, progress, consent,
+            failed: reason => failed(reason, consent.incompatibleRole) });
     check(job.accept, 'missing approval');
     return { stop: job.stop, accept: job.accept };
 }

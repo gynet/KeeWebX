@@ -68,13 +68,14 @@ export function pairTerminal(outputFile?: string) {
                 catch { throw new PairTerminalError(chooseFile); }
                 output.write('Invitation saved. Open it on the other device.\n');
             }
-            if (fits) output.write(`Scan this code on the other device.\n${qr}\n`);
+            if (fits) output.write(`Scan this code with the network owner's browser.\n${qr}\n`);
             else if (outputFile === undefined) throw new PairTerminalError(needTerminal);
         },
         async confirm(code: string, signal: AbortSignal) {
             if (signal.aborted || !/^[A-Za-z0-9]{10}$/.test(code)) return false;
+            output.write('The network owner is adding this device as a Headless backup node.\n');
             output.write(`Compare code: ${code.slice(0, 5)} ${code.slice(5)}\n`);
-            output.write('Type yes to confirm a match, or press Enter to cancel.\n');
+            output.write('Type yes and confirm in the browser only if both codes match. Press Enter to cancel.\n');
             return answer(signal);
         }
     };

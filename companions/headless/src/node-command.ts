@@ -121,7 +121,7 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
             const started = performance.now();
             diagnostic('pairing.started');
             const terminal = pairTerminal(paths.invitationFile);
-            console.log('Pair in Mesh within 10 minutes. Confirm only if both codes match.');
+            console.log('On the network owner’s device, open Mesh → Devices → Add device. Pair within 10 minutes.');
             console.log(pairingHints[pairingMode(network)]);
             const result = await issueInvitation(transport, profile, terminal, signal, network, paths.name);
             const durationMs = performance.now() - started;

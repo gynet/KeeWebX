@@ -1,4 +1,5 @@
-import { pair, type PairFailure } from '@keewebx/p2p/pairing';
+import { check, isDigest } from '@keewebx/crypto';
+import { pairTemporary, type PairFailure, type PairReview } from '@keewebx/p2p/pairing';
 import { defaultDiscoveryRelays, type Network, type PairTransport } from '@keewebx/p2p/transport';
 import type { pairTerminal } from './pair-terminal';
 import type { openProfile } from './profile';
@@ -14,15 +15,25 @@ export function pairingNetwork(): Network {
     };
 }
 
+// A fresh Headless node can join only as a backup for the scanner's own network.
+// Never interpret a role-neutral QR as proof that a scanner owns the network.
+function backupOwner(review: PairReview) {
+    return review.kind === 'backup' && review.local.role === 'headless' && review.remote.role === 'owner' &&
+        review.ownerKey === review.key && isDigest(review.networkId);
+}
+
 export async function issueInvitation(transport: PairTransport, profile: Awaited<ReturnType<typeof openProfile>>,
     terminal: ReturnType<typeof pairTerminal>, signal: AbortSignal, network = pairingNetwork(),
-    deviceName?: string): Promise<Outcome> {
+    deviceName = 'Headless'): Promise<Outcome> {
     if (signal.aborted) return 'cancelled';
     const attempt = new AbortController();
     const done = Promise.withResolvers<Outcome>();
-    let job: Awaited<ReturnType<typeof pair>> | undefined;
+    let job: Awaited<ReturnType<typeof pairTemporary>> | undefined;
+    let approved: PairReview | undefined;
     let saved = false;
     const current = () => !signal.aborted && !attempt.signal.aborted;
+    const authorized = (review: PairReview) => current() && backupOwner(review) &&
+        approved?.key === review.key && approved.networkId === review.networkId;
     function finish(result: Outcome) {
         if (attempt.signal.aborted) return;
         attempt.abort();
@@ -32,17 +43,25 @@ export async function issueInvitation(transport: PairTransport, profile: Awaited
     signal.addEventListener('abort', cancel, { once: true });
     try {
         profile.ensureCurrent();
-        job = await pair(transport, profile.local, 'device', network, undefined, {
-            current, role: 'headless', membership: {}, deviceName,
+        job = await pairTemporary(transport, profile.local, network, undefined, {
+            current, declaration: { role: 'headless', name: deviceName },
             invite: terminal.invite,
-            compare(code) {
+            compare(code, review) {
+                if (!current() || !backupOwner(review)) return finish('interrupted');
                 void terminal.confirm(code, attempt.signal).then(async confirmed => {
                     if (!confirmed || !current()) return cancel();
                     profile.ensureCurrent();
-                    await job?.accept?.();
+                    approved = review;
+                    await job?.accept();
                 }).catch(() => finish('interrupted'));
             },
-            async paired(peer) {
+            async beforeAccept(review) {
+                profile.ensureCurrent();
+                return authorized(review);
+            },
+            async paired(peer, review) {
+                check(authorized(review) && peer.key === review.key && peer.networkId === review.networkId &&
+                    peer.ownerKey === review.key && peer.roster === true, 'unexpected pairing');
                 try {
                     await profile.save(peer, current);
                     saved = true;

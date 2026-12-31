@@ -45,15 +45,27 @@ Open a terminal in the extracted package and run
    Choose **Add device → Scan QR code** and scan the terminal's QR code
    within ten minutes. If you configured `invitationFile`, choose **Add device →
    Choose QR photo or file** instead. Check that the browser identifies a
-   Headless node. Type `yes` on the node only if the codes match.
+   Headless backup node and the terminal shows the network owner. If the codes
+   match, confirm in the browser and type `yes` in the terminal.
 2. Keep the command running. Check **Mesh → Devices → Mesh members**.
    The browser reconnects even with all vaults locked. Adding a device
    shares no vaults.
 3. On the browser that owns the vault, unlock it and choose a
    [sharing option](#choose-who-receives-a-vault) under **Mesh → Vaults**.
 
+The QR code starts a temporary connection. The browser and node sign their roles
+before you see a comparison code. A signature proves control of a key. Verify
+that you are pairing with the intended owner by comparing both screens. The
+network owner can add this node for encrypted backups. A regular member
+cannot enroll it. The node cannot unlock vaults or manage the network.
+
 Use Ctrl+C to stop. Run the same command to reconnect with the saved pairing.
 An offline peer is retried automatically. A restart does not require a new QR code.
+
+Existing profiles retain their pairings after an upgrade. The updated browser
+can read older Headless invitations. A new `kwx4` invitation cannot switch to
+an older protocol. If the browser cannot read it, update the browser app and
+try again. Keep the existing profile and backups.
 
 On an owner-managed network, Headless also listens for removal by the owner.
 An offline node needs to receive the notice after reconnecting. Once the node
@@ -75,7 +87,8 @@ it that way or if the node already appears under **Mesh members**.
    the **same** `--dir` or `--config` on both commands. `unpair` removes
    every connection in that profile and keeps the identity and backups.
 3. In the owner's browser, choose **Mesh → Devices → Add device → Scan QR code**.
-   Scan the new code and choose **Add to Mesh**. Confirm in the terminal only if the codes match.
+   Check that the role is Headless and compare the codes before confirming on both sides.
+   Choose **Add to Mesh** when prompted.
    Verify the node appears under **Mesh members** and choose the vaults again.
 
 ## Choose who receives a vault

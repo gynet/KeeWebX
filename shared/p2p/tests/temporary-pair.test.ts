@@ -20,6 +20,7 @@ async function pending(first: Role, second: Role, allowed?: string) {
     const events: TemporaryPairEvents[] = [];
     const codes: string[] = [], reviews: PairReview[] = [], saved: Pair[] = [];
     const complete: number[] = [], failed: (PairFailure | undefined)[] = [];
+    const refused: (Role | undefined)[] = [];
     let invite = '';
     for (const [i, role] of roles.entries()) {
         const name = i ? 'Scanner' : 'Issuer';
@@ -32,12 +33,12 @@ async function pending(first: Role, second: Role, allowed?: string) {
             compare(code, review) { codes[i] = code; reviews[i] = review; },
             async paired(pair, review) { expect(review).toBe(reviews[i]); saved[i] = pair; },
             complete() { complete.push(i); },
-            failed(reason) { failed.push(reason); }
+            failed(reason, role) { failed.push(reason); refused[i] = role; }
         };
         jobs.push(await pairTemporary(wire.transport, keys[i], network, i ? invite : undefined, events[i]));
     }
     return {
-        jobs, wire, events, keys, ownerKey, networkId, invite, codes, reviews, saved, failed, complete,
+        jobs, wire, events, keys, ownerKey, networkId, invite, codes, reviews, saved, failed, complete, refused,
         [Symbol.dispose]() { jobs.forEach(job => job.stop()); }
     };
 }
@@ -134,6 +135,7 @@ test('Connect requires a locally enabled, exact HTTPS origin on the owner', asyn
         using session = await pending('connect', 'owner', allowed);
         await session.wire.handshake();
         expect(session.failed).toContain('different-network');
+        expect(session.refused[1]).toBe('connect');
         expect(session.reviews[1]).toBeUndefined();
         expect(session.saved).toEqual([]);
     }

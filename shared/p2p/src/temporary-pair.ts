@@ -1,6 +1,6 @@
 import { check, encode, hash, isDigest } from '@keewebx/crypto';
 import { normalizeDeviceName } from './session';
-import type { Pair, PairEvents } from './pairing';
+import type { Pair, PairEvents, PairFailure } from './pairing';
 
 type Directory = { readonly name: string; readonly networkId: string; readonly ownerKey: string };
 export type PairDeclaration =
@@ -20,7 +20,8 @@ export interface PairReview {
 }
 
 export interface TemporaryPairEvents extends Pick<PairEvents,
-    'current' | 'invite' | 'complete' | 'failed' | 'progress' | 'negotiating' | 'retrying'> {
+    'current' | 'invite' | 'complete' | 'progress' | 'negotiating' | 'retrying'> {
+    failed(reason?: PairFailure, incompatibleRole?: PairDeclaration['role']): void;
     declaration: PairDeclaration;
     /** Only a network owner with an active local provider can admit a browser. */
     connectOrigin?: string;
@@ -85,6 +86,7 @@ export class TemporaryConsent {
     readonly local: PairDeclaration;
     private readonly allowed?: string;
     private review?: PairReview;
+    private refused?: PairDeclaration['role'];
     private binding?: string;
     private approving = false;
     private readonly started = Date.now();
@@ -99,6 +101,7 @@ export class TemporaryConsent {
     }
 
     get announcement() { return ['declare', ...fields(this.local)]; }
+    get incompatibleRole() { return this.refused; }
     get pending() { return !this.review; }
     get digest() { return this.binding; }
 
@@ -111,7 +114,10 @@ export class TemporaryConsent {
         check(!this.review && frame[0] === 'declare' && isDigest(transcript), 'expected declaration');
         const remote = declaration(frame.slice(1), key);
         const target = purpose(this.local, remote, key, this.me, this.allowed);
-        if (!target) return;
+        if (!target) {
+            this.refused = remote.role;
+            return;
+        }
         if (target.kind === 'connect') expiry = Math.min(expiry, this.started + connectLifetime);
         this.deadline = performance.now() + Math.max(0, expiry - Date.now());
         const order = [fields(this.local), fields(remote)];

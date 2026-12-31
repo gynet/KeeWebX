@@ -3,8 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nonce } from '@keewebx/crypto';
-import { pair, parseInvitation, type Pair } from '@keewebx/p2p/pairing';
-import type { PairTransport } from '@keewebx/p2p/transport';
+import { pairTemporary, type Pair, type PairReview } from '@keewebx/p2p/pairing';
 import { link, me } from '../../../shared/p2p/tests/link';
 import { defaultNetwork } from '../../../extensions/keewebx-mesh/services';
 import { issueInvitation, pairingNetwork } from '../src/pair-device';
@@ -21,41 +20,64 @@ async function fixture(run: (directory: string) => Promise<void>) {
     finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-test('a confirmed pairing can be reopened by the same device in a fresh process', () => fixture(async directory => {
+async function setup(directory: string) {
     const profile = await openProfile(directory, true);
     const browser = await me();
     const wire = link();
-    const transport: PairTransport = {
-        open: (...args) => ({ ...wire.transport.open(...args), liveCatalog: true })
-    };
     const networkId = nonce();
     const invite = Promise.withResolvers<string>();
     const approval = Promise.withResolvers<boolean>();
     const stop = new AbortController();
-    let localCode = '', remoteCode = '', saved: Pair | undefined;
-    const result = issueInvitation(transport, profile, {
+    const state: { localCode?: string; remoteCode?: string; saved?: Pair; review?: PairReview } = {};
+    const result = issueInvitation(wire.transport, profile, {
         invite: invite.resolve,
-        async confirm(code) { localCode = code; return approval.promise; }
-    }, stop.signal);
+        async confirm(code) { state.localCode = code; return approval.promise; }
+    }, stop.signal, pairingNetwork(), 'Test node');
     const text = await invite.promise;
-    expect(parseInvitation(text)).toMatchObject({ version: 'kwx3', role: 'headless' });
-    const scanner = await pair(transport, browser, 'device', pairingNetwork(), text, {
-        membership: { networkId, ownerKey: browser.publicKey }, role: 'browser',
-        current: () => true, invite() {}, compare(code) { remoteCode = code; },
-        async paired(peer) { saved = peer; }, complete() {}, failed() {}
+    const fields = JSON.parse(text);
+    expect(fields).toHaveLength(4);
+    expect(fields[0]).toBe('kwx4');
+    for (const privateValue of ['headless', 'Test node', profile.local.publicKey]) {
+        expect(text.includes(privateValue)).toBe(false);
+    }
+    return { profile, browser, networkId, wire, approval, stop, state, result, text };
+}
+
+async function scanAsOwner(directory: string) {
+    const local = await setup(directory);
+    const { wire, browser, networkId, state, text } = local;
+    const scanner = await pairTemporary(wire.transport, browser, pairingNetwork(), text, {
+        declaration: { role: 'owner', networkId, ownerKey: browser.publicKey, name: 'Test owner' },
+        current: () => true, invite() {},
+        compare(code, review) { state.remoteCode = code; state.review = review; },
+        async paired(peer) { state.saved = peer; }, complete() {}, failed() {}
     });
+    await wire.handshake();
+    expect(!!state.localCode && state.localCode === state.remoteCode).toBe(true);
+    expect(state.review).toMatchObject({ kind: 'backup', remote: { role: 'headless', name: 'Test node' } });
+    return { ...local, scanner };
+}
+
+async function confirmTerminal(wire: ReturnType<typeof link>, approval: { resolve(accepted: boolean): void }) {
+    approval.resolve(true);
+    // The prompt releases its approval asynchronously. Wait until it reaches
+    // the test transport, independent of host scheduling.
+    const limit = performance.now() + 2000;
+    while (!wire.queue.length && performance.now() < limit) await Bun.sleep(5);
+    expect(wire.queue.length).toBeGreaterThan(0);
+    await wire.drain();
+}
+
+test('a confirmed pairing can be reopened by the same device in a fresh process', () => fixture(async directory => {
+    const { profile, browser, networkId, wire, approval, stop, state, result, scanner } = await scanAsOwner(directory);
     try {
-        await wire.handshake();
-        expect(!!localCode && localCode === remoteCode).toBe(true);
-        expect(await profile.devices()).toHaveLength(0);
-        approval.resolve(true);
-        // Approval enqueues the first frame asynchronously. Drain only after
-        // it reaches the test transport, independent of host scheduling.
-        const limit = performance.now() + 2000;
-        while (!wire.queue.length && performance.now() < limit) await Bun.sleep(5);
-        expect(wire.queue).toHaveLength(1);
+        await scanner.accept();
         await wire.drain();
+        expect(await profile.devices()).toHaveLength(0);
+        expect(state.saved).toBeUndefined();
+        await confirmTerminal(wire, approval);
         expect(await result).toBe('paired');
+        const { saved } = state;
 
         const reopened = await openProfile(directory);
         expect(reopened.local.publicKey === profile.local.publicKey).toBe(true);
@@ -80,6 +102,49 @@ test('a confirmed pairing can be reopened by the same device in a fresh process'
         stop.abort();
         scanner.stop();
     }
+}));
+
+test('terminal approval alone cannot enroll a node', () => fixture(async directory => {
+    const { profile, wire, approval, stop, state, result, scanner } = await scanAsOwner(directory);
+    try {
+        await confirmTerminal(wire, approval);
+        expect(await profile.devices()).toHaveLength(0);
+        expect(state.saved).toBeUndefined();
+        stop.abort();
+        expect(await result).toBe('cancelled');
+        expect(await profile.devices()).toHaveLength(0);
+    } finally { stop.abort(); scanner.stop(); }
+}));
+
+test('declining the terminal prompt after owner confirmation stores nothing', () => fixture(async directory => {
+    const { profile, wire, approval, stop, state, result, scanner } = await scanAsOwner(directory);
+    try {
+        await scanner.accept();
+        await wire.drain();
+        approval.resolve(false);
+        expect(await result).toBe('cancelled');
+        expect(await profile.devices()).toHaveLength(0);
+        expect(state.saved).toBeUndefined();
+    } finally { stop.abort(); scanner.stop(); }
+}));
+
+test('a member cannot claim a Headless node or trigger terminal approval', () => fixture(async directory => {
+    const { profile, wire, browser, text, networkId, stop, state, result } = await setup(directory);
+    const owner = await me();
+    const scanner = await pairTemporary(wire.transport, browser, pairingNetwork(), text, {
+        declaration: { role: 'member', networkId, ownerKey: owner.publicKey, name: 'Member' },
+        current: () => true, invite() {},
+        compare(code) { state.remoteCode = code; },
+        async paired(peer) { state.saved = peer; }, complete() {}, failed() {}
+    });
+    try {
+        await wire.handshake();
+        expect(state.localCode).toBeUndefined();
+        expect(state.remoteCode).toBeUndefined();
+        expect(state.saved).toBeUndefined();
+        expect(await profile.devices()).toHaveLength(0);
+        expect(await result).not.toBe('paired');
+    } finally { stop.abort(); scanner.stop(); }
 }));
 
 test('profiles keep legacy pairings and reject malformed network identifiers', () => fixture(async directory => {
