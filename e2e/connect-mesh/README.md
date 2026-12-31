@@ -26,8 +26,8 @@ Use the repository's Bun and Node dependencies. Build the database workspace if
 
 ```sh
 bun run --filter @keewebx/db build
-bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/mesh-approval.test.ts
-bun test --cwd e2e/connect-mesh ./vault.test.ts ./permissions.test.ts ./headless.test.ts
+bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/kdbx-lookup.test.ts ./extensions/connect/tests/mesh-approval.test.ts
+bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./permissions.test.ts ./headless.test.ts
 core/ui/node_modules/.bin/tsc -p e2e/connect-mesh
 ```
 
@@ -105,6 +105,11 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
 * [The vault fixture](vault.ts) saves and reopens a KDBX 4 file with Argon2id. The account has
   a protected password and an unrelated private field. Decoys cover another host, subdomain,
   scheme and port. Only a unique eligible login on the exact HTTPS origin can be approved.
+* [The single-provider lookup tests](lookup.test.ts) reopen encrypted KDBX files, then use
+  a signed in-memory session with a simulated grant set and approval prompt. Two allowed
+  vaults return four logins with the same username. A third stays outside the grant set.
+  The tests count protected-value reads before and after selection, denial and an edit.
+  The Firefox exercise still covers the existing single-login flow.
 * [The permission tests](permissions.test.ts) use an in-memory channel with real signing and
   KDBX access. They attempt unauthorized operations on an authenticated connection, including
   listing, database and backup access, sync and role changes. They count protected-value reads,

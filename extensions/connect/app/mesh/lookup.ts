@@ -1,5 +1,5 @@
 import type { QueryRequest } from '@keewebx/connect-sdk/mesh/query';
-import { serveLookup, type LookupProviderOptions, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
+import { maxMatches, serveLookup, type LookupProviderOptions, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
 
 interface LookupLease<Vault> extends Pick<LookupProviderOptions, 'identity' | 'link'> {
     readonly files: readonly Vault[];
@@ -8,12 +8,19 @@ interface LookupLease<Vault> extends Pick<LookupProviderOptions, 'identity' | 'l
     verify(): Promise<void>;
 }
 
-interface LookupHost<Vault> extends Pick<LookupProviderOptions, 'network' | 'transport'> {
+export interface LookupHost<Vault> extends Pick<LookupProviderOptions, 'network' | 'transport'> {
     lookup(admission: string, signal: AbortSignal): Promise<LookupLease<Vault>>;
 }
 
 /** Only the trusted App supplies a source. A browser cannot name a file, peer key or grant. */
-type FindInVault<Vault> = (file: Vault, request: QueryRequest, signal: AbortSignal) => Promise<readonly QueryCandidate[]>;
+export interface LookupContext {
+    readonly clientKey: string;
+    readonly remaining: number;
+    current(): boolean;
+}
+
+type FindInVault<Vault> = (file: Vault, request: QueryRequest, signal: AbortSignal,
+    context: LookupContext) => Promise<readonly QueryCandidate[]>;
 
 /** Serve a single browser using the exact set of vaults authorized when the session opened. */
 export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: string, cancel: AbortSignal,
@@ -31,7 +38,12 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
                     for (const file of lease.files) {
                         signal.throwIfAborted();
                         if (!lease.current()) throw Error('Inactive lookup');
-                        matches.push(...await find(file, request, signal));
+                        const remaining = maxMatches - matches.length;
+                        const rows = await find(file, request, signal, {
+                            clientKey: lease.link.clientKey, current: lease.current, remaining
+                        });
+                        if (rows.length > remaining) throw Error('Too many matches');
+                        matches.push(...rows);
                     }
                     return matches;
                 }

@@ -18,6 +18,7 @@
         "../../extensions/connect/app/mesh/*.ts",
         "../../extensions/connect/tests/member-approval.test.ts",
         "../../extensions/connect/tests/kdbx-approval.test.ts",
+        "../../extensions/connect/tests/kdbx-lookup.test.ts",
         "../../extensions/connect/client/userscript/mesh/**/*.ts",
         "../../shared/connect/src/**/*.ts",
         "../../shared/connect/tests/**/*.ts",

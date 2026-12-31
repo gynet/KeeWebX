@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { Credentials, Kdbx } from 'kdbxweb';
+import { Credentials, Kdbx, ProtectedValue } from 'kdbxweb';
 import { encode, generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { issueDeviceRoster, vaultMembership } from '@keewebx/mesh';
 import { ConnectMembers } from '@keewebx/mesh/connect';
@@ -14,7 +14,9 @@ import { ConnectQueryService } from '../../../companions/headless/src/connect-qu
 import { makeReply, makeRequest } from '../../../shared/connect/src/mesh/live-box';
 import { wire } from '../../../shared/connect/tests/pair-wire';
 import { withLookupClient } from '../../../shared/connect/src/mesh/lookup-client';
+import { maxMatches } from '../../../shared/connect/src/mesh/query-provider';
 import { serveAppLookup } from '../../connect/app/mesh/lookup';
+import { serveKdbxLookup } from '../../connect/app/mesh/kdbx-lookup';
 import { modelFixture } from './vault-fixture';
 import { transactionFixture } from './transaction-fixture';
 import { deviceKey, vaultStateKey } from '../records';
@@ -566,6 +568,86 @@ test('a full Connect roster blocks pairing until the owner removes a browser', a
 });
 
 const lookupProtocol = 'connect.lookup.v1';
+
+for (const action of ['empty', 'single', 'overflow', 'allow', 'withdraw', 'lock'] as const) {
+    test('KDBX lookup isolates browser grants and follows the live Mesh session · ' + action, async () => {
+        const s = await scenario();
+        const { a } = s;
+        try {
+            const { channel, profile, link, signal } = await enrollBrowser(s);
+            const reads: string[] = [], scans: string[] = [], prompts: string[] = [], fills: unknown[] = [];
+            function add(file: typeof a.file, path = '/connect/demo.html') {
+                const entry = file.db.createEntry(file.db.getDefaultGroup());
+                const password = ProtectedValue.fromString('synthetic-' + file.id);
+                const read = password.getBinary.bind(password);
+                password.getBinary = () => { reads.push(file.id); return read(); };
+                entry.fields.set('URL', testOrigin + path);
+                entry.fields.set('Title', 'Login');
+                entry.fields.set('UserName', 'demo');
+                entry.fields.set('Password', password);
+            }
+            const queryOnly = action === 'empty' || action === 'single';
+            if (!queryOnly) add(a.file);
+            add(a.file, '/app');
+            for (const name of ['work', 'legacy', 'unshared']) {
+                const { file, model } = modelFixture(name);
+                Object.assign(file, { db: Kdbx.create(new Credentials(null), name) });
+                a.model.files.push(file);
+                a.model.fileInfos.push(model.fileInfos[0]);
+                a.storage.seed(file.id, new Uint8Array([1]).buffer);
+                add(file, name === 'work' && action === 'empty' ? '/other' : '/connect/demo.html');
+                if (name === 'work' && action === 'overflow') {
+                    for (let i = 1; i < maxMatches; i++) add(file);
+                }
+                if (name !== 'unshared') await (await a.direct()).grant(file, link.admission, true,
+                    name === 'work' ? lookupProtocol : undefined);
+            }
+            await (await a.direct()).grant(a.file, link.admission, true, lookupProtocol);
+            const host = await a.direct();
+            const server = serveKdbxLookup(host, link.admission, signal, {
+                name(file) { scans.push(file.id); return file.id; },
+                async confirm(review) {
+                    prompts.push(review.vaultName);
+                    if (action === 'withdraw') await host.grant(a.file, link.admission, false);
+                    if (action === 'lock') sessionEvents.emit('invalidate');
+                    return true;
+                }
+            });
+            let listed: string[] = [];
+            const browser = withLookupClient({
+                ...channel, profile, signal, origin: testOrigin, provider: { id: s.owner.publicKey, name: 'Laptop' },
+                timeoutMs: 2500, current: () => true, async deliver(fields) { fills.push(fields); }
+            }, async client => {
+                const rows = await client.query(testOrigin);
+                listed = rows.map(row => row.vaultName);
+                if (queryOnly || action === 'overflow') return;
+                return client.requestFill(rows.find(row => row.vaultName === a.file.id)!);
+            });
+            const outcomes = await Promise.allSettled([server, browser]);
+            expect([...new Set(scans)].sort()).toEqual([a.file.id, 'work'].sort());
+            if (queryOnly || action === 'overflow') {
+                const status = action === 'overflow' ? 'rejected' : 'fulfilled';
+                expect(outcomes.map(o => o.status)).toEqual([status, status]);
+                expect(listed).toEqual(action === 'single' ? ['work'] : []);
+                expect(prompts).toEqual([]);
+                expect(reads).toEqual([]);
+                expect(fills).toEqual([]);
+                return;
+            }
+            expect(listed.sort()).toEqual([a.file.id, 'work'].sort());
+            expect(prompts).toEqual([a.file.id]);
+            if (action === 'allow') {
+                expect(outcomes).toEqual([{ status: 'fulfilled', value: undefined }, { status: 'fulfilled', value: 'filled' }]);
+                expect(reads).toEqual([a.file.id]);
+                expect(fills).toEqual([{ username: 'demo', password: 'synthetic-' + a.file.id }]);
+            } else {
+                expect(outcomes.map(o => o.status)).toEqual(['rejected', 'rejected']);
+                expect(reads).toEqual([]);
+                expect(fills).toEqual([]);
+            }
+        } finally { s.close(); }
+    });
+}
 
 test('lookup requires explicit renewal of a fill grant and applies to one browser and vault', async () => {
     const s = await scenario();

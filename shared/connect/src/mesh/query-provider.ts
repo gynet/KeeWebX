@@ -6,6 +6,7 @@ import { checkBinding, maxMatches, QueryError, queryProtocol, readMetadata, read
     type SelectRequest } from './query-contract';
 
 export type QueryApproval = MeshFillApproval;
+export { maxMatches, nonce as newMatchRef };
 
 export interface QueryCandidate {
     readonly metadata: MatchMetadata;

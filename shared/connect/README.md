@@ -72,7 +72,15 @@ There is no guaranteed propagation time during a partition. Applying a withdrawa
 local session. Replaying an older snapshot or granting access again cannot restore a spent
 selection. A withdrawal cannot recall data already sent. Abort on navigation, lock, expiry or
 dismissal. Keep metadata, tokens and credentials out of logs, persistent storage and page scripts.
-Local tests use signed sessions over an in-memory channel with synthetic matching and delivery.
+
+The App adapter `serveKdbxLookup` searches the unlocked files in this lease. It compares
+the primary URL's HTTPS origin, including the effective port. The hosted Beta demo shares
+the App's origin and requires its exact test URL. Disabled, expired, recycled, deleted and
+template entries are excluded. Matching logins keep separate random references per query,
+even when their labels coincide. The limit of 32 applies across all files on this provider.
+After selection, the App rechecks the bound file, entry, revision and permissions during
+approval and before delivery. Local tests use synthetic KDBX files and signed in-memory
+sessions. The browser picker and multi-provider discovery are separate integration steps.
 
 ## Mesh prototype
 

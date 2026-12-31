@@ -18,7 +18,7 @@ function expired(item: KdbxEntry | KdbxGroup, now: number): boolean {
     return item.times.expires === true && !((item.times.expiryTime?.getTime() ?? 0) > now);
 }
 
-interface Candidate {
+export interface Candidate {
     entry: KdbxEntry;
     group: KdbxGroup;
     url: string;
@@ -26,46 +26,84 @@ interface Candidate {
     password: ProtectedValue;
 }
 
-function uniqueMatch(db: Kdbx, origin: string): Candidate | 'ambiguous' | undefined {
-    if (db.groups.length !== 1 || db.groups[0].parentGroup) return;
+function enabled(db: Kdbx, group: KdbxGroup, deleted: Set<string | undefined>, now: number) {
+    return !group.uuid.empty && !group.uuid.equals(db.meta.recycleBinUuid) &&
+        !group.uuid.equals(db.meta.entryTemplatesGroup) && !deleted.has(group.uuid.id) &&
+        group.enableSearching !== false && group.enableAutoType !== false && !expired(group, now);
+}
+
+function login(group: KdbxGroup, entry: KdbxEntry, origin: string, deleted: Set<string | undefined>, now: number) {
+    if (entry.parentGroup !== group || entry.uuid.empty || deleted.has(entry.uuid.id) ||
+        !entry.autoType.enabled || expired(entry, now) || entry.overrideUrl) return;
+    const url = entry.fields.get('URL');
+    if (!matches(url, origin)) return;
+    const account = entry.fields.get('UserName');
+    const password = entry.fields.get('Password');
+    // A URL hit without usable fields still prevents legacy single-match autofill.
+    if (typeof account !== 'string' || !account.trim() || account.length > 2048 ||
+        /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]|\{REF:/i.test(account) ||
+        !password || typeof password === 'string' || !password.byteLength ||
+        password.byteLength > 32768 || password.salt.byteLength !== password.byteLength) return null;
+    return { entry, group, url, account, password };
+}
+
+/** Visit only live primary fields. A malformed hierarchy must never produce a partial list. */
+export function* matchingLogins(db: Kdbx, origin: string): Generator<Candidate | null> {
+    if (!isMeshFillOrigin(origin) || db.groups.length !== 1 || db.groups[0].parentGroup) throw Error('Invalid lookup');
     const now = Date.now();
     const deleted = new Set(db.deletedObjects.map(item => item.uuid?.id));
-    const seen = new Set<KdbxGroup>();
+    const seen = new Set<string>();
     const pending = [...db.groups];
-    let found: Candidate | undefined;
     while (pending.length) {
         const group = pending.pop()!;
-        if (seen.has(group)) return;
-        seen.add(group);
-        if (group.uuid.empty || group.uuid.equals(db.meta.recycleBinUuid) ||
-            group.uuid.equals(db.meta.entryTemplatesGroup) || deleted.has(group.uuid.id) ||
-            group.enableSearching === false || group.enableAutoType === false || expired(group, now)) continue;
+        if (seen.has(group.uuid.id)) throw Error('Invalid group');
+        seen.add(group.uuid.id);
+        if (!enabled(db, group, deleted, now)) continue;
         for (const child of group.groups) {
-            if (child.parentGroup !== group) return;
+            if (child.parentGroup !== group) throw Error('Invalid hierarchy');
             pending.push(child);
         }
         for (const entry of group.entries) {
-            if (entry.parentGroup !== group || entry.uuid.empty || deleted.has(entry.uuid.id) ||
-                !entry.autoType.enabled || expired(entry, now) || entry.overrideUrl) continue;
-            const url = entry.fields.get('URL');
-            if (!matches(url, origin)) continue;
-            // Never decrypt protected metadata for discovery. Multiple matches
-            // require a new explicit selection policy, not arbitrary first-match.
-            if (found) return 'ambiguous';
-            const account = entry.fields.get('UserName');
-            const password = entry.fields.get('Password');
-            if (typeof account !== 'string' || !account.trim() || account.length > 2048 ||
-                /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|\{REF:/i.test(account) ||
-                !password || typeof password === 'string' || !password.byteLength ||
-                password.byteLength > 32768 || password.salt.byteLength !== password.byteLength) return;
-            found = { entry, group, url, account, password };
+            if (seen.has(entry.uuid.id)) throw Error('Duplicate entry');
+            seen.add(entry.uuid.id);
+            const candidate = login(group, entry, origin, deleted, now);
+            if (candidate !== undefined) yield candidate;
         }
     }
-    return found;
+}
+
+function uniqueMatch(db: Kdbx, origin: string): Candidate | 'ambiguous' | undefined {
+    let found: Candidate | undefined;
+    try {
+        for (const match of matchingLogins(db, origin)) {
+            if (found) return 'ambiguous';
+            if (!match) return;
+            found = match;
+        }
+        return found;
+    } catch { return; }
+}
+
+/** Recheck just the selected entry and its path during approval and buffered dispatch. */
+export function liveLogin(db: Kdbx, entry: KdbxEntry, origin: string) {
+    const group = entry.parentGroup;
+    if (!group || !group.entries.includes(entry) || db.groups.length !== 1) return;
+    const now = Date.now();
+    const deleted = new Set(db.deletedObjects.map(item => item.uuid?.id));
+    const seen = new Set<KdbxGroup>();
+    let node = group;
+    for (;;) {
+        if (seen.has(node) || !enabled(db, node, deleted, now)) return;
+        seen.add(node);
+        if (!node.parentGroup) break;
+        if (!node.parentGroup.groups.includes(node)) return;
+        node = node.parentGroup;
+    }
+    if (node === db.groups[0]) return login(group, entry, origin, deleted, now);
 }
 
 /** Local change detector. No password, digest, or database handle goes into an approval prompt. */
-class Selection {
+export class Selection {
     readonly pin: EntryPin;
     private readonly objects: WeakSet<object>;
     private readonly modified: number;
@@ -82,6 +120,14 @@ class Selection {
         // its timestamp. Compare masked bytes and their mask independently.
         this.masked = hash(password.value);
         this.salt = hash(password.salt);
+    }
+
+    read(match: Candidate): MeshFillValues {
+        if (!this.current(match)) throw Error('Entry unavailable');
+        const bytes = match.password.getBinary();
+        try {
+            return { username: match.account, password: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+        } finally { bytes.fill(0); }
     }
 
     current({ entry, group, url, account, password }: Candidate): boolean {
@@ -121,12 +167,8 @@ export class KdbxFillSource {
         const selection = this.selection;
         const match = this.lookup();
         if (!selection || !match || pin.origin !== this.origin || pin.id !== selection.pin.id ||
-            pin.account !== selection.pin.account || pin.revision !== selection.pin.revision ||
-            !selection.current(match)) throw Error('Entry unavailable');
-        const bytes = match.password.getBinary();
-        try {
-            return { username: match.account, password: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
-        } finally { bytes.fill(0); }
+            pin.account !== selection.pin.account || pin.revision !== selection.pin.revision) throw Error('Entry unavailable');
+        return selection.read(match);
     }
 
     private lookup() {
