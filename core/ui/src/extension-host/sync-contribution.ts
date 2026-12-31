@@ -41,10 +41,17 @@ export type SyncStatusProps = Vault & {
     onOpen?(trigger: HTMLButtonElement, target: SyncVaultTarget): void;
 };
 
+/** Connect owns the session. Mesh only offers the action while it is available. */
+export interface BrowserPairAction {
+    disabled: boolean;
+    accepts(request: string): boolean;
+    start(event: Event, request?: string): boolean;
+}
 export interface AutofillPanelProps {
+    registerPairing?(action: BrowserPairAction | undefined): void;
     file?: FileModel;
     busy?(active: boolean): void;
-    methods?(show: (e: MouseEvent) => void, scan: (e: MouseEvent) => void): import('preact').ComponentChildren;
+    suspended?: boolean;
 }
 export type SyncSettingsProps = Workspace & {
     autofill?: (props: AutofillPanelProps) => import('preact').ComponentChildren;

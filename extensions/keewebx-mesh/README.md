@@ -30,8 +30,10 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 
 ## Browser pairing (Beta)
 
-Create a network on one device and choose **Join existing network** on the
-other. The owner can display an invitation or scan a joining device's code.
+Choose **Create network** once. On a device already in the Mesh, open
+**Devices → Add device**. On the new device, choose **Join existing network**
+before scanning or importing an invitation. Mesh detects the role from the code.
+The owner can display an invitation or scan a joining device's code.
 The latter uses the `kwxj1` pairing scope, with the scanner's network ID
 delivered in the signed join message. Both users confirm before admission.
 A regular member can display a `kwxm1` invitation or scan a `kwxjm1`

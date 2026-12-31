@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Events } from 'framework/events';
 import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink, AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
@@ -7,7 +7,7 @@ import { vaultDisplayName } from 'app/vault-location';
 import { isConnectBrowserRequest, pairConnect, providerLink, sendDirectDirectory } from '@keewebx/connect-sdk/mesh/provider';
 import type { ConnectMeshAccess } from '../mesh-dependency';
 import { betaDemo, betaOrigin } from './beta';
-import { BrowserInvitation, ScanConnect } from './scan';
+import { BrowserInvitation } from './scan';
 
 export interface Surface {
     model: AppModel;
@@ -98,12 +98,12 @@ function Permissions({ model, file, host }: { model: AppModel; file: NonNullable
     </fieldset>;
 }
 
-type Step = 'choose' | 'scan' | 'pair' | 'saving' | 'sending' | 'done';
+type Step = 'pair' | 'saving' | 'sending' | 'done';
 interface Decision { code: string; answer(yes: boolean): void }
 
-function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface: Surface }) {
+function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPanelProps & { surface: Surface }) {
     const { model, mesh, open } = surface;
-    const [step, move] = useState<Step>('choose');
+    const [step, move] = useState<Step>('pair');
     const [qr, show] = useState('');
     const [decision, decide] = useState<Decision>();
     const [status, report] = useState('');
@@ -112,6 +112,25 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
     const { host, unavailable } = useAutofillHost(surface);
     const session = useRef<AbortController | undefined>(undefined);
     useEffect(() => () => { session.current?.abort(); busy?.(false); }, [busy]);
+    // Offer one action to the Mesh device chooser. Keep admission, trust checks
+    // and the abortable pairing session on the Connect side of the contract.
+    useLayoutEffect(() => {
+        if (!registerPairing || !host?.owner || attempt) return;
+        registerPairing({
+            disabled: host.atBrowserLimit,
+            accepts: isConnectBrowserRequest,
+            start(event, request) {
+                if (!live(event) || session.current || host.signal.aborted || mesh.signal.aborted ||
+                    host.atBrowserLimit || (request !== undefined && !isConnectBrowserRequest(request))) return false;
+                session.current = new AbortController();
+                begin(session.current);
+                busy?.(true);
+                void pair(session.current, request);
+                return true;
+            }
+        });
+        return () => registerPairing(undefined);
+    }, [host, attempt, registerPairing, mesh.signal, busy]);
     function close() {
         session.current?.abort();
         session.current = undefined;
@@ -183,14 +202,12 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
             }
         }
     }
+    if (suspended) return null;
     if (attempt) return <section class="kx-card mesh-browsers">
         <h3>{t('Connect browser')}</h3>
         <p>{t('Autofill requests only. No database, backup or network management access.')}</p>
         <bdi>{betaDemo}</bdi>
         {status && <p role="status">{status}</p>}
-        {step === 'choose' && methods?.(e => { if (live(e)) void pair(attempt); }, e => { if (live(e)) move('scan'); })}
-        {step === 'scan' && <ScanConnect signal={attempt.signal} valid={isConnectBrowserRequest}
-            onScan={text => void pair(attempt, text)} onCancel={() => move('choose')} />}
         {qr && <>
             <BrowserInvitation text={qr} />
             <details><summary>{t('Invitation')}</summary><textarea readOnly value={qr} autoComplete="off" /></details>
@@ -207,20 +224,11 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
     </section>;
     if (!host) return unavailable ?
         <p role="status">{t('Connect is waiting for the current Mesh member list. Keep KeeWebX open and try again.')}</p> : null;
+    if (!host.clients.length && !status) return null;
     return <section class="kx-card mesh-browsers">
         <h3>{t('Connect browsers')}</h3>
         <small>{t('This device · {}', host.identity.publicKey.slice(-10))}</small>
-        {host.owner ? <>
-            <p>{host.atBrowserLimit ? t('Browser limit reached. Remove an unused browser to pair another.') :
-                t('Pair a browser for autofill, then grant access to individual vaults.')}</p>
-            <button type="button" class="pill" disabled={host.atBrowserLimit} onClick={event => {
-                if (!live(event) || session.current || host.atBrowserLimit) return;
-                session.current = new AbortController();
-                move('choose');
-                begin(session.current);
-                busy?.(true);
-            }}>{t('Add Connect browser')}</button>
-        </> : <p>{t('Only the network owner can add a browser. Vault owners manage autofill separately.')}</p>}
+        {!host.owner && <p>{t('Only the network owner can add a browser. Vault owners manage autofill separately.')}</p>}
         {host.clients.map(link => <div class="device-sync__actions" key={link.admission}>
             <bdi>{browser(link)}</bdi>
             {host.owner && (remove === link.admission ? <>
@@ -252,7 +260,8 @@ function BrowserPair({ surface, busy, methods }: AutofillPanelProps & { surface:
 }
 
 export function AutofillPanel(props: Surface & AutofillPanelProps) {
-    if (!props.file) return <BrowserPair surface={props} methods={props.methods} busy={props.busy} />;
+    if (!props.file) return <BrowserPair surface={props} suspended={props.suspended}
+        busy={props.busy} registerPairing={props.registerPairing} />;
     return <VaultPanel {...props} />;
 }
 

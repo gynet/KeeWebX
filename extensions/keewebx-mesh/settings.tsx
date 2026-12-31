@@ -1,7 +1,6 @@
 import { vaultDisplayName } from 'app/vault-location';
 import { download } from './download';
 import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks';
-import { PairingMethods } from './pairing-methods';
 import { DeviceSetup } from './device-setup';
 import { NetworkDiagnostics } from './network-diagnostics';
 import { ConflictHistory } from './conflict-history';
@@ -17,7 +16,7 @@ import { getSessionAccess } from 'comp/app/session-access';
 import { isStandalone } from 'comp/browser/standalone';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
-import { OpenVault, type SyncSettingsProps, type SyncVaultTarget } from 'app/extension-host/sync-contribution';
+import { OpenVault, type BrowserPairAction, type SyncSettingsProps, type SyncVaultTarget } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { allowed, clean, eligible, recoveryGuard } from './host';
 import { useDeviceDirectory } from './use-device-directory';
@@ -285,6 +284,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     // Directory refresh can remount DeviceSetup after a background transition.
     // Keep the chosen screen, never its camera, invitation or approval.
     const [joining, setJoining] = useState(false);
+    const [browserPair, registerPairing] = useState<BrowserPairAction>();
     const [connectBusy, setConnectBusy] = useState(false);
     const setupBusy = deviceBusy || connectBusy;
     const [tab, setTab] = useState<MeshTab>(target ? 'vaults' : 'devices');
@@ -385,13 +385,13 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
             {!connectBusy && enabled && !draft && (sync.deviceSetupActive || canSetup) &&
                 <DeviceSetup model={model} role={owner ? 'owner' : membership?.role === 'member' ? 'member' : 'detached'}
                     joining={joining} setJoining={setJoining}
+                    browser={owner && autofill && !awaitingOwner ? browserPair : undefined}
                     onCreate={() => sync.createNetwork()} onSettings={showConnectionSettings}
                     onBusy={setSetupBusy} onStart={() => setShowSuccess(false)}
                     onAdded={device => { added(device); setShowSuccess(true); }} />}
         </Card>
-        {enabled && !deviceBusy && !draft && !awaitingOwner && membership?.phase === 'joined' &&
-            autofill?.({ busy: setConnectBusy, methods: (show, scan) => <PairingMethods show={show} scan={scan}
-                scanLabel={t('Scan browser QR')} /> })}
+        {enabled && !draft && !awaitingOwner && membership?.phase === 'joined' &&
+            autofill?.({ busy: setConnectBusy, registerPairing, suspended: deviceBusy })}
         {showSuccess && latestDevice && enabled &&
             <p class="device-sync__added" role="status"><Icon name="check" size={18} />{t('Added {}', deviceName(latestDevice))}</p>}
         {list.length > 0 && <Members model={model} list={list}

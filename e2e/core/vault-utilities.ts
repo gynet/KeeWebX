@@ -46,19 +46,41 @@ export async function selectMeshTab(page: Page, name: 'Devices' | 'Vaults' | 'Se
     return panel;
 }
 
-export async function expectMemberInvite(page: Page) {
+/** Pairing Back belongs to the setup card. The Mesh header has its own Back. */
+export function meshSetup(page: Page) {
     const setup = page.locator('.device-sync__setup');
-    const invite = setup.getByRole('button', { name: 'Invite device Show QR code', exact: true });
-    await expect(invite).toBeVisible();
-    await expect(invite).toBeEnabled();
-    await expect(setup.getByText('The network owner must approve new devices. You can invite another browser.',
-        { exact: true })).toBeVisible();
-    await expect(setup.getByRole('button', { name: /^Join request / })).toBeEnabled();
-    await expect(setup.getByRole('button', { name: 'Choose QR photo or file' })).toBeEnabled();
+    const button = (name: string) => setup.getByRole('button', { name, exact: true });
+    const add = button('Add device');
+    const scan = setup.getByRole('button', { name: /^(Scan QR code|Take a QR photo|Open invitation)$/ });
+    const connect = button('Show Connect QR instead');
+    const show = button('Show QR code');
+    const back = button('Back');
+    const join = button('Join existing network');
+    const picker = setup.locator('input[type=file]:not([capture])');
+    async function invite(touch = false) {
+        for (const control of [add, show]) {
+            if (touch) await control.tap();
+            else await control.click();
+        }
+    }
+    return { setup, add, connect, show, scan, back, join, picker, invite };
+}
+
+export async function expectMemberInvite(page: Page) {
+    const { setup, add, show, scan, back } = meshSetup(page);
+    await expect(add).toBeEnabled();
+    await add.click();
     await expect(page.getByRole('button', {
-        name: /^(Add device|Create network|Join existing network|Add Headless)/,
+        name: /^(Create network|Join existing network|Headless backup node|Connect browser|Add Headless|Invite device|Show Connect QR instead|Scan browser QR)/,
         includeHidden: true
     })).toHaveCount(0);
+    await expect(setup.getByText('The network owner must approve new devices. You can invite another browser.',
+        { exact: true })).toBeVisible();
+    await expect(show).toBeEnabled();
+    await expect(scan).toBeEnabled();
+    await expect(setup.getByRole('button', { name: 'Choose QR photo or file' })).toBeEnabled();
+    await back.click();
+    await expect(add).toBeVisible();
 }
 
 async function ensureExpanded(toggle: Locator) {

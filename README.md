@@ -89,9 +89,10 @@ KeeWebX 0.5 includes **Mesh (Beta)** as a built-in extension. Sync is off by def
 
 ### Try it with a test vault
 
-1. Open KeeWebX 0.5 or later on two trusted devices. On a device you keep handy, like your phone, open **Mesh**, enable device sync and choose **Create network**. This device approves new members.
-2. Choose **Invite device**. On the other device, enable device sync and choose **Join existing network**. Scan the QR code or open the invitation file. If the codes match, select **Codes match. Connect** on the inviting device. Joining alone gives no access to private vaults.
-3. Create and save a new test vault in your phone’s browser. Under **Mesh → Vaults**, choose **Share with all members**. On your laptop, open **Available vaults**, select the vault and unlock it. Edit a sample entry, save it and check the change on your phone.
+1. On both devices, open **Mesh → Devices** and enable device sync. For a new Mesh, choose **Create network** on a device you keep handy, like your phone. It becomes the network owner and approves new members.
+2. On the new device, choose **Join existing network → Show QR code**. On the owner’s device, choose **Add device → Scan QR code**.
+3. Check the device role and compare the codes. Confirm on both devices only if they match. You can also [scan in the other direction or use an invitation file](docs/mesh.md#connect-two-devices). Joining alone gives no access to private vaults.
+4. Create and save a new test vault in your phone’s browser. Under **Mesh → Vaults**, choose **Share with all members**. On your laptop, open **Available vaults**, select the vault and unlock it. Edit a sample entry, save it and check the change on your phone.
 
 ### Choose what to share
 

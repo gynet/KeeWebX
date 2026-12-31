@@ -4,7 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import * as kdbx from '../../core/db/lib';
 import { argon2 } from '../../core/db/test/test-support/argon2';
 import { relay } from './loopback-relay';
-import { activateVaultUtility, expandVaultDetails, selectMeshTab, vaultSummary } from './vault-utilities';
+import { activateVaultUtility, expandVaultDetails, meshSetup, selectMeshTab, vaultSummary } from './vault-utilities';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -44,7 +44,7 @@ test('Beta Connect requires opt-in and offers a cancellable browser QR in Mesh D
     const panel = page.getByRole('region', { name: 'KeeWebX Connect', exact: true });
     const autofill = panel.getByRole('checkbox', { name: 'Autofill via Mesh', exact: true });
     const sync = page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
-    const add = button('Add Connect browser');
+    const { setup, add, connect, show, scan, picker } = meshSetup(page);
     await button('KeeWebX Connect').click();
     await expect(autofill).toBeVisible();
     await expect(autofill).not.toBeChecked();
@@ -58,9 +58,18 @@ test('Beta Connect requires opt-in and offers a cancellable browser QR in Mesh D
     await selectMeshTab(page, 'Devices');
     await expect(add).toHaveCount(0);
     await button('Create network').click();
+    await expect(connect).toHaveCount(0);
     await add.click();
-    await expect(button('Scan browser QR')).toBeVisible();
-    await button('Show QR code').click();
+    await expect(scan).toBeEnabled();
+    await expect(picker).toHaveCount(1);
+    await expect(connect.or(button('Scan browser QR'))).toHaveCount(0);
+    await show.click();
+    const memberQR = setup.getByRole('img', { name: 'Private invitation code' });
+    await expect(memberQR).toBeVisible();
+    await expect(connect).toBeEnabled();
+    await connect.click();
+    await expect(memberQR).toHaveCount(0);
+    await expect(connect).toHaveCount(0);
     const qr = page.getByRole('img', { name: 'Invitation', exact: true });
     await expect(qr).toBeVisible();
     await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
@@ -75,8 +84,12 @@ test('Beta Connect requires opt-in and offers a cancellable browser QR in Mesh D
     await expect(autofill).toBeChecked();
     await autofill.uncheck();
     await button('Open Mesh settings').click();
-    await expect(page.getByRole('button', { name: /^Invite device/ })).toBeVisible();
-    await expect(add).toHaveCount(0);
+    await add.click();
+    await show.click();
+    await expect(memberQR).toBeVisible();
+    await expect(connect).toHaveCount(0);
+    await button('Cancel').click();
+    await expect(show).toBeEnabled();
 });
 
 async function openSyntheticVault(page: Page) {
@@ -107,6 +120,7 @@ async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<t
     await discovery.install(client);
     await client.route('**/*', route => route.request().url() !== demo ? route.abort() :
         route.fulfill({ contentType: 'text/html', body: '<textarea></textarea><button id="join">Join</button>' +
+            '<button id="show">Show QR</button><img alt="Browser QR">' +
             '<code></code><button id="match" disabled>Match</button><button id="fill" disabled>Fill</button><output></output>' }));
     const tab = await client.newPage();
     await tab.goto(demo);
@@ -128,14 +142,44 @@ async function setupOwner(page: Page) {
     await button('Create network').click();
 }
 
-async function pairBrowser(page: Page, tab: Page) {
+async function pairBrowser(page: Page, tab: Page, issuer: 'owner' | 'browser' = 'owner') {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const result = tab.locator('output');
-    await button('Add Connect browser').click();
-    await button('Show QR code').click();
     const pairing = page.locator('section').filter({ has: button('Cancel pairing') });
-    await tab.locator('textarea').fill(await pairing.locator('textarea').inputValue());
-    await tab.locator('#join').click();
+    const { setup, add, show, connect } = meshSetup(page);
+    await add.click();
+    if (issuer === 'browser') {
+        await tab.locator('#show').click();
+        const src = await tab.locator('img[src]').getAttribute('src');
+        await page.bringToFront();
+        // Supply camera frames only. The scan gesture, decoder and role detection are real.
+        const track = await page.evaluateHandle(async url => {
+            const qr = new Image();
+            qr.src = url!;
+            await qr.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = qr.naturalWidth;
+            const stream = canvas.captureStream(10);
+            const [track] = stream.getVideoTracks();
+            const frame = () => {
+                if (track.readyState === 'ended') return;
+                canvas.getContext('2d')!.drawImage(qr, 0, 0);
+                setTimeout(frame, 100);
+            };
+            frame();
+            Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => stream });
+            return track;
+        }, src);
+        await button('Scan QR code').click();
+        await expect(pairing).toContainText('Autofill requests only.', { timeout: 15000 });
+        expect(await track.evaluate(t => t.readyState)).toBe('ended');
+        await expect(connect.or(setup.locator('.device-sync__code'))).toHaveCount(0);
+    } else {
+        await show.click();
+        await connect.click();
+        await tab.locator('textarea').fill(await pairing.locator('textarea').inputValue());
+        await tab.locator('#join').click();
+    }
     await expect(tab.locator('code')).not.toBeEmpty({ timeout: 30000 });
     await expect(pairing.locator('code')).toHaveText((await tab.locator('code').textContent())!);
     await tab.locator('#match').click();
@@ -145,6 +189,25 @@ async function pairBrowser(page: Page, tab: Page) {
     await expect(page.getByText(/Browser connected\. Choose/)).toBeVisible();
     await button('Done').click();
 }
+
+test('Add device recognizes a browser QR and keeps it out of regular Mesh membership', async ({
+    page, browser, baseURL
+}) => {
+    test.setTimeout(100000);
+    const discovery = await localApp(page, baseURL!);
+    const client = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+        const tab = await restrictedBrowser(client, discovery);
+        await page.bringToFront();
+        await setupOwner(page);
+        await pairBrowser(page, tab, 'browser');
+        await expect(tab.locator('option')).toHaveText(['Owner']);
+        await expect(page.locator('.mesh-browsers bdi')).toBeVisible();
+        await expect(page.locator('.device-sync__peer')).toHaveCount(0);
+        const vault = await expandVaultDetails(page, 'Travel');
+        await expect(vault.getByRole('checkbox', { name: /^Allow Connect browser/ })).not.toBeChecked();
+    } finally { await client.close(); }
+});
 
 test('a restricted browser needs an explicit vault grant and a fresh approval for every fill', async ({
     page, browser, baseURL
@@ -200,13 +263,16 @@ async function shareWithMember(owner: Page, member: Page) {
     await useLoopback(member);
     await member.getByLabel('Enable device sync', { exact: true }).check();
     await selectMeshTab(member, 'Devices');
-    await owner.getByRole('button', { name: 'Invite device Show QR code' }).click();
+    await meshSetup(member).join.click();
+    await meshSetup(owner).invite();
+    await expect(meshSetup(owner).connect).toBeEnabled();
     const image = await owner.getByRole('img', { name: 'Private invitation code' }).screenshot();
-    await member.locator('.device-sync__setup input[type=file]:not([capture])').setInputFiles({
+    await meshSetup(member).picker.setInputFiles({
         name: 'invite.png', mimeType: 'image/png', buffer: image
     });
     const codes = await Promise.all([owner, member].map(p => p.locator('.device-sync__code').innerText({ timeout: 30000 })));
     expect(codes[0] === codes[1] && !!codes[0]).toBe(true);
+    await expect(meshSetup(owner).connect).toHaveCount(0);
     await owner.getByRole('button', { name: 'Codes match. Connect' }).click();
     await expect(member.locator('.device-sync__peer').first()).toBeVisible({ timeout: 20000 });
     const vault = await selectMeshTab(owner, 'Vaults');
@@ -244,7 +310,12 @@ test('a shared member approves one restricted fill with the network owner offlin
         await expect(tab.locator('option')).toHaveText(['Owner', 'Member']);
         await tab.locator('select').selectOption({ label: 'Member' });
         await expect(member.locator('.mesh-browsers bdi')).toBeVisible({ timeout: 30000 });
-        await expect(member.getByRole('button', { name: 'Add Connect browser' })).toHaveCount(0);
+        const { setup, invite, connect, back } = meshSetup(member);
+        await invite();
+        await expect(setup.getByRole('img', { name: 'Private invitation code' })).toBeVisible();
+        await expect(connect).toHaveCount(0);
+        await setup.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await back.click();
         const vault = await expandVaultDetails(page, 'Travel');
         const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
         await expect(grant).toBeEnabled();

@@ -40,10 +40,12 @@ Open a terminal in the extracted package and run
 ./keewebx-headless start
 ```
 
-1. On first use, open **Mesh** on the network owner's browser and turn on
-   **Enable device sync**. For a new network, select **Create network**.
-   Choose **Add Headless** and scan the QR code within ten minutes.
-   Compare the two codes. Type `yes` on the node only if they match.
+1. On first use, open **Mesh → Devices** in the network owner's browser and
+   turn on **Enable device sync**. For a new network, select **Create network**.
+   Choose **Add device → Scan QR code** and scan the terminal's QR code
+   within ten minutes. If you configured `invitationFile`, choose **Add device →
+   Choose QR photo or file** instead. Check that the browser identifies a
+   Headless node. Type `yes` on the node only if the codes match.
 2. Keep the command running. Check **Mesh → Devices → Mesh members**.
    The browser reconnects even with all vaults locked. Adding a device
    shares no vaults.
@@ -72,8 +74,8 @@ it that way or if the node already appears under **Mesh members**.
    Run `./keewebx-headless unpair`, then `./keewebx-headless start` with
    the **same** `--dir` or `--config` on both commands. `unpair` removes
    every connection in that profile and keeps the identity and backups.
-3. In the owner browser choose **Add Headless**, scan the new code and
-   choose **Add to Mesh**. Confirm in the terminal only if the codes match.
+3. In the owner's browser, choose **Mesh → Devices → Add device → Scan QR code**.
+   Scan the new code and choose **Add to Mesh**. Confirm in the terminal only if the codes match.
    Verify the node appears under **Mesh members** and choose the vaults again.
 
 ## Choose who receives a vault

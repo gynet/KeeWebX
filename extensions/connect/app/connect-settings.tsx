@@ -67,7 +67,7 @@ export function CoreConnectSettings({ model, sessions, control, mesh, onOpenMesh
                         }} />
                 </label>}
                 {preview && control.meshAutofill && mesh === 'ready' && <p class="general-preferences__help">
-                    {t('Add a Connect browser in Mesh → Devices. Choose which vaults it can use in Mesh → Vaults. Every fill needs your approval.')}
+                    {t('In Mesh → Devices → Add device, scan the browser code or choose Show QR code → Connect browser. Choose which vaults it can use in Mesh → Vaults. Every fill needs your approval.')}
                 </p>}
                 {(!preview || mesh !== 'ready') &&
                     <p class="general-preferences__help" role="status" data-connect-mesh={mesh}>{meshHelp(mesh)}</p>}

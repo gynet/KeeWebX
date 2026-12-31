@@ -153,3 +153,13 @@
     .device-sync__choices button.pill { padding-inline: var(--kx-space-2); }
     .device-sync__role { flex-basis: 5rem; }
 }
+
+.device-sync__setup .device-sync__add {
+    width: 100%;
+    min-height: var(--kx-hit);
+}
+.device-sync__network-choices button.pill {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.device-sync__network-choices small { line-height: var(--kx-leading-normal, 1.4); }

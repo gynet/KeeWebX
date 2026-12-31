@@ -1,5 +1,6 @@
 // Test-only restricted browser. Keep the identity and response inside its own tab.
 import { joinConnect, receiveDirectDirectory, requestDirectFill } from '../../shared/connect/src/mesh/client';
+import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 
 const output = document.querySelector('output')!;
@@ -11,17 +12,22 @@ const channel = {
     transport: temporaryBrowserTransport()
 };
 
-button('join').onclick = async () => {
-    button('join').disabled = true;
+button('join').onclick = () => pair(false);
+button('show').onclick = () => pair(true);
+
+async function pair(show: boolean) {
+    button('join').disabled = button('show').disabled = true;
     const stop = new AbortController();
     const { signal } = stop;
     window.addEventListener('pagehide', () => stop.abort(), { once: true });
-    const text = invitation.value;
+    const qr = document.querySelector('img')!;
+    const intent = show ? { showRequest(text: string) { qr.src = invitationImage(text); } } : { invitation: invitation.value };
     invitation.value = '';
     try {
         const profile = await joinConnect({
-            ...channel, signal, origin: location.origin, invitation: text,
+            ...channel, signal, origin: location.origin, ...intent,
             confirm(value, active) {
+                qr.removeAttribute('src');
                 code.textContent = value;
                 return new Promise(resolve => {
                     button('match').disabled = false;
@@ -59,4 +65,4 @@ button('join').onclick = async () => {
     } catch {
         output.textContent = output.textContent === 'paired' ? 'directory failed' : 'pairing failed';
     }
-};
+}

@@ -28,20 +28,17 @@ nor a regular Mesh membership. Direct autofill works without Headless.
    is enabled for this tab, has access to `beta.keewebx.app` and uses the default or
    **Content** injection mode. Disable older experimental installers and select
    **Reload and check**.
-4. On the network owner’s device, open **Mesh → Devices → Add Connect browser**.
-   On the demo, optionally select **Remember this browser** before pairing. Choose
-   whichever scanning direction suits your devices.
+4. In Firefox, optionally select **Remember this browser**, then choose **Show QR code**.
+   On the network owner’s device, open **Mesh → Devices → Add device → Scan QR code**
+   and scan the demo’s code. KeeWebX detects the browser role automatically.
 
-   | Scanning device | Firefox demo | Network owner |
-   | --- | --- | --- |
-   | Network owner | **Show QR code** | **Scan browser QR** |
-   | Firefox demo | **Scan owner QR** | **Show QR code** |
-
-   Allow camera access on the scanning device. Without a camera, the owner can
-   expand **Invitation** below the QR code. Paste the private invitation under
-   **Enter invitation instead** on the demo.
-5. Compare the site and code on both screens. If both match, choose **Codes match**
-   in Firefox and **Approve browser** in KeeWebX. Cancel on any mismatch.
+   If only Firefox has a camera, choose **Scan owner QR** there. On the owner’s
+   device, choose **Add device → Show QR code**, then **Show Connect QR instead**.
+   Without a camera, expand **Invitation** below the Connect QR code and paste
+   the private invitation under **Enter invitation instead** in Firefox.
+5. Check in KeeWebX that the browser can request autofill only and cannot download
+   a vault. Compare the site and code on both screens. If all checks pass, choose
+   **Codes match** in Firefox and **Approve browser** in KeeWebX. Cancel on any mismatch.
 6. The vault owner opens **Mesh → Vaults**, expands the saved vault’s sharing
    settings and checks that browser under **Allow autofill requests**. Pairing
    alone grants no vault access. Keep the approving device online with KeeWebX

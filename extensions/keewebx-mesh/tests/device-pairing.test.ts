@@ -23,11 +23,11 @@ function hide(hidden: boolean) {
 }
 
 function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost> &
-        { network?: Network; showJoinCode?: 'member' | 'owner' }) {
+        { network?: Network; showJoinCode?: 'member' | 'owner'; expectHeadless?: boolean }) {
     const devices = { find: mock(async () => undefined), commit: mock(async (device: Device) => device) };
     const installed = mock(() => {});
     const events = {
-        showJoinCode: options.showJoinCode,
+        showJoinCode: options.showJoinCode, expectHeadless: options.expectHeadless,
         current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string) => {}),
         verifying: mock(() => {}), paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
     };
@@ -431,7 +431,7 @@ test.each(['no-name', 'storage', 'cancel'])('incomplete request never reports ad
 
 // Exercise the actual pairing protocol with an in-memory device directory.
 // Neither side has an app model, vault, catalog or sharing service.
-async function headlessInvitation() {
+async function legacyInvitation(role: 'headless' | 'browser') {
     const wire = link();
     // Pairing identifies Headless only when both channels negotiate a live catalog.
     const transport: PairTransport = {
@@ -441,15 +441,42 @@ async function headlessInvitation() {
     let invite = '';
     const node = await me();
     const issuer = await pair(transport, node, 'device', network, undefined, {
-        role: 'headless', current: () => true, invite(text) { invite = text; },
+        role, current: () => true, invite(text) { invite = text; },
         compare() {}, paired: nodeSaved, failed() {}, complete() {}
     });
     return { wire, transport, nodeSaved, invite, issuer, key: node.publicKey };
 }
 
+test.each([
+    ['browser', 'owner', 'different-network'],
+    ['browser', 'legacy', 'interrupted'],
+    ['headless', 'owner', undefined]
+] as const)('Headless setup checks a legacy %s invitation (%s scanner)', async (role, mode, failure) => {
+    const { wire, transport, nodeSaved, invite, issuer, key } = await legacyInvitation(role);
+    const owner = await me();
+    const membership = mode === 'owner' ? { networkId: nonce(), ownerKey: owner.publicKey } : undefined;
+    const scanner = browser(transport, owner, { membership, expectHeadless: true });
+    try {
+        expect(parseDeviceInvitation(invite).version).toBe('kwx2');
+        await scanner.start(invite);
+        await wire.handshake();
+        await issuer.accept!();
+        await wire.drain();
+        if (failure) {
+            expect(scanner.failed).toHaveBeenCalledWith(failure);
+            scanner.expectNoDevice();
+            expect(nodeSaved).not.toHaveBeenCalled();
+        } else {
+            wire.endpoints.at(-1)!.events.closed();
+            expect(scanner.paired).toHaveBeenCalledWith(expect.objectContaining({ key, kind: 'headless' }));
+            expect(nodeSaved).toHaveBeenCalledTimes(1);
+        }
+    } finally { scanner.cancel(); issuer.stop(); }
+});
+
 test.each(['resume', 'cancel', 'changed'])(
     'a replacement waits after each read and the confirmation before join (%s)', async action => {
-        const { wire, transport, nodeSaved, invite, issuer, key } = await headlessInvitation();
+        const { wire, transport, nodeSaved, invite, issuer, key } = await legacyInvitation('headless');
         let old = { key, secret: 'old', name: 'Old alias' };
         const steps: string[] = [];
         const find = async () => {
@@ -513,7 +540,7 @@ test.each(['resume', 'cancel', 'changed'])(
 
 test.each(['resume', 'stop', 'lock', 'disconnect'])(
     'a scanner holds approval until foreground and handles %s', async action => {
-        const { wire, transport, nodeSaved, invite, issuer } = await headlessInvitation();
+        const { wire, transport, nodeSaved, invite, issuer } = await legacyInvitation('headless');
         let active = true;
         const find = mock(async () => undefined);
         const commit = mock(async (device: Device) => device);

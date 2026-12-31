@@ -45,7 +45,7 @@ test('Connect keeps browser connections independent of Mesh enablement and netwo
     await openMesh.click();
     await expect(mesh).toBeChecked();
     await create.click();
-    await expect(page.getByRole('button', { name: /^Invite device/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add device', exact: true })).toBeVisible();
     await back.click();
     await expect(status).toHaveAttribute('data-connect-mesh', 'ready');
     await expect(legacy).toBeChecked();

@@ -266,7 +266,7 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                         {localBackup && canAdmitBackup && <details class="mesh-backup-setup">
                             <summary>{t('Add this backup device to Mesh')}</summary>
                             <p>{t('Check that this is its only connection. On the Headless device, stop the process and run unpair, then start with the same configuration. This removes its connections but keeps its backups.')}</p>
-                            <p>{t('Keep this entry. Use Add Headless above to scan the new code, confirm on both devices, then choose your vaults again.')}</p>
+                            <p>{t('Keep this entry. Choose Add device → Scan QR code to scan the new code, confirm on both devices, then choose your vaults again.')}</p>
                         </details>}
                         {open && <MemberOptions model={model} device={device} owner={owner} localBackup={localBackup}
                             destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}

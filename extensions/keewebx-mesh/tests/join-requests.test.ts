@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { h, render } from 'preact';
+import { useState } from 'preact/hooks';
 import { act } from 'preact/test-utils';
 import { nonce } from '@keewebx/crypto';
 import { createTurnGrant, type Network } from '@keewebx/p2p/transport';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import type { AppModel } from 'models/app-model';
+import type { BrowserPairAction } from 'app/extension-host/sync-contribution';
 import type { DevicePairingEvents } from '../device-pairing';
 import { maxRequestsPerMember, type JoinEntry } from '../join-request';
 import type { Device } from '../store';
@@ -71,11 +73,14 @@ async function show(entries: JoinEntry[], ready = true, failed = false) {
     await act(() => render(h(JoinRequests, { view, list: [inviter] }), root));
     return view.canStart;
 }
+function buttonLabel(button: HTMLButtonElement) {
+    return button.getAttribute('aria-label') || button.textContent;
+}
 function buttons() {
-    return Array.from(root.getElementsByTagName('button'), button => button.textContent);
+    return Array.from(root.getElementsByTagName('button'), buttonLabel);
 }
 async function click(label: string) {
-    const button = Array.from(root.getElementsByTagName('button')).find(button => button.textContent?.startsWith(label));
+    const button = Array.from(root.getElementsByTagName('button')).find(button => buttonLabel(button) === label);
     if (!button) throw Error('Missing action ' + label);
     await act(() => button.click());
 }
@@ -216,10 +221,43 @@ test('an applicant cannot start another setup before canceling, dismissing a ref
     expect(root.textContent).toBe('');
 });
 
-function showSetup(role: 'owner' | 'member' | 'detached', joining = false) {
-    return act(() => render(h(DeviceSetup, {
-        role, joining, setJoining() {}, model: {} as AppModel, onStart() {}, onAdded: added, onCreate: create, onSettings: settings
-    }), root));
+type SetupRole = 'owner' | 'member' | 'detached';
+const model = {} as AppModel;
+function Setup({ role, initialJoin, browser }: { role: SetupRole; initialJoin: boolean; browser?: BrowserPairAction }) {
+    const [joining, setJoining] = useState(initialJoin);
+    return h(DeviceSetup, {
+        role, joining, setJoining, browser, model, onStart() {}, onAdded: added, onCreate: create, onSettings: settings
+    });
+}
+function showSetup(role: SetupRole, initialJoin = false, browser?: BrowserPairAction) {
+    return act(() => render(h(Setup, { role, initialJoin, browser, key: String(initialJoin) }), root));
+}
+const switchToConnect = 'Show Connect QR instead';
+const browserCode = 'test-connect-request';
+function browserAction(disabled = false) {
+    return {
+        disabled,
+        accepts: mock((text: string) => text === browserCode),
+        start: mock((_event: Event, _request?: string) => true)
+    };
+}
+async function openAdd(role: 'owner' | 'member', browser?: BrowserPairAction) {
+    await showSetup(role, false, browser);
+    await click('Add device');
+}
+async function useCode(code: string) {
+    root.getElementsByTagName('textarea')[0].value = code;
+    await click('Use invitation');
+}
+
+async function chooseFile(code: string) {
+    const picker = root.getElementsByTagName('input')[1];
+    Object.assign(picker, { files: [new File([code], 'invite.kwx-pair')] });
+    await act(async () => { picker.dispatchEvent(new Event('change')); await Promise.resolve(); });
+}
+
+function ownerCode() {
+    return JSON.stringify(['kwx3', Date.now() + 60_000, nonce(), nonce(), 'browser', nonce()]);
 }
 function memberCode() {
     const expiry = Date.now() + 60_000;
@@ -227,11 +265,163 @@ function memberCode() {
     return JSON.stringify(['kwxm1', nonce(), '04' + 'a'.repeat(128), expiry, invite]);
 }
 
+test('creating and joining a network are separate choices and require an explicit action', async () => {
+    await showSetup('detached');
+    expect(buttons()).toEqual(['Create network', 'Join existing network']);
+    expect(root.getElementsByTagName('input')).toHaveLength(0);
+    expect(root.getElementsByTagName('textarea')).toHaveLength(0);
+    await click('Join existing network');
+    expect(buttons()).toContain('Show QR code');
+    expect(buttons()).toContain('Open invitation');
+    expect(buttons()).not.toContain('Create network');
+    expect(buttons()).not.toContain('Add device');
+    expect(create).not.toHaveBeenCalled();
+    await click('Cancel');
+    expect(root.getElementsByTagName('input')).toHaveLength(0);
+    await click('Create network');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(setup).not.toHaveBeenCalled();
+});
+
+test('a newly joined member can finish the pending receipt after its role changes', async () => {
+    await showSetup('detached');
+    await click('Join existing network');
+    await click('Show QR code');
+    await act(() => events.compare('1234567890'));
+    await click('Codes match. Connect');
+    await showSetup('member');
+    expect(events.current()).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+    await act(() => events.paired(inviter));
+    expect(added).toHaveBeenCalledWith(inviter);
+    expect(buttons()).toEqual(['Add device']);
+});
+
+test('Add device offers both directions without asking what will be scanned', async () => {
+    await showSetup('owner');
+    expect(buttons()).toEqual(['Add device']);
+    await click('Add device');
+    expect(buttons()).toContain('Open invitation');
+    expect(buttons()).toContain('Show QR code');
+    expect(buttons()).toContain('Choose QR photo or file');
+    expect(buttons()).not.toContain('Phone, tablet or computer');
+    expect(buttons()).not.toContain('Headless backup node');
+    expect(buttons()).not.toContain('Connect browser');
+    expect(root.getElementsByTagName('textarea')).toHaveLength(1);
+    await click('Back');
+    expect(buttons()).toEqual(['Add device']);
+    expect(setup).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+});
+
+test('an owner displays the regular QR immediately and switching to Connect retires that session first', async () => {
+    const browser = browserAction();
+    await openAdd('owner', browser);
+    expect(buttons()).not.toContain(switchToConnect);
+    await click('Show QR code');
+    expect(setup).toHaveBeenCalledTimes(1);
+    expect(setup.mock.calls[0][0]).toBeUndefined();
+    expect(buttons()).not.toContain(switchToConnect);
+    const previous = events;
+    await act(() => previous.invite(ownerCode()));
+    expect(root.getElementsByTagName('img')).toHaveLength(1);
+    expect(browser.start).not.toHaveBeenCalled();
+    browser.start.mockImplementationOnce(() => {
+        expect(previous.current()).toBe(false);
+        expect(stop).toHaveBeenCalledTimes(1);
+        return true;
+    });
+    await click(switchToConnect);
+    expect(browser.start).toHaveBeenCalledTimes(1);
+    expect(browser.start.mock.calls[0][0].type).toBe('click');
+    expect(browser.start.mock.calls[0][1]).toBeUndefined();
+    await act(() => {
+        previous.invite(ownerCode());
+        previous.compare('1234567890');
+        previous.paired(inviter);
+    });
+    expect(root.getElementsByTagName('img')).toHaveLength(0);
+    expect(root.textContent).not.toContain('12345');
+    expect(added).not.toHaveBeenCalled();
+    expect(setup).toHaveBeenCalledTimes(1);
+});
+
+test('a regular invitation cannot switch to Connect during negotiation or comparison', async () => {
+    const browser = browserAction();
+    await openAdd('owner', browser);
+    await click('Show QR code');
+    await act(() => events.invite(ownerCode()));
+    expect(buttons()).toContain(switchToConnect);
+    await act(() => events.negotiating?.());
+    expect(buttons()).not.toContain(switchToConnect);
+    await act(() => events.compare('1234567890'));
+    expect(root.textContent).toContain('Mesh member');
+    expect(buttons()).not.toContain(switchToConnect);
+    expect(browser.start).not.toHaveBeenCalled();
+    expect(accept).not.toHaveBeenCalled();
+});
+
+test.each(['click', 'change'])('a browser request goes directly to Connect via the original %s event', async event => {
+    const browser = browserAction();
+    await openAdd('owner', browser);
+    if (event === 'click') await useCode(browserCode);
+    else await chooseFile(browserCode);
+    expect(browser.accepts).toHaveBeenCalledWith(browserCode);
+    expect(browser.start).toHaveBeenCalledTimes(1);
+    expect(browser.start.mock.calls[0][0].type).toBe(event);
+    expect(browser.start.mock.calls[0][1]).toBe(browserCode);
+    expect(setup).not.toHaveBeenCalled();
+    expect(added).not.toHaveBeenCalled();
+});
+
+test('the browser limit blocks both Connect routes but keeps ordinary pairing available', async () => {
+    const browser = browserAction(true);
+    await openAdd('owner', browser);
+    await useCode(browserCode);
+    expect(browser.start).not.toHaveBeenCalled();
+    expect(setup).not.toHaveBeenCalled();
+    await click('Show QR code');
+    await act(() => events.invite(ownerCode()));
+    const disabled = Array.from(root.getElementsByTagName('button')).find(b => buttonLabel(b) === switchToConnect);
+    expect(disabled?.hasAttribute('disabled')).toBe(true);
+    expect(events.current()).toBe(true);
+    expect(setup).toHaveBeenCalledTimes(1);
+    expect(browser.start).not.toHaveBeenCalled();
+});
+
+test('losing ownership stops the invitation and a stale Connect action cannot authorize a member', async () => {
+    const browser = browserAction();
+    await openAdd('owner', browser);
+    await click('Show QR code');
+    await act(() => events.invite(ownerCode()));
+    expect(buttons()).toContain(switchToConnect);
+    await showSetup('member', false, browser);
+    expect(buttons()).toEqual(['Add device']);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(events.current()).toBe(false);
+    await click('Add device');
+    await useCode(browserCode);
+    expect(browser.start).not.toHaveBeenCalled();
+    expect(setup).toHaveBeenCalledTimes(1);
+    await click('Show QR code');
+    expect(setup).toHaveBeenCalledTimes(2);
+    await act(() => events.invite(memberCode()));
+    expect(buttons()).not.toContain(switchToConnect);
+    await click('Cancel');
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(events.current()).toBe(false);
+    expect(buttons()).toContain('Show QR code');
+    await click('Back');
+    expect(buttons()).toEqual(['Add device']);
+    expect(added).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+});
+
 test('a direct-only invite offers help four seconds after negotiation without stopping a slow connection', async () => {
     using clock = deadlineClock();
-    await showSetup('owner');
+    await openAdd('owner');
     expect(root.textContent).toContain('Direct only · TURN off');
-    await click('Invite device');
+    await click('Show QR code');
     await act(() => clock.advance(20_000));
     expect(root.textContent).not.toContain('Still trying');
     await act(() => events.negotiating?.());
@@ -252,14 +442,14 @@ test('a direct-only invite offers help four seconds after negotiation without st
 
 test('checking settings cancels only this invitation and ignores its late progress', async () => {
     using clock = deadlineClock();
-    await showSetup('member');
-    await click('Invite device');
+    await openAdd('member');
+    await click('Show QR code');
     const previous = events;
     await act(() => previous.negotiating?.());
     await click('Cancel and check settings');
     expect(settings).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledTimes(1);
-    await click('Invite device');
+    await click('Show QR code');
     await act(() => {
         previous.retrying?.('relay');
         previous.compare('1234567890');
@@ -273,8 +463,8 @@ test('checking settings cancels only this invitation and ignores its late progre
 
 test('failed hosted fallback prompts both devices to check their relay preferences', async () => {
     sync.config.network.requestRelay = async () => { throw Error('unexpected request'); };
-    await showSetup('owner');
-    await click('Invite device');
+    await openAdd('owner');
+    await click('Show QR code');
     await act(() => events.failed('peer'));
     expect(root.textContent).toContain('Check that both devices allow KeeWebX Relay');
     expect(root.textContent).not.toContain('could not connect directly');
@@ -286,8 +476,8 @@ test('a custom grant takes precedence and the UI never requests a hosted relay',
         username: String(Math.floor(Date.now() / 1000) + 180), credential: btoa('synthetic-test-value') });
     try {
         Object.assign(sync.config.network, { requestRelay, turn });
-        await showSetup('owner');
-        await click('Invite device');
+        await openAdd('owner');
+        await click('Show QR code');
         expect(root.textContent).toContain('Custom TURN');
         expect(root.textContent).toContain('same TURN type and URL');
         expect(root.textContent).not.toContain('example.org');
@@ -297,12 +487,12 @@ test('a custom grant takes precedence and the UI never requests a hosted relay',
 });
 
 test('members can only invite another browser and confirming the code cannot add a device', async () => {
-    await showSetup('member');
-    expect(buttons()).toEqual(['Connection settings', 'Invite deviceShow QR code', 'Join requestOpen invitation',
-        'Choose QR photo or file', 'Use invitation']);
+    await openAdd('member');
+    expect(buttons().sort()).toEqual(['Back', 'Connection settings', 'Show QR code', 'Open invitation',
+        'Choose QR photo or file', 'Use invitation'].sort());
     expect(root.textContent).toContain('The network owner must approve new devices.');
     expect(root.getElementsByTagName('input')).toHaveLength(2);
-    await click('Invite device');
+    await click('Show QR code');
     expect(setup.mock.calls[0][0]).toBeUndefined();
     await act(() => events.invite(memberCode()));
     expect(root.getElementsByTagName('img')).toHaveLength(1);
@@ -350,15 +540,14 @@ test('changing who scans a Join QR retires the old request and stops once negoti
 });
 
 test('a member scans only a request QR and cannot report the applicant as added', async () => {
-    await showSetup('member');
+    await openAdd('member');
     const code = joinCode('kwxjm1');
-    const manual = root.getElementsByTagName('textarea')[0];
-    manual.value = code;
-    await click('Use invitation');
+    await useCode(code);
     expect(setup.mock.calls[0][0]).toBe(code);
     expect(events.showJoinCode).toBeUndefined();
     await act(() => events.compare('1234567890'));
     expect(root.textContent).toContain('confirm on both devices');
+    expect(root.textContent).toContain('Request to join Mesh');
     expect(root.textContent).toContain('within 24 hours');
     await click('Codes match. Request approval');
     expect(accept).toHaveBeenCalledTimes(1);
@@ -366,23 +555,49 @@ test('a member scans only a request QR and cannot report the applicant as added'
     expect(added).not.toHaveBeenCalled();
 });
 
+test('one owner input recognizes Headless, legacy and ordinary codes without changing permissions', async () => {
+    const browser = browserAction();
+    const headless = JSON.stringify(['kwx3', Date.now() + 60_000, nonce(), nonce(), 'headless', null]);
+    const legacy = JSON.stringify(['kwx2', Date.now() + 60_000, nonce(), nonce()]);
+    const regularCode = joinCode('kwxj1');
+    await openAdd('owner', browser);
+    await useCode(headless);
+    expect(setup.mock.calls[0][0]).toBe(headless);
+    expect(events.expectHeadless).toBe(true);
+    expect(buttons()).not.toContain('Show QR code instead');
+    await act(() => events.compare('1234567890'));
+    expect(root.textContent).toContain('Headless backup node');
+    await click('Cancel');
+    await useCode(legacy);
+    expect(setup.mock.calls[1][0]).toBe(legacy);
+    expect(events.expectHeadless).toBe(true);
+    await act(() => events.failed('different-network'));
+    expect(root.textContent).toContain('Headless QR code');
+    expect(root.textContent).not.toContain('Leave your current network');
+    await useCode(regularCode);
+    expect(setup.mock.calls[2][0]).toBe(regularCode);
+    expect(events.expectHeadless).toBe(false);
+    expect(buttons()).not.toContain(switchToConnect);
+    await act(() => events.compare('1234567890'));
+    expect(root.textContent).toContain('Mesh member');
+    expect(root.textContent).not.toContain('Headless backup node');
+    expect(browser.start).not.toHaveBeenCalled();
+    expect(added).not.toHaveBeenCalled();
+    expect(accept).not.toHaveBeenCalled();
+});
+
 test('a mismatched QR role never starts discovery', async () => {
-    await showSetup('member');
+    await openAdd('member');
     for (const code of [joinCode('kwxj1'), memberCode(), JSON.parse(memberCode())[4]]) {
-        root.getElementsByTagName('textarea')[0].value = code;
-        await click('Use invitation');
+        await useCode(code);
     }
-    root.getElementsByTagName('textarea')[0].value =
-        JSON.stringify(['kwx3', Date.now() + 60_000, nonce(), nonce(), 'headless', null]);
-    await click('Use invitation');
+    await useCode(JSON.stringify(['kwx3', Date.now() + 60_000, nonce(), nonce(), 'headless', null]));
     expect(root.textContent).toContain('Ask the network owner to scan');
-    await showSetup('owner');
-    root.getElementsByTagName('textarea')[0].value = joinCode('kwxjm1');
-    await click('Use invitation');
+    await openAdd('owner');
+    await useCode(joinCode('kwxjm1'));
     expect(root.textContent).toContain('Show to the owner instead');
     await showSetup('detached', true);
-    root.getElementsByTagName('textarea')[0].value = joinCode('kwxjm1');
-    await click('Use invitation');
+    await useCode(joinCode('kwxjm1'));
     expect(root.textContent).toContain('Ask a network member to scan');
     expect(setup).not.toHaveBeenCalled();
 });
@@ -393,10 +608,9 @@ test('a detached browser accepts a member invitation file without reporting memb
     await showSetup('detached');
     expect(root.textContent).toContain('Create network');
     expect(root.textContent).toContain('Join existing network');
+    await click('Join existing network');
     const code = memberCode();
-    const picker = root.getElementsByTagName('input')[1];
-    Object.assign(picker, { files: [new File([code], 'invite.kwx-pair')] });
-    await act(async () => { picker.dispatchEvent(new Event('change')); await Promise.resolve(); });
+    await chooseFile(code);
     expect(setup.mock.calls[0][0]).toBe(code);
     expect(root.textContent).toContain('KeeWebX Relay (TURN) allowed');
     await act(() => events.retrying?.());
@@ -414,11 +628,13 @@ test('a detached browser accepts a member invitation file without reporting memb
     expect(added).not.toHaveBeenCalled();
 });
 
-test('the owner keeps Headless setup and direct invitations still report a completed link', async () => {
-    await showSetup('owner');
-    expect(root.textContent).toContain('Add Headless');
+test('owner direct invitations still report a completed link', async () => {
+    await openAdd('owner');
+    expect(root.textContent).not.toContain('Headless backup node');
     expect(root.textContent).not.toContain('Join existing network');
-    await click('Invite device');
+    await click('Show QR code');
+    await act(() => events.invite(ownerCode()));
+    expect(buttons()).not.toContain(switchToConnect);
     await act(() => events.paired(inviter));
     expect(added).toHaveBeenCalledWith(inviter);
     expect(stop).toHaveBeenCalledTimes(1);

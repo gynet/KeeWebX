@@ -10,7 +10,7 @@ import { argon2 } from '../../core/db/test/test-support/argon2';
 import { openSyncPanel } from '../core/queue-editor';
 import {
     closeVaultReceipts, expandDeviceOptions, expandMembers, expandVaultDetails,
-    openVaultReceipts, selectMeshTab, vaultReceipts, vaultSummary
+    meshSetup, openVaultReceipts, selectMeshTab, vaultReceipts, vaultSummary
 } from '../core/vault-utilities';
 import { version as headlessVersion } from '../../companions/headless/package.json';
 
@@ -335,12 +335,16 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         if (mode !== 'replace') {
             await page.getByRole('button', { name: 'Create network', exact: true }).click();
         }
-        const add = panel.getByRole('button', { name: /^Add Headless/ });
-        await expect(add).toBeVisible();
+        const { setup, add, picker, show, scan } = meshSetup(page);
+        await add.click();
+        await expect(show).toBeEnabled();
+        await expect(scan).toBeEnabled();
+        await expect(setup.getByRole('button', { name: /Headless/ })).toHaveCount(0);
         const node = cli.start();
         await node.invitation(cli.invitationFile);
-        await panel.locator('input[type=file]:not([capture])').setInputFiles(cli.invitationFile);
+        await picker.setInputFiles(cli.invitationFile);
         const code = await comparison.innerText({ timeout: 90_000 });
+        await expect(setup.getByText('Headless backup node', { exact: true })).toBeVisible();
         if (mode === 'switch-apps') await setHidden(true);
         const browser = async () => {
             if (mode === 'replace') return approveReplacement();
@@ -351,7 +355,7 @@ function meshPanel(page: Page, cli: ReturnType<typeof nodeFixture>) {
         // The owner can invite another device once the final receipt arrives.
         await expect(comparison).toHaveCount(0, { timeout: 15_000 });
         await expect(add).toBeVisible();
-        await expect(panel.getByRole('button', { name: /^Invite device/ })).toBeVisible();
+        await expect(add).toBeEnabled();
         await expect(member).toHaveText([mode === 'replace' ? localAlias : deviceName]);
         await online(node);
         cli.checkDevices(1);

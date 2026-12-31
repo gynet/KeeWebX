@@ -11,6 +11,7 @@ import type { Device } from './store';
 
 export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'compare' | 'negotiating' | 'retrying'> {
     showJoinCode?: 'owner' | 'member';
+    expectHeadless?: boolean;
     verifying?(): void;
     confirmReplacement?: ConfirmReplacement;
     awaitingForeground?(): void;
@@ -112,6 +113,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                     ...common, deviceName: host.name,
                     async beforeJoin(key, kind) {
                         try {
+                            if (events.expectHeadless && kind !== 'headless') return false;
                             if (kind === 'headless' && host.membership && !host.membership.networkId) {
                                 stop('pair.failed.create-first');
                                 events.failed('create-first');

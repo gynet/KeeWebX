@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { networkAdmission } from '../../extensions/keewebx-mesh/tests/revision-admission-fixture';
 import { openSettings, openSyncPanel, reopen } from '../core/queue-editor';
 import { revisionFixture } from '../core/revision-fixture';
-import { expandDeviceOptions, expandVaultDetails, expectMemberInvite, selectMeshTab } from '../core/vault-utilities';
+import { expandDeviceOptions, expandVaultDetails, expectMemberInvite, meshSetup, selectMeshTab } from '../core/vault-utilities';
 
 declare global {
     interface Window { networkAdmission: typeof networkAdmission }
@@ -38,10 +38,10 @@ async function compareCodes(panels: Locator[]) {
 async function pairEditors(owner: Page, guest: Page) {
     await Promise.all([owner, guest].map(page => selectMeshTab(page, 'Devices')));
     await owner.getByRole('button', { name: 'Create network', exact: true }).click();
-    await expect(guest.getByRole('button', { name: /^Join existing network/ })).toBeVisible();
-    await owner.getByRole('button', { name: 'Invite device Show QR code' }).click();
+    await meshSetup(guest).join.click();
+    await meshSetup(owner).invite();
     await transferInvitation(owner, owner.getByRole('button', { name: 'Download invitation', exact: true }),
-        guest.locator('.device-sync__setup input[type=file]:not([capture])'));
+        meshSetup(guest).picker);
     await compareCodes([owner, guest].map(page => page.locator('.device-sync__setup')));
     await owner.getByRole('button', { name: 'Codes match. Connect' }).click();
     const remove = (page: Page) => page.getByRole('button', { name: 'Remove device', exact: true });
@@ -51,7 +51,7 @@ async function pairEditors(owner: Page, guest: Page) {
     }));
     await expect(remove(owner)).toBeVisible();
     await expect(remove(guest)).toHaveCount(0);
-    await expect(owner.getByRole('button', { name: /^Invite device/ })).toBeVisible({ timeout: 30_000 });
+    await expect(meshSetup(owner).add).toBeVisible({ timeout: 30_000 });
     await expectMemberInvite(guest);
     await selectMeshTab(guest, 'Settings');
     await expect(guest.getByRole('button', { name: 'Leave network', exact: true })).toBeVisible();
