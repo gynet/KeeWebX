@@ -4,7 +4,7 @@ import { betaOrigin, onDemoPage } from '../../extensions/connect/client/userscri
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
-import { readCamera } from '../../shared/p2p/src/camera';
+import { readCamera } from '../../shared/p2p/src/browser/camera';
 
 import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-store';
 import { FillControl, pairedStatus } from './fill';

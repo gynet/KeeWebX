@@ -212,6 +212,8 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
         if (source.name === 'headless' && request === '@keewebx/p2p/headless') return;
         return 'Only the headless companion may use the native transport';
     }
+    if (from === meshApp + 'scan.tsx' && target.name === 'p2p' &&
+        request === '@keewebx/p2p/camera' && to === transport + 'camera.ts') return;
     if (to.startsWith(transport) && source.name !== 'mesh-extension' && !from.startsWith(transport)) {
         return 'Only KeeWebX Mesh may use the browser transport';
     }
@@ -276,7 +278,7 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
     if (from === meshApp + 'owner.ts' && target.name === 'mesh' &&
         request === '@keewebx/mesh/connect' && to === 'shared/mesh/src/connect.ts') return;
     if (from === meshApp + 'scan.tsx' && target.name === 'p2p' &&
-        ['camera', 'qr-encode'].some(name => request === '@keewebx/p2p/' + name && to === 'shared/p2p/src/' + name + '.ts')) return;
+        request === '@keewebx/p2p/qr-encode' && to === 'shared/p2p/src/qr-encode.ts') return;
     if (source.name === 'sync' && target.name === 'mesh') {
         if (typeOnly(node)) return;
         return 'Sync may only import types from Mesh';

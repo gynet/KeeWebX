@@ -1,4 +1,4 @@
-import { decodeInvitation } from './qr';
+import { decodeInvitation } from '../qr';
 
 // The video is visible only during an explicit scan. Sample the same center
 // square the user sees with object-fit: cover, without recording any frames.
