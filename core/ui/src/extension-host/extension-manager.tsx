@@ -14,7 +14,7 @@ type Selection = { kind: 'core'; id: CoreExtensionId } | { kind: 'official'; id:
 interface ManagerProps extends Pick<PanelContext, 'runtime' | 'model' | 'sessions' | 'control'> {
     initialRoute: ExtensionRoute;
     pageTitle: { current: HTMLHeadingElement | null };
-    onOpenPage(id: CoreExtensionId, trigger: HTMLButtonElement): void;
+    onOpenPage(id: CoreExtensionId, trigger: HTMLButtonElement, openCore: (id: CoreExtensionId) => void): void;
 }
 
 export function ExtensionManager({ runtime, model, initialRoute, sessions, control, pageTitle, onOpenPage }: ManagerProps) {
@@ -47,6 +47,8 @@ export function ExtensionManager({ runtime, model, initialRoute, sessions, contr
         setError('');
         requestAnimationFrame(() => detail.current?.focus());
     };
+    const openPage = (id: CoreExtensionId, trigger: HTMLButtonElement) =>
+        onOpenPage(id, trigger, target => showDetail({ kind: 'core', id: target }));
     const back = () => {
         importGeneration.current++;
         setSelection(undefined);
@@ -106,7 +108,7 @@ export function ExtensionManager({ runtime, model, initialRoute, sessions, contr
                 {view === 'installed' &&
                     <InstalledCoreExtensions model={model} selected={coreId}
                         onSelect={(id, trigger) => {
-                            if (bundledPanels.page(id, runtime.graph)) onOpenPage(id, trigger);
+                            if (bundledPanels.page(id, runtime.graph)) openPage(id, trigger);
                             else showDetail({ kind: 'core', id }, trigger);
                         }} />}
                 {!official.first && official.list}
@@ -122,7 +124,7 @@ export function ExtensionManager({ runtime, model, initialRoute, sessions, contr
                     <Icon name="back" size={16} /> {t('Back to extensions')}
                 </button>
                 {coreId && <CoreExtensionSettings runtime={runtime} key={coreId} id={coreId} model={model} sessions={sessions} control={control}
-                    onOpenMesh={vaultSync && (trigger => onOpenPage(syncExtensionId, trigger))}
+                    onOpenMesh={vaultSync && (trigger => openPage(syncExtensionId, trigger))}
                     onManageLocalFile={() => showDetail({ kind: 'core', id: localFilePanelId })}
                     onBrowse={() => {
                         selectView('browse');

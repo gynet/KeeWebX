@@ -667,7 +667,16 @@ test('unsupported requests explain the required role without recommending that a
     await openAdd('owner');
     await useCode(temporaryCode());
     await act(() => events.failed('different-network', 'connect'));
-    expect(root.textContent).toContain('Autofill via Mesh');
+    expect(root.textContent).toContain('Connect is not ready');
+    expect(root.textContent).not.toContain('Autofill via Mesh is off');
+    expect(events.connectDisabled).toBeUndefined();
+    for (const [full, hint] of [[false, 'supported Connect site'], [true, 'Browser limit reached']] as const) {
+        await showSetup('owner', false, browserAction(full));
+        await useCode(temporaryCode());
+        await act(() => events.failed('different-network', 'connect'));
+        expect(root.textContent).toContain(hint);
+        expect(root.textContent).not.toContain('Autofill via Mesh is off');
+    }
     await openAdd('member');
     for (const role of ['connect', 'headless'] as const) {
         await useCode(temporaryCode());

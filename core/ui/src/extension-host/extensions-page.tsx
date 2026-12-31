@@ -4,7 +4,7 @@ import { SettingsPage } from 'ui-kit/components';
 import { t } from '../i18n';
 import { ExtensionManager } from './extension-manager';
 import type { CoreExtensionId, ExtensionRoute } from './installed-core';
-import { bundledPanels, localFilePanelId, type PanelContext } from './bundled-panels';
+import { bundledPanels, connectPanelId, localFilePanelId, type PanelContext } from './bundled-panels';
 
 interface PageProps extends Pick<PanelContext, 'runtime' | 'model' | 'syncTarget' | 'sessions' | 'control'> {
     route: ExtensionRoute;
@@ -28,7 +28,7 @@ function Workspace({ name, back, onBack, children }: {
 
 export function ExtensionsPage({ runtime, model, route, syncTarget, fromSettings, sessions, control, onBack, onNavigate }: PageProps) {
     const title = useRef<HTMLHeadingElement>(null);
-    const [selection, setSelection] = useState<{ id: CoreExtensionId; trigger: HTMLButtonElement }>();
+    const [selection, setSelection] = useState<{ id: CoreExtensionId; trigger: HTMLButtonElement; openCore(id: CoreExtensionId): void }>();
     const direct = bundledPanels.page(route, runtime.graph);
     const page = selection ? bundledPanels.page(selection.id, runtime.graph) : direct;
     const back = t(fromSettings ? 'Back to Settings' : 'Back to vault');
@@ -49,12 +49,17 @@ export function ExtensionsPage({ runtime, model, route, syncTarget, fromSettings
             <SettingsPage title={t('Extensions')} titleRef={title} titleId="extensions-title"
                 backLabel={back} onBack={onBack}>
                 <ExtensionManager runtime={runtime} model={model} initialRoute={route} sessions={sessions} control={control}
-                    pageTitle={title} onOpenPage={(id, trigger) => setSelection({ id, trigger })} />
+                    pageTitle={title} onOpenPage={(id, trigger, openCore) => setSelection({ id, trigger, openCore })} />
             </SettingsPage>
         </div>}
         {page && <Workspace name={page.name} onBack={closePage}
             back={selection ? t('Back to extensions') : !fromSettings && !model.files.hasOpenFiles() ? t('Back') : back}>
             {page.render({ runtime, model, sessions, control, syncTarget, onBrowse: () => onNavigate('browse'),
+                onOpenConnect: () => {
+                    if (!selection) return onNavigate(connectPanelId);
+                    setSelection(undefined);
+                    selection.openCore(connectPanelId);
+                },
                 onManageLocalFile: () => onNavigate(localFilePanelId) })}
         </Workspace>}
     </>;

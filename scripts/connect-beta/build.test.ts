@@ -147,6 +147,12 @@ test('the invitation, comparison and reset controls are independent of the test 
     const camera = body.match(/<section id="camera" hidden>([\s\S]*?)<\/section>/)?.[1];
     expect(camera).toContain('Add device → Show QR code');
     expect(pair).toContain('Autofill via Mesh');
+    expect(pair).toContain('Extensions → KeeWebX Connect');
+    expect(pair).toContain('Allow browser extension connections');
+    expect(body).toContain('Allow autofill requests');
+    const help = body.match(/<details id="fill-help">([\s\S]*?)<\/details>/)?.[1];
+    expect(help).toContain(`<bdi>${betaDemo}</bdi>`);
+    expect(help).toContain('Auto-Type');
     expect(body).toContain('Send device list');
     expect(body).toContain('Mesh → Vaults');
     expect(body).toContain('id="clear" class="secondary" hidden>Clear fields</button>');

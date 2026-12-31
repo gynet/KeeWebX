@@ -6,7 +6,7 @@ import { InvitationImage } from './invitation-image';
 import { PairingConnection, type PairingPhase } from './pairing-connection';
 import { PairingMethods } from './pairing-methods';
 import { NetworkChoices, SetupHeader } from './setup-choices';
-import type { BrowserPairAction } from 'app/extension-host/sync-contribution';
+import type { BrowserPairAction, ConnectOptIn } from 'app/extension-host/sync-contribution';
 import { applicantVersion, memberApplicantVersion, maxDeviceInvitationBytes, parseDeviceInvitation } from './member-invitation';
 import { invitationFileAccept } from 'app/database-file-accept';
 import { readCamera } from '@keewebx/p2p/camera';
@@ -101,6 +101,7 @@ function Comparison({ code, review, headless, needsApproval, bothConfirm, accept
 interface Props {
     model: AppModel;
     browser?: BrowserPairAction;
+    connectOptIn?: ConnectOptIn;
     role: 'owner' | 'member' | 'detached';
     joining: boolean;
     setJoining(value: boolean): void;
@@ -111,7 +112,7 @@ interface Props {
     onBusy?(busy: boolean): void;
 }
 
-export function DeviceSetup({ model, role, browser, joining, setJoining, onCreate, onAdded, onStart, onBusy, onSettings }: Props) {
+export function DeviceSetup({ model, role, browser, connectOptIn, joining, setJoining, onCreate, onAdded, onStart, onBusy, onSettings }: Props) {
     const sync = runtime(model);
     const member = role === 'member';
     const owner = role === 'owner';
@@ -137,6 +138,7 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
     const [awaitingForeground, setAwaitingForeground] = useState(false);
     const decision = useRef<(replace: boolean) => void>(undefined);
     const [error, setError] = useState('');
+    const [connectRejected, setConnectRejected] = useState(false);
     const [reading, setReading] = useState(false);
     const [scanning, setScanning] = useState(false);
     const [cameraUnavailable, setCameraUnavailable] = useState(false);
@@ -166,6 +168,7 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         setReading(false);
         setHeadless(false);
         setReview(undefined);
+        setConnectRejected(false);
         setNeedsApproval(false);
         setReverse(false);
         if (manual.current) manual.current.value = '';
@@ -241,7 +244,9 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
                 if (incompatible === 'connect') {
                     if (!owner) return setError(t('Only the network owner can add a Connect browser.'));
                     if (browser?.disabled) return setError(inviteError(Error('connect-limit')));
-                    return setError(t('Check that Autofill via Mesh is enabled and the browser is using the supported site.'));
+                    if (connectOptIn) return setConnectRejected(true);
+                    if (!browser) return setError(t('Connect is not ready on this device. Check Connect settings and try again.'));
+                    return setError(t('Use the supported Connect site on the other device and try a new QR code.'));
                 }
                 if (incompatible === 'headless') return setError(member ?
                     t('Only the network owner can add a Headless backup node.') : pairingError('create-first'));
@@ -309,6 +314,7 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         try {
             const result = await sync.startDeviceSetup(text, {
                 current, failed, showJoinCode, expectHeadless, temporary: true, browser: owner ? browser : undefined,
+                connectDisabled: owner && connectOptIn ? true : undefined,
                 invite(text) { if (current()) setInvite(text); },
                 retrying(reason) { if (current()) setPhase(reason === 'relay' ? 'relay' : 'retry'); },
                 negotiating() { if (current()) setPhase('direct'); },
@@ -415,6 +421,17 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
                     navigate(false);
                     if (!canInvite) setJoining(false);
                 }} />
+            {owner && connectOptIn && <div class="device-sync__actions">
+                <small role={connectRejected ? 'alert' : undefined}>
+                    {connectOptIn.disabled === 'both' ?
+                        t('Autofill via Mesh is off. Turn on “Allow browser extension connections”, then “Autofill via Mesh” to pair a browser.') :
+                        connectOptIn.disabled === 'connections' ?
+                            t('Browser connections are off. Turn on “Allow browser extension connections” to pair a browser.') :
+                            t('Autofill via Mesh is off. Turn it on to pair a browser.')}
+                    {connectRejected && <> {t('Then try a new QR code.')}</>}
+                </small>
+                <button type="button" class="link" onClick={connectOptIn.openSettings}>{t('Open Connect settings')}</button>
+            </div>}
             <PairingMethods show={showCode} scan={scanCode}
                 scanLabel={t(liveCamera ? 'Scan QR code' : touch ? 'Take a QR photo' : 'Open invitation')} />
             <div class="device-sync__options">

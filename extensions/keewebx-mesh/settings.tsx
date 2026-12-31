@@ -279,7 +279,7 @@ function DeviceListHelp({ retry, refreshing }: { retry(): Promise<void>; refresh
     </Card>;
 }
 
-export function MeshSettings({ model, onManageLocalFile, versionLabel, target, autofill }: SyncSettingsProps) {
+export function MeshSettings({ model, onManageLocalFile, versionLabel, target, autofill, connectOptIn }: SyncSettingsProps) {
     const [deviceBusy, setSetupBusy] = useState(false);
     // Directory refresh can remount DeviceSetup after a background transition.
     // Keep the chosen screen, never its camera, invitation or approval.
@@ -385,6 +385,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
             {!connectBusy && enabled && !draft && (sync.deviceSetupActive || canSetup) &&
                 <DeviceSetup model={model} role={owner ? 'owner' : membership?.role === 'member' ? 'member' : 'detached'}
                     joining={joining} setJoining={setJoining}
+                    connectOptIn={owner && !awaitingOwner ? connectOptIn : undefined}
                     browser={owner && autofill && !awaitingOwner ? browserPair : undefined}
                     onCreate={() => sync.createNetwork()} onSettings={showConnectionSettings}
                     onBusy={setSetupBusy} onStart={() => setShowSuccess(false)}

@@ -69,7 +69,7 @@ export async function requestDirectFill(network: ClientNetwork, profile: Connect
 export { openConnectClient, type ConnectProfile, type ClientNetwork };
 export { joinConnect } from './profile';
 export { receiveDirectDirectory } from './query-channel';
-export { isConnectOwnerInvitation, type ConnectOwnerReview } from './pair';
+export { ConnectPairingError, isConnectOwnerInvitation, type ConnectOwnerReview } from './pair';
 export { requestMemberFill } from './request-member';
 export type { FillGrant } from './delegation';
 export { receiveClientGrant } from './grant-delivery';

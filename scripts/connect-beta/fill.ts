@@ -7,6 +7,7 @@ const clear = document.getElementById('clear') as HTMLButtonElement;
 const output = document.getElementById('output')!;
 const refresh = document.getElementById('refresh-providers') as HTMLButtonElement;
 const provider = document.getElementById('provider') as HTMLSelectElement;
+const help = document.getElementById('fill-help') as HTMLDetailsElement;
 
 interface Context {
     channel: ClientNetwork;
@@ -20,6 +21,17 @@ interface Context {
 // One trusted button click authorizes at most one private port exchange.
 // Neither the provider key nor the requested site comes from the form script.
 export const pairedStatus = 'Paired. Each fill needs vault access and approval.';
+
+type Outcome = 'filled' | 'denied' | 'timeout' | 'interrupted' | 'form';
+
+// A denial intentionally reveals nothing about the contents of the selected vault.
+const messages: Record<Outcome, string> = {
+    filled: 'Filled. Review the test login.',
+    denied: 'Not filled. The selected device did not approve this request.',
+    timeout: 'The request timed out. Keep the selected device open and unlocked, then try again.',
+    interrupted: 'The connection to the selected device did not finish. Open KeeWebX on that device and try again.',
+    form: 'The browser stopped the fill. Keep this page open and both fields empty, then try again.'
+};
 
 export class FillControl {
     private clicked?: { at: number; key?: string };
@@ -76,7 +88,7 @@ export class FillControl {
         const expires = Math.min(grant?.expires ?? Infinity, Date.now() + fillDeadline);
         fill.disabled = clear.disabled = refresh.disabled = provider.disabled = true;
         output.textContent = grant ? 'Waiting for Member approval' : 'Waiting for approval';
-        const timeout = setTimeout(() => this.complete(request, false), expires - Date.now());
+        const timeout = setTimeout(() => this.complete(request, 'timeout'), expires - Date.now());
         signal.addEventListener('abort', () => {
             clearTimeout(timeout);
             port.onmessage = port.onmessageerror = null;
@@ -84,36 +96,42 @@ export class FillControl {
             port.close();
         }, { once: true });
         let sent = false;
-        port.onmessage = ({ data }) => this.complete(request, sent && data === true);
-        port.onmessageerror = () => this.complete(request, false);
+        port.onmessage = ({ data }) => {
+            // The userscript's own deadline starts at the click, before it posts this port.
+            if (sent && data === true) return this.complete(request, 'filled');
+            this.complete(request, performance.now() - clicked.at >= fillDeadline ? 'timeout' : 'form');
+        };
+        port.onmessageerror = () => this.complete(request, 'form');
         const job = grant
             ? requestMemberFill(channel, profile, grant, betaOrigin, signal)
             : requestDirectFill(channel, profile, betaOrigin, signal, clicked.key);
         void job.then(result => {
-            if (!result || !onDemoPage() || signal.aborted || Date.now() >= expires) {
-                return this.complete(request, false);
-            }
+            if (signal.aborted) return;
+            if (Date.now() >= expires) return this.complete(request, 'timeout');
+            if (!onDemoPage()) return this.complete(request, 'form');
+            if (!result) return this.complete(request, 'denied');
             port.postMessage({ username: result.username, password: result.password });
             sent = true;
-        }).catch(() => this.complete(request, false));
+        }).catch(() => this.complete(request, 'interrupted'));
     };
 
-    private complete(request: AbortController, filled: boolean) {
+    private complete(request: AbortController, outcome: Outcome) {
         if (this.pending !== request || request.signal.aborted) return;
         request.abort();
         this.pending = undefined;
-        const success = 'Filled. Review the test login.';
+        const filled = outcome === 'filled';
         if (this.context.grant) {
-            this.context.end(filled ? success : 'Not filled. Reset to try again.');
+            this.context.end(filled ? messages.filled : 'Not filled. Reset to try again.');
             return;
         }
         clear.disabled = false;
+        output.textContent = messages[outcome];
         if (filled) {
-            output.textContent = success;
             this.clearTimer = setTimeout(() => this.resetFields(), 30_000);
         } else {
-            output.textContent = 'Not filled. Check the selected device and try again.';
+            if (outcome === 'denied') help.open = true;
             provider.disabled = refresh.disabled = fill.disabled = false;
+            output.scrollIntoView({ block: 'nearest' });
         }
     }
 }

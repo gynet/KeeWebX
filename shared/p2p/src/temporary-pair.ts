@@ -25,6 +25,8 @@ export interface TemporaryPairEvents extends Pick<PairEvents,
     declaration: PairDeclaration;
     /** Only a network owner with an active local provider can admit a browser. */
     connectOrigin?: string;
+    /** Explicit local opt-out, distinct from a missing provider or an unsupported site. */
+    connectDisabled?: boolean;
     compare(code: string, review: PairReview): void;
     beforeAccept?(review: PairReview): Promise<boolean>;
     paired(peer: Pair, review: PairReview): Promise<void>;
@@ -85,6 +87,7 @@ function purpose(local: PairDeclaration, remote: PairDeclaration, key: string, m
 export class TemporaryConsent {
     readonly local: PairDeclaration;
     private readonly allowed?: string;
+    private readonly connectDisabled: boolean;
     private review?: PairReview;
     private refused?: PairDeclaration['role'];
     private binding?: string;
@@ -94,6 +97,9 @@ export class TemporaryConsent {
 
     constructor(readonly events: TemporaryPairEvents, readonly me: string) {
         this.local = declaration(fields(events.declaration), me);
+        this.connectDisabled = events.connectDisabled === true;
+        if (this.connectDisabled) check(this.local.role === 'owner' && events.connectOrigin === undefined,
+            'conflicting Connect policy');
         if (events.connectOrigin !== undefined) {
             check(this.local.role === 'owner', 'owner required');
             this.allowed = origin(events.connectOrigin);
@@ -102,6 +108,8 @@ export class TemporaryConsent {
 
     get announcement() { return ['declare', ...fields(this.local)]; }
     get incompatibleRole() { return this.refused; }
+    get notifyDisabled() { return this.connectDisabled && this.refused === 'connect'; }
+    get reviewingOwner() { return this.local.role === 'connect' && this.review?.remote.role === 'owner'; }
     get pending() { return !this.review; }
     get digest() { return this.binding; }
 
@@ -111,7 +119,7 @@ export class TemporaryConsent {
     }
 
     async receive(frame: string[], key: string, transcript: string, issuing: boolean, expiry: number) {
-        check(!this.review && frame[0] === 'declare' && isDigest(transcript), 'expected declaration');
+        check(!this.review && !this.refused && frame[0] === 'declare' && isDigest(transcript), 'expected declaration');
         const remote = declaration(frame.slice(1), key);
         const target = purpose(this.local, remote, key, this.me, this.allowed);
         if (!target) {

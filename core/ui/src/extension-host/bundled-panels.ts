@@ -12,7 +12,7 @@ import { linkedFilePanel } from '@keewebx/linked-local-file';
 import { themesPanel, ThemeAppearance, useThemeLibrary, type ThemePage } from '@keewebx/themes';
 import { webDavPanel } from '@keewebx/webdav';
 import { bindPanel, createPanelRegistry, type DependencyResolution } from './panel-contribution';
-import type { SyncVaultTarget } from './sync-contribution';
+import type { ConnectOptIn, SyncVaultTarget } from './sync-contribution';
 import { vaultSync } from './vault-sync';
 
 export interface PanelRuntime {
@@ -22,6 +22,7 @@ export interface PanelRuntime {
 
 export interface PanelContext {
     runtime: PanelRuntime;
+    onOpenConnect?: () => void;
     onOpenMesh?: (trigger: HTMLButtonElement) => void;
     model: AppModel;
     syncTarget?: SyncVaultTarget;
@@ -33,6 +34,19 @@ export interface PanelContext {
 
 const sync = vaultSync;
 const bind = bindPanel<PanelContext>();
+declare const __KW_CONNECT_MESH_BETA__: boolean;
+
+// A missing provider, a failed startup or a pending membership read is not an opt-out.
+function connectOptIn({ runtime, control, onOpenConnect }: PanelContext): ConnectOptIn | undefined {
+    if (typeof __KW_CONNECT_MESH_BETA__ === 'undefined' || !__KW_CONNECT_MESH_BETA__ ||
+        location.origin !== 'https://beta.keewebx.app' || window.top !== window ||
+        !sync?.openAutofill || !onOpenConnect || !control.setMeshAutofill || control.error ||
+        runtime.connectMesh.status !== 'ready' || control.meshAutofill === undefined ||
+        (control.enabled && control.meshAutofill)) return;
+    const disabled = control.enabled ? 'autofill' : control.meshAutofill ? 'connections' : 'both';
+    return { disabled, openSettings: onOpenConnect };
+}
+
 const workspace = ({ model }: PanelContext) => ({ model });
 
 export function bundledVersion(version: string) {
@@ -44,11 +58,15 @@ export function bundledVersion(version: string) {
 export const bundledPanels = createPanelRegistry([
     bind(webDavPanel, workspace),
     bind(linkedFilePanel, workspace),
-    ...(sync ? [bind(sync, ({ model, onManageLocalFile, syncTarget, runtime, control }) => ({
-        autofill: control.enabled && control.meshAutofill && sync.openAutofill ?
-            props => h(ConnectAutofillPanel, { ...props, model, sync, mesh: runtime.connectMesh }) : undefined,
-        model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
-    }))] : []),
+    ...(sync ? [bind(sync, context => {
+        const { model, onManageLocalFile, syncTarget, runtime, control } = context;
+        return {
+            connectOptIn: connectOptIn(context),
+            autofill: control.enabled && control.meshAutofill && sync.openAutofill ?
+                props => h(ConnectAutofillPanel, { ...props, model, sync, mesh: runtime.connectMesh }) : undefined,
+            model, onManageLocalFile, versionLabel: bundledVersion(sync.extension.packageVersion), target: syncTarget
+        };
+    })] : []),
     bind(connectPanel, ({ model, sessions, control, runtime, onOpenMesh }) => ({
         model, sessions, control, mesh: runtime.connectMesh.status, onOpenMesh
     })),
@@ -79,4 +97,5 @@ export function LanguagePreference({ id }: { id?: string }) {
 export function AppearanceSettings({ onBrowse }: { onBrowse(trigger: HTMLButtonElement): void }) {
     return h(ThemeAppearance, { onBrowse, official: useThemePacks() });
 }
+export const connectPanelId = connectPanel.extension.id;
 export const localFilePanelId = linkedFilePanel.extension.id;

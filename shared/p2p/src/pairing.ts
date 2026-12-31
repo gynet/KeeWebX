@@ -29,7 +29,8 @@ const pairingStepMs = 15000;
 // TURN includes candidates with the initial offer as well as the retry.
 // Each endpoint may spend up to 15 seconds gathering before it can signal.
 const bundledMs = 45000;
-export type PairFailure = 'relay' | 'peer' | 'timeout' | 'expired' | 'handshake' | 'interrupted' | 'different-network';
+export type PairFailure = 'relay' | 'peer' | 'timeout' | 'expired' | 'handshake' | 'interrupted' | 'different-network' |
+    'connect-disabled';
 export type PairStage = 'negotiating' | 'retry' | 'turn_unanswered' | 'direct_connected' |
     'turn_connected' | 'custom_connected';
 
@@ -456,11 +457,23 @@ async function runPair(transport: PairTransport, me: Identity, scope: string, ne
                 }
                 if (consent) {
                     check(!bytes && key && !peerSaved, 'unexpected temporary packet');
+                    if (consent.notifyDisabled) return fail('different-network');
                     if (consent.pending) {
                         const until = await consent.receive(fields, key, transcript, issuing, expiry);
+                        if (consent.notifyDisabled) {
+                            // Only answer a signed Connect declaration. Closing immediately after
+                            // send can discard the queued refusal, so allow a bounded drain.
+                            watch(2000, () => fail('different-network'));
+                            try { await attempt.send(['connect-disabled']); }
+                            catch { fail('different-network'); }
+                            return;
+                        }
                         if (!until) return fail('different-network');
                         if (!finished && !commitSent) watch(until - Date.now(), () => fail('expired'));
                         return;
+                    }
+                    if (consent.reviewingOwner && !remote && fields.length === 1 && fields[0] === 'connect-disabled') {
+                        return fail('connect-disabled');
                     }
                     check(fields[1] === consent.digest, 'wrong consent');
                     if (fields[0] === 'consent') {
@@ -522,6 +535,7 @@ async function runPair(transport: PairTransport, me: Identity, scope: string, ne
                 await finish();
             },
             closed(error) {
+                if (consent?.notifyDisabled) return fail('different-network');
                 if (error === undefined && onIssuerLeave) return onIssuerLeave();
                 // A lost answer can send just one side into the TURN room.
                 // Reuse the original invitation's standby once, never after

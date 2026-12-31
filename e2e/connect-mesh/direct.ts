@@ -1,6 +1,7 @@
 import type { Kdbx } from '../../core/db';
 import { pairConnect, sendDirectDirectory, serveDirectFill } from '../../shared/connect/src/mesh/provider';
 import { ConnectMembers, type ConnectLease } from '../../shared/mesh/src/connect';
+import { pairTemporary } from '../../shared/p2p/src/pairing';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { readInvitation } from '../../extensions/keewebx-mesh/invitation';
 import { AppFillApproval } from '../../extensions/connect/app/mesh/approval';
@@ -15,6 +16,7 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
     signal.addEventListener('abort', () => members.close(), { once: true });
     const invite = button('invite');
     const scan = button('scan');
+    const autofill = document.querySelector<HTMLInputElement>('#autofill')!;
     const qr = document.querySelector<HTMLImageElement>('#owner-qr')!;
     const publish = button('directory');
     const revoke = button('revoke');
@@ -22,7 +24,7 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
     status('Vault unlocked');
     invite.onclick = scan.onclick = event => {
         if (!event.isTrusted || invite.disabled) return;
-        invite.disabled = scan.disabled = true;
+        autofill.disabled = invite.disabled = scan.disabled = true;
         void run(event.currentTarget === scan).catch(() => {
             clearInvitation();
             status('Direct session ended');
@@ -43,16 +45,38 @@ export async function openDirectProvider(db: Kdbx, origin: string, signal: Abort
             browserRequest = await readInvitation(image, () => !signal.aborted);
             if (!browserRequest) throw Error('Unreadable browser QR');
         }
+        function showInvitation(text: string) {
+            if (scanning) throw Error('Unexpected Owner invitation');
+            invitation.value = text;
+            qr.src = invitationImage(text);
+            invitation.hidden = qr.hidden = false;
+        }
+        if (!autofill.checked) {
+            // A normal owner without the Connect provider omits connectOrigin.
+            const job = await pairTemporary(channel.transport, identity, channel.network, browserRequest, {
+                declaration: { role: 'owner', name: 'Lab owner', networkId: members.networkId, ownerKey: identity.publicKey },
+                connectDisabled: true,
+                current: () => !signal.aborted,
+                invite: showInvitation,
+                compare() { status('Unexpected comparison'); },
+                async paired() { throw Error('Unexpected admission'); },
+                complete() { status('Unexpected pairing'); },
+                failed(reason, role) {
+                    clearInvitation();
+                    if (role !== 'connect' || reason !== 'different-network') return status('Direct session ended');
+                    autofill.disabled = invite.disabled = scan.disabled = false;
+                    status('Autofill via Mesh disabled');
+                }
+            });
+            if (signal.aborted) job.stop();
+            else signal.addEventListener('abort', job.stop, { once: true });
+            return;
+        }
         let admission: ConnectLease | undefined;
         const link = await pairConnect({
             ...channel, identity, signal, origin,
             intent: { networkId: members.networkId, browserRequest, temporary: true, name: 'Lab owner' },
-            invite(text) {
-                if (scanning) throw Error('Unexpected Owner invitation');
-                invitation.value = text;
-                qr.src = invitationImage(text);
-                invitation.hidden = qr.hidden = false;
-            },
+            invite: showInvitation,
             confirm(code, active) {
                 clearInvitation();
                 return comparison(code, active);

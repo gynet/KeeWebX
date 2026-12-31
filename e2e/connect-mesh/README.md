@@ -66,7 +66,10 @@ a simulated camera streams the Owner screenshot to the demo's video scanner.
 The test checks that the camera stops before code comparison. A separate case
 checks the fallback of pasting an Owner invitation.
 
-Use `--single-page --direct-only` to isolate the direct case. Both sides compare
+Use `--single-page --direct-only` to isolate the direct case. The owner first scans
+a browser QR with **Autofill via Mesh** turned off. The browser must explain which
+setting to enable, clear the QR and offer a fresh attempt without a reset. After
+the owner enables autofill, the same tabs retry with a new QR. Both sides compare
 codes and the network owner sends the device list. The fixture enables the optional
 **Remember this browser** setting, checks the saved pairing, reloads the page and
 refreshes the device list. It then approves, denies and approves separate requests.

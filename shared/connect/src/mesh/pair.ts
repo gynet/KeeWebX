@@ -1,6 +1,6 @@
 import { check, encode, hash, isDigest, nonce, type Identity } from '@keewebx/crypto';
 import { isTemporaryInvitation, pair, pairTemporary, parseInvitation, route,
-    type Pair, type PairDeclaration, type PairReview } from '@keewebx/p2p/pairing';
+    type Pair, type PairDeclaration, type PairFailure, type PairReview } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport, Route } from '@keewebx/p2p/transport';
 import { isMeshFillOrigin } from './protocol';
 
@@ -18,6 +18,13 @@ export interface ConnectLink {
 export interface ConnectOwnerReview {
     readonly name: string;
     readonly key: string;
+}
+
+/** Safe diagnostics only. Never pass a transport exception or invitation to the page. */
+export class ConnectPairingError extends Error {
+    constructor(readonly reason?: PairFailure) {
+        super('Connect pairing unavailable');
+    }
 }
 
 type OwnerIntent = { networkId: string; browserRequest?: string } &
@@ -107,6 +114,7 @@ function readIntent(intent: PairInput['intent']): Intent {
 }
 
 class ConnectPairing {
+    failure?: PairFailure;
     private readonly lifetime = new AbortController();
     private readonly started = Date.now();
     private readonly expires: number;
@@ -193,7 +201,14 @@ class ConnectPairing {
     private start(complete: () => void) {
         const { identity, network, origin, transport } = this.input;
         const { networkId, admission, invitation, requestExpires } = this.intent;
-        const common = { current: this.current, complete, failed: this.fail };
+        const common = {
+            current: this.current, complete,
+            failed: (reason?: PairFailure) => {
+                if (this.lifetime.signal.aborted) return;
+                this.failure = reason;
+                this.fail();
+            }
+        };
         if (this.intent.temporary) {
             let declaration: PairDeclaration = { role: 'connect', origin };
             if (this.intent.owner) {
@@ -232,7 +247,10 @@ class ConnectPairing {
 
     async run(): Promise<ConnectLink> {
         const { signal } = this.input;
-        const timer = setTimeout(this.fail, this.expires - Date.now());
+        const timer = setTimeout(() => {
+            this.failure = 'expired';
+            this.fail();
+        }, this.expires - Date.now());
         try {
             return await new Promise<ConnectLink>((resolve, reject) => {
                 this.reject = reject;
@@ -257,11 +275,13 @@ class ConnectPairing {
 }
 
 export async function pairConnect(input: PairInput): Promise<ConnectLink> {
+    let pairing: ConnectPairing | undefined;
     try {
-        return await new ConnectPairing({ ...input }).run();
+        pairing = new ConnectPairing({ ...input });
+        return await pairing.run();
     } catch {
         // Parser and transport errors can contain invitation text.
-        throw Error('Connect pairing unavailable');
+        throw new ConnectPairingError(pairing?.failure);
     }
 }
 

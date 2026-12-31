@@ -163,7 +163,7 @@ async function main() {
             await driver.executeScript('arguments[0].scrollIntoView({ block: "center" })', qr);
             return qr.takeScreenshot();
         }
-        async function scanBrowserQr(clientTab) {
+        async function scanBrowserQr(clientTab, expected = 'Compare both codes') {
             await click('show-qr');
             const png = await captureQr('browser-qr');
             await switchTo(app);
@@ -174,7 +174,29 @@ async function main() {
                 document.querySelector('#image').files = upload.files;
             `, png);
             await click('scan');
-            await expectStatus('output', 'Compare both codes');
+            await expectStatus('output', expected);
+            await switchTo(clientTab);
+        }
+        async function rejectWithoutAutofill(clientTab) {
+            await switchTo(app);
+            await click('autofill');
+            await switchTo(clientTab);
+            await scanBrowserQr(clientTab, 'Autofill via Mesh disabled');
+            const output = await find('output');
+            await driver.wait(until.elementTextContains(output, 'Autofill via Mesh is off'), 6000)
+                .catch(async () => { throw Error('Missing owner settings hint, observed ' + await output.getText()); });
+            assert(await driver.executeScript(`
+                const el = id => document.getElementById(id);
+                return !el('pair').hidden && !el('show-qr').disabled && el('reset').hidden &&
+                    el('compare').hidden && !document.querySelector('code').textContent &&
+                    el('owner-details').hidden && !el('owner-details').textContent &&
+                    el('browser-qr').hidden && !el('browser-qr').hasAttribute('src') &&
+                    el('direct').hidden && el('login').hidden;
+            `), 'Refusal must clear the invitation and offer pairing again without Reset');
+            assert.deepEqual(await storage(), initialStorage);
+            // Retry on the same tabs with a fresh QR and no reset or reload.
+            await switchTo(app);
+            await click('autofill');
             await switchTo(clientTab);
         }
         async function scanOwnerQr(png) {
@@ -247,6 +269,7 @@ async function main() {
                 initialStorage = await storage();
                 assert.deepEqual(initialStorage, { databases: [], local: 0, session: 0 });
                 assert(!(await (await find('#remember')).isSelected()));
+                if (!delegated && mode === 'browser QR') await rejectWithoutAutofill(clientTab);
                 if (remember) await click('remember');
                 if (delegated) {
                     await (await find('#other-mode summary')).click();
@@ -291,6 +314,7 @@ async function main() {
             if (demo) {
                 if (!delegated) {
                     await expectStatus('output', paired);
+                    if (mode === 'browser QR') console.log('PASS Firefox: disabled Autofill via Mesh, hint and fresh QR retry');
                     assert(await driver.executeScript(`
                         const owner = document.querySelector('#owner-details');
                         return owner.hidden && !owner.textContent && !document.querySelector('code').textContent;
@@ -583,7 +607,11 @@ async function main() {
                         && document.querySelector('#username').value==='demo@example.test' && typeof window.GM==='undefined'`));
                     await click('clear');
                     await expectStatus('output', paired);
-                } else await expectStatus('output', 'Not filled. Check the selected device and try again.');
+                } else {
+                    await expectStatus('output', 'Not filled. The selected device did not approve this request.');
+                    assert(await driver.executeScript("return document.querySelector('#fill-help').open"));
+                    assert(await (await find('#fill')).isEnabled(), 'Denial must allow a fresh request');
+                }
                 assert(await driver.executeScript(empty));
                 await checkPairing();
             }

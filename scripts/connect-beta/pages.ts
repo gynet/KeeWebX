@@ -36,9 +36,9 @@ export function page(policy: string, script: string, styles: string, icon: strin
             </div>
         </div>
         <section id="pair" hidden>
+            <p>On the network owner’s device, open <strong>Extensions → KeeWebX Connect</strong>. Turn on <strong>Allow browser extension connections</strong> and <strong>Autofill via Mesh</strong>.</p>
             <p data-direct>On the network owner’s device, open <strong>Mesh → Devices → Add device</strong>. Show the QR code on either screen and scan it with the other.</p>
             <p data-once hidden>On the network owner’s device, open <strong>Mesh → Devices</strong> and choose <strong>One-time fill via Headless</strong>.</p>
-            <small>In KeeWebX Connect settings, enable <strong>Autofill via Mesh</strong>.</small>
             <div class="actions">
                 <button type="button" id="show-qr">Show QR code</button>
                 <button type="button" id="scan-qr" class="secondary">Scan owner QR</button>
@@ -86,7 +86,13 @@ export function page(policy: string, script: string, styles: string, icon: strin
             <h2>Paired devices</h2>
             <p id="browser-key"></p>
             <p id="device-hint"></p>
-            <p>The vault owner must allow autofill for this browser in <strong>Mesh → Vaults</strong>.</p>
+            <p>In <strong>Mesh → Vaults</strong>, the vault owner must select this browser under <strong>Allow autofill requests</strong>.</p>
+            <details id="fill-help">
+                <summary>No approval prompt?</summary>
+                <p>Check the browser key above. On the selected device, keep KeeWebX visible with the test vault saved and unlocked.</p>
+                <p>Use one test entry with this exact URL, including the path<br><bdi>${betaDemo}</bdi></p>
+                <p>Use a plain username and a protected test password. Enable search and Auto-Type. The built-in demo vault cannot provide logins.</p>
+            </details>
             <label for="provider" id="provider-label" hidden>Request from</label>
             <select id="provider" hidden></select>
             <button type="button" class="secondary" id="refresh-providers">Refresh devices</button>

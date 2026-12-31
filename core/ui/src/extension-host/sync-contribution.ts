@@ -58,7 +58,13 @@ export interface AutofillPanelProps {
     busy?(active: boolean): void;
     suspended?: boolean;
 }
+/** Navigation only. Mesh cannot change either Connect preference. */
+export interface ConnectOptIn {
+    readonly disabled: 'connections' | 'autofill' | 'both';
+    openSettings(): void;
+}
 export type SyncSettingsProps = Workspace & {
+    connectOptIn?: ConnectOptIn;
     autofill?: (props: AutofillPanelProps) => import('preact').ComponentChildren;
     onManageLocalFile(): void;
     versionLabel: string;

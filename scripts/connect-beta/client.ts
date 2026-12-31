@@ -1,4 +1,4 @@
-import { isConnectOwnerInvitation, joinConnect, receiveClientGrant, receiveDirectDirectory,
+import { ConnectPairingError, isConnectOwnerInvitation, joinConnect, receiveClientGrant, receiveDirectDirectory,
     type ClientNetwork, type ConnectProfile, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { betaOrigin, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
@@ -21,6 +21,24 @@ const remember = element('remember') as HTMLInputElement;
 const headless = element('headless') as HTMLInputElement;
 const provider = element('provider') as HTMLSelectElement;
 const refresh = button('refresh-providers');
+
+function pairingHint(error: unknown) {
+    const reason = error instanceof ConnectPairingError ? error.reason : undefined;
+    switch (reason) {
+        case 'connect-disabled':
+            return 'Autofill via Mesh is off on the network owner’s device. Turn it on in Extensions → KeeWebX Connect, then scan a new code.';
+        case 'different-network':
+            return 'Pair with the network owner. Open Mesh → Devices → Add device on that device and try a new code.';
+        case 'expired':
+            return 'Pairing expired. Show a new QR code and confirm on both devices within two minutes.';
+        case 'peer': case 'timeout': case 'relay':
+            return 'Could not connect to the other device. Keep both pages open, check the network and try a new code.';
+        case 'handshake':
+            return 'Could not verify the other device. Try a new code and compare it on both screens.';
+        default:
+            return 'Pairing did not finish. Check the owner’s screen and Autofill via Mesh in KeeWebX Connect, then try a new code.';
+    }
+}
 
 // The installer hides the notice at document-idle. This controls the UI only.
 // Pairing, authorization and a trusted click are still required for a fill.
@@ -256,14 +274,22 @@ class Demo {
         document.querySelector('code')!.textContent = code;
         element('compare').hidden = false;
         button('matches').onclick = e => { if (this.liveClick(e)) complete(true); };
-        button('reject').onclick = deny;
+        button('reject').onclick = () => {
+            this.declined = true;
+            deny();
+        };
         signal.addEventListener('abort', deny, { once: true });
     });
 
+    private declined = false;
+
     private async pair(mode: 'show-qr' | 'scan-qr' | 'join') {
         if (mode === 'join' && !invitation.value.trim()) return invitation.focus();
+        button('reset').hidden = false;
         element('pair').hidden = true;
         const signal = this.signal;
+        this.declined = false;
+        let paired = false;
         try {
             const once = headless.checked;
             const save = !once && remember.checked && !remember.disabled;
@@ -293,6 +319,7 @@ class Demo {
                     }
                 } : { invitation: token }) });
             signal.throwIfAborted();
+            paired = true;
             if (!once) {
                 this.direct(profile);
                 return await this.updateDirectory(profile, save);
@@ -309,7 +336,17 @@ class Demo {
             fill.disabled = false;
             new FillControl({ channel: this.client, profile, grant, signal,
                 selected: () => undefined, end: message => this.end(message) });
-        } catch { this.end('Pairing or authorization ended. Reset to try again.'); }
+        } catch (error) {
+            if (signal.aborted) return;
+            if (paired) return this.end('Authorization did not finish. Check the owner’s screen and reset to request a new authorization.');
+            // joinConnect has stopped the failed session. A retry creates fresh keys
+            // and a new invitation without reloading the tab or touching saved pairings.
+            this.hideRequest();
+            button('reset').hidden = true;
+            output.textContent = this.declined ? 'Pairing canceled.' : pairingHint(error);
+            element('pair').hidden = false;
+            output.scrollIntoView({ block: 'nearest' });
+        }
     }
 
     private direct(profile: ConnectProfile) {

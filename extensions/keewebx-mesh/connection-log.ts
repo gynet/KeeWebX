@@ -15,7 +15,7 @@ const events = [
     'pair.turn_failed', 'pair.turn_unanswered', 'pair.direct_connected', 'pair.turn_connected',
     'pair.custom_connected', 'pair.compare', 'pair.requested', 'pair.complete', 'pair.cancelled',
     'pair.failed', 'pair.failed.relay', 'pair.failed.peer', 'pair.failed.timeout', 'pair.failed.expired',
-    'pair.failed.handshake', 'pair.failed.interrupted', 'pair.failed.different-network',
+    'pair.failed.handshake', 'pair.failed.interrupted', 'pair.failed.different-network', 'pair.failed.connect-disabled',
     'pair.failed.create-first', 'pair.failed.duplicate', 'pair.failed.changed', 'pair.failed.read-failed',
     'pair.failed.save-failed', 'pair.failed.unconfirmed',
     'peer.headless', 'peer.online', 'peer.disconnected', 'peer.interrupted', 'peer.sleep_gap',

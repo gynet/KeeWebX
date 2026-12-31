@@ -55,6 +55,23 @@ Accept and save that copy, then grant the Connect browser permission and let the
 devices exchange the updates. Keep the Member’s App visible and its copy unlocked.
 The Connect browser cannot sync, download or back up the vault.
 
+## If the request stops
+
+- **Autofill via Mesh is off.** On the network owner’s device, choose
+  **Open Connect settings**. Enable **Allow browser extension connections** and
+  **Autofill via Mesh**, then scan a fresh code. No reset is needed.
+- **No approval prompt.** In **Mesh → Vaults → Allow autofill requests**,
+  check the key suffix for this browser. Keep the selected provider in the
+  foreground with the test vault saved and unlocked. Use one eligible test
+  entry whose URL is exactly `https://beta.keewebx.app/connect/demo.html`.
+  The domain alone, the App URL and the built-in demo vault will not work.
+- **Not approved.** The browser gets the same refusal for a denied request,
+  inaccessible vault, missing entry or ambiguous match. This keeps vault
+  contents private. A new request always requires a new approval.
+- **Timeout or interrupted connection.** Check the selected device and network.
+  The test page supports direct connections. A fresh request does not need a
+  new pairing while the existing pairing remains valid.
+
 ## Pairing and revocation
 
 By default, reloading or closing the demo ends the local pairing. **Remember this

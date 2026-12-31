@@ -10,7 +10,7 @@ import { link, me, network } from './link';
 const site = 'https://login.example.org';
 type Role = PairDeclaration['role'];
 
-async function pending(first: Role, second: Role, allowed?: string) {
+async function pending(first: Role, second: Role, allowed?: string, disabled = false) {
     const wire = link();
     const keys = await Promise.all([me(), me()]);
     const roles = [first, second];
@@ -28,6 +28,7 @@ async function pending(first: Role, second: Role, allowed?: string) {
             role === 'member' || role === 'owner' ? { role, name, ownerKey, networkId } : { role, name };
         events[i] = {
             declaration, connectOrigin: role === 'owner' ? allowed : undefined,
+            connectDisabled: role === 'owner' && disabled,
             current: () => true,
             invite(text) { invite = text; },
             compare(code, review) { codes[i] = code; reviews[i] = review; },
@@ -141,6 +142,31 @@ test('Connect requires a locally enabled, exact HTTPS origin on the owner', asyn
     }
 });
 
+test('the disabled setting only affects Connect and never changes a regular pairing', async () => {
+    for (const client of ['applicant', 'headless'] as const) {
+        using session = await pending('owner', client, undefined, true);
+        await session.wire.handshake();
+        expect(session.codes).toHaveLength(2);
+        for (const job of session.jobs) await job.accept();
+        await session.wire.drain();
+        expect(session.saved).toHaveLength(2);
+        expect(session.failed).toEqual([]);
+    }
+});
+
+test('a lost refusal closes within the drain window without saving or accepting another declaration', async () => {
+    using clock = deadlineClock();
+    using session = await pending('owner', 'connect', undefined, true);
+    await session.wire.handshake();
+    expect(session.failed).toEqual(['connect-disabled']);
+    expect(session.reviews[0]).toBeUndefined();
+    clock.advance(2000);
+    expect(session.failed).toEqual(['connect-disabled', 'different-network']);
+    expect(session.refused[0]).toBe('connect');
+    expect(session.saved).toEqual([]);
+    expect(session.wire.endpoints.every(endpoint => endpoint.closed)).toBe(true);
+});
+
 test('invalid owner and member declarations fail locally before issuing any code', async () => {
     using session = await pending('owner', 'applicant');
     const { keys, ownerKey, networkId, events } = session;
@@ -155,6 +181,12 @@ test('invalid owner and member declarations fail locally before issuing any code
     }
     await expect(pairTemporary(wire.transport, keys[1], network, undefined, {
         ...events[1], connectOrigin: site
+    })).rejects.toThrow();
+    await expect(pairTemporary(wire.transport, keys[1], network, undefined, {
+        ...events[1], connectDisabled: true
+    })).rejects.toThrow();
+    await expect(pairTemporary(wire.transport, keys[0], network, undefined, {
+        ...events[0], connectOrigin: site, connectDisabled: true
     })).rejects.toThrow();
     expect(wire.endpoints).toHaveLength(0);
 });

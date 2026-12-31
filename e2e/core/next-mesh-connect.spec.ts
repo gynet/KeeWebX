@@ -64,6 +64,7 @@ test('Beta Connect uses one cancellable Mesh QR and rejects browsers without opt
     await expect(oldChoices).toHaveCount(0);
     await add.click();
     await expect(scan).toBeEnabled();
+    await expect(button('Open Connect settings')).toHaveCount(0);
     await expect(picker).toHaveCount(1);
     await expect(oldChoices).toHaveCount(0);
     await show.click();
@@ -85,6 +86,9 @@ test('Beta Connect uses one cancellable Mesh QR and rejects browsers without opt
     await autofill.uncheck();
     await button('Open Mesh settings').click();
     await add.click();
+    await expect(setup).toContainText('Autofill via Mesh is off.');
+    await expect(button('Open Connect settings')).toBeVisible();
+    await expect(setup.getByRole('alert')).toHaveCount(0);
     await show.click();
     await expect(qr).toBeVisible();
     await expect(oldChoices).toHaveCount(0);
@@ -92,13 +96,62 @@ test('Beta Connect uses one cancellable Mesh QR and rejects browsers without opt
     try {
         const tab = await restrictedBrowser(client, discovery);
         await joinFromOwner(page, tab);
-        await expect(setup.getByRole('alert')).toContainText('Autofill via Mesh', { timeout: 30000 });
+        await expect(setup.getByRole('alert')).toContainText('Autofill via Mesh is off.', { timeout: 30000 });
+        await expect(setup.getByRole('alert')).toContainText('new QR code');
         await expect(setup.locator('.device-sync__code')).toHaveCount(0);
         await expect(button('Approve browser')).toHaveCount(0);
         await expect(page.locator('.mesh-browsers bdi, .device-sync__peer')).toHaveCount(0);
         await expect(tab.locator('#fill')).toBeDisabled();
         await expect(show).toBeEnabled();
+        await button('Open Connect settings').click();
+        await expect(autofill).toBeVisible();
+        await expect(autofill).not.toBeChecked();
+        await expect(panel.getByLabel('Allow browser extension connections')).toBeChecked();
     } finally { await client.close(); }
+});
+
+test('Beta Connect recovery from the Mesh shortcut preserves both opt-ins across repeat visits', async ({ page, baseURL }) => {
+    await localApp(page, baseURL!);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const { setup, add } = meshSetup(page);
+    const connections = page.getByLabel('Allow browser extension connections', { exact: true });
+    const autofill = page.getByLabel('Autofill via Mesh', { exact: true });
+    await page.locator('.start__utilities').getByRole('button', { name: 'Mesh', exact: true }).click();
+    await useLoopback(page);
+    await page.getByLabel('Enable device sync', { exact: true }).check();
+    await selectMeshTab(page, 'Devices');
+    await button('Create network').click();
+    await add.click();
+    await button('Open Connect settings').click();
+    await expect(connections).toBeChecked();
+    await expect(autofill).not.toBeChecked();
+
+    await connections.uncheck();
+    await button('Open Mesh settings').click();
+    await add.click();
+    await expect(setup).toContainText('Autofill via Mesh is off.');
+    await expect(setup).toContainText('Allow browser extension connections');
+    await button('Open Connect settings').click();
+    await expect(connections).not.toBeChecked();
+    await expect(autofill).toBeDisabled();
+    await expect(autofill).not.toBeChecked();
+
+    await connections.check();
+    await autofill.check();
+    await connections.uncheck();
+    await button('Open Mesh settings').click();
+    await add.click();
+    await expect(setup).toContainText('Browser connections are off.');
+    await expect(setup).not.toContainText('Autofill via Mesh is off.');
+    await button('Open Connect settings').click();
+    await expect(connections).not.toBeChecked();
+    await expect(autofill).toBeDisabled();
+    await expect(autofill).toBeChecked();
+    await connections.check();
+    await button('Open Mesh settings').click();
+    await add.click();
+    await expect(button('Show QR code')).toBeEnabled();
+    await expect(button('Open Connect settings')).toHaveCount(0);
 });
 
 async function openSyntheticVault(page: Page) {

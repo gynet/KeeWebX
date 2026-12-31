@@ -24,6 +24,7 @@ function hide(hidden: boolean) {
 
 interface TemporaryHost {
     browser?: DevicePairingEvents['browser'];
+    connectDisabled?: boolean;
     verify?(): Promise<void>;
     active?(): boolean;
 }
@@ -35,7 +36,7 @@ function browser(transport: PairTransport, identity: Identity, options: Partial<
     const installed = mock(() => {});
     const events = {
         showJoinCode: options.showJoinCode, expectHeadless: options.expectHeadless,
-        temporary: !!temporary, browser: temporary?.browser,
+        temporary: !!temporary, browser: temporary?.browser, connectDisabled: temporary?.connectDisabled,
         current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string, _review?: PairReview) => {}),
         verifying: mock(() => {}), paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
     };
@@ -169,7 +170,7 @@ test.each(['stop', 'lock', 'role change'])('a delayed temporary approval is disc
     expect(wire.endpoints.at(-1)!.closed).toBe(true);
 });
 
-async function specialClient(role: 'headless' | 'connect', ownerShows: boolean) {
+async function specialClient(role: 'headless' | 'connect', ownerShows: boolean, policy: 'ready' | 'off' | 'missing' = 'ready') {
     const wire = link();
     const [owner, client] = await Promise.all([me(), me()]);
     const origin = 'https://login.example.org';
@@ -182,19 +183,22 @@ async function specialClient(role: 'headless' | 'connect', ownerShows: boolean) 
             return deliver;
         })
     };
-    const hosting = browser(wire.transport, owner, { membership }, { browser: provider });
+    const hosting = browser(wire.transport, owner, { membership }, {
+        browser: policy === 'ready' ? provider : undefined, connectDisabled: policy === 'off' || undefined
+    });
+    const clientFailed = mock(() => {});
     const saved = mock(async (_peer: Pair) => {});
     let text = '';
     const host = () => hosting.start(text || undefined);
     const special = () => pairTemporary(wire.transport, client, network, text || undefined, {
         declaration: role === 'connect' ? { role, origin } : { role, name: 'Backup' },
-        invite(value) { text = value; }, current: () => true, compare() {}, complete() {}, failed() {}, paired: saved
+        invite(value) { text = value; }, current: () => true, compare() {}, complete() {}, failed: clientFailed, paired: saved
     });
     const first = ownerShows ? await host() : await special();
     if (ownerShows) text = hosting.invite.mock.calls[0][0];
     const second = ownerShows ? await special() : await host();
     return {
-        wire, hosting, client, provider, membership, deliver, saved, text,
+        wire, hosting, client, provider, membership, deliver, saved, text, clientFailed,
         local: ownerShows ? first : second, remote: ownerShows ? second : first,
         [Symbol.dispose]() { first.stop(); second.stop(); }
     };
@@ -237,6 +241,23 @@ test.each([
         expect(provider.verify).not.toHaveBeenCalled();
         expect(provider.register).not.toHaveBeenCalled();
         expect(deliver).not.toHaveBeenCalled();
+    }
+});
+
+test.each(['owner', 'browser'])('only a known opt-out sends a disabled refusal (%s shows QR)', async issuer => {
+    for (const policy of ['off', 'missing'] as const) {
+        using session = await specialClient('connect', issuer === 'owner', policy);
+        const { wire, hosting, clientFailed, provider, saved } = session;
+        await wire.handshake();
+        if (policy === 'off') expect(clientFailed).toHaveBeenCalledWith('connect-disabled', undefined);
+        else expect(clientFailed).not.toHaveBeenCalledWith('connect-disabled', undefined);
+        wire.endpoints.forEach(({ events }) => events.closed());
+        expect(hosting.failed).toHaveBeenCalledWith('different-network', 'connect');
+        expect(hosting.compare).not.toHaveBeenCalled();
+        hosting.expectNoDevice();
+        expectNoCredential(hosting);
+        expect(provider.register).not.toHaveBeenCalled();
+        expect(saved).not.toHaveBeenCalled();
     }
 });
 

@@ -4,7 +4,7 @@ import { isTemporaryInvitation, pair, pairTemporary, route } from '@keewebx/p2p/
 import { temporaryConnectLink } from '../src/mesh/provider';
 import { wire } from './pair-wire';
 import { connectRoute, isConnectBrowserRequest, pairConnect, type ConnectLink } from '../src/mesh/pair';
-import { isConnectOwnerInvitation, joinConnect, openConnectClient } from '../src/mesh/client';
+import { ConnectPairingError, isConnectOwnerInvitation, joinConnect, openConnectClient } from '../src/mesh/client';
 
 const origin = 'https://login.example.test:8443';
 const network = { relays: [], stun: [] };
@@ -72,6 +72,37 @@ test.each(['owner', 'browser'])('universal QR shown by %s binds Connect only aft
     }
     expect(sent.slice(-2)).toEqual(['saved', 'saved']);
     expect(endpoints.every(e => e.closed && !e.events.liveCatalog && !e.events.offlineVaults)).toBe(true);
+});
+
+test.each(['owner', 'browser'])('a signed opt-out reaches the browser without granting access (%s shows QR)', async first => {
+    const { issuer, scanner, networkId, invitation, transport, sent, endpoints } = await setup();
+    const stopped = Promise.withResolvers<unknown[]>();
+    let approved = false;
+    const owner = (request?: string) => pairTemporary(transport, issuer.identity, network, request, {
+        declaration: { role: 'owner', name: 'Owner', networkId, ownerKey: issuer.identity.publicKey },
+        connectDisabled: true,
+        current: () => true, invite: issuer.invite,
+        compare() { approved = true; },
+        async paired() { approved = true; },
+        complete() { approved = true; },
+        failed(...args) { stopped.resolve(args); }
+    });
+    const display = first === 'owner' ? await owner() : undefined;
+    const request = joinConnect({
+        ...scanner, ...(display ? { invitation: await invitation } : { showRequest: issuer.invite, temporary: true }),
+        confirm: (_, signal) => new Promise(resolve => signal.addEventListener('abort', () => resolve(false)))
+    }).catch(error => error);
+    const job = display ?? await owner(await invitation);
+    try {
+        const error = await request;
+        expect(error).toBeInstanceOf(ConnectPairingError);
+        expect(error.reason).toBe('connect-disabled');
+        expect(error.message).toBe('Connect pairing unavailable');
+        expect(await stopped.promise).toEqual(['different-network', 'connect']);
+        expect(sent.filter(value => !['hello', 'proof', 'declare'].includes(value))).toEqual(['connect-disabled']);
+        expect(approved).toBe(false);
+        expect(endpoints.every(port => port.closed)).toBe(true);
+    } finally { job.stop(); }
 });
 
 test('a universal browser pairing cannot complete after refusal, withdrawal, or an origin mismatch', async () => {

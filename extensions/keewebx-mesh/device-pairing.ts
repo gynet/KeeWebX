@@ -14,6 +14,7 @@ import type { Device } from './store';
 export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'negotiating' | 'retrying'> {
     temporary?: boolean;
     browser?: BrowserPairAction;
+    connectDisabled?: boolean;
     compare(code: string, review?: PairReview): void;
     showJoinCode?: 'owner' | 'member';
     expectHeadless?: boolean;
@@ -107,6 +108,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                 const gate = admission = new TemporaryAdmission(host, identity, record, visible, events.browser);
                 job = await pairTemporary(host.transport, identity, trace.network, invitation, {
                     ...common, declaration: gate.declaration, connectOrigin: gate.connectOrigin,
+                    connectDisabled: gate.connectOrigin ? undefined : events.connectDisabled,
                     async beforeAccept(review) {
                         if (!visible()) return false;
                         try { return await gate.approve(review) && visible(); }
