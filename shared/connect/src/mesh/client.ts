@@ -56,6 +56,41 @@ export async function requestMeshFill(options: MeshFillClient): Promise<MeshFill
     return new Client(options).run();
 }
 
+// A probe is a separate signed session. Never send a site or accept a fill response here.
+class PresenceProbe extends FillSession<void> {
+    private readonly id = nonce();
+    private acknowledged = false;
+
+    constructor(endpoint: MeshFillEndpoint) {
+        super(endpoint, 'client');
+    }
+
+    protected async ready() {
+        await this.send('ping', this.id);
+    }
+
+    protected async message(fields: string[], bytes?: ArrayBuffer) {
+        const { operation, id } = readHeader(fields);
+        check(!bytes && id === this.id, 'invalid presence response');
+        if (this.acknowledged) {
+            check(operation === 'done', 'unconfirmed presence');
+            return this.finish();
+        }
+        check(operation === 'pong', 'unexpected presence response');
+        await this.send('ack', id);
+        this.acknowledged = true;
+    }
+}
+
+/** Proves reachability of the selected key only. It says nothing about vault or entry access. */
+export async function probeDirectProvider(network: ClientNetwork, profile: ConnectProfile,
+    signal: AbortSignal, providerKey: string): Promise<void> {
+    check(typeof providerKey === 'string', 'missing provider');
+    const endpoint = await openConnectClient(network, profile, profile.link.origin, signal, providerKey);
+    await new PresenceProbe(endpoint).run();
+    signal.throwIfAborted();
+}
+
 /** One fresh request to the paired owner or an explicitly selected key
  * from its authenticated directory. Never try a second host on denial. */
 export async function requestDirectFill(network: ClientNetwork, profile: ConnectProfile, origin: string,

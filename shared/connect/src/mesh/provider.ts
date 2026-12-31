@@ -18,15 +18,16 @@ export interface MeshFillProvider extends MeshFillEndpoint {
 }
 
 type Outcome = 'sent' | 'denied';
+type DirectOutcome = Outcome | 'presence';
 
-class Provider extends FillSession<Outcome> {
-    private request?: MeshFillRequest;
-    private outcome?: Outcome;
+class Provider extends FillSession<DirectOutcome> {
+    private requestId?: string;
+    private outcome?: DirectOutcome;
     private recheck?: () => void;
     private receipt?: 'expected' | 'received';
     private completion?: Promise<void>;
 
-    constructor(private readonly host: MeshFillProvider) {
+    constructor(private readonly host: MeshFillProvider, private readonly mode?: 'direct') {
         super(host, 'provider');
     }
 
@@ -34,18 +35,23 @@ class Provider extends FillSession<Outcome> {
 
     protected async message(fields: string[], bytes?: ArrayBuffer) {
         const { operation, id } = readHeader(fields);
-        if (this.request) {
-            check(this.receipt === 'expected' && operation === 'ack' && id === this.request.id &&
+        if (this.requestId) {
+            check(this.receipt === 'expected' && operation === 'ack' && id === this.requestId &&
                 !bytes, 'unexpected receipt');
             this.receipt = 'received';
             return this.confirm(id);
         }
+        this.requestId = id;
+        if (operation === 'ping') {
+            check(this.mode === 'direct' && !bytes, 'unexpected presence probe');
+            return this.reply(id, 'presence');
+        }
         check(operation === 'request', 'unexpected request');
         const [origin] = readBody(bytes, 1);
         check(isMeshFillOrigin(origin), 'invalid origin');
-        this.request = Object.freeze({ origin, id, peerKey: this.peerKey });
+        const request = Object.freeze({ origin, id, peerKey: this.peerKey });
         // Keep processing cancellations and invalid duplicates while the user decides.
-        void this.decide(this.request).catch(this.fail);
+        void this.decide(request).catch(this.fail);
     }
 
     protected override eof() {
@@ -78,20 +84,27 @@ class Provider extends FillSession<Outcome> {
             const { username, password } = values(approval.read());
             body = [origin, username, password];
         }
-        await this.send(approval ? 'fill' : 'denied', id, body, () => {
+        await this.reply(id, approval ? 'sent' : 'denied', body);
+    }
+
+    private async reply(id: string, outcome: DirectOutcome, body?: string[]) {
+        const operation = outcome === 'sent' ? 'fill' : outcome === 'presence' ? 'pong' : 'denied';
+        await this.send(operation, id, body, () => {
             // A buffering transport can repeat this check before dispatch.
             check(!this.receipt || this.receipt === 'expected', 'premature receipt');
             this.recheck?.();
             this.receipt = 'expected';
         });
-        this.outcome = approval ? 'sent' : 'denied';
+        this.outcome = outcome;
         await this.confirm(id);
     }
 }
 
 /** Completes after a signed receipt, which does not imply a successful form submission. */
 export async function serveMeshFill(options: MeshFillProvider): Promise<Outcome> {
-    return new Provider(options).run();
+    const result = await new Provider(options).run();
+    check(result !== 'presence', 'unexpected presence result');
+    return result;
 }
 
 export interface DirectFillProvider extends ClientNetwork,
@@ -101,19 +114,19 @@ export interface DirectFillProvider extends ClientNetwork,
     readonly signal: AbortSignal;
 }
 
-/** Serve a single request. The vault adapter owns authorization, revocation
- * and lifetime. A second request requires a fresh session and approval. */
+/** Serve one presence probe or fill. A probe never invokes the vault adapter.
+ * Every subsequent fill still requires a fresh session and approval. */
 export async function serveDirectFill(host: DirectFillProvider) {
     const { identity, network, signal, transport, timeoutMs } = host;
     signal.throwIfAborted();
     const { publicKey } = identity;
     const link = checkedLink(host.link);
     const route = await connectRoute(link, network);
-    return serveMeshFill({ identity, signal, transport, route, timeoutMs, peerKey: link.clientKey,
+    return new Provider({ identity, signal, transport, route, timeoutMs, peerKey: link.clientKey,
         current: () => identity.publicKey === publicKey && host.current() === true,
         allowOrigin: origin => origin === link.origin && host.allowOrigin(origin) === true,
         approve: (request, active) => host.approve(request, active)
-    });
+    }, 'direct').run();
 }
 
 export { connectRoute, type ConnectLink };

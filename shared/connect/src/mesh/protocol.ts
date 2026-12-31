@@ -30,12 +30,13 @@ export function values(input: MeshFillValues): MeshFillValues {
     return { username, password };
 }
 
-export type Operation = 'request' | 'fill' | 'denied' | 'ack' | 'done';
+export type Operation = 'request' | 'fill' | 'denied' | 'ping' | 'pong' | 'ack' | 'done';
 
 export function readHeader(fields: string[]) {
     const [version, operation, id] = fields;
     check(version === protocol && fields.length === 3 && isDigest(id), 'invalid header');
     check(operation === 'request' || operation === 'fill' || operation === 'denied' ||
+        operation === 'ping' || operation === 'pong' ||
         operation === 'ack' || operation === 'done', 'invalid operation');
     return { operation, id } as const;
 }
