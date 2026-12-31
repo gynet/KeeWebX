@@ -1,5 +1,9 @@
 // Test-only restricted browser. Keep the identity and response inside its own tab.
-import { joinConnect, probeDirectProvider, receiveDirectDirectory, requestDirectFill } from '../../shared/connect/src/mesh/client';
+import { joinConnect, probeDirectProvider, receiveDirectDirectory, requestDirectFill, type ConnectProfile } from '../../shared/connect/src/mesh/client';
+import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
+import { queryProtocol } from '../../shared/connect/src/mesh/query-contract';
+import { DemoTarget } from '../../extensions/connect/client/userscript/mesh/demo-target';
+import { writeLogin } from '../../extensions/connect/client/userscript/mesh/safe-form';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 
@@ -14,6 +18,69 @@ const channel = {
 
 button('join').onclick = () => pair(false);
 button('show').onclick = () => pair(true);
+
+// Observe outgoing operation counts only, without exporting credentials or signing keys to the runner.
+function enableLookup(profile: ConnectProfile, providers: readonly string[], signal: AbortSignal) {
+    const open = channel.transport.open;
+    let queries = 0, requests = 0;
+    channel.transport.open = (...args) => {
+        const port = open(...args);
+        const send = port.send;
+        port.send = (frame, ...rest) => {
+            if (frame[0] === 'data' && frame[3] === queryProtocol) {
+                if (frame[4] === 'query') output.dataset.queries = String(++queries);
+                if (frame[4] === 'select') output.dataset.requests = String(++requests);
+            }
+            return send(frame, ...rest);
+        };
+        return port;
+    };
+    const fill = button('fill');
+    const choices = document.getElementById('choices')!;
+    fill.onclick = async event => {
+        if (!event.isTrusted) return;
+        const target = new DemoTarget(fill);
+        let delivered = false;
+        fill.disabled = true;
+        const scan = new ConnectDiscovery({
+            ...channel, profile, signal, origin: location.origin, providers, lifetimeMs: target.remaining(),
+            current() {
+                try {
+                    // The session performs a final document check after the synchronous write.
+                    if (delivered) target.check(target.fields.user?.value, target.fields.password?.value);
+                    else target.check();
+                    return true;
+                } catch { return false; }
+            },
+            async deliver(fields, active) {
+                active.throwIfAborted();
+                if (delivered) throw Error('Duplicate fill');
+                writeLogin(target.fields, fields, (user, password) => target.check(user, password));
+                delivered = true;
+            },
+            onChange(view) {
+                choices.replaceChildren();
+                if (view.checking || !view.accounts.length) return;
+                for (const account of view.accounts) {
+                    for (const source of account.sources) {
+                        const choose = document.createElement('button');
+                        choose.textContent = [account.username, account.vaultName, account.status,
+                            source.provider.id === profile.link.ownerKey ? 'Owner' : 'Member'].join(' · ');
+                        choose.onclick = async event => {
+                            if (!event.isTrusted) return;
+                            output.textContent = 'requesting';
+                            try { output.textContent = await scan.requestAccount(account, source); }
+                            catch { output.textContent = 'lookup failed'; }
+                            finally { scan.close(); }
+                        };
+                        choices.append(choose);
+                    }
+                }
+            }
+        });
+        await scan.refresh();
+    };
+}
 
 async function pair(show: boolean) {
     button('join').disabled = button('show').disabled = true;
@@ -82,6 +149,7 @@ async function pair(show: boolean) {
         };
         output.textContent = 'ready';
         button('fill').disabled = false;
+        if (document.getElementById('choices')) return enableLookup(profile, providers, signal);
         button('fill').onclick = async () => {
             button('fill').disabled = true;
             output.textContent = 'requesting';

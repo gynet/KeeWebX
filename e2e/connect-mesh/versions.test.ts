@@ -6,6 +6,7 @@ import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
 import { providerLink } from '../../shared/connect/src/mesh/pair';
 import { wire } from '../../shared/connect/tests/pair-wire';
 import { generateIdentity, hash, identity, nonce } from '../../shared/crypto/src';
+import { lookupOperations } from './lookup-operations';
 import { openDemoVault } from './vault';
 
 const origin = 'https://login.keewebx.test:8443';
@@ -61,6 +62,7 @@ async function fixture(...changes: (string | null)[]) {
     const opened = () => reads.flatMap((read, i) => read.mock.calls.map(() => secrets[i]));
     const approvals: unknown[] = [], delivered: unknown[] = [];
     const { transport, endpoints } = wire();
+    const operations = lookupOperations(transport);
     const channel = { transport, network: { relays: [], stun: [] } };
     const lifetime = new AbortController();
     const { signal } = lifetime;
@@ -114,6 +116,8 @@ async function fixture(...changes: (string | null)[]) {
         await peers[index].withdrawn.promise;
     }
     function expectResult(index?: number, password?: string) {
+        expect(operations.filter(op => op === 'query')).toHaveLength(peers.length);
+        expect(operations.filter(op => op === 'select')).toHaveLength(index === undefined ? 0 : 1);
         const prompt = { clientKey: link.clientKey, origin, username, title: 'Demo login', vaultName: 'Connect lab' };
         expect(approvals).toEqual(index === undefined ? [] : [{ provider: providers[index], prompt, reads: 0 }]);
         expect(opened()).toHaveLength(password ? 1 : 0);

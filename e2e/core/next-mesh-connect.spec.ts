@@ -164,12 +164,13 @@ test('Beta Connect recovery from the Mesh shortcut preserves both opt-ins across
     await expect(page.getByRole('button', { name: 'Check access', exact: true, includeHidden: true })).toHaveCount(0);
 });
 
-async function openSyntheticVault(page: Page, testUrl = demo) {
+async function openSyntheticVault(page: Page, testUrl = demo, multiple = false) {
     const password = 'synthetic-vault';
     kdbx.CryptoEngine.setArgon2Impl(argon2);
     const db = kdbx.Kdbx.create(new kdbx.Credentials(kdbx.ProtectedValue.fromString(password)), 'Travel');
     for (const [url, account, value] of [
         [testUrl, 'demo-user', 'synthetic-fill'],
+        ...(multiple ? [[testUrl, 'second-user', 'second-synthetic-fill']] : []),
         [beta + '/app', 'different-page', 'never-fill']
     ]) {
         const entry = db.createEntry(db.getDefaultGroup());
@@ -187,13 +188,14 @@ async function openSyntheticVault(page: Page, testUrl = demo) {
     await expect(page.locator('#sync-state')).toHaveText(/Saved in browser|Up to date/);
 }
 
-async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<typeof relay>) {
+async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<typeof relay>, lookup = false) {
     // Separate profile and storage. The fixture bundles only the client SDK and a synthetic form.
     await discovery.install(client);
     await client.route('**/*', route => route.request().url() !== demo ? route.abort() :
         route.fulfill({ contentType: 'text/html', body: '<textarea></textarea><button id="join">Join</button>' +
             '<button id="show">Show QR</button><img alt="Browser QR">' +
-            '<code></code><button id="match" disabled>Match</button><button id="fill" disabled>Fill</button><output></output>' }));
+            '<code></code><button id="match" disabled>Match</button><button id="fill" disabled>Fill</button><output></output>' +
+            (lookup ? '<div id="choices"></div><form method="post"><input id="username"><input id="password" type="password"></form>' : '') }));
     const tab = await client.newPage();
     await tab.goto(demo);
     await tab.addScriptTag({ content: execFileSync('bun', ['build', resolve(__dirname, 'mesh-connect-client.ts'),
@@ -201,9 +203,9 @@ async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<t
     return tab;
 }
 
-async function setupOwner(page: Page, testUrl = demo) {
+async function setupOwner(page: Page, testUrl = demo, multiple = false) {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
-    await openSyntheticVault(page, testUrl);
+    await openSyntheticVault(page, testUrl, multiple);
     await activateVaultUtility(page, 'Extensions');
     await button('KeeWebX Connect').click();
     await page.getByLabel('Autofill via Mesh', { exact: true }).check();
@@ -520,6 +522,71 @@ async function shareWithMember(owner: Page, member: Page) {
     await selectMeshTab(owner, 'Devices');
 }
 
+async function grantAndCloseOwner(page: Page, member: Page) {
+    const vault = await expandVaultDetails(page, 'Travel');
+    const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
+    await expect(grant).toBeEnabled();
+    await expect(grant).not.toBeChecked();
+    // Wait for the member's post-commit invalidation marker before closing the owner.
+    // A successful fill then verifies the actual grant, independent of the marker.
+    const update = () => member.evaluate(() => localStorage.getItem('keewebx-mesh-autofill-changed'));
+    const previous = await update();
+    await page.bringToFront();
+    await grant.click();
+    await expect(grant).toBeChecked();
+    await expect.poll(update, { timeout: 30000 }).not.toBe(previous);
+    await page.close();
+    await member.bringToFront();
+}
+
+test('an offline owner and no Headless still allow a member to approve only the selected login', async ({
+    page, browser, baseURL
+}) => {
+    test.setTimeout(150000);
+    const discovery = await localApp(page, baseURL!);
+    const client = await browser.newContext({ serviceWorkers: 'block' });
+    const peer = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+        const member = await peer.newPage();
+        await localApp(member, baseURL!, discovery);
+        const tab = await restrictedBrowser(client, discovery, true);
+        await page.bringToFront();
+        await setupOwner(page, demo, true);
+        await shareWithMember(page, member);
+        await page.bringToFront();
+        await pairBrowser(page, tab);
+        await expect(tab.locator('option')).toHaveText(['Owner', 'Member']);
+        await grantAndCloseOwner(page, member);
+
+        const prompt = member.getByRole('dialog', { name: 'Allow one autofill?' });
+        const output = tab.locator('output');
+        const choices = tab.locator('#choices button');
+        await tab.locator('#fill').click();
+        await expect(choices).toHaveText(['demo-user · Travel · unknown · Member',
+            'second-user · Travel · unknown · Member'], { timeout: 30000 });
+        await expect(output).toHaveAttribute('data-queries', '1');
+        expect(await output.getAttribute('data-requests')).toBeNull();
+        await expect(prompt).toHaveCount(0);
+        await expect(tab.locator('#username')).toHaveValue('');
+        await expect(tab.locator('#password')).toHaveValue('');
+
+        await choices.last().click();
+        await member.bringToFront();
+        await expect(prompt).toBeVisible({ timeout: 20000 });
+        await expect(prompt).toContainText('second-user');
+        await expect(prompt).not.toContainText('demo-user');
+        await expect(choices).toHaveCount(0);
+        await expect(tab.locator('#password')).toHaveValue('');
+        await prompt.getByRole('button', { name: 'Allow once' }).click();
+        await expect(output).toHaveText('filled', { timeout: 15000 });
+        await expect(output).toHaveAttribute('data-requests', '1');
+        await expect(prompt).toHaveCount(0);
+        await expect(tab.locator('#username')).toHaveValue('second-user');
+        await expect(tab.locator('#password')).toHaveValue('second-synthetic-fill');
+        expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
+    } finally { await Promise.all([client.close(), peer.close()]); }
+});
+
 test('a shared member approves one restricted fill with the network owner offline', async ({
     page, browser, baseURL
 }) => {
@@ -557,20 +624,7 @@ test('a shared member approves one restricted fill with the network owner offlin
         await expect(setup.getByRole('button', { name: /Connect QR|Approve browser/ })).toHaveCount(0);
         await setup.getByRole('button', { name: 'Cancel', exact: true }).click();
         await back.click();
-        const vault = await expandVaultDetails(page, 'Travel');
-        const grant = vault.getByRole('checkbox', { name: /^Allow Connect browser/ });
-        await expect(grant).toBeEnabled();
-        await expect(grant).not.toBeChecked();
-        // Wait for the member's post-commit invalidation marker before closing the owner.
-        // A successful fill then verifies the actual grant, independent of the marker.
-        const update = () => member.evaluate(() => localStorage.getItem('keewebx-mesh-autofill-changed'));
-        const previous = await update();
-        await page.bringToFront();
-        await grant.click();
-        await expect(grant).toBeChecked();
-        await expect.poll(update, { timeout: 30000 }).not.toBe(previous);
-        await page.close();
-        await member.bringToFront();
+        await grantAndCloseOwner(page, member);
         const prompt = member.getByRole('dialog', { name: 'Allow one autofill?' });
         // Only the selected member can answer. A presence check must not ask to unlock or approve a fill.
         await tab.locator('#probe').click();

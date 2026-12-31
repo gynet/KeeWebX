@@ -2,11 +2,11 @@ import { expect, spyOn, test } from 'bun:test';
 import { ProtectedValue, type Kdbx } from '../../core/db';
 import { serveKdbxLookup } from '../../extensions/connect/app/mesh/kdbx-lookup';
 import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
-import { queryProtocol } from '../../shared/connect/src/mesh/lookup-client';
 import { providerLink } from '../../shared/connect/src/mesh/pair';
 import { receiveDirectDirectory, sendDirectDirectory } from '../../shared/connect/src/mesh/query-channel';
 import { wire } from '../../shared/connect/tests/pair-wire';
 import { generateIdentity, identity, nonce, type Identity } from '../../shared/crypto/src';
+import { lookupOperations } from './lookup-operations';
 import { editDemoVault, openDemoVault } from './vault';
 
 const origin = 'https://login.keewebx.test:8443';
@@ -36,18 +36,7 @@ async function fixture() {
     const reads = secrets.map(value => spyOn(value, 'getBinary'));
     const opened = () => reads.flatMap((read, i) => read.mock.calls.map(() => secrets[i]));
     const approvals: string[] = [], delivered: unknown[] = [];
-    const operations: string[] = [];
-    // wire().sent records the lookup protocol name. Inspect the operation in its signed header.
-    const open = transport.open;
-    transport.open = (...args) => {
-        const port = open(...args);
-        const send = port.send;
-        port.send = (frame, bytes, authorize) => {
-            if (frame[0] === 'data' && frame[3] === queryProtocol) operations.push(frame[4]);
-            return send(frame, bytes, authorize);
-        };
-        return port;
-    };
+    const operations = lookupOperations(transport);
 
     const services: Promise<unknown>[] = [];
     function serve(peer: Identity, db: Kdbx, gate = Promise.resolve()) {
