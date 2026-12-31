@@ -360,7 +360,9 @@ function DeviceRow({ compact, status, name, icon, receipt, message, backup, chil
     };
     const identity = <><Icon name={icon} size={16} /><strong title={name}>{name}</strong></>;
     const presence = statusLabel(status);
-    if (!compact) return <div {...row} role="status">{identity}<span>{presence}</span>{children}</div>;
+    if (!compact) return <div {...row} role="status">
+        {identity}<span class="vault-device-presence">{presence}</span>{children}
+    </div>;
     return <details {...row} data-receipt={receipt}>
         <summary>
             {identity}
@@ -478,7 +480,7 @@ export function VaultDeviceRows({ model, file, report, compact = false }: {
         return <div key={member.key} class="vault-device-row" data-presence={status}>
             <Icon name={memberIcon(member.kind, member.reportedForm)} size={16} />
             <strong>{original ? t('Original owner · {}', name) : name}</strong>
-            <span>{statusLabel(status)}</span>
+            <span class="vault-device-presence">{statusLabel(status)}</span>
             {original?.confirmed && <ReceiptLine message={undefined} date={confirmationDate(original.confirmed)}
                 current={false} lastVersion={lastVersion.get(original)} />}
         </div>;

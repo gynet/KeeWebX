@@ -535,12 +535,12 @@ test('only nodes offering this vault count toward backups, even with identical d
     expect(summaryButton()?.getAttribute('aria-label')).toContain('Mesh · Backups 2 of 2');
 });
 
-async function compactRows() {
+async function deviceRows(compact = true) {
     const { VaultDeviceRows, useVaultReport } = await import('../vault-status');
-    function Compact() {
-        return h(VaultDeviceRows, { model, file, report: useVaultReport(model, file), compact: true });
+    function Rows() {
+        return h(VaultDeviceRows, { model, file, report: useVaultReport(model, file), compact });
     }
-    const refresh = () => act(() => render(h(Compact, {}), root));
+    const refresh = () => act(() => render(h(Rows, {}), root));
     await refresh();
     await act(() => reportReady.promise);
     return {
@@ -559,6 +559,24 @@ async function compactRows() {
     };
 }
 
+test('full vault rows mark only the presence label, including devices without a receipt', async () => {
+    directory = [owner, node, laptop];
+    online.add(laptop.key);
+    offers = [{ ...backup, editors: [laptop.key] }];
+    await deviceRows(false);
+    const labels = Array.from(root.getElementsByTagName('span'))
+        .filter(span => span.getAttribute('class') === 'vault-device-presence');
+    expect(labels.map(label => {
+        const row = label.parentNode as Element;
+        return [row.getElementsByTagName('strong')[0].textContent, row.getAttribute('data-presence'), label.textContent];
+    })).toEqual([
+        [node.name, 'online', 'Online'],
+        [laptop.name, 'online', 'Online'],
+        ['Original owner · iPhone', 'disconnected', 'Not connected']
+    ]);
+    expect(root.textContent).toContain('Backup confirmed for this version');
+});
+
 test('compact rows separate online state, shared editor confirmations and node receipts', async () => {
     directory = [owner, node, laptop];
     reports = [{ device: laptop, head, confirmed: 123 }];
@@ -566,7 +584,7 @@ test('compact rows separate online state, shared editor confirmations and node r
     ownerConfirmed = false;
     offers = [otherVersion];
     memberBackups.set(node.key, 'sending');
-    const view = await compactRows();
+    const view = await deviceRows();
     expect(view.groups()).toEqual([['Sync', '1/2'], ['Backup', '0/1']]);
     expect(view.rows()).toEqual([
         [owner.name, 'online', 'waiting', 'Waiting for vault confirmation'],
@@ -591,7 +609,7 @@ test('a node with a legacy conflict has one expandable row and no empty editor g
         copyGrants: [{ key: node.key, id: await offerId(node, vault), sync: true }]
     };
     stored.add(node.key);
-    const view = await compactRows();
+    const view = await deviceRows();
     expect(view.groups()).toEqual([['Backup', '1/1']]);
     expect(view.rows()).toEqual([[node.name, 'online', 'review', 'Review changes in the vault']]);
     expect(root.textContent).toContain('Backup confirmed for this version');
@@ -603,7 +621,7 @@ test('an independent Headless route shows the live editor directory with the ori
     directory = [owner, node, laptop, outsider];
     online.add(laptop.key);
     offers = [{ ...backup, editors: [laptop.key, outsider.key, node.key, owner.key] }];
-    const view = await compactRows();
+    const view = await deviceRows();
     expect(view.groups()).toEqual([['Backup', '1/1']]);
     expect(view.rows()).toEqual([[node.name, 'online', 'confirmed', 'Backup confirmed for this version']]);
     expect(root.textContent).toContain(laptop.name + 'Online');

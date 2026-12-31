@@ -2008,6 +2008,14 @@ test('a received vault counts a later member only after sharing and version conf
         await expect(received.getByText('Mesh · 2 of 2 confirmed')).toBeVisible();
         await expect(received.getByLabel('Sync Travel with Laptop')).toHaveCount(0);
         await expect(laptopRow.getByText('Confirmed', { exact: true })).toBeVisible();
+        const presence = laptopRow.locator('.vault-device-presence');
+        await expect(presence).toHaveText('Online');
+        await expect.poll(() => presence.evaluate(label => {
+            const dot = getComputedStyle(label, '::before');
+            const color = getComputedStyle(label).color;
+            return parseFloat(dot.width) > 0 && dot.backgroundColor === color &&
+                color !== getComputedStyle(label.parentElement!).color;
+        })).toBe(true);
     } finally {
         stun.close();
         await Promise.all(contexts.map(context => context.close()));

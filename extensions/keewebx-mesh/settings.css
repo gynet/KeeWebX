@@ -219,6 +219,10 @@
 .mesh-member-meta > span { overflow-wrap: anywhere; }
 .device-sync__member small {
     grid-area: 1 / 3;
+    color: var(--kx-muted);
+    font-size: var(--kx-font-xs);
+}
+.device-sync__member small, .vault-device-presence {
     max-width: clamp(12ch, 30cqi, 17ch);
     overflow-wrap: anywhere;
     font-weight: var(--kx-weight-label);
@@ -226,11 +230,10 @@
     align-items: center;
     gap: var(--kx-space-1);
     justify-self: end;
-    color: var(--kx-muted);
-    font-size: var(--kx-font-xs);
 }
-.device-sync__member [data-presence="online"] { color: var(--kx-ok); }
-.device-sync__member small::before {
+.device-sync__member [data-presence="online"],
+.vault-device-row[data-presence="online"] > .vault-device-presence { color: var(--kx-ok); }
+.device-sync__member small::before, .vault-device-presence::before {
     content: "";
     flex: none;
     border: 1px solid currentColor;
@@ -238,7 +241,8 @@
     height: 6px;
     border-radius: 50%;
 }
-.device-sync__member [data-presence="online"]::before { background: currentColor; }
+.device-sync__member [data-presence="online"]::before,
+.vault-device-row[data-presence="online"] > .vault-device-presence::before { background: currentColor; }
 .device-sync__peer button.device-sync__remove { color: var(--kx-error); }
 .device-sync__member button.mesh-more {
     display: grid;
