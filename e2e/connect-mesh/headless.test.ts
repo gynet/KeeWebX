@@ -251,7 +251,16 @@ test('a different port or subdomain never opens a query channel and locked provi
         expect(s.bus.endpoints).toHaveLength(count);
         s.state.unlocked = false;
         await expect(s.serve()).rejects.toThrow();
-        await expect(s.request(origin, AbortSignal.timeout(250))).rejects.toThrow();
+        // The deadline for an unanswered query starts after the signed handshake.
+        // Keep a separate bound for setup and still require actual dispatch.
+        const unanswered = new AbortController();
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        s.bus.intercept(op => {
+            if (op === 'query' && !timeout) timeout = setTimeout(() => unanswered.abort(), 250);
+        });
+        try {
+            await expect(s.request(origin, AbortSignal.any([unanswered.signal, AbortSignal.timeout(5_000)]))).rejects.toThrow();
+        } finally { clearTimeout(timeout); }
         expect(s.bus.sent).toContain('query');
         expect(s.prompts).toHaveLength(0);
         expect(s.reads()).toBe(0);
