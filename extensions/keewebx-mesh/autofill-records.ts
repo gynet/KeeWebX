@@ -3,7 +3,8 @@
 // specifies exactly which of its two-way copies can serve that client.
 import { check, encode, hash, isDigest, verify, type Identity } from '@keewebx/crypto';
 import { verifyConnectMember, type ConnectMember } from '@keewebx/mesh/connect';
-import { cacheDb, autofillNamespace as namespace, state, type Device } from './store';
+import { cacheDb, autofillNamespace as namespace, localAutofillKey as localKey, state,
+    storeAutofillAccess, type Device } from './store';
 
 export const maxConnectBrowsers = 8;
 export const autofillChanged = 'keewebx-mesh-autofill-changed';
@@ -20,7 +21,7 @@ export interface Permission {
     vaultId: string;
     copies: { key: string; binding: string; offer: string }[];
 }
-interface Local {
+export interface LocalAccess {
     revision: number;
     clients: Registration[];
     permissions: Permission[];
@@ -42,8 +43,7 @@ interface Incoming extends Packet {
 export const contact = (peer: Device) => hash(encode('kwx/connect/binding/1', peer.secret).buffer);
 const channel = (peer: Device, local: string) =>
     [namespace, peer.networkId!, peer.ownerKey!, local, peer.key];
-export const localKey = (networkId: string, ownerKey: string, local: string) =>
-    [namespace, networkId, ownerKey, local, 'self'];
+export { localKey };
 
 async function record<T>(key: string[], edit?: (value: T | undefined) => T | undefined): Promise<T | undefined> {
     const db = await cacheDb();
@@ -62,8 +62,8 @@ async function record<T>(key: string[], edit?: (value: T | undefined) => T | und
     });
 }
 
-export async function localState(key: string[]): Promise<Local> {
-    return await record<Local>(key) ?? { revision: 0, clients: [], permissions: [], outgoing: {} };
+export async function localState(key: string[]): Promise<LocalAccess> {
+    return await record<LocalAccess>(key) ?? { revision: 0, clients: [], permissions: [], outgoing: {} };
 }
 
 function transcript(network: string, owner: string, issuer: string, recipient: string, packet: Packet) {
@@ -73,7 +73,7 @@ function transcript(network: string, owner: string, issuer: string, recipient: s
 
 // Signed snapshots replace earlier decisions, including withdrawals. A device
 // sees only its own route secret and pair-specific offer IDs, never vault names.
-export async function commitAccess(key: string[], me: Identity, peers: readonly Device[], value: Local,
+export async function commitAccess(key: string[], me: Identity, peers: readonly Device[], value: LocalAccess,
     current: () => void) {
     const [, network, owner, local] = key;
     const revision = value.revision + 1;
@@ -95,11 +95,7 @@ export async function commitAccess(key: string[], me: Identity, peers: readonly 
         outgoing[peer.key] = packet;
     }
     current();
-    await record<Local>(key, before => {
-        current();
-        check((before?.revision ?? 0) === value.revision, 'Stale Connect permissions');
-        return { ...value, revision, outgoing };
-    });
+    await storeAutofillAccess(key, peers, { ...value, revision, outgoing }, current);
     notifyAccess();
 }
 

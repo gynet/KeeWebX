@@ -3,6 +3,7 @@ import { h, render } from 'preact';
 import { useState } from 'preact/hooks';
 import { act } from 'preact/test-utils';
 import { nonce } from '@keewebx/crypto';
+import type { PairReview } from '@keewebx/p2p/pairing';
 import { createTurnGrant, type Network } from '@keewebx/p2p/transport';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
 import type { AppModel } from 'models/app-model';
@@ -79,10 +80,17 @@ function buttonLabel(button: HTMLButtonElement) {
 function buttons() {
     return Array.from(root.getElementsByTagName('button'), buttonLabel);
 }
-async function click(label: string) {
+function action(label: string) {
     const button = Array.from(root.getElementsByTagName('button')).find(button => buttonLabel(button) === label);
     if (!button) throw Error('Missing action ' + label);
-    await act(() => button.click());
+    return button;
+}
+async function click(label: string) {
+    await act(() => action(label).click());
+}
+// XML fixture only. The normal click helper stays untrusted.
+async function trustedClick(label: string) {
+    await act(() => { action(label).dispatchEvent({ type: 'click', isTrusted: true } as Event); });
 }
 
 test('loading and retrying the request list never offer new setup or stale decisions', async () => {
@@ -104,6 +112,8 @@ test('an owner sees the applicant and local inviter alias, and approval still wa
     expect(await show([request])).toBe(true);
     expect(root.textContent).toContain('Tablet');
     expect(root.textContent).toContain('Invited by Work Mac');
+    expect(root.textContent).toContain('Mesh member · Can sync shared vaults');
+    expect(root.textContent).toContain('No vaults are shared by this approval.');
     expect(root.textContent).not.toContain('Laptop');
     expect(root.textContent).not.toContain(request.request.secret);
     expect(buttons()).toEqual(['Approve', 'Decline']);
@@ -234,11 +244,30 @@ function showSetup(role: SetupRole, initialJoin = false, browser?: BrowserPairAc
 }
 const switchToConnect = 'Show Connect QR instead';
 const browserCode = 'test-connect-request';
+const origin = 'https://login.example.test';
+function temporaryCode() {
+    return JSON.stringify(['kwx4', Date.now() + 60_000, nonce(), nonce()]);
+}
+function review(role: 'owner' | 'member' | 'headless' | 'connect' | 'applicant'): PairReview {
+    const directory = { networkId: nonce(), ownerKey: '04' + 'a'.repeat(128) };
+    const owner = { role: 'owner', name: 'Home phone', ...directory } as const;
+    const applicant = { role: 'applicant', name: 'New laptop' } as const;
+    const common = { ...directory, expiry: Date.now() + 60_000, key: '04' + 'b'.repeat(128) };
+    switch (role) {
+        case 'owner': return { ...common, kind: 'membership', local: applicant, remote: owner, key: owner.ownerKey };
+        case 'member': return { ...common, kind: 'request', local: applicant, remote: { ...directory, role, name: 'Member tablet' } };
+        case 'applicant': return { ...common, kind: 'membership', local: owner, remote: applicant };
+        case 'headless': return { ...common, kind: 'backup', local: owner, remote: { role, name: 'Family backup' } };
+        case 'connect': return { ...common, kind: 'connect', local: owner, remote: { role, origin }, origin };
+    }
+}
 function browserAction(disabled = false) {
     return {
-        disabled,
+        disabled, origin,
         accepts: mock((text: string) => text === browserCode),
-        start: mock((_event: Event, _request?: string) => true)
+        start: mock((_event: Event, _request: string) => true),
+        verify: mock(async () => {}),
+        register: mock(async () => () => {})
     };
 }
 async function openAdd(role: 'owner' | 'member', browser?: BrowserPairAction) {
@@ -287,8 +316,9 @@ test('a newly joined member can finish the pending receipt after its role change
     await showSetup('detached');
     await click('Join existing network');
     await click('Show QR code');
-    await act(() => events.compare('1234567890'));
-    await click('Codes match. Connect');
+    await act(() => events.compare('1234567890', review('owner')));
+    await trustedClick('Codes match. Connect');
+    expect(accept).toHaveBeenCalledTimes(1);
     await showSetup('member');
     expect(events.current()).toBe(true);
     expect(stop).not.toHaveBeenCalled();
@@ -314,51 +344,81 @@ test('Add device offers both directions without asking what will be scanned', as
     expect(create).not.toHaveBeenCalled();
 });
 
-test('an owner displays the regular QR immediately and switching to Connect retires that session first', async () => {
+test('the same owner QR identifies Connect at comparison and requires a focused trusted approval', async () => {
     const browser = browserAction();
     await openAdd('owner', browser);
-    expect(buttons()).not.toContain(switchToConnect);
     await click('Show QR code');
     expect(setup).toHaveBeenCalledTimes(1);
     expect(setup.mock.calls[0][0]).toBeUndefined();
-    expect(buttons()).not.toContain(switchToConnect);
-    const previous = events;
-    await act(() => previous.invite(ownerCode()));
+    expect(events.temporary).toBe(true);
+    expect(events.browser).toBe(browser);
+    await act(() => events.invite(temporaryCode()));
     expect(root.getElementsByTagName('img')).toHaveLength(1);
-    expect(browser.start).not.toHaveBeenCalled();
-    browser.start.mockImplementationOnce(() => {
-        expect(previous.current()).toBe(false);
-        expect(stop).toHaveBeenCalledTimes(1);
-        return true;
-    });
-    await click(switchToConnect);
-    expect(browser.start).toHaveBeenCalledTimes(1);
-    expect(browser.start.mock.calls[0][0].type).toBe('click');
-    expect(browser.start.mock.calls[0][1]).toBeUndefined();
-    await act(() => {
-        previous.invite(ownerCode());
-        previous.compare('1234567890');
-        previous.paired(inviter);
-    });
+    expect(buttons()).not.toContain(switchToConnect);
+    expect(buttons()).not.toContain('Approve browser');
+    const details = review('connect');
+    await act(() => events.compare('1234567890', details));
     expect(root.getElementsByTagName('img')).toHaveLength(0);
-    expect(root.textContent).not.toContain('12345');
+    expect(root.textContent).toContain('Connect browser');
+    expect(root.textContent).toContain(origin);
+    expect(root.textContent).toContain(details.key.slice(-10));
+    expect(root.textContent).not.toContain(details.key);
+    expect(root.textContent).toContain('Autofill requests only. No database, backup or network management access.');
+    expect(root.textContent).toContain('12345 67890');
+    expect(buttons()).not.toContain('Codes match. Connect');
+    Object.assign(document, { hasFocus: () => true });
+    await click('Approve browser');
+    Object.assign(document, { hasFocus: () => false });
+    await trustedClick('Approve browser');
+    Object.assign(document, { hasFocus: () => true, hidden: true });
+    await trustedClick('Approve browser');
+    expect(accept).not.toHaveBeenCalled();
+    Object.assign(document, { hidden: false });
+    await trustedClick('Approve browser');
+    expect(accept).toHaveBeenCalledTimes(1);
+    expect(buttons()).not.toContain('Approve browser');
+    expect(root.textContent).toContain('Waiting for the other device to confirm');
+    await act(() => events.requested?.());
+    expect(buttons()).toEqual(['Add device']);
+    expect(browser.start).not.toHaveBeenCalled();
     expect(added).not.toHaveBeenCalled();
-    expect(setup).toHaveBeenCalledTimes(1);
 });
 
-test('a regular invitation cannot switch to Connect during negotiation or comparison', async () => {
+test('canceling a scanned Connect review drops late callbacks before the next backup review', async () => {
     const browser = browserAction();
     await openAdd('owner', browser);
-    await click('Show QR code');
-    await act(() => events.invite(ownerCode()));
-    expect(buttons()).toContain(switchToConnect);
-    await act(() => events.negotiating?.());
-    expect(buttons()).not.toContain(switchToConnect);
-    await act(() => events.compare('1234567890'));
-    expect(root.textContent).toContain('Mesh member');
-    expect(buttons()).not.toContain(switchToConnect);
-    expect(browser.start).not.toHaveBeenCalled();
+    const code = temporaryCode();
+    await chooseFile(code);
+    expect(setup.mock.calls[0][0]).toBe(code);
+    expect(events.expectHeadless).toBe(false);
+    expect(browser.accepts).not.toHaveBeenCalled();
+    const previous = events;
+    await act(() => previous.compare('1234567890', review('connect')));
+    expect(buttons()).toContain('Approve browser');
+    await click('Cancel');
+    expect(previous.current()).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await useCode(temporaryCode());
+    await act(() => {
+        previous.invite(temporaryCode());
+        previous.compare('1234567890', review('connect'));
+        previous.paired(inviter);
+        previous.requested?.();
+    });
+    expect(events.current()).toBe(true);
+    expect(root.getElementsByTagName('img')).toHaveLength(0);
+    expect(root.textContent).not.toContain('12345');
+    await act(() => events.compare('ABCDE67890', review('headless')));
+    expect(root.textContent).toContain('Headless backup node');
+    expect(root.textContent).toContain('Family backup');
+    expect(root.textContent).toContain('Stores encrypted backups');
+    expect(root.textContent).not.toContain(origin);
+    expect(buttons()).not.toContain('Approve browser');
+    expect(buttons()).toContain('Codes match. Connect');
     expect(accept).not.toHaveBeenCalled();
+    expect(added).not.toHaveBeenCalled();
+    expect(browser.start).not.toHaveBeenCalled();
+    expect(browser.register).not.toHaveBeenCalled();
 });
 
 test.each(['click', 'change'])('a browser request goes directly to Connect via the original %s event', async event => {
@@ -374,16 +434,20 @@ test.each(['click', 'change'])('a browser request goes directly to Connect via t
     expect(added).not.toHaveBeenCalled();
 });
 
-test('the browser limit blocks both Connect routes but keeps ordinary pairing available', async () => {
+test('the browser limit blocks legacy Connect requests but keeps ordinary pairing available', async () => {
     const browser = browserAction(true);
     await openAdd('owner', browser);
     await useCode(browserCode);
     expect(browser.start).not.toHaveBeenCalled();
     expect(setup).not.toHaveBeenCalled();
     await click('Show QR code');
-    await act(() => events.invite(ownerCode()));
-    const disabled = Array.from(root.getElementsByTagName('button')).find(b => buttonLabel(b) === switchToConnect);
-    expect(disabled?.hasAttribute('disabled')).toBe(true);
+    expect(events.browser?.disabled).toBe(true);
+    await act(() => events.invite(temporaryCode()));
+    expect(buttons()).not.toContain(switchToConnect);
+    await act(() => events.compare('1234567890', review('applicant')));
+    expect(root.textContent).toContain('New laptop');
+    expect(buttons()).toContain('Codes match. Connect');
+    expect(buttons()).not.toContain('Approve browser');
     expect(events.current()).toBe(true);
     expect(setup).toHaveBeenCalledTimes(1);
     expect(browser.start).not.toHaveBeenCalled();
@@ -393,9 +457,12 @@ test('losing ownership stops the invitation and a stale Connect action cannot au
     const browser = browserAction();
     await openAdd('owner', browser);
     await click('Show QR code');
-    await act(() => events.invite(ownerCode()));
-    expect(buttons()).toContain(switchToConnect);
+    await act(() => events.invite(temporaryCode()));
+    const previous = events;
+    await act(() => previous.compare('1234567890', review('connect')));
+    expect(buttons()).toContain('Approve browser');
     await showSetup('member', false, browser);
+    await act(() => previous.compare('1234567890', review('connect')));
     expect(buttons()).toEqual(['Add device']);
     expect(stop).toHaveBeenCalledTimes(1);
     expect(events.current()).toBe(false);
@@ -405,7 +472,8 @@ test('losing ownership stops the invitation and a stale Connect action cannot au
     expect(setup).toHaveBeenCalledTimes(1);
     await click('Show QR code');
     expect(setup).toHaveBeenCalledTimes(2);
-    await act(() => events.invite(memberCode()));
+    expect(events.browser).toBeUndefined();
+    await act(() => events.invite(temporaryCode()));
     expect(buttons()).not.toContain(switchToConnect);
     await click('Cancel');
     expect(stop).toHaveBeenCalledTimes(2);
@@ -516,27 +584,36 @@ function joinCode(version: 'kwxj1' | 'kwxjm1') {
     return JSON.stringify([version, JSON.stringify(['kwx2', Date.now() + 60_000, nonce(), nonce()])]);
 }
 
-test('changing who scans a Join QR retires the old request and stops once negotiation starts', async () => {
+test.each(['owner', 'member'] as const)('one Join QR adapts to a scanning %s without a role picker', async role => {
     await showSetup('detached', true);
     await click('Show QR code');
-    expect(events.showJoinCode).toBe('owner');
-    const prior = events;
-    await act(() => prior.invite(joinCode('kwxj1')));
-    await click('Show to a member instead');
-    expect(prior.current()).toBe(false);
-    expect(stop).toHaveBeenCalledTimes(1);
-    expect(events.showJoinCode).toBe('member');
-    await act(() => events.invite(joinCode('kwxjm1')));
-    await act(() => prior.compare('1234567890'));
-    expect(root.textContent).not.toContain('12345');
-    expect(root.textContent).toContain('Ask a member to scan');
-    await click('Show to the owner instead');
-    expect(events.showJoinCode).toBe('owner');
-    expect(stop).toHaveBeenCalledTimes(2);
-    await act(() => events.invite(joinCode('kwxj1')));
-    await act(() => events.negotiating?.());
+    expect(events.temporary).toBe(true);
+    expect(events.browser).toBeUndefined();
+    await act(() => events.invite(temporaryCode()));
     expect(buttons()).not.toContain('Show to a member instead');
+    expect(buttons()).not.toContain('Show to the owner instead');
+    await act(() => events.negotiating?.());
+    const details = review(role);
+    await act(() => events.compare('1234567890', details));
+    expect(root.textContent).toContain('confirm on both devices');
+    expect(root.textContent).toContain(details.key.slice(-10));
+    expect(root.textContent).not.toContain(details.key);
+    const requested = role === 'member';
+    expect(root.textContent).toContain(requested ? 'Inviting member' : 'Network owner');
+    expect(root.textContent).toContain(requested ? 'Member tablet' : 'Home phone');
+    expect(root.textContent).toContain(requested ? 'within 24 hours' : 'Can sync shared vaults');
+    const label = requested ? 'Codes match. Request approval' : 'Codes match. Connect';
+    await click(label);
+    expect(accept).not.toHaveBeenCalled();
+    await trustedClick(label);
+    expect(accept).toHaveBeenCalledTimes(1);
+    expect(setup).toHaveBeenCalledTimes(1);
     expect(added).not.toHaveBeenCalled();
+    if (requested) {
+        await act(() => events.requested?.());
+        await act(() => events.paired(inviter));
+        expect(added).not.toHaveBeenCalled();
+    }
 });
 
 test('a member scans only a request QR and cannot report the applicant as added', async () => {
@@ -586,6 +663,26 @@ test('one owner input recognizes Headless, legacy and ordinary codes without cha
     expect(accept).not.toHaveBeenCalled();
 });
 
+test('unsupported requests explain the required role without recommending that a user leave Mesh', async () => {
+    await openAdd('owner');
+    await useCode(temporaryCode());
+    await act(() => events.failed('different-network', 'connect'));
+    expect(root.textContent).toContain('Autofill via Mesh');
+    await openAdd('member');
+    for (const role of ['connect', 'headless'] as const) {
+        await useCode(temporaryCode());
+        await act(() => events.failed('different-network', role));
+        expect(root.textContent).toContain('Only the network owner');
+        expect(root.textContent).not.toContain('Leave your current network');
+    }
+    await showSetup('detached', true);
+    await useCode(temporaryCode());
+    await act(() => events.failed('different-network', 'applicant'));
+    expect(root.textContent).toContain('already in the network');
+    expect(accept).not.toHaveBeenCalled();
+    expect(added).not.toHaveBeenCalled();
+});
+
 test('a mismatched QR role never starts discovery', async () => {
     await openAdd('member');
     for (const code of [joinCode('kwxj1'), memberCode(), JSON.parse(memberCode())[4]]) {
@@ -595,7 +692,7 @@ test('a mismatched QR role never starts discovery', async () => {
     expect(root.textContent).toContain('Ask the network owner to scan');
     await openAdd('owner');
     await useCode(joinCode('kwxjm1'));
-    expect(root.textContent).toContain('Show to the owner instead');
+    expect(root.textContent).toContain('Ask a member to scan this older code');
     await showSetup('detached', true);
     await useCode(joinCode('kwxjm1'));
     expect(root.textContent).toContain('Ask a network member to scan');

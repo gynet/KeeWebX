@@ -5,6 +5,7 @@ import { membershipRecords } from './membership/records';
 import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
 import type { EditorPolicy } from './editor-policy';
+import type { LocalAccess } from './autofill-records';
 import type { ShareSource } from '@keewebx/sync/catalog';
 import { isLocalBackup, isRosterMember, legacyPeer, networkDevices, sameLink } from './device-groups';
 import { withdrawnByOwner } from './withdrawal-state';
@@ -218,6 +219,7 @@ export async function joinTransaction<T>(current: () => boolean,
                     check(network.role === 'owner' && network.networkId === device.networkId &&
                         network.ownerKey === device.ownerKey && device.key !== network.ownerKey &&
                         isDigest(device.admission) && networkDevices(devices).length < 64, 'invalid admission');
+                    requireDeviceKey(store, read, device.networkId, device.ownerKey, device.key);
                     store.put(changeMembers(network, device.ownerKey), membershipKey);
                 }
                 store.put([...devices, device], devicesKey);
@@ -510,6 +512,52 @@ function retainLocalBackups(list: Device[], members: Device[], roster: Published
 // Restricted client routes are pinned to one network authority. Never migrate
 // these credentials across dissolution or an ownership handoff.
 export const autofillNamespace = 'device-sync-connect-v1';
+export const localAutofillKey = (networkId: string, ownerKey: string, local: string) =>
+    [autofillNamespace, networkId, ownerKey, local, 'self'];
+
+// Both admissions use the same read/write transaction scope. Whichever
+// commits first prevents the other from assigning a second role to its key.
+function requireDeviceKey(store: IDBObjectStore, read: Operation<void>['read'],
+    networkId: string, ownerKey: string, key: string) {
+    read(store.get(localAutofillKey(networkId, ownerKey, ownerKey)), (access?: LocalAccess) => {
+        check(!access?.clients.some(({ member }) => member.clientKey === key), 'Restricted Connect browser');
+    });
+}
+
+// Signing delivery packets can outlive a pairing, an exit or a transfer.
+// Recheck the committed directory before publishing any new permissions.
+export async function storeAutofillAccess(key: string[], peers: readonly Device[], next: LocalAccess, current: () => void) {
+    const [, networkId, ownerKey, local] = key;
+    check(key.length === 5 && key[0] === autofillNamespace && key[4] === 'self', 'Invalid Connect profile');
+    await transaction<LocalAccess | undefined>(key, (before, store, abort) => {
+        const read = requestReader(current, abort);
+        check((before?.revision ?? 0) + 1 === next.revision, 'Stale Connect permissions');
+        const membership = store.get(membershipKey);
+        const snapshot = store.get(publishedKey);
+        read(store.get(devicesKey), (devices: Device[] = []) => {
+            validateDeviceList(devices);
+            const network = directoryNetwork(membership.result, devices);
+            const published: StoredRoster | undefined = snapshot.result;
+            const roster = published?.roster;
+            const owner = local === ownerKey;
+            check(network.phase === 'joined' && network.networkId === networkId && network.ownerKey === ownerKey &&
+                network.role === (owner ? 'owner' : 'member') && (owner || !next.clients.length) &&
+                !published?.pendingOffer && !published?.awaitingReceipt, 'Stale Connect network');
+            for (const { member } of next.clients) {
+                check(member.networkId === networkId && member.ownerKey === ownerKey && member.clientKey !== ownerKey &&
+                    !devices.some(d => d.key === member.clientKey) && !roster?.members.some(d => d.key === member.clientKey),
+                    'Dedicated Connect key required');
+            }
+            check(roster ? roster.networkId === networkId && roster.ownerKey === ownerKey &&
+                (owner ? roster.version === network.revision : roster.members.some(d => d.key === local && d.kind !== 'headless')) :
+                owner && !networkDevices(devices).length, 'Stale Connect roster');
+            check(peers.every(peer => devices.some(d => sameLink(d, peer) && isRosterMember(d) && d.kind !== 'headless')),
+                'Stale Connect provider');
+            store.put(next, key);
+        });
+    });
+}
+
 function clearAutofillRecords(store: IDBObjectStore) {
     store.delete(IDBKeyRange.bound([autofillNamespace], [autofillNamespace, []], false, true));
 }
@@ -837,6 +885,7 @@ export async function addDevice(device: Device, current: () => boolean, previous
                     check(admitting || !list.some(peer => isLocalBackup(peer) &&
                         (peer.key === key || peer.secret === device.secret)), 'local backup conflict');
                     check((previous && !admitting) || networkDevices(list).length < 64, 'network full');
+                    requireDeviceKey(store, read, device.networkId, device.ownerKey, key);
                     store.put(changeMembers(stored, device.ownerKey), membershipKey);
                 }
             }

@@ -87,9 +87,12 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
             (!issuer || (await remoteState(me.publicKey, issuer))?.revision === remote?.revision), 'Access changed');
         current();
     }
-    async function commit(next: typeof local) {
+    async function commit(next: typeof local, pairingActive?: () => boolean) {
         await verify();
-        await commitAccess(key, me, peers, next, current);
+        await commitAccess(key, me, peers, next, () => {
+            current();
+            if (pairingActive) check(pairingActive(), 'Pairing cancelled');
+        });
         sync.peerSessions.broadcastRoster();
     }
     const find = (admission: string) => clients.some(c => c.admission === admission);
@@ -104,7 +107,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         signal, owner, networkId, clients: Object.freeze(clients), atBrowserLimit,
         providers: Object.freeze([ownerKey, ...peers.filter(p => p.key !== ownerKey).map(p => p.key)]),
         verify,
-        async register(link, routes) {
+        async register(link, routes, pairingActive) {
             await verify();
             check(!atBrowserLimit, 'Connect browser limit reached');
             check(owner && !members.has(link.clientKey) && isDigest(link.secret) && link.origin === testOrigin && !find(link.admission) &&
@@ -113,7 +116,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
             try {
                 const { member } = await admissions.admit(link, signal);
                 const providers = await bindRoutes(link, routes);
-                await commit({ ...local, clients: [...local.clients, { member, secret: link.secret, providers }] });
+                await commit({ ...local, clients: [...local.clients, { member, secret: link.secret, providers }] }, pairingActive);
             } finally { admissions.close(); }
         },
         async updateProviders(admission, routes) {

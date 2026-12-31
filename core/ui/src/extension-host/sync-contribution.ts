@@ -45,7 +45,12 @@ export type SyncStatusProps = Vault & {
 export interface BrowserPairAction {
     disabled: boolean;
     accepts(request: string): boolean;
-    start(event: Event, request?: string): boolean;
+    /** Receive a previous-generation browser request only. */
+    start(event: Event, request: string): boolean;
+    readonly origin: string;
+    verify(networkId: string, ownerKey: string, clientKey: string): Promise<void>;
+    /** Register a restricted key after mutual consent. Send its directory only after both receipts. */
+    register(secret: string, networkId: string, ownerKey: string, clientKey: string, current: () => boolean): Promise<() => void>;
 }
 export interface AutofillPanelProps {
     registerPairing?(action: BrowserPairAction | undefined): void;

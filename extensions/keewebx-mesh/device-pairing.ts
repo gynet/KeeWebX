@@ -1,5 +1,7 @@
 import type { Identity } from '@keewebx/crypto';
-import { pair, type PairEvents, type PairFailure, type PairStage } from '@keewebx/p2p/pairing';
+import { TemporaryAdmission } from './temporary-admission';
+import type { BrowserPairAction } from 'app/extension-host/sync-contribution';
+import { pair, pairTemporary, isTemporaryInvitation, type PairReview, type PairEvents, type PairFailure, type PairStage } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
 import { applicantVersion, memberApplicantVersion, pairForRequest, parseDeviceInvitation, type MemberInvitationHost } from './member-invitation';
 import { pairApplicant } from './applicant-pairing';
@@ -9,13 +11,16 @@ import type { PairLogEvent } from './connection-log';
 import { pairingRecord, type ConfirmReplacement, type PairingFailure, type PairingStore } from './pairing-record';
 import type { Device } from './store';
 
-export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'compare' | 'negotiating' | 'retrying'> {
+export interface DevicePairingEvents extends Pick<PairEvents, 'invite' | 'current' | 'negotiating' | 'retrying'> {
+    temporary?: boolean;
+    browser?: BrowserPairAction;
+    compare(code: string, review?: PairReview): void;
     showJoinCode?: 'owner' | 'member';
     expectHeadless?: boolean;
     verifying?(): void;
     confirmReplacement?: ConfirmReplacement;
     awaitingForeground?(): void;
-    failed(reason?: PairingFailure): void;
+    failed(reason?: PairingFailure, incompatibleRole?: PairReview['remote']['role']): void;
     paired(device: Device): void;
     requested?(): void;
 }
@@ -26,6 +31,7 @@ interface PairingHost extends MemberInvitationHost {
     identity(): Promise<Identity>;
     devices: PairingStore;
     active(): boolean;
+    verify?(): Promise<void>;
     installed(device: Device, replaced: boolean): void;
     ended(): void;
 }
@@ -35,6 +41,7 @@ interface PairingHost extends MemberInvitationHost {
 export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     let job: Awaited<ReturnType<typeof pair>> | undefined;
     let stopped = false;
+    let admission: TemporaryAdmission | undefined;
     const trace = pairingDiagnostics(host.network);
     const focus = new PairingFocus(cancel);
     const active = () => !stopped && events.current() && host.active() && navigator.onLine !== false;
@@ -59,7 +66,7 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     function cancel() {
         if (stopped) return;
         stop('pair.cancelled');
-        if (events.current()) events.failed(record.reason('interrupted'));
+        if (events.current()) events.failed(admission?.committed ? 'unconfirmed' : record.reason('interrupted'));
     }
     function visibility() {
         if (!active()) return cancel();
@@ -69,7 +76,8 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
     async function start(invitation?: string) {
         try {
             trace.begin(invitation === undefined);
-            const scanned = invitation === undefined ? undefined : parseDeviceInvitation(invitation);
+            const temporary = invitation === undefined ? events.temporary : isTemporaryInvitation(invitation);
+            const scanned = temporary || invitation === undefined ? undefined : parseDeviceInvitation(invitation);
             const identity = await host.identity();
             if (!visible()) throw Error('inactive pairing');
             document.addEventListener('visibilitychange', visibility);
@@ -82,19 +90,40 @@ export function devicePairing(host: PairingHost, events: DevicePairingEvents) {
                         events.verifying?.();
                     }
                 },
-                compare(code: string) {
+                compare(code: string, review?: PairReview) {
                     trace.record('pair.compare');
-                    if (invitation !== undefined) focus.showCode();
-                    events.compare(code);
+                    if (review || invitation !== undefined) focus.showCode();
+                    events.compare(code, review);
                 },
-                failed(reason?: PairFailure) {
+                failed(reason?: PairFailure, incompatibleRole?: PairReview['remote']['role']) {
                     if (stopped) return;
-                    const failure = record.reason(reason);
+                    const failure = admission?.committed ? 'unconfirmed' : record.reason(reason);
                     stop(failure ? `pair.failed.${failure}` : 'pair.failed');
-                    events.failed(failure);
+                    if (incompatibleRole) events.failed(failure, incompatibleRole);
+                    else events.failed(failure);
                 }
             };
-            if (host.memberInvite || events.showJoinCode === 'member' || scanned?.version === 'kwxm1' ||
+            if (temporary) {
+                const gate = admission = new TemporaryAdmission(host, identity, record, visible, events.browser);
+                job = await pairTemporary(host.transport, identity, trace.network, invitation, {
+                    ...common, declaration: gate.declaration, connectOrigin: gate.connectOrigin,
+                    async beforeAccept(review) {
+                        if (!visible()) return false;
+                        try { return await gate.approve(review) && visible(); }
+                        finally { focus.stop(); }
+                    },
+                    paired: (peer, review) => gate.commit(peer, review),
+                    complete() {
+                        if (!gate.committed || !visible()) return cancel();
+                        stop(record.installed || gate.notifyBrowser ? 'pair.complete' : 'pair.requested');
+                        if (record.installed) events.paired(record.installed);
+                        else {
+                            events.requested?.();
+                            gate.notifyBrowser?.();
+                        }
+                    }
+                });
+            } else if (host.memberInvite || events.showJoinCode === 'member' || scanned?.version === 'kwxm1' ||
                 scanned?.version === memberApplicantVersion) {
                 job = await pairForRequest(host.transport, identity, trace.network, host, scanned, {
                     ...common, visible, showRequest: events.showJoinCode === 'member',

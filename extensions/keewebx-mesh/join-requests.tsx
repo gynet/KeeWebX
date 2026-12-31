@@ -63,6 +63,7 @@ function Request({ entry, requests, list }: {
     return <article class="mesh-join-request" aria-labelledby={titleId}>
         <strong id={titleId}>{title}</strong>
         {role === 'owner' && <small>{t('Invited by {}', deviceName(inviter || { key: request.inviterKey, name: '' }))}</small>}
+        {reviewing && <small>{t('Mesh member · Can sync shared vaults. No vaults are shared by this approval.')}</small>}
         {message && <p role="status">{message}</p>}
         {status !== 'declined' && <time class="muted" dateTime={expiry.toISOString()}>
             {t('Expires {}', expiry.toLocaleString(currentLocale(), { dateStyle: 'short', timeStyle: 'short' }))}

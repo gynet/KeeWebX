@@ -30,18 +30,32 @@ bun test extensions/keewebx-mesh/tests/headless-sync.test.ts
 
 ## Browser pairing (Beta)
 
-Choose **Create network** once. On a device already in the Mesh, open
-**Devices → Add device**. On the new device, choose **Join existing network**
-before scanning or importing an invitation. Mesh detects the role from the code.
-The owner can display an invitation or scan a joining device's code.
-The latter uses the `kwxj1` pairing scope, with the scanner's network ID
-delivered in the signed join message. Both users confirm before admission.
-A regular member can display a `kwxm1` invitation or scan a `kwxjm1`
-request. Both directions stage the same pending request for the owner.
-The latter sends the network ID and owner key only after both code
-confirmations, on the authenticated channel. The request has a separate
-pairing scope and cannot create a device record. The standard invitation
-and Headless formats remain compatible.
+Choose **Create network** once. On an existing device, open **Devices → Add
+device**. On a new phone, tablet or computer, choose **Join existing network**.
+Either browser can display the QR. For Headless, scan the terminal's code on
+the network owner’s device. There is no device type selector.
+
+A `kwx4` QR contains a temporary invitation, its expiry and an issuer tag.
+Keep it private. The peers exchange signed declarations on a temporary channel.
+The comparison code binds the session, both declarations and the resulting
+permissions. Check the requested access and the full code on both screens,
+then confirm on each device. A device name is only a label.
+
+| Participants | Effect after both confirmations |
+| --- | --- |
+| Network owner and new app | A Mesh member can sync vaults that are shared separately. |
+| Existing member and new app | A pending request goes to the network owner for approval within 24 hours. |
+| Network owner and Headless | A backup node can store authorized encrypted copies. |
+| Network owner and Connect | A restricted browser can request fills for the approved HTTPS origin. It needs a separate vault grant and approval for each fill. |
+
+Other combinations are refused. A disabled Connect provider cannot admit a
+browser as a regular member. Both endpoints check the approved exchange before
+saving. If the last receipt is interrupted after approval, check both device
+lists before retrying. A local record may already exist.
+
+The app still reads supported older invitations with their original checks.
+Older readers may need an update to read the new QR. A refused `kwx4` request
+never retries with a different role or an older protocol.
 
 The local `next-keewebx-mesh.spec.ts` browser tests exercise both directions
 through loopback discovery, QR images, camera simulation and invitation files.

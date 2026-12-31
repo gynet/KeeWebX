@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { isTemporaryInvitation, type PairReview } from '@keewebx/p2p/pairing';
 import { pairingMode } from '@keewebx/p2p/transport';
 import { download } from './download';
 import { InvitationImage } from './invitation-image';
@@ -46,8 +47,8 @@ function inviteError(error: unknown) {
     if (reason === 'connect-unavailable') return t('Could not start Connect. Check Autofill via Mesh and try again.');
     if (reason === 'owner-only') return t('Ask the network owner to scan this code.');
     if (reason === 'member-only') return t('Ask a network member to scan this code.');
-    if (reason === 'member-request') return t('On the new device, choose “Show to a member instead” and scan the new code.');
-    if (reason === 'owner-request') return t('On the new device, choose “Show to the owner instead” and scan the new code.');
+    if (reason === 'member-request') return t('Ask the network owner to scan this older code or create a new code on an updated device.');
+    if (reason === 'owner-request') return t('Ask a member to scan this older code or create a new code on an updated device.');
     if (reason === 'qr') return t('No QR code found. Center the code, move closer and keep all four corners in the photo.');
     if (reason === 'size') return t('Choose a photo smaller than 18 MB or use the invitation file.');
     if (reason === 'expired') return pairingError(reason);
@@ -57,18 +58,28 @@ function inviteError(error: unknown) {
     return t('Could not open the photo. Try a JPEG, PNG or the invitation file.');
 }
 
-function Comparison({ code, headless, needsApproval, bothConfirm, accepted, onConfirm }: {
-    code: string; headless: boolean; needsApproval: boolean; bothConfirm: boolean; accepted: boolean; onConfirm?: () => void;
+function Comparison({ code, review, headless, needsApproval, bothConfirm, accepted, onConfirm }: {
+    code: string; review?: PairReview; headless: boolean; needsApproval: boolean; bothConfirm: boolean; accepted: boolean; onConfirm?: () => void;
 }) {
     const panel = useRef<HTMLDivElement>(null);
+    const connect = review?.kind === 'connect';
+    const remote = review?.remote;
     // The QR or camera may have been scrolled in either direction. Reveal the
     // new step once, without stealing focus or moving it on status updates.
     useLayoutEffect(() => {
         panel.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     }, [code]);
     return <div class="device-sync__comparison" ref={panel}>
-        <strong>{headless ? t('Headless backup node') : needsApproval ? t('Request to join Mesh') : t('Mesh member')}</strong>
-        {!needsApproval && <small class="muted">{headless ?
+        <strong>{connect ? t('Connect browser') : headless ? t('Headless backup node') :
+            needsApproval ? t('Request to join Mesh') : t('Mesh member')}</strong>
+        {review && remote && <small>
+            {remote.role === 'owner' ? t('Network owner') : remote.role === 'member' ? t('Inviting member') :
+                remote.role === 'applicant' ? t('New device') : t('Device')}
+            {' · '}<bdi>{remote.role === 'connect' ? remote.origin : remote.name}</bdi>
+            {' · '}<bdi>{review.key.slice(-10)}</bdi>
+        </small>}
+        {!needsApproval && <small class="muted">{connect ?
+            t('Autofill requests only. No database, backup or network management access.') : headless ?
             t('Stores encrypted backups for authorized vaults. Cannot unlock them.') :
             t('Can sync shared vaults. Vault owners control access.')}</small>}
         <p>{bothConfirm ? t('Compare the codes and confirm on both devices.') :
@@ -78,8 +89,11 @@ function Comparison({ code, headless, needsApproval, bothConfirm, accepted, onCo
         {needsApproval && <small class="muted">{t('The network owner must approve this request within 24 hours.')}</small>}
         {onConfirm && (accepted ? <p role="status">{bothConfirm ? t('Waiting for the other device to confirm…') :
             needsApproval ? t('Submitting request…') : t('Adding device…')}</p> :
-            <button type="button" class="pill pill--primary" onClick={onConfirm}>
-                {needsApproval ? t('Codes match. Request approval') : t('Codes match. Connect')}
+            <button type="button" class="pill pill--primary" onClick={event => {
+                if (document.hidden || (review && !event.isTrusted) || (connect && !document.hasFocus())) return;
+                onConfirm();
+            }}>
+                {connect ? t('Approve browser') : needsApproval ? t('Codes match. Request approval') : t('Codes match. Connect')}
             </button>)}
     </div>;
 }
@@ -108,6 +122,7 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
     const methods = canInvite ? adding : joining;
     const [invite, setInvite] = useState('');
     const [code, setCode] = useState('');
+    const [review, setReview] = useState<PairReview>();
     const [busy, setBusy] = useState(false);
     useLayoutEffect(() => {
         if (!busy || !onBusy) return;
@@ -150,6 +165,7 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         setScanning(false);
         setReading(false);
         setHeadless(false);
+        setReview(undefined);
         setNeedsApproval(false);
         setReverse(false);
         if (manual.current) manual.current.value = '';
@@ -205,11 +221,11 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         void start();
     }
     function scanCode(event: MouseEvent) {
-        if (liveCamera) void start('camera', 'owner', event);
+        if (liveCamera) void start('camera', event);
         else (touch ? camera : picker).current?.click();
     }
-    async function start(source?: File | 'camera' | { text: string }, target: 'owner' | 'member' = 'owner', event?: Event) {
-        const showJoinCode = !canInvite && !source ? target : undefined;
+    async function start(source?: File | 'camera' | { text: string }, event?: Event) {
+        const showJoinCode = !canInvite && !source ? 'owner' : undefined;
         if (creating || !methods) return;
         cancel();
         onStart();
@@ -218,14 +234,24 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         const attempt = generation.current;
         const current = () => attempt === generation.current;
         let expectHeadless = false;
-        const failed = (reason?: PairingFailure) => {
+        const failed = (reason?: PairingFailure, incompatible?: PairReview['remote']['role']) => {
             if (!current()) return;
             cancel();
+            if (reason === 'different-network') {
+                if (incompatible === 'connect') {
+                    if (!owner) return setError(t('Only the network owner can add a Connect browser.'));
+                    if (browser?.disabled) return setError(inviteError(Error('connect-limit')));
+                    return setError(t('Check that Autofill via Mesh is enabled and the browser is using the supported site.'));
+                }
+                if (incompatible === 'headless') return setError(member ?
+                    t('Only the network owner can add a Headless backup node.') : pairingError('create-first'));
+                if (incompatible === 'applicant') return setError(t('On a device already in the network, choose Add device and try again.'));
+            }
             setError(expectHeadless && reason === 'different-network' ? inviteError(Error('headless-only')) :
                 pairingError(reason, pairingMode(sync.config.network)));
         };
         let text: string | undefined;
-        let request = member || showJoinCode === 'member';
+        let request = member;
         if (source) {
             try {
                 if (source === 'camera') {
@@ -245,27 +271,29 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
                     text = source.text;
                 }
                 if (!current()) return;
-                // A code selects a protocol only. Each protocol authenticates its
-                // peer and enforces approval before installing a link.
-                if (owner && browser?.accepts(text)) {
-                    if (browser.disabled) throw Error('connect-limit');
-                    if (!event || !browser.start(event, text)) throw Error('connect-unavailable');
-                    cancel();
-                    return;
+                // Only legacy codes carry routing information. A new QR always
+                // opens the same temporary channel, with no implied role.
+                if (!isTemporaryInvitation(text)) {
+                    if (owner && browser?.accepts(text)) {
+                        if (browser.disabled) throw Error('connect-limit');
+                        if (!event || !browser.start(event, text)) throw Error('connect-unavailable');
+                        cancel();
+                        return;
+                    }
+                    const invitation = parseDeviceInvitation(text);
+                    // Legacy kwx2 does not carry a role. The scanner must confirm
+                    // Headless on the authenticated channel before it can save.
+                    expectHeadless = owner && (invitation.role === 'headless' || invitation.version === 'kwx2');
+                    setHeadless(expectHeadless);
+                    if (canInvite && invitation.role === 'browser') return failed('different-network');
+                    if (member && invitation.role === 'headless') throw Error('owner-only');
+                    if (member && invitation.version !== memberApplicantVersion) throw Error('member-request');
+                    if (!owner && invitation.role === 'headless') return failed('create-first');
+                    if (!owner && invitation.version === applicantVersion) throw Error('owner-only');
+                    if (!member && invitation.version === memberApplicantVersion) throw Error(owner ? 'owner-request' : 'member-only');
+                    setReverse(invitation.role === 'applicant');
+                    request = member || invitation.version === 'kwxm1';
                 }
-                const invitation = parseDeviceInvitation(text);
-                // Legacy kwx2 does not carry a role. The scanner must confirm
-                // Headless on the authenticated channel before it can save.
-                expectHeadless = owner && (invitation.role === 'headless' || invitation.version === 'kwx2');
-                setHeadless(expectHeadless);
-                if (canInvite && invitation.role === 'browser') return failed('different-network');
-                if (member && invitation.role === 'headless') throw Error('owner-only');
-                if (member && invitation.version !== memberApplicantVersion) throw Error('member-request');
-                if (!owner && invitation.role === 'headless') return failed('create-first');
-                if (!owner && invitation.version === applicantVersion) throw Error('owner-only');
-                if (!member && invitation.version === memberApplicantVersion) throw Error(owner ? 'owner-request' : 'member-only');
-                setReverse(invitation.role === 'applicant');
-                request = member || invitation.version === 'kwxm1';
                 setScanning(false);
                 setReading(false);
             } catch (error) {
@@ -280,12 +308,22 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         setNeedsApproval(request);
         try {
             const result = await sync.startDeviceSetup(text, {
-                current, failed, showJoinCode, expectHeadless,
+                current, failed, showJoinCode, expectHeadless, temporary: true, browser: owner ? browser : undefined,
                 invite(text) { if (current()) setInvite(text); },
                 retrying(reason) { if (current()) setPhase(reason === 'relay' ? 'relay' : 'retry'); },
                 negotiating() { if (current()) setPhase('direct'); },
                 verifying() { if (current()) setPhase('verifying'); },
-                compare(code) { if (current()) setCode(code); },
+                compare(code, next) {
+                    if (!current()) return;
+                    if (next) {
+                        request = next.kind === 'request';
+                        setReview(next);
+                        setNeedsApproval(request);
+                        setHeadless(next.kind === 'backup');
+                        setReverse(true);
+                    }
+                    setCode(code);
+                },
                 awaitingForeground() { if (current()) setAwaitingForeground(true); },
                 confirmReplacement(action) {
                     if (!current()) return Promise.resolve(false);
@@ -313,8 +351,8 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         if (!file) return;
         // A native camera picker can return a file before the page is visible.
         // Only resume the file selected by the user.
-        if (document.hidden) pending.current = () => void start(file, 'owner', event);
-        else void start(file, 'owner', event);
+        if (document.hidden) pending.current = () => void start(file, event);
+        else void start(file, event);
     }
     function activeStep() {
         if (replacement) return <>
@@ -329,28 +367,17 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
         if (accepted && !invite && !reverse) return <p role="status">{t('Adding device…')}</p>;
         if (scanning) return <p role="status">{t('Fit the entire code in the frame. Scanning stays on this device.')}</p>;
         if (reading) return <p role="status">{t('Reading invitation…')}</p>;
-        if (code) return <Comparison code={code} headless={headless} needsApproval={needsApproval} bothConfirm={reverse} accepted={accepted}
+        if (code) return <Comparison code={code} review={review} headless={headless} needsApproval={needsApproval} bothConfirm={reverse} accepted={accepted}
             onConfirm={invite || reverse ? () => {
                 setAccepted(true);
                 void job.current?.accept?.();
             } : undefined} />;
         if (invite) return <>
             <InvitationImage text={invite} alt={t('Private invitation code')} />
-            <p>{!reverse ? t('Open Mesh on your other device and scan this code or use the invitation file. It expires in 10 minutes.') :
-                needsApproval ? t('Ask a member to scan this code in Mesh within 10 minutes. The network owner must approve your request.') :
-                t('On the network owner’s device, open Mesh → Devices → Add device and choose Scan QR code. This request expires in 10 minutes.')}</p>
-            {owner && !reverse && browser && phase === 'discovery' && <>
-                <button type="button" class="link" disabled={browser.disabled} onClick={event => {
-                    // Close the ordinary invitation before issuing an autofill-only one.
-                    cancel();
-                    if (!browser.start(event)) setError(inviteError(Error('connect-unavailable')));
-                }}>{t('Show Connect QR instead')}</button>
-                {browser.disabled && <small class="muted">{inviteError(Error('connect-limit'))}</small>}
-            </>}
-            {reverse && phase === 'discovery' && <button type="button" class="link"
-                onClick={() => void start(undefined, needsApproval ? 'owner' : 'member')}>
-                {needsApproval ? t('Show to the owner instead') : t('Show to a member instead')}
-            </button>}
+            <p>{canInvite ?
+                t('Scan this code on the other device. Check the requested access and compare both codes before approving.') :
+                t('On an existing device, choose Add device and scan this code. A member can submit your request to the network owner.')}</p>
+            <small>{t('Keep this code private. It expires in 10 minutes.')}</small>
             <button type="button" class="pill" onClick={() => download('invite.kwx-pair', invite)}>{t('Download invitation')}</button>
             <details>
                 <summary>{t('Private invitation code')}</summary>
@@ -403,12 +430,12 @@ export function DeviceSetup({ model, role, browser, joining, setJoining, onCreat
                     maxLength={maxDeviceInvitationBytes} autoComplete="off" autoCapitalize="off" spellcheck={false} />
                 <button class="pill" type="button" onClick={event => {
                     const text = manual.current?.value.trim();
-                    if (text) void start({ text }, 'owner', event);
+                    if (text) void start({ text }, event);
                     else manual.current?.focus();
                 }}>{t('Use invitation')}</button>
             </details>
             <small class="muted device-sync__setup-hint">
-                {member ? t('The network owner must approve new devices. You can invite another browser.') : <>
+                {member ? t('The network owner must approve new devices. You can invite a phone, tablet or computer. Only the owner can add Headless or a Connect browser.') : <>
                     {owner && <>{t('To add a Headless backup device, scan the QR code in its terminal or open its invitation file.')} </>}
                     {t('Adding a device does not share any vaults. Only accept invitations from devices you trust.')}
                 </>}

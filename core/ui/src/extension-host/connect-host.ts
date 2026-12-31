@@ -70,7 +70,7 @@ export interface AutofillHost {
     readonly providers: readonly string[];
     readonly clients: readonly AutofillLink[];
     readonly atBrowserLimit: boolean;
-    register(link: AutofillLink, routes: ReadonlyMap<string, string>): Promise<void>;
+    register(link: AutofillLink, routes: ReadonlyMap<string, string>, pairingActive?: () => boolean): Promise<void>;
     updateProviders(admission: string, routes: ReadonlyMap<string, string>): Promise<void>;
     remove(admission: string): Promise<void>;
     grant(file: import('models/file-model').FileModel, admission: string, allow: boolean): Promise<void>;

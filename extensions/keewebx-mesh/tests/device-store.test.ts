@@ -3,6 +3,7 @@ import { IoBrowserCache } from 'storage/io-browser-cache';
 import { Logger } from 'util/logger';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { acceptTransfer, authorizeTransfer, joinDeviceNetwork, makeTransferOffer, readDeviceNetwork } from '@keewebx/mesh';
+import { ConnectMembers } from '@keewebx/mesh/connect';
 import type { Device, Removal, VaultState } from '../store';
 import { deviceNames, memberAlias, type MemberLabel } from '../member-state';
 import { publishRoster, receiveRoster, rosterMessage } from '../roster-delivery';
@@ -20,6 +21,7 @@ const { autofillNamespace, addDevice, devices, findDevice, saveDeviceLabel, save
     clearRemoval, deviceDirectory, grantSecret, hasGrant, inbox, isCurrentRemoval, removeDevice, receivedCopyStopped, state, stopGrants, storeRoster,
     storedRoster, withdrawals, commitOwnership, acknowledgeOwnership, updatePendingOffer, recordDeviceActivity,
     canCreateMeshWithBackup, createMeshWithBackup, hasLegacyLinks, hasMeshMembership } = await import('../store');
+const { commitAccess, localKey, localState, testOrigin } = await import('../autofill-records');
 const { enablePeer, prepareImport, seedBase, trackImportedPeer } = await import('../enrollment');
 const { rosterSync } = await import('../roster-sync');
 const { acknowledgeJoinRequest, admitApplicant, cancelJoin, decideJoin, deliveredJoin, readJoinEntries,
@@ -1437,6 +1439,72 @@ function joinProfiles() {
     ownerView.join('owner', owner.key, pin.networkId);
     return { pin, request, inviter, host, applicantView, memberView, ownerView };
 }
+
+async function connectProfile() {
+    const pin = { networkId: nonce(), ownerKey: browser.publicKey };
+    const inviter: Device = { ...member, ...pin, roster: true, admission: nonce() };
+    const applicant: Device = { ...otherMember, ...pin, roster: true };
+    const network = profile(inviter).join('owner', pin.ownerKey, pin.networkId);
+    const published = await publishRoster(browser, pin.networkId, network.revision, [inviter]);
+    await grantWrite(store => store.put(published, ['device-sync-roster', 1]));
+    const key = localKey(pin.networkId, pin.ownerKey, pin.ownerKey);
+    const admissions = new ConnectMembers(browser, () => ({ network, devices: [inviter] }));
+    const lease = await admissions.admit({ ...pin, clientKey: applicant.key, admission: nonce(), origin: testOrigin },
+        new AbortController().signal);
+    const registration = { member: lease.member, secret: nonce(), providers: [] };
+    admissions.close();
+    return { pin, inviter, applicant, network, key, next: { ...await localState(key), clients: [registration] } };
+}
+
+test('a restricted browser cannot be paired directly or admitted via a member until revoked', async () => {
+    const { pin, inviter, applicant, network, key, next } = await connectProfile();
+    const request = { ...pin, inviterKey: inviter.key, applicantKey: applicant.key, applicantName: applicant.name,
+        secret: nonce(), expiresAt: Date.now() + 60_000 };
+    await receiveJoinRequest(request, inviter, current);
+    const [decision] = await readJoinEntries();
+    await decideJoin(decision, true, current);
+
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.assign(globalThis, { window: new EventTarget() });
+    try {
+        await commitAccess(key, browser, [inviter], next, current);
+        const saved = await localState(key);
+        expect(saved.clients).toEqual(next.clients);
+        await expect(addDevice(applicant, current, undefined, network)).rejects.toThrow('Restricted Connect browser');
+        await expect(admitApplicant(decision, current)).rejects.toThrow('Restricted Connect browser');
+        expect(await deviceDirectory()).toEqual({ network, devices: [inviter] });
+        expect(await readJoinEntries()).toMatchObject([{ status: 'approved' }]);
+        expect(await localState(key)).toEqual(saved);
+        await commitAccess(key, browser, [inviter], { ...saved, clients: [] }, current);
+        await admitApplicant(decision, current);
+        expect((await devices()).map(d => d.key)).toEqual([inviter.key, applicant.key]);
+    } finally {
+        if (previous) Object.defineProperty(globalThis, 'window', previous);
+        else Reflect.deleteProperty(globalThis, 'window');
+    }
+});
+
+test('a device admitted while signing Connect packets cannot also become a restricted browser', async () => {
+    const { inviter, applicant, network, key, next } = await connectProfile();
+    const before = await localState(key);
+    await expect(commitAccess(key, { ...browser, async sign(data) {
+        await addDevice(applicant, current, undefined, network);
+        return browser.sign(data);
+    } }, [inviter], next, current)).rejects.toThrow('Dedicated Connect key required');
+    expect((await devices()).map(d => d.key)).toEqual([inviter.key, applicant.key]);
+    expect(await localState(key)).toEqual(before);
+});
+
+test('an exit during Connect signing cannot resurrect restricted access for a retired network', async () => {
+    const { inviter, key, next } = await connectProfile();
+    const before = await localState(key);
+    await expect(commitAccess(key, { ...browser, async sign(data) {
+        await beginLeave(await deviceDirectory(), current);
+        return browser.sign(data);
+    } }, [inviter], next, current)).rejects.toThrow('Stale Connect network');
+    expect((await deviceDirectory()).network.phase).toBe('leaving');
+    expect(await localState(key)).toEqual(before);
+});
 
 test('a member forwards a request, only the owner admits it, and the applicant installs only the owner', async () => {
     const { pin, request, inviter, host, applicantView, memberView, ownerView } = joinProfiles();

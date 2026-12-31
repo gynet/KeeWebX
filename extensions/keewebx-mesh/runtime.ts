@@ -11,7 +11,7 @@ import { storageKey } from 'comp/settings/storage-namespace';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { check, hash, isDigest, nonce } from '@keewebx/crypto';
-import { Permissions } from '@keewebx/mesh';
+import { assertNetworkCurrent, Permissions } from '@keewebx/mesh';
 import { createTurnGrant, type Network, type PairTransport, type TurnInput } from '@keewebx/p2p/transport';
 import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 import { replicate, retryDelay, type Replication } from '@keewebx/sync/replication';
@@ -921,8 +921,7 @@ class Runtime {
         const { network } = await deviceDirectory();
         check(generation === this.generation && active() && events.current() &&
             network.phase !== 'leaving', 'inactive pairing');
-        // Members can display an invitation or scan a request. The request-only
-        // handshake rejects every other code before opening a connection.
+        // A member can only stage a request, regardless of which side shows the QR.
         const memberInvite = network.role === 'member';
         check(events.showJoinCode ? network.phase === 'detached' && invitation === undefined :
             network.phase === 'detached' ? invitation !== undefined : network.role === 'owner' || memberInvite,
@@ -930,6 +929,10 @@ class Runtime {
         const attempt = devicePairing({
             transport: this.transport, network: this.config.network, name: selfName(), active,
             membership: { networkId: network.networkId, ownerKey: network.ownerKey }, memberInvite,
+            async verify() {
+                assertNetworkCurrent(network, (await deviceDirectory()).network);
+                check(active(), 'pairing stopped');
+            },
             saveRequest: async (request, valid) => {
                 const me = await deviceIdentity();
                 await saveJoinRequest(request, me.publicKey, () => active() && valid());

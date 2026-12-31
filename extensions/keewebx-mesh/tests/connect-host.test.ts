@@ -431,6 +431,20 @@ test('the member who owns a different vault controls its autofill permission ind
     } finally { s.close(); }
 });
 
+test('cancellation during Connect registration prevents writing the prepared restricted membership', async () => {
+    const s = await scenario();
+    try {
+        const { link, routes, owner } = await enrollBrowser(s, false);
+        const clientKey = (await identity(await generateIdentity())).publicKey;
+        const next = { ...link, clientKey, admission: nonce(), secret: nonce() };
+        let active = true;
+        const saving = owner.register(next, routes, () => active);
+        active = false;
+        await expect(saving).rejects.toThrow('Pairing cancelled');
+        expect((await s.a.direct()).clients).toEqual([link]);
+    } finally { s.close(); }
+});
+
 test('a full Connect roster blocks pairing until the owner removes a browser', async () => {
     const s = await scenario();
     try {

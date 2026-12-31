@@ -1,10 +1,10 @@
 import { afterAll, expect, mock, test } from 'bun:test';
 import { nonce, type Identity } from '@keewebx/crypto';
-import { pair } from '@keewebx/p2p/pairing';
+import { pair, pairTemporary, type Pair, type PairReview } from '@keewebx/p2p/pairing';
 import { createTurnGrant, type Network, type PairTransport } from '@keewebx/p2p/transport';
 import { link, me, network } from '../../../shared/p2p/tests/link';
 import { connectionLog } from '../connection-log';
-import { devicePairing } from '../device-pairing';
+import { devicePairing, type DevicePairingEvents } from '../device-pairing';
 import { requestLifetime, type JoinRequest } from '../join-request';
 import { parseDeviceInvitation, type MemberInvitationHost } from '../member-invitation';
 import type { Device } from '../store';
@@ -22,13 +22,21 @@ function hide(hidden: boolean) {
     page.dispatchEvent(new Event('visibilitychange'));
 }
 
+interface TemporaryHost {
+    browser?: DevicePairingEvents['browser'];
+    verify?(): Promise<void>;
+    active?(): boolean;
+}
+
 function browser(transport: PairTransport, identity: Identity, options: Partial<MemberInvitationHost> &
-        { network?: Network; showJoinCode?: 'member' | 'owner'; expectHeadless?: boolean }) {
+        { network?: Network; showJoinCode?: 'member' | 'owner'; expectHeadless?: boolean },
+        temporary?: TemporaryHost) {
     const devices = { find: mock(async () => undefined), commit: mock(async (device: Device) => device) };
     const installed = mock(() => {});
     const events = {
         showJoinCode: options.showJoinCode, expectHeadless: options.expectHeadless,
-        current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string) => {}),
+        temporary: !!temporary, browser: temporary?.browser,
+        current: () => true, invite: mock((_text: string) => {}), compare: mock((_code: string, _review?: PairReview) => {}),
         verifying: mock(() => {}), paired: mock(() => {}), requested: mock(() => {}), failed: mock(() => {})
     };
     const saveRequest = mock(async (request: JoinRequest, current: () => boolean) => {
@@ -37,7 +45,8 @@ function browser(transport: PairTransport, identity: Identity, options: Partial<
     });
     const attempt = devicePairing({
         transport, network, name: 'Browser', membership: {}, ...options, saveRequest,
-        active: () => true, identity: async () => identity, devices, installed, ended() {}
+        active: temporary?.active ?? (() => true), verify: temporary?.verify,
+        identity: async () => identity, devices, installed, ended() {}
     }, events);
     function expectNoDevice() {
         expect(devices.find).not.toHaveBeenCalled();
@@ -62,6 +71,191 @@ function expectStagedRequest(member: ReturnType<typeof browser>, joining: Return
     expect(request).toEqual({ ...expected, secret: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(text).not.toContain(request.secret);
 }
+
+function expectNoCredential(...sides: ReturnType<typeof browser>[]) {
+    for (const side of sides) {
+        expect(side.devices.commit).not.toHaveBeenCalled();
+        expect(side.installed).not.toHaveBeenCalled();
+        expect(side.saveRequest).not.toHaveBeenCalled();
+        expect(side.paired).not.toHaveBeenCalled();
+        expect(side.requested).not.toHaveBeenCalled();
+    }
+}
+
+async function temporaryBrowsers(member: boolean, applicantShows: boolean, options: TemporaryHost = {}) {
+    const wire = link();
+    const [owner, applicant] = await Promise.all([me(), me()]);
+    const inviter = member ? await me() : owner;
+    const membership = { networkId: nonce(), ownerKey: owner.publicKey };
+    const inviting = browser(wire.transport, inviter, { membership, memberInvite: member, name: 'Phone' }, options);
+    const joining = browser(wire.transport, applicant, { name: 'Laptop' }, {});
+    const [issuer, scanner] = applicantShows ? [joining, inviting] : [inviting, joining];
+    const show = await issuer.start();
+    const text = issuer.invite.mock.calls[0][0];
+    const scan = await scanner.start(text);
+    return {
+        wire, membership, inviter, applicant, inviting, joining, text, show, scan,
+        [Symbol.dispose]() { show.stop(); scan.stop(); }
+    };
+}
+
+test.each([
+    ['owner', 'inviter'], ['owner', 'applicant'], ['member', 'inviter'], ['member', 'applicant']
+])('the %s pairing path requires both approvals and respects the signed role (%s shows QR)',
+    async (role, issuer) => {
+        const member = role === 'member';
+        using session = await temporaryBrowsers(member, issuer === 'applicant');
+        const { inviting, joining, inviter, applicant, membership, wire, text, show, scan } = session;
+        expect(JSON.parse(text)[0]).toBe('kwx4');
+        expect(text).not.toContain(membership.networkId);
+        await wire.handshake();
+        const [code, review] = joining.compare.mock.calls[0];
+        expect(review).toMatchObject({
+            ...membership, kind: member ? 'request' : 'membership', key: inviter.publicKey,
+            remote: { role, name: 'Phone' }
+        });
+        expect(inviting.compare).toHaveBeenCalledWith(code, expect.objectContaining({
+            key: applicant.publicKey, remote: { role: 'applicant', name: 'Laptop' }
+        }));
+        expectNoCredential(inviting, joining);
+        await show.accept!();
+        await wire.drain();
+        expectNoCredential(inviting, joining);
+        await scan.accept!();
+        await wire.drain();
+        wire.endpoints.at(-1)!.events.closed();
+        if (member) {
+            expectStagedRequest(inviting, joining, {
+                ...membership, inviterKey: inviter.publicKey, applicantKey: applicant.publicKey,
+                applicantName: 'Laptop', expiresAt: JSON.parse(text)[1] + requestLifetime
+            }, text);
+            return;
+        }
+        const secret = joining.devices.commit.mock.calls[0][0].secret;
+        expect(text).not.toContain(secret);
+        for (const [side, remote, name] of [[joining, inviter, 'Phone'], [inviting, applicant, 'Laptop']] as const) {
+            expect(side.devices.commit).toHaveBeenCalledTimes(1);
+            expect(side.paired).toHaveBeenCalledWith(expect.objectContaining({
+                ...membership, secret, key: remote.publicKey, name, roster: true
+            }));
+            expect(side.saveRequest).not.toHaveBeenCalled();
+            expect(side.failed).not.toHaveBeenCalled();
+        }
+    });
+
+test.each(['stop', 'lock', 'role change'])('a delayed temporary approval is discarded after a %s', async action => {
+    let active = true;
+    const decision = Promise.withResolvers<void>();
+    const checking = Promise.withResolvers<void>();
+    using session = await temporaryBrowsers(false, true, {
+        active: () => active,
+        async verify() { checking.resolve(); await decision.promise; }
+    });
+    const { wire, show, scan, inviting, joining } = session;
+    await wire.handshake();
+    await show.accept!();
+    await wire.drain();
+    const pending = scan.accept!();
+    await checking.promise;
+    expectNoCredential(inviting, joining);
+    if (action === 'lock') active = false;
+    if (action === 'stop') scan.stop();
+    if (action === 'role change') decision.reject(Error('changed'));
+    else decision.resolve();
+    await pending;
+    await wire.drain();
+    expectNoCredential(inviting, joining);
+    expect(inviting.devices.find).not.toHaveBeenCalled();
+    expect(wire.endpoints.at(-1)!.closed).toBe(true);
+});
+
+async function specialClient(role: 'headless' | 'connect', ownerShows: boolean) {
+    const wire = link();
+    const [owner, client] = await Promise.all([me(), me()]);
+    const origin = 'https://login.example.org';
+    const membership = { networkId: nonce(), ownerKey: owner.publicKey };
+    const deliver = mock(() => {});
+    const provider = {
+        disabled: false, origin, accepts: () => false, start: () => false, verify: mock(async () => {}),
+        register: mock(async (_secret: string, _network: string, _owner: string, _client: string, current: () => boolean) => {
+            expect(current()).toBe(true);
+            return deliver;
+        })
+    };
+    const hosting = browser(wire.transport, owner, { membership }, { browser: provider });
+    const saved = mock(async (_peer: Pair) => {});
+    let text = '';
+    const host = () => hosting.start(text || undefined);
+    const special = () => pairTemporary(wire.transport, client, network, text || undefined, {
+        declaration: role === 'connect' ? { role, origin } : { role, name: 'Backup' },
+        invite(value) { text = value; }, current: () => true, compare() {}, complete() {}, failed() {}, paired: saved
+    });
+    const first = ownerShows ? await host() : await special();
+    if (ownerShows) text = hosting.invite.mock.calls[0][0];
+    const second = ownerShows ? await special() : await host();
+    return {
+        wire, hosting, client, provider, membership, deliver, saved, text,
+        local: ownerShows ? first : second, remote: ownerShows ? second : first,
+        [Symbol.dispose]() { first.stop(); second.stop(); }
+    };
+}
+
+test.each([
+    ['headless', 'owner'], ['headless', 'client'], ['connect', 'owner'], ['connect', 'client']
+] as const)('the unified QR keeps %s permissions separate (%s shows QR)', async (role, issuer) => {
+    using session = await specialClient(role, issuer === 'owner');
+    const { wire, hosting, client, membership, provider, local, remote, deliver, saved, text } = session;
+    await wire.handshake();
+    expect(hosting.compare.mock.calls[0][1]).toMatchObject({
+        kind: role === 'connect' ? 'connect' : 'backup', remote: { role }, key: client.publicKey
+    });
+    await local.accept!();
+    await wire.drain();
+    expectNoCredential(hosting);
+    expect(provider.register).not.toHaveBeenCalled();
+    expect(saved).not.toHaveBeenCalled();
+    await remote.accept!();
+    while (wire.queue.length && !saved.mock.calls.length) await wire.step();
+    expect(deliver).not.toHaveBeenCalled();
+    await wire.drain();
+    wire.endpoints.at(-1)!.events.closed();
+    const peer = saved.mock.calls[0][0];
+    expect(text).not.toContain(peer.secret);
+    expect(hosting.saveRequest).not.toHaveBeenCalled();
+    expect(hosting.failed).not.toHaveBeenCalled();
+    if (role === 'connect') {
+        hosting.expectNoDevice();
+        expect(peer).toEqual({ key: membership.ownerKey, secret: expect.stringMatching(/^[a-f0-9]{64}$/) });
+        expect(provider.verify).toHaveBeenCalledWith(membership.networkId, membership.ownerKey, client.publicKey);
+        expect(provider.register).toHaveBeenCalledWith(peer.secret, membership.networkId, membership.ownerKey,
+            client.publicKey, expect.any(Function));
+        expect(deliver).toHaveBeenCalledTimes(1);
+    } else {
+        expect(hosting.paired).toHaveBeenCalledWith(expect.objectContaining({
+            ...membership, key: client.publicKey, kind: 'headless', name: 'Backup', secret: peer.secret, roster: true
+        }));
+        expect(provider.verify).not.toHaveBeenCalled();
+        expect(provider.register).not.toHaveBeenCalled();
+        expect(deliver).not.toHaveBeenCalled();
+    }
+});
+
+test('disabling Connect during review cannot fall back to a normal Mesh pairing', async () => {
+    using session = await specialClient('connect', false);
+    const { wire, hosting, provider, local, remote, deliver, saved } = session;
+    await wire.handshake();
+    await remote.accept!();
+    await wire.drain();
+    provider.disabled = true;
+    await local.accept!();
+    await wire.drain();
+    hosting.expectNoDevice();
+    expectNoCredential(hosting);
+    expect(provider.register).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(saved).not.toHaveBeenCalled();
+    expect(hosting.failed).toHaveBeenCalledTimes(1);
+});
 
 async function reverseInvitation(showJoinCode: 'member' | 'owner') {
     const wire = link();
@@ -113,13 +307,14 @@ test('a Join QR alone cannot bypass the owner comparison or commit after cancell
     try {
         await wire.handshake();
         await qr.accept!();
+        // Cancel synchronously while the approval is being verified. The
+        // closed session must reject the frame before dispatching it.
         const signedApproval = wire.step();
-        await Bun.sleep(5);
         joining.expectNoDevice();
         inviting.expectNoDevice();
         scanner.stop();
         await scanner.accept!();
-        await signedApproval;
+        await expect(signedApproval).rejects.toThrow('closed');
         joining.expectNoDevice();
         inviting.expectNoDevice();
     } finally { qr.stop(); scanner.stop(); }
@@ -174,11 +369,11 @@ test('a cancelled member scan cannot submit a request on late confirmation', asy
         const scanner = await member.start(text);
         await wire.handshake();
         await qr.accept!();
-        const approval = wire.step();
-        await Bun.sleep(5);
+        // Queue the approval before cancelling, then deliver it after stop.
+        expect(wire.queue).toHaveLength(1);
         scanner.stop();
         await scanner.accept!();
-        await approval;
+        await expect(wire.step()).rejects.toThrow('closed');
         for (const side of [member, joining]) {
             expect(side.saveRequest).not.toHaveBeenCalled();
             expect(side.requested).not.toHaveBeenCalled();

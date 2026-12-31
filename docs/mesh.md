@@ -11,16 +11,20 @@ On both devices, open **Mesh → Devices** and turn on **Enable device sync**.
 - **Create network** starts a new Mesh. Choose this once, on a device you keep handy, such as your phone. It becomes the network owner and approves new members.
 - **Join existing network** connects a new device to a Mesh you already have. Choose this on the new device, including when you have an invitation file.
 
-On a device already in the Mesh, choose **Add device**. Mesh reads the device type from the code you scan or import. A regular member can help another phone, tablet or computer request access. Only the network owner can add a [Headless backup node](../companions/headless/README.md#start) or a [Connect browser](#fill-one-test-login-with-connect-beta-preview).
+On the device already in the Mesh, choose **Add device**.
 
-1. On the new device choose **Show QR code**. On the existing device choose **Scan QR code**. If a regular member is scanning, select **Show to a member instead** on the new device.
-2. Check the role and compare the codes on both screens. Confirm on both devices only if the role is correct and the codes match.
-3. If a regular member helped, confirmation submits a request. Keep KeeWebX open on the member’s device and the owner’s device so the request reaches the owner. The owner must approve it in **Mesh → Devices** within 24 hours. After approval, keep the new device and the owner’s device online together to finish joining.
-4. Check **Mesh members**. Joining alone gives no access to a private vault. Each vault’s original owner still controls its sharing.
+1. Between two browsers, including a [Connect browser](#fill-one-test-login-with-connect-beta-preview), choose **Show QR code** on either screen and **Scan QR code** on the other. For [Headless](../companions/headless/README.md#start), use the network owner’s device to scan the terminal’s QR or open its invitation file.
+2. Check the role and compare the codes on both screens. Confirm on **both devices** only if the role is what you expected and the codes match. Cancel if anything looks wrong.
+3. A regular member can help another phone, tablet or computer request access. Keep both the member and the network owner online so the request reaches the owner. The owner must approve it in **Mesh → Devices** within 24 hours. After approval, keep the new device and the owner online together to finish joining.
+4. Check **Mesh members**. Each vault’s original owner still controls its sharing. Admission alone grants no access to private vaults.
 
-**Prefer to scan on the new device?** On the existing device, choose **Add device → Show QR code**. The regular membership code appears immediately. On the new device, choose **Join existing network → Scan QR code**. Check the role and both codes, then confirm on the inviting device.
+**Who can add what?** Only the network owner can admit members, add a Headless backup node or pair a Connect browser. A Headless node stores encrypted backups. A Connect browser can request individual fills after the vault owner grants permission. Neither role can manage the network.
 
-**No camera?** Below the QR code, choose **Download invitation**. On the other device, choose **Join existing network** or **Add device**, then **Choose QR photo or file**. You can also use **Enter code manually**. Keep the invitation private and check the role and codes before confirming. Invitations expire after ten minutes.
+**What does the QR code prove?** It lets two devices start a temporary connection. They exchange signed role declarations before showing the comparison code. A signature proves control of a device key. A name or role alone cannot tell you who holds the device. Compare the codes directly with someone you trust and check the permissions before confirming.
+
+**No camera?** Below the QR code, choose **Download invitation**. On the other device, choose **Join existing network** or **Add device**, then **Choose QR photo or file**. You can also use **Enter code manually**. Keep the invitation private. The same role and code checks apply.
+
+**Older versions.** The updated app can still read supported older invitations. New `kwx4` codes never fall back to an older pairing protocol. If the other device cannot read a new code, update it and start again. Existing saved pairings survive the update.
 
 <img src="../screenshots/mesh-devices.png" width="640" alt="A laptop connected to the iPhone network owner and a Headless Mac mini">
 
@@ -36,7 +40,7 @@ The owner can also **Dissolve network**. Other members can **Leave network**. Le
 
 On the Beta build, enable **Connect → Autofill via Mesh**. Follow the [Firefox setup guide](../scripts/connect-beta) and use [the test page](https://beta.keewebx.app/connect/demo.html) with synthetic credentials only. The page can read filled values.
 
-1. On the Firefox demo, choose **Show QR code**. The network owner opens **Mesh → Devices → Add device → Scan QR code**. Verify that the browser can request autofill only and cannot download the vault. Check the site and both codes before approving.
+1. The network owner opens **Mesh → Devices → Add device**. Show the QR code on either the Firefox demo or the owner’s device and scan it with the other. Verify the autofill-only role and the exact site. Compare the codes and confirm on both devices.
 2. The vault owner opens **Mesh → Vaults**, expands a saved vault and checks the browser under **Allow autofill requests**. Match the browser’s key suffix with the one on the test page.
 3. For each request, review the site and account on an unlocked, authorized device. Choose **Allow once** or cancel. After permission updates arrive, an authorized member can approve while the owner is offline. Direct autofill works without Headless.
 

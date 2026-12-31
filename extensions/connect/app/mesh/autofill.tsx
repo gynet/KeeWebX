@@ -4,7 +4,7 @@ import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink, AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
-import { isConnectBrowserRequest, pairConnect, providerLink, sendDirectDirectory } from '@keewebx/connect-sdk/mesh/provider';
+import { isConnectBrowserRequest, pairConnect, providerLink, sendDirectDirectory, temporaryConnectLink } from '@keewebx/connect-sdk/mesh/provider';
 import type { ConnectMeshAccess } from '../mesh-dependency';
 import { betaDemo, betaOrigin } from './beta';
 import { BrowserInvitation } from './scan';
@@ -116,12 +116,36 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
     // and the abortable pairing session on the Connect side of the contract.
     useLayoutEffect(() => {
         if (!registerPairing || !host?.owner || attempt) return;
+        const active = host;
+        async function verify(networkId: string, ownerKey: string, clientKey: string) {
+            if (session.current || active.atBrowserLimit || mesh.signal.aborted || active.signal.aborted ||
+                active.networkId !== networkId || active.identity.publicKey !== ownerKey ||
+                active.clients.some(c => c.clientKey === clientKey) || active.providers.includes(clientKey)) {
+                throw Error('Restricted pairing unavailable');
+            }
+            await active.verify();
+        }
         registerPairing({
+            origin: betaOrigin, verify,
+            async register(secret, networkId, ownerKey, clientKey, current) {
+                await verify(networkId, ownerKey, clientKey);
+                const link = await temporaryConnectLink(secret, networkId, ownerKey, clientKey, betaOrigin);
+                const routes = await directoryRoutes(active, link);
+                if (!current() || session.current || document.hidden) throw Error('Pairing expired');
+                await active.register(link, routes, current);
+                return () => {
+                    if (session.current || mesh.signal.aborted) return;
+                    const job = session.current = new AbortController();
+                    begin(job);
+                    busy?.(true);
+                    void deliverDirectory(active, link, AbortSignal.any([mesh.signal, job.signal]), true);
+                };
+            },
             disabled: host.atBrowserLimit,
             accepts: isConnectBrowserRequest,
             start(event, request) {
                 if (!live(event) || session.current || host.signal.aborted || mesh.signal.aborted ||
-                    host.atBrowserLimit || (request !== undefined && !isConnectBrowserRequest(request))) return false;
+                    host.atBrowserLimit || !isConnectBrowserRequest(request)) return false;
                 session.current = new AbortController();
                 begin(session.current);
                 busy?.(true);
@@ -140,14 +164,21 @@ function BrowserPair({ surface, busy, suspended, registerPairing }: AutofillPane
         begin(undefined);
         report('');
     }
-    async function sendDirectory(host: AutofillHost, link: AutofillLink, signal: AbortSignal, register: boolean) {
+    async function directoryRoutes(host: AutofillHost, link: AutofillLink) {
         const routes = new Map<string, string>();
         for (const key of host.providers) routes.set(key, (await providerLink(link, key)).secret);
+        return routes;
+    }
+    async function sendDirectory(host: AutofillHost, link: AutofillLink, signal: AbortSignal, register: boolean) {
+        const routes = await directoryRoutes(host, link);
         signal.throwIfAborted();
         if (register) {
             move('saving');
-            await host.register(link, routes);
+            await host.register(link, routes, () => !signal.aborted);
         } else await host.updateProviders(link.admission, routes);
+        await deliverDirectory(host, link, signal, register);
+    }
+    async function deliverDirectory(host: AutofillHost, link: AutofillLink, signal: AbortSignal, register: boolean) {
         if (signal.aborted) return;
         move('sending');
         report(t('Sending device list…'));

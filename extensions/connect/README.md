@@ -54,7 +54,7 @@ needs a separate grant from the vault owner.
 
 | Decision | Who controls it | Effect |
 | --- | --- | --- |
-| **Mesh → Devices → Add device** | Network owner | Scan the demo’s QR code. Verify the autofill-only role, site and comparison code before approval. |
+| **Mesh → Devices → Add device** | Network owner | Show the QR on either screen. Check the autofill-only role, HTTPS origin and full code, then confirm on both devices. |
 | **Mesh → Vaults → Allow autofill requests** | Vault owner | In the saved vault’s sharing settings, check the individual browser that may request a login. |
 | **Allow once** | Person using an authorized, unlocked device | Review the browser, site and account on every request. Only the selected login is released. |
 
