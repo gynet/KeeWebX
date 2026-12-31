@@ -1,10 +1,13 @@
-import { isConnectOwnerInvitation, joinConnect, receiveClientGrant, requestMemberFill,
-    type ClientNetwork } from '../../shared/connect/src/mesh/client';
-import { betaOrigin, fillDeadline, onDemoPage, requestDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
+import { isConnectOwnerInvitation, joinConnect, receiveClientGrant, receiveDirectDirectory,
+    type ClientNetwork, type ConnectProfile } from '../../shared/connect/src/mesh/client';
+import { betaOrigin, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { readCamera } from '../../shared/p2p/src/camera';
+
+import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-store';
+import { FillControl } from './fill';
 
 declare const __CONNECT_STUN__: string[];
 
@@ -14,6 +17,10 @@ const output = element('output');
 const invitation = element('invitation') as HTMLTextAreaElement;
 const qr = element('browser-qr') as HTMLImageElement;
 const fill = button('fill');
+const remember = element('remember') as HTMLInputElement;
+const headless = element('headless') as HTMLInputElement;
+const provider = element('provider') as HTMLSelectElement;
+const refresh = button('refresh-providers');
 
 // The installer hides the notice at document-idle. This controls the UI only.
 // Pairing, authorization and a trusted click are still required for a fill.
@@ -25,7 +32,7 @@ class UserscriptSetup {
     private retry?: ReturnType<typeof setTimeout>;
     private installing = false;
 
-    constructor(parent: AbortSignal) {
+    constructor(parent: AbortSignal, private readonly ready: () => void) {
         const signal = AbortSignal.any([parent, this.lifetime.signal]);
         this.observer = new MutationObserver(this.detect);
         this.observer.observe(this.notice, { attributeFilter: ['hidden', 'data-connect-blocked'] });
@@ -82,18 +89,18 @@ class UserscriptSetup {
         }
         this.lifetime.abort();
         element('setup').hidden = false; // The script also uses this area for form errors.
-        element('pair').hidden = button('reset').hidden = false;
-        output.textContent = 'Pair this browser';
+        this.ready();
     };
 }
 
-// No durable profile on the shared App origin. The pairing key lives only in
-// this tab until one request, expiry, navigation or cancellation.
+// Direct Connect pairing is disposable unless explicitly remembered.
+// The optional Headless flow always retains its one-time grant semantics.
 class Demo {
     private readonly lifetime = new AbortController();
     private timer?: ReturnType<typeof setTimeout>;
     private camera?: AbortController;
-    private port?: MessagePort;
+    private remembered = false;
+    private providers: readonly string[] = [];
     private readonly signal = this.lifetime.signal;
 
     constructor(private readonly client: ClientNetwork) {
@@ -103,9 +110,14 @@ class Demo {
         }
         document.querySelector('form')!.onsubmit = event => event.preventDefault();
         button('reset').onclick = event => {
-            if (!event.isTrusted) return;
-            this.clear();
-            location.reload();
+            if (event.isTrusted && onDemoPage()) void this.reset();
+        };
+        headless.checked = remember.checked = false;
+        remember.disabled = !canRemember();
+        if (remember.disabled) element('storage-hint').textContent = 'Pairing storage is unavailable in this browser.';
+        headless.onchange = () => {
+            remember.checked = false;
+            remember.disabled = headless.checked || !canRemember();
         };
         button('cancel-scan').onclick = () => this.camera?.abort();
         document.addEventListener('visibilitychange', () => {
@@ -116,7 +128,47 @@ class Demo {
                 if (this.liveClick(event) && !element('pair').hidden) void this.pair(id);
             };
         }
-        new UserscriptSetup(this.signal);
+        new UserscriptSetup(this.signal, () => { void this.restore(); });
+    }
+
+    private async restore() {
+        try {
+            const saved = await loadPairing(this.client, this.signal);
+            if (this.signal.aborted) return;
+            if (saved) {
+                this.markRemembered();
+                this.direct(saved.profile);
+                this.showProviders(saved.profile, saved.providers);
+            } else {
+                element('pair').hidden = false;
+                output.textContent = 'Pair this browser';
+            }
+        } catch {
+            if (this.signal.aborted) return;
+            // A damaged pairing cannot be used or silently replaced.
+            this.markRemembered();
+            output.textContent = 'Could not open this pairing. Forget it to pair again.';
+        }
+        button('reset').hidden = false;
+    }
+
+    private markRemembered() {
+        this.remembered = true;
+        button('reset').textContent = 'Forget this browser';
+        element('storage-status').hidden = false;
+        element('storage-status').textContent = 'Pairing saved on this device. No logins are saved.';
+    }
+
+    private async reset() {
+        button('reset').disabled = true;
+        this.clear();
+        try {
+            if (this.remembered) await forgetPairing();
+            location.reload();
+        } catch {
+            output.textContent = 'Could not forget this pairing. Close other Connect tabs and try again.';
+            button('reset').disabled = false;
+        }
     }
 
     private hideRequest() {
@@ -167,9 +219,6 @@ class Demo {
         this.lifetime.abort();
         this.hideRequest();
         clearTimeout(this.timer);
-        this.port?.postMessage(null);
-        this.port?.close();
-        this.port = undefined;
         fill.disabled = true;
         element('compare').hidden = true;
         document.querySelector('code')!.textContent = '';
@@ -207,6 +256,8 @@ class Demo {
         element('pair').hidden = true;
         const signal = this.signal;
         try {
+            const once = headless.checked;
+            const save = !once && remember.checked && !remember.disabled;
             const pasted = invitation.value.trim();
             invitation.value = '';
             const token = mode === 'scan-qr' ? await this.scanOwner() : pasted;
@@ -226,6 +277,10 @@ class Demo {
                     }
                 } : { invitation: token }) });
             signal.throwIfAborted();
+            if (!once) {
+                this.direct(profile);
+                return await this.updateDirectory(profile, save);
+            }
             output.textContent = 'Paired. On the Member choose Receive one request, then authorize on the owner.';
             const grant = await receiveClientGrant(this.client, profile, signal);
             signal.throwIfAborted();
@@ -236,36 +291,63 @@ class Demo {
             output.textContent = 'Ready for one fill';
             element('login').hidden = false;
             fill.disabled = false;
-            // The trusted click and the script's private port are both required.
-            // No username, password or key is sent to a global event listener.
-            let clicked = 0;
-            fill.addEventListener('click', event => {
-                if (this.liveClick(event) && event.target === fill && !fill.disabled) clicked = performance.now();
-            }, { capture: true, signal });
-            window.addEventListener('message', event => {
-                if (!event.isTrusted || event.source !== window || event.origin !== betaOrigin ||
-                    event.data !== requestDemo || event.ports.length !== 1 || !clicked ||
-                    performance.now() - clicked > 2000 || this.port || !onDemoPage()) return;
-                clicked = 0;
-                const port = this.port = event.ports[0];
-                fill.disabled = true;
-                output.textContent = 'Waiting for Member approval';
-                clearTimeout(this.timer);
-                this.timer = setTimeout(() => this.end('Request expired. Reset to pair again.'),
-                    Math.min(fillDeadline, grant.expires - Date.now()));
-                let sent = false;
-                port.onmessage = ({ data }) => this.end(sent && data === true ?
-                    'Filled. Review the test login.' : 'Not filled. Reset to try again.');
-                port.onmessageerror = () => this.end('Request ended.');
-                void requestMemberFill(this.client, profile, grant, betaOrigin, signal).then(entry => {
-                    if (!entry || !onDemoPage() || signal.aborted || Date.now() >= grant.expires) {
-                        return this.end('Not filled. Reset to try again.');
-                    }
-                    port.postMessage({ username: entry.username, password: entry.password });
-                    sent = true;
-                }).catch(() => this.end('Not filled. Reset to try again.'));
-            }, { signal });
+            new FillControl({ channel: this.client, profile, grant, signal,
+                selected: () => undefined, end: message => this.end(message) });
         } catch { this.end('Pairing or authorization ended. Reset to try again.'); }
+    }
+
+    private direct(profile: ConnectProfile) {
+        const signal = this.signal;
+        new FillControl({ channel: this.client, profile, signal,
+            selected: () => this.providers[provider.selectedIndex], end: message => this.end(message) });
+        refresh.addEventListener('click', event => {
+            if (this.liveClick(event) && !refresh.disabled) {
+                void this.updateDirectory(profile, this.remembered || (remember.checked && !remember.disabled));
+            }
+        }, { signal });
+    }
+
+    private showProviders(profile: ConnectProfile, keys: readonly string[]) {
+        const owner = profile.link.ownerKey;
+        this.providers = keys;
+        const choices = keys.map((key, index) => new Option(
+            (key === owner ? 'Network Owner' : 'Member') + ' · ' + key.slice(-10), String(index)));
+        provider.replaceChildren(...choices);
+        provider.selectedIndex = Math.max(0, keys.indexOf(owner));
+        element('provider-label').hidden = provider.hidden = keys.length < 2;
+        element('device-hint').textContent = keys.length === 1 ? choices[0].text : keys.length ?
+            'Choose an unlocked device. Check its key suffix in Mesh.' :
+            'Ask the vault owner to allow autofill for this browser, then refresh devices.';
+        element('direct').hidden = false;
+        element('login').hidden = fill.disabled = !keys.length;
+        output.textContent = keys.length ? 'Ready for autofill' : 'No approved devices';
+    }
+
+    private async updateDirectory(profile: ConnectProfile, save: boolean) {
+        refresh.disabled = provider.disabled = fill.disabled = button('clear').disabled = true;
+        output.textContent = 'Paired. Waiting for approved devices.';
+        try {
+            const providers = await receiveDirectDirectory(this.client, profile, this.signal);
+            this.signal.throwIfAborted();
+            if (save) {
+                try {
+                    button('reset').disabled = true;
+                    await savePairing({ profile, providers }, this.signal, this.remembered);
+                    this.markRemembered();
+                } catch {
+                    if (this.signal.aborted) return;
+                    element('storage-status').hidden = false;
+                    element('storage-status').textContent = 'Could not save this pairing update. Changes apply only to this tab.';
+                } finally { button('reset').disabled = false; }
+            }
+            if (!this.signal.aborted) this.showProviders(profile, providers);
+        } catch {
+            if (this.signal.aborted) return;
+            this.showProviders(profile, this.providers);
+            output.textContent = 'Device list unavailable. Keep the network owner online and refresh devices.';
+        } finally {
+            refresh.disabled = provider.disabled = button('clear').disabled = false;
+        }
     }
 }
 

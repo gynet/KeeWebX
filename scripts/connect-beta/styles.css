@@ -17,6 +17,7 @@ body {
 }
 @media (max-width: 40rem) { body { margin: 1rem auto; } }
 header, .actions { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+small + .actions, button + small { margin-top: .7rem; }
 header { font-weight: 680; margin-bottom: 1.5rem; }
 header span {
     background: #eaf2ff;
@@ -37,8 +38,11 @@ output { color: #174798; font-weight: 640; }
 .progress { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 section { margin-top: 1.2rem; border-top: 1px solid #e2e8f1; padding-top: 1.2rem; }
 label { font-weight: 620; display: block; }
-input, textarea, button { font: inherit; padding: .65rem .9rem; border-radius: .65rem; }
-input, textarea { display: block; width: 100%; border: 1px solid #aab8cb; color: inherit; margin: .4rem 0 1rem; }
+input, textarea, button, select { font: inherit; padding: .65rem .9rem; border-radius: .65rem; }
+form input, textarea, select:not([hidden]) { display: block; width: 100%; border: 1px solid #aab8cb; color: inherit; margin: .4rem 0 1rem; }
+.option { display: flex; gap: .5rem; align-items: center; min-height: 44px; margin-top: .5rem; }
+.option input { width: 1.1rem; height: 1.1rem; margin: 0; }
+small { display: block; color: #42516b; }
 textarea { resize: vertical; }
 button { min-height: 44px; border: 0; font-weight: 620; color: white; background: #145acb; cursor: pointer; }
 button:hover { background: #0c45a4; }
@@ -47,8 +51,8 @@ button.secondary:hover { background: #dde7f7; }
 button:disabled { cursor: default; opacity: .58; }
 :focus-visible { outline: 3px solid #3278df; outline-offset: 3px; }
 code { display: block; font-size: 1.45rem; margin: .5rem 0 1rem; overflow-wrap: anywhere; }
-#reset { flex-shrink: 0; }
-#manual { margin-top: 1rem; }
+#reset { max-width: 45%; }
+details { margin-top: 1rem; }
 summary { cursor: pointer; color: #174798; }
 #browser-qr { width: min(100%, 21rem); height: auto; image-rendering: pixelated; }
 #browser-qr:not([hidden]) { display: block; margin: 0 auto; }

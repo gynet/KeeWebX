@@ -48,6 +48,7 @@ const delegation = () => `${invite}${preview ? scanner : ''}
     <p>Authorize the Member to approve one login through Headless within two minutes.
     You can then close this tab. To cancel the grant, revoke it here before leaving.</p>
     <button id="delegate" disabled>Authorize once via Headless</button><button id="lock">Lock</button>`;
+const direct = `${invite}${approval}<button id="directory" disabled>Send device list</button>`;
 const pages = {
     [login]: `<p>Pair the Connect client first. Leave both fields empty and approve the request on the selected device.</p>
         <form method="post"><label>Username<input autocomplete="username"></label>
@@ -65,7 +66,7 @@ const pages = {
 
 function page(host: string, path: string): string {
     const title = path === '/delegate' ? 'Owner delegation' : titles[host];
-    const content = path === '/delegate' ? delegation() : path === '/join' ? joinPage : pages[host];
+    const content = path === '/direct' ? direct : path === '/delegate' ? delegation() : path === '/join' ? joinPage : pages[host];
     const scope = host === login ? '' : `<p>Fill one approved login on <b id="site">${url(login)}</b>.
         No database sync or backups.</p>`;
     return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title} · KeeWebX</title>
@@ -110,7 +111,8 @@ const server = Bun.serve<Map<string, Filter>>({
                 return new Response(preview.html, { headers: { 'Content-Type': 'text/html; charset=utf-8',
                     'Cache-Control': 'no-store', 'Content-Security-Policy': "frame-ancestors 'none'" } });
             }
-            if (path === '/' || (host === client && path === '/join') || (host === provider && path === '/delegate')) {
+            if (path === '/' || (host === client && path === '/join') ||
+                (host === provider && (path === '/delegate' || (preview && path === '/direct')))) {
                 return response(page(host, path));
             }
             if (host === member && path === '/stats' && lab) return response(JSON.stringify(lab.stats), 'application/json');

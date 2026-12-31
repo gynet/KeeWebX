@@ -6,49 +6,85 @@ data only.** The page can read filled values.
 
 ## Try one login
 
-1. In the requesting Firefox profile, open [Connect](https://beta.keewebx.app/connect/demo.html).
-   If prompted, choose **Install the test userscript** and confirm in Violentmonkey.
-   Return to the original tab. It reloads once to pick up the script.
-   If **Pair this browser** does not appear, check that Violentmonkey lists
-   **KeeWebX Connect Mesh Beta** as enabled on this tab and has access to
-   `beta.keewebx.app`. Leave the injection mode at its default so the script runs
-   in the isolated content context. Choose **Reload and check**. The requesting browser
-   does not need a vault or a regular Mesh membership. Keep the preview tab open.
-   Disable any earlier experimental installer. The regular Connect installer is unchanged.
-2. The Network Owner must also own the test vault. Use separate devices or profiles
-   for the owner and approving Member. Introduce the Member and a test Headless node.
-   Use the default discovery relays and a network that allows direct WebRTC.
-3. Create one test entry with the exact URL `https://beta.keewebx.app/connect/demo.html`,
-   a plain username and a protected dummy password. Enable search and Auto-Type.
-   Share it via two-way vault sync. Accept, save and unlock the vault on both devices.
-4. On the owner and Member devices, enable Mesh and browser connections. Open
-   **Connect → One-time fill via Headless (Beta)**, select the unlocked vault and
-   choose **Check access**. Select the same Headless node on both devices. On the
-   owner device, select the trusted Member and verify both key suffixes.
-5. Either side can scan. Choose the device with the more convenient camera.
-   Live scanning requires camera support and permission on the scanning device.
+Start with two browser profiles or devices. One runs KeeWebX with an unlocked
+test vault. The other runs the demo. The requesting browser needs neither a vault
+nor a regular Mesh membership. Direct autofill works without Headless.
 
-   | Who scans? | Requesting browser on the demo page | Owner in KeeWebX Connect |
+1. In the [Beta App](https://beta.keewebx.app/app), enable device sync and create
+   or join a test Mesh. In **Connect**, enable browser connections and turn on
+   **Autofill via Mesh**. This opt-in switch is off by default. Enable it on each
+   App device that will take part.
+2. Save a test vault in the browser with exactly one eligible entry for
+   `https://beta.keewebx.app/connect/demo.html`. Use a plain username and a
+   protected dummy password. Enable search and Auto-Type.
+3. In the requesting Firefox profile, open the [demo](https://beta.keewebx.app/connect/demo.html).
+   Choose **Install the test userscript** and confirm in Violentmonkey. Return to the tab.
+   If **Pair this browser** does not appear, check that **KeeWebX Connect Mesh Beta**
+   is enabled for this tab, has access to `beta.keewebx.app` and uses the default or
+   **Content** injection mode. Disable older experimental installers and select
+   **Reload and check**.
+4. On the network owner’s device, open **Mesh → Devices → Add Connect browser**.
+   On the demo, optionally select **Remember this browser** before pairing. Choose
+   whichever scanning direction suits your devices.
+
+   | Scanning device | Firefox demo | Network owner |
    | --- | --- | --- |
-   | Owner | **Show QR code** | **Scan browser QR** |
-   | Browser | **Scan owner QR** | **Show QR code** |
+   | Network owner | **Show QR code** | **Scan browser QR** |
+   | Firefox demo | **Scan owner QR** | **Show QR code** |
 
-   If you cannot scan, choose **Show QR code** in the owner's Connect panel.
-   Expand **Invitation** below the QR code and copy the private invitation.
-   In the requesting browser, open **Enter invitation instead** and paste it.
-6. Compare the site and code in the requesting browser and the owner's Connect
-   panel. Confirm on both only if both match. Pairing alone does not authorize a fill.
-7. The Member chooses **Receive one request**. The owner chooses **Authorize one
-   attempt**. Once the preview is ready and the Member is listening the owner can go
-   offline. The authorization lasts two minutes.
-8. In the requesting browser, select **Fill test login**. The Member reviews the site and
-   account and approves or denies within 45 seconds. Only the approved login is
-   filled. The form never submits.
+   Allow camera access on the scanning device. Without a camera, the owner can
+   expand **Invitation** below the QR code. Paste the private invitation under
+   **Enter invitation instead** on the demo.
+5. Compare the site and code on both screens. If both match, choose **Codes match**
+   in Firefox and **Approve browser** in KeeWebX. Cancel on any mismatch.
+6. The vault owner opens **Mesh → Vaults**, expands the saved vault’s sharing
+   settings and checks that browser under **Allow autofill requests**. Pairing
+   alone grants no vault access. Keep the approving device online with KeeWebX
+   visible and the vault unlocked.
+7. If the list is missing or outdated, choose **Refresh devices** on the demo
+   and **Send device list** for that browser under **Mesh → Devices** on the
+   network owner. When several devices appear, select the intended one under
+   **Request from** and verify its key suffix.
+   Leave both fields empty and choose **Fill test login**. Review the browser,
+   site and account in KeeWebX. Choose **Allow once** to fill that login. The
+   script never submits the form. Every new fill needs fresh approval.
 
-A reset, reload or closed tab ends this temporary pairing. To withdraw an outstanding
-authorization, choose **Revoke on Headless** on the owner and wait for acknowledgment.
-Revocation cannot recall a delivered login. Keep QR codes, invitations, comparison
-codes and profiles private.
+The same device can own the network and the vault. To test approval while the
+owner is offline, first share the test vault with a trusted browser Member.
+Accept and save that copy, then grant the Connect browser permission and let the
+devices exchange the updates. Keep the Member’s App visible and its copy unlocked.
+The Connect browser cannot sync, download or back up the vault.
+
+## Pairing and revocation
+
+By default, reloading or closing the demo ends the local pairing. **Remember this
+browser** stores the restricted pairing and device keys in IndexedDB on the same
+Beta origin. The script receives no private key. Approval decisions and login
+values are never part of the pairing. A non-exportable key can still be used by
+code running on that origin. Use a disposable profile.
+
+**Forget this browser** clears the local pairing. To stop access to one vault,
+uncheck the browser in that vault’s sharing settings. To remove the browser
+from the network, the network owner chooses **Remove → Confirm removal** under
+**Mesh → Devices → Connect browsers**. Changes reach other devices when they
+synchronize. A delivered password cannot be recalled.
+
+## Advanced one-time delegation
+
+For the older delegated test, open the advanced options under **Mesh → Devices**
+and select **One-time fill via Headless (Beta)**. In the Firefox demo, expand
+**Other connection options** and check **One-time fill via Headless** before
+pairing. Remembering this pairing is disabled.
+
+Use a separate test Headless node and an owner device that owns both the network
+and test vault. Share the vault with a trusted Member using two-way sync. Unlock
+it on both devices. On each, choose **Check access** and select the same node.
+On the owner, select the trusted Member and verify both key suffixes. Pair as
+above using the one-time panel’s QR controls and confirm both codes. The Member
+chooses **Receive one request** and the owner chooses **Authorize one attempt**.
+After Headless acknowledges, the owner may go offline. Authorization lasts two
+minutes. The Member reviews and approves one login from the unlocked vault.
+To cancel early, choose **Revoke on Headless** and wait for acknowledgment.
 
 ## Enable on Beta
 
@@ -59,7 +95,7 @@ Preserve the inline CSP hashes and apply the generated response headers. Verify 
 `/connect/demo.html` and `/connect/keewebx-connect-mesh.user.js` serve the actual files
 at those exact paths. No additional DNS or web service is needed.
 
-Use a separate test Headless built from the same revision. In `companions/headless`
+Only the advanced delegation test needs a separate Headless built from the same revision. In `companions/headless`
 run `bun run build:native`. Use a fresh profile and a new configuration file containing
 `{"dir":"./connect-beta-data","name":"Connect Beta","connectQuery":true}`.
 Start it with `./dist/keewebx-headless start --config /absolute/path/to/connect-beta.json`.

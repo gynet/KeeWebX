@@ -3,7 +3,22 @@
 Pair a restricted Connect client, approve one login from an encrypted KDBX 4 vault and fill a
 test form. The lab runs on four separate loopback HTTPS origins in a disposable Firefox profile.
 All accounts are synthetic. Keep real credentials, browser profiles and Mesh invitations out of
-this lab. The regular Connect installers and Web App startup exclude this experiment.
+this lab. The regular Connect installers and default Web build exclude this experiment.
+
+## Which flow to test
+
+For the [hosted Beta demo](../../scripts/connect-beta), enable **Autofill via Mesh**
+in Connect. This switch is off by default. The network owner pairs the restricted
+browser under **Mesh → Devices → Add Connect browser**. The vault owner separately
+checks that browser in the vault’s **Allow autofill requests** settings. Every fill
+requires fresh approval on an unlocked, authorized device. Direct requests do not
+need Headless. Use only the synthetic demo entry and separate test profiles.
+
+The loopback fixtures below exercise the protocol independently of the App’s settings.
+The default lab uses a separate companion origin. The single-page lab covers both
+direct requests and the optional **One-time fill via Headless (Beta)** flow under
+**Mesh → Devices**. The delegated tests select **Other connection options →
+One-time fill via Headless** and check that **Remember this browser** is unavailable.
 
 ## Run the checks
 
@@ -36,7 +51,7 @@ and signed network and vault state. Each endpoint keeps its own private keys. Ac
 Connect pairing, grants, approval, revocation and filling use real WebRTC data channels
 and signed sessions. An isolated native Headless service handles delegated requests.
 
-## Check the single-page Beta flow
+## Check single-page direct and delegated requests
 
 With the same three environment variables set, run
 `node e2e/connect-mesh/firefox.cjs --single-page`. This opt-in check builds the test
@@ -50,14 +65,22 @@ a simulated camera streams the Owner screenshot to the demo's video scanner.
 The test checks that the camera stops before code comparison. A separate case
 checks the fallback of pasting an Owner invitation.
 
-Both sides compare codes, then the browser waits for its grant automatically.
-With the Owner tab closed, the test checks that a Member can approve or deny a
-request forwarded by native Headless. Another case revokes the grant from the
-Owner during Member review. The test also checks that the demo leaves IndexedDB
-and Web Storage empty and clears filled fields on navigation. The default run
-keeps the separate-origin direct and delegated checks.
+Use `--single-page --direct-only` to isolate the direct case. Both sides compare
+codes and the network owner sends the device list. The fixture enables the optional
+**Remember this browser** setting, checks the saved pairing, reloads the page and
+refreshes the device list. It then approves, denies and approves separate requests.
+Each request needs a new decision. It checks the actual form fields, clears the demo
+and uses **Forget this browser** to verify that the pairing is gone. The [Beta build
+tests](../../scripts/connect-beta/build.test.ts) also check that the saved profile
+contains only the restricted pairing and provider keys, with no login values.
 
-## Try the flow
+Use `--single-page --delegated` to isolate one-time delegation. With the owner tab
+closed, the test checks that a Member can approve or deny a request forwarded by
+native Headless. Another case revokes the grant from the owner during Member review.
+In this one-time mode the demo leaves IndexedDB and Web Storage empty and clears
+filled fields on navigation. The default run keeps the separate-origin checks.
+
+## Try the separate-origin lab
 
 Append `--demo` to the full command on a desktop with a display.
 
@@ -105,7 +128,7 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
   --delegated` with the same environment to isolate this flow. The browser fixtures
   exercise the App approval APIs with a synthetic vault and test controls. The opt-in
   [hosted Beta UI](../../scripts/connect-beta) has separate adapter and settings tests.
-* The userscript requires content-world execution and a user gesture. A short-lived ticket
+* The userscript requires content-world execution and a user gesture. In the separate-origin lab a short-lived ticket
   authenticates the handoff. Only the companion origin stores the private profile. The script
   receives the approved username and password through a private MessagePort.
 

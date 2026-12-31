@@ -225,7 +225,7 @@ async function main() {
             console.log('PASS Firefox: camera denial and cancellation restore pairing');
             await click('scan-qr');
         }
-        async function enroll({ delegated = false, mode = 'paste' } = {}) {
+        async function enroll({ delegated = false, mode = 'paste', remember = false } = {}) {
             await switchTo(app);
             await expectStatus('output', 'Vault unlocked');
             assert.equal(await (await find('#site')).getText(), login);
@@ -245,6 +245,13 @@ async function main() {
                 await expectDemoReady();
                 initialStorage = await storage();
                 assert.deepEqual(initialStorage, { databases: [], local: 0, session: 0 });
+                assert(!(await (await find('#remember')).isSelected()));
+                if (remember) await click('remember');
+                if (delegated) {
+                    await (await find('#other-mode summary')).click();
+                    await click('headless');
+                    assert(!(await (await find('#remember')).isEnabled()));
+                }
             }
             assert.equal(await (await find('#site')).getText(), demo || login);
             if (mode === 'browser QR') await scanBrowserQr(clientTab);
@@ -273,6 +280,10 @@ async function main() {
             await switchTo(clientTab);
             await click('matches');
             if (demo) {
+                if (!delegated) {
+                    await expectStatus('output', 'Ready for autofill');
+                    return clientTab;
+                }
                 await expectStatus('output', 'Paired. On the Member choose Receive one request, then authorize on the owner.');
                 assert.equal(await (await find('textarea')).getAttribute('value'), '');
                 await switchTo(app);
@@ -437,7 +448,7 @@ async function main() {
             const after = await counts();
             assert.equal(after.query, before.query + 1);
             assert.equal(after.forward, before.forward + 1);
-            const empty = "return [...document.querySelectorAll('input')].every(input => !input.value)";
+            const empty = "return [...document.querySelectorAll('form input')].every(input => !input.value)";
             await switchTo(target);
             assert(await driver.executeScript(empty));
             if (choice === 'revoke') {
@@ -458,7 +469,7 @@ async function main() {
             } else await expectStatus('button', choice === 'allow' ? 'Filled · Review before signing in' : 'Not filled · Try again');
             if (choice === 'allow') {
                 assert(await driver.executeScript(`return document.querySelector('[type=password]').value==='demo-only-123'
-                    && document.querySelector('input').value==='demo@example.test' && typeof window.GM==='undefined'`));
+                    && document.querySelector('form input').value==='demo@example.test' && typeof window.GM==='undefined'`));
                 if (demo) {
                     // Observe the real navigation after the demo's own pagehide listener.
                     // Only a pass/fail marker crosses to the next same-origin document.
@@ -495,6 +506,76 @@ async function main() {
             await switchTo(form);
             console.log('PASS Firefox + Violentmonkey → Headless → Member:', choice, mode, offline ? '(owner offline)' : '');
         }
+        async function direct() {
+            app = await newTab(provider + '/direct');
+            const join = await enroll({ remember: true });
+            const empty = "return [...document.querySelectorAll('form input')].every(input => !input.value)";
+            const checkPairing = async () => {
+                await expectStatus('#reset', 'Forget this browser');
+                assert.deepEqual(await storage(), { databases: [['keewebx.connect.demo.v1', 1]], local: 0, session: 0 });
+                // Return a boolean only. Never transfer keys or records to WebDriver.
+                assert(await driver.executeAsyncScript(`
+                    const done = arguments[0];
+                    const open = indexedDB.open('keewebx.connect.demo.v1');
+                    open.onsuccess = () => {
+                        const db = open.result;
+                        const read = db.transaction('pairing').objectStore('pairing').get('browser');
+                        read.onsuccess = () => {
+                            db.close();
+                            const { profile, providers } = read.result;
+                            done(Object.keys(read.result).sort().join() === 'profile,providers' &&
+                                Object.keys(profile).sort().join() === 'keys,link' &&
+                                profile.keys.privateKey instanceof CryptoKey && !profile.keys.privateKey.extractable &&
+                                providers.length === 1 && providers[0] === profile.link.ownerKey &&
+                                !/demo-only-123|demo@example|provider-only-demo-field/.test(JSON.stringify(read.result)));
+                        };
+                    };
+                `));
+            };
+            await checkPairing();
+            await driver.navigate().refresh();
+            await expectStatus('output', 'Ready for autofill');
+            await checkPairing();
+            await switchTo(app);
+            await expectStatus('output', 'Listening');
+            await click('directory');
+            await switchTo(join);
+            await click('refresh-providers');
+            await expectStatus('output', 'Ready for autofill');
+            await driver.executeScript("document.querySelector('#fill').click()");
+            await expectStatus('output', 'Ready for autofill');
+            for (const choice of ['allow', 'deny', 'allow']) {
+                assert(await driver.executeScript(empty));
+                await click('fill');
+                await expectStatus('output', 'Waiting for approval');
+                await switchTo(app);
+                await driver.wait(until.elementIsVisible(await find('#allow')), 24000);
+                assert.equal(await (await find('strong')).getText(), login);
+                assert.equal(await (await find('span')).getText(), 'demo@example.test');
+                await click(choice);
+                await switchTo(join);
+                if (choice === 'allow') {
+                    await expectStatus('output', 'Filled. Review the test login.');
+                    assert(await driver.executeScript(`return document.querySelector('#password').value==='demo-only-123'
+                        && document.querySelector('#username').value==='demo@example.test' && typeof window.GM==='undefined'`));
+                    await click('clear');
+                    await expectStatus('output', 'Ready for autofill');
+                } else await expectStatus('output', 'Not filled. Check the selected device and try again.');
+                assert(await driver.executeScript(empty));
+                await checkPairing();
+            }
+            const forget = await find('#reset');
+            await forget.click();
+            await driver.wait(until.stalenessOf(forget), 8000);
+            await expectDemoReady();
+            assert.deepEqual(await storage(), initialStorage);
+            await driver.close();
+            await switchTo(app);
+            await driver.close();
+            await switchTo(form);
+            console.log('PASS Firefox + Violentmonkey: direct owner, remember, reload, directory refresh, allow/deny/allow, clear and forget');
+        }
+        if (demo && !process.argv.includes('--delegated')) await direct();
         if (!process.argv.includes('--direct-only')) {
             if (demo) await delegated('deny', 'Owner QR');
             for (const choice of ['allow', 'deny', 'revoke']) {

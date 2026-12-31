@@ -36,27 +36,36 @@ export function page(policy: string, script: string, styles: string, icon: strin
             </div>
         </div>
         <section id="pair" hidden>
+            <p>On the network owner’s device, open <strong>Mesh → Devices → Add Connect browser</strong>. Either device can scan.</p>
+            <small>Missing this option? In KeeWebX Connect settings, enable <strong>Autofill via Mesh</strong>.</small>
             <div class="actions">
                 <button type="button" id="show-qr">Show QR code</button>
                 <button type="button" id="scan-qr" class="secondary">Scan owner QR</button>
             </div>
+            <label class="option"><input type="checkbox" autocomplete="off" id="remember"> Remember this browser</label>
+            <small id="storage-hint">Optional. Save the pairing on this device. Each fill still needs approval.</small>
             <details id="manual">
                 <summary>Enter invitation instead</summary>
-                <p>On the owner device, choose <strong>Show QR code</strong> in Connect and open <strong>Invitation</strong>. Paste the text below.</p>
+                <p>On the owner device, choose <strong>Show QR code</strong> and open <strong>Invitation</strong>. Paste the text below.</p>
                 <label for="invitation">Private invitation</label>
                 <textarea id="invitation" rows="2" maxlength="512" spellcheck="false" autocomplete="off"
                     autocapitalize="off" placeholder="Paste invitation"></textarea>
                 <button type="button" id="join">Pair browser</button>
             </details>
+            <details id="other-mode">
+                <summary>Other connection options</summary>
+                <label class="option"><input type="checkbox" autocomplete="off" id="headless"> One-time fill via Headless</label>
+                <small>Use only with the one-time flow in KeeWebX Connect. This pairing lasts for one request.</small>
+            </details>
         </section>
         <section id="scan" hidden>
             <h2>Scan with KeeWebX</h2>
-            <p>On the owner device, open Connect and choose <strong>Scan browser QR</strong>. Keep this code private. It expires in two minutes.</p>
+            <p>On the owner device, choose <strong>Scan browser QR</strong>. Keep this code private. It expires in two minutes.</p>
             <img id="browser-qr" alt="Temporary Connect pairing code" draggable="false" hidden>
         </section>
         <section id="camera" hidden>
             <h2>Scan the owner’s QR code</h2>
-            <p>On the owner device, choose <strong>Show QR code</strong> in Connect.</p>
+            <p>On the owner device, choose <strong>Show QR code</strong>.</p>
             <video id="preview" muted playsinline disablepictureinpicture disableremoteplayback></video>
             <button type="button" id="cancel-scan" class="secondary">Cancel</button>
         </section>
@@ -69,6 +78,16 @@ export function page(policy: string, script: string, styles: string, icon: strin
                 <button type="button" id="reject" class="secondary">Cancel</button>
             </div>
         </section>
+        <section id="direct" hidden>
+            <h2>Paired devices</h2>
+            <p id="device-hint"></p>
+            <p>The vault owner must allow autofill for this browser in <strong>Mesh → Vaults</strong>.</p>
+            <label for="provider" id="provider-label" hidden>Request from</label>
+            <select id="provider" hidden></select>
+            <button type="button" class="secondary" id="refresh-providers">Refresh devices</button>
+            <small>To refresh, start here, then select <strong>Send device list</strong> on the network owner’s device.</small>
+            <p id="storage-status" hidden></p>
+        </section>
         <section id="login" hidden>
             <h2>Request one fill</h2>
             <p>Leave both fields empty. Choose <strong>Fill test login</strong>, then review the request in KeeWebX. This form does not submit.</p>
@@ -79,6 +98,8 @@ export function page(policy: string, script: string, styles: string, icon: strin
                 <input id="password" type="password" autocomplete="off">
             </form>
             <button type="button" id="fill" disabled>Fill test login</button>
+            <button type="button" id="clear" class="secondary" hidden>Clear fields</button>
+            <small id="clear-hint" hidden>Filled fields clear automatically after 30 seconds.</small>
         </section>
     </main>
     <script>${script}</script>

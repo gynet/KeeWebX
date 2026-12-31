@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { betaDemo, betaOrigin, betaVersion, buildInstaller } from '../../extensions/connect/client/userscript/mesh/build';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
+import { generateIdentity, identity, nonce } from '../../shared/crypto/src';
+import { pairingRecord } from './pairing-store';
 import { buildBeta } from './build';
 import { betaDemo as appDemo } from '../../extensions/connect/app/mesh/beta';
 
@@ -131,6 +133,15 @@ test('the invitation, comparison and reset controls are independent of the test 
     expect(pair).toContain('id="join"');
     expect(pair).toContain('id="show-qr"');
     expect(pair).toContain('id="scan-qr"');
+    expect(pair).toContain('<input type="checkbox" autocomplete="off" id="remember"> Remember this browser');
+    expect(pair).toContain('<input type="checkbox" autocomplete="off" id="headless"> One-time fill via Headless');
+    expect(body).toContain('<section id="direct" hidden>');
+    expect(body).toContain('<select id="provider" hidden>');
+    expect(body).toContain('id="refresh-providers">Refresh devices</button>');
+    expect(body).toContain('Mesh → Devices → Add Connect browser');
+    expect(body).toContain('Send device list');
+    expect(body).toContain('Mesh → Vaults');
+    expect(body).toContain('id="clear" class="secondary" hidden>Clear fields</button>');
     expect(body).toContain('<section id="camera" hidden>');
     expect(body).toContain('id="cancel-scan"');
     expect(pair).toContain('<details id="manual">');
@@ -148,10 +159,32 @@ test('exactly two empty fields are hidden until pairing and the fill button cann
     const body = html.split('<script>')[0];
     const login = body.match(/<section id="login" hidden>([\s\S]*?)<\/section>/)?.[1] ?? '';
     expect(body.match(/<form /g)).toHaveLength(1);
-    expect(body.match(/<input /g)).toHaveLength(2);
+    expect(login.match(/<input /g)).toHaveLength(2);
     const form = login.match(/<form method="post" action="\/connect\/demo.html" autocomplete="off">([\s\S]*?)<\/form>/)?.[1];
     expect(form).toContain('id="username" type="text" autocomplete="off"');
     expect(form).toContain('id="password" type="password" autocomplete="off"');
     expect(form).not.toMatch(/<button|value=|formtarget=|formaction=|name=|type="submit"/i);
     expect(login).toContain('<button type="button" id="fill" disabled>Fill test login</button>');
+});
+
+test('remembering a direct pairing projects only the exact-site profile and pinned keys', async () => {
+    const keys = await generateIdentity();
+    const ownerKey = (await identity(await generateIdentity())).publicKey;
+    const clientKey = (await identity(keys)).publicKey;
+    const link = { ownerKey, clientKey, networkId: nonce(), admission: nonce(), secret: nonce(), origin: betaOrigin };
+    const providers = [ownerKey];
+    const profile = { link: { ...link, password: 'fixture-only' }, keys, grant: 'one-time' };
+    const pairing = { profile, providers, username: 'synthetic', password: 'fixture-only' };
+    const saved = pairingRecord(pairing);
+    expect(saved).toEqual({ profile: { keys, link }, providers });
+    expect(saved.profile.keys.privateKey.extractable).toBe(false);
+    expect(saved.providers).not.toBe(providers);
+    expect(() => pairingRecord({ profile, providers: [clientKey] })).toThrow();
+    expect(() => pairingRecord({ profile, providers: [ownerKey, ownerKey] })).toThrow();
+    expect(() => pairingRecord({ profile, providers: ['unknown'] })).toThrow();
+    expect(() => pairingRecord({ profile: { keys, link: { ...link, origin: betaOrigin + '/' } }, providers })).toThrow();
+    const exportable = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    expect(() => pairingRecord({ profile: { keys: exportable, link }, providers })).toThrow();
+    const unsupported = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-384' }, false, ['sign', 'verify']);
+    expect(() => pairingRecord({ profile: { keys: unsupported, link }, providers })).toThrow();
 });
