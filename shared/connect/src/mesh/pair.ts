@@ -205,11 +205,28 @@ export async function pairConnect(input: PairInput): Promise<ConnectLink> {
     }
 }
 
-/** Separate the fill channel from pairing, roster and ordinary device routes. */
-export async function connectRoute(link: ConnectLink, network: Network): Promise<Route> {
+export function checkedLink(link: ConnectLink): ConnectLink {
     const { networkId, ownerKey, clientKey, admission, secret, origin } = link;
     check(isDigest(networkId) && validKey(ownerKey) && validKey(clientKey) && ownerKey !== clientKey &&
         isDigest(admission) && isDigest(secret) && isMeshFillOrigin(origin), 'invalid Connect link');
+    return Object.freeze({ networkId, ownerKey, clientKey, admission, secret, origin });
+}
+
+/** Deliver only this scoped link to an authorized provider. The original
+ * owner stays pinned. No other member gets the owner's pairing secret. */
+export async function providerLink(link: ConnectLink, providerKey: string): Promise<ConnectLink> {
+    const source = checkedLink(link);
+    const { networkId, ownerKey, clientKey, admission, secret, origin } = source;
+    check(validKey(providerKey) && providerKey !== clientKey, 'invalid provider');
+    if (providerKey === ownerKey) return source;
+    const scoped = await hash(encode('kwx/connect-provider/1', secret, networkId, ownerKey, clientKey,
+        admission, origin, providerKey).buffer);
+    return Object.freeze({ ...source, secret: scoped });
+}
+
+/** Separate the fill channel from pairing, roster and ordinary device routes. */
+export async function connectRoute(link: ConnectLink, network: Network): Promise<Route> {
+    const { networkId, ownerKey, clientKey, admission, secret, origin } = checkedLink(link);
     const seed = await hash(encode('kwx/connect-route/1', secret, networkId, ownerKey, clientKey, admission, origin).buffer);
     return route(seed, network, 'pair');
 }

@@ -1,6 +1,8 @@
 import { check } from '@keewebx/crypto';
 import { isMeshFillOrigin, readBody, readHeader, values, type MeshFillValues } from './protocol';
 import { FillSession, type MeshFillEndpoint } from './session';
+import { checkedLink, connectRoute, type ConnectLink } from './pair';
+import type { ClientNetwork } from './profile';
 
 export { isMeshFillOrigin, type MeshFillValues } from './protocol';
 export type { MeshFillEndpoint } from './session';
@@ -92,10 +94,33 @@ export async function serveMeshFill(options: MeshFillProvider): Promise<Outcome>
     return new Provider(options).run();
 }
 
-export { pairConnect, connectRoute, isConnectBrowserRequest, type ConnectLink } from './pair';
+export interface DirectFillProvider extends ClientNetwork,
+    Pick<MeshFillProvider, 'identity' | 'current' | 'allowOrigin' | 'approve' | 'timeoutMs'> {
+    /** Original pair for the owner or a locally authorized providerLink for a Member. */
+    readonly link: ConnectLink;
+    readonly signal: AbortSignal;
+}
+
+/** Serve a single request. The vault adapter owns authorization, revocation
+ * and lifetime. A second request requires a fresh session and approval. */
+export async function serveDirectFill(host: DirectFillProvider) {
+    const { identity, network, signal, transport, timeoutMs } = host;
+    signal.throwIfAborted();
+    const { publicKey } = identity;
+    const link = checkedLink(host.link);
+    const route = await connectRoute(link, network);
+    return serveMeshFill({ identity, signal, transport, route, timeoutMs, peerKey: link.clientKey,
+        current: () => identity.publicKey === publicKey && host.current() === true,
+        allowOrigin: origin => origin === link.origin && host.allowOrigin(origin) === true,
+        approve: (request, active) => host.approve(request, active)
+    });
+}
+
+export { connectRoute, type ConnectLink };
+export { pairConnect, providerLink, isConnectBrowserRequest } from './pair';
 export type { Network, PairTransport } from '@keewebx/p2p/transport';
 
 export { issueFillGrant, verifyFillGrant, maxDelegationMs, type FillGrant, type MemberTarget } from './delegation';
-export { sendControl, controlRoute, approvalRoute } from './query-channel';
+export { sendControl, controlRoute, approvalRoute, sendDirectDirectory } from './query-channel';
 export { serveMemberFill } from './member';
 export { deliverGrant, receiveMemberGrant } from './grant-delivery';

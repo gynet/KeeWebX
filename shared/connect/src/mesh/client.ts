@@ -1,6 +1,7 @@
 import { check, nonce } from '@keewebx/crypto';
 import { isMeshFillOrigin, readBody, readHeader, values, type MeshFillValues } from './protocol';
 import { FillSession, type MeshFillEndpoint } from './session';
+import { openConnectClient, type ClientNetwork, type ConnectProfile } from './profile';
 
 export { isMeshFillOrigin, type MeshFillValues } from './protocol';
 export type { MeshFillEndpoint } from './session';
@@ -55,7 +56,19 @@ export async function requestMeshFill(options: MeshFillClient): Promise<MeshFill
     return new Client(options).run();
 }
 
-export { joinConnect, openConnectClient, type ConnectProfile, type ClientNetwork } from './profile';
+/** One fresh request to the paired owner or an explicitly selected key
+ * from its authenticated directory. Never try a second host on denial. */
+export async function requestDirectFill(network: ClientNetwork, profile: ConnectProfile, origin: string,
+    signal: AbortSignal, providerKey?: string) {
+    const endpoint = await openConnectClient(network, profile, origin, signal, providerKey);
+    const response = await requestMeshFill(endpoint);
+    signal.throwIfAborted();
+    return response;
+}
+
+export { openConnectClient, type ConnectProfile, type ClientNetwork };
+export { joinConnect } from './profile';
+export { receiveDirectDirectory } from './query-channel';
 export { isConnectOwnerInvitation } from './pair';
 export { requestMemberFill } from './request-member';
 export type { FillGrant } from './delegation';

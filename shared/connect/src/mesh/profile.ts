@@ -1,6 +1,6 @@
 import { check, generateIdentity, identity } from '@keewebx/crypto';
 import type { PairTransport, Network } from '@keewebx/p2p/transport';
-import { connectRoute, pairConnect, type ConnectLink } from './pair';
+import { connectRoute, pairConnect, providerLink, type ConnectLink } from './pair';
 import type { MeshFillClient } from './client';
 
 export interface ConnectProfile {
@@ -37,13 +37,13 @@ export async function joinConnect(options: ClientNetwork & {
 
 /** Restore a private companion record, never a key or endpoint supplied by the form page. */
 export async function openConnectClient({ network, transport }: ClientNetwork, profile: ConnectProfile,
-    origin: string, signal: AbortSignal): Promise<MeshFillClient> {
+    origin: string, signal: AbortSignal, providerKey = profile.link.ownerKey): Promise<MeshFillClient> {
     signal.throwIfAborted();
-    const link = Object.freeze({ ...profile.link });
+    const link = await providerLink(profile.link, providerKey);
     check(link.origin === origin, 'site not paired');
     const me = await identity(profile.keys);
     check(me.publicKey === link.clientKey, 'wrong client');
     const route = await connectRoute(link, network);
     signal.throwIfAborted();
-    return { identity: me, peerKey: link.ownerKey, origin, signal, transport, route, current: () => !signal.aborted };
+    return { identity: me, peerKey: providerKey, origin, signal, transport, route, current: () => !signal.aborted };
 }

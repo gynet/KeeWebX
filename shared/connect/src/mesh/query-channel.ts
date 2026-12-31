@@ -1,11 +1,14 @@
-import { check, encode, hash, isDigest, nonce } from '@keewebx/crypto';
+import { check, encode, hash, identity, isDigest, nonce, type Identity } from '@keewebx/crypto';
 import { route } from '@keewebx/p2p/pairing';
 import type { Network } from '@keewebx/p2p/transport';
 import { FillSession, type MeshFillEndpoint } from './session';
 import { exact, queryKey, type FillGrant } from './delegation';
 import type { LiveRequest, LiveReply } from './live-box';
+import { checkedLink, type ConnectLink } from './pair';
+import type { ClientNetwork, ConnectProfile } from './profile';
 
 const purposes = {
+    directory: 'kwx/connect-directory/1',
     offer: 'kwx/connect-offer/1',
     control: 'kwx/connect-control/1',
     query: 'kwx/connect-query/1',
@@ -58,7 +61,8 @@ class Request<T> extends FillSession<T> {
     private checked = false;
 
     constructor(endpoint: MeshFillEndpoint, private readonly operation: Purpose,
-        private readonly payload: Command | LiveRequest | FillGrant, private readonly read: (body?: ArrayBuffer) => T) {
+        private readonly payload: Command | LiveRequest | FillGrant | readonly string[],
+        private readonly read: (body?: ArrayBuffer) => T) {
         super(endpoint, 'client', purposes[operation]);
     }
 
@@ -171,4 +175,53 @@ export function receiveOffer(endpoint: MeshFillEndpoint, verify: (input: FillGra
         await verify(unpack(bytes));
         return undefined;
     }).run();
+}
+
+// The private directory advertises only provider keys. It confers no vault
+// access. Both hosts must still enforce their local grants on each request.
+function providerKeys(input: unknown, clientKey: string): string[] {
+    check(Array.isArray(input) && input.length <= 64, 'invalid directory');
+    const keys = [...input];
+    check(keys.every(key => queryKey(key) && key !== clientKey) &&
+        new Set(keys).size === keys.length, 'invalid provider keys');
+    return keys;
+}
+
+async function directoryEndpoint(channel: ClientNetwork, local: Identity, link: ConnectLink,
+    sender: boolean, signal: AbortSignal): Promise<MeshFillEndpoint> {
+    signal.throwIfAborted();
+    const { networkId, admission, ownerKey, clientKey, origin, secret } = link;
+    const localKey = sender ? ownerKey : clientKey;
+    check(local.publicKey === localKey, 'wrong directory identity');
+    const seed = await hash(encode(purposes.directory, secret, networkId, ownerKey, clientKey, admission, origin).buffer);
+    const address = await route(seed, channel.network, 'pair');
+    return { transport: channel.transport, identity: local, peerKey: sender ? clientKey : ownerKey,
+        route: address, signal, current: () => !signal.aborted && local.publicKey === localKey };
+}
+
+/** Publish a snapshot via the original owner-client pairing only. */
+export async function sendDirectDirectory(channel: ClientNetwork, owner: Identity, link: ConnectLink,
+    providers: readonly string[], signal: AbortSignal) {
+    const paired = checkedLink(link);
+    const keys = providerKeys(providers, paired.clientKey);
+    const endpoint = await directoryEndpoint(channel, owner, paired, true, signal);
+    await new Request(endpoint, 'directory', keys, bytes => {
+        check(!bytes, 'unexpected directory response');
+    }).run();
+}
+
+/** Replace the previously pinned list only after a complete authenticated exchange. */
+export async function receiveDirectDirectory(channel: ClientNetwork, profile: ConnectProfile,
+    signal: AbortSignal): Promise<string[]> {
+    signal.throwIfAborted();
+    const link = checkedLink(profile.link);
+    const endpoint = await directoryEndpoint(channel, await identity(profile.keys), link, false, signal);
+    let keys: string[] | undefined;
+    await new Response(endpoint, 'directory', async (_signal, _check, bytes) => {
+        keys = providerKeys(unpack(bytes), link.clientKey);
+        return undefined;
+    }).run();
+    signal.throwIfAborted();
+    check(keys && endpoint.current(), 'directory interrupted');
+    return keys;
 }
