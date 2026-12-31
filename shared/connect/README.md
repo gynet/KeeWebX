@@ -98,7 +98,7 @@ const discovery = new ConnectDiscovery({
     onChange: snapshot => renderTrustedChoices(snapshot)
 });
 await discovery.refresh();
-// A user action may select an original row as soon as it arrives.
+// Show partial replies as read-only until the scan settles.
 // Call discovery.close() on dismissal. Abort the signal on navigation.
 ```
 
@@ -121,12 +121,41 @@ await discovery.refresh();
   audience, query ID, entry UUID and encrypted snapshot digest. It never reads password
   fields for grouping. Raw database IDs and the snapshot digest stay on the provider.
 - Only identical vault, entry and version references with consistent titles and usernames
-  share a group. Missing snapshot evidence produces unrelated random references. Independent
-  saves can therefore appear separately even when an entry is unchanged. Each source keeps
-  its own vault name. Ordering is deterministic within the scan and implies no preference.
-- Use `discovery.requestFill(account.sources[i])` after the user chooses a live source.
-  The SDK keeps its token private and rejects copied or withdrawn rows. Probing never sends
-  a selection. Other sessions close on selection and a denial never reroutes.
+  share a group. Missing snapshot evidence produces a random version reference. Independent
+  saves can appear separately even when the entry is unchanged. Each source keeps its own
+  vault name. Ordering is deterministic within the scan and implies no preference.
+
+### Version review
+
+Render only `snapshot.accounts` as choices. Raw device replies in `snapshot.sources`
+may include obsolete matches. Use the account's `status` to decide how to present it.
+
+| Status | Picker behavior |
+| --- | --- |
+| `checking` | Show progress. Selection is blocked while a later result could supersede this row. |
+| `current` | The active results agree or there is a verified successor. Let the user choose a source. |
+| `conflict` | Show “These copies changed independently. Choose the version to use.” A concurrent removal can leave only one visible branch. |
+| `unknown` | Show “The latest version could not be verified. Check the device and choose a version.” Leave the choice unselected. |
+
+Call `discovery.requestFill(row)` for a current account. For a conflict or unknown ordering,
+pass `discovery.requestFill(row, reviewedAccount)` only after the user selects that version.
+Both objects must come from the live view. A changed view invalidates prior reviews.
+The SDK rejects superseded and copied rows. Selection still requires the original provider's
+approval. Other sessions close on selection and a denial never reroutes.
+
+Discovery opts into version evidence with `versioned: true` on its signed query. Plain
+single-provider queries keep their original shape. A provider that rejects the extension
+stays unavailable. There is no automatic retry with weaker checks. The App sends opaque
+markers for up to 32 authorized vaults and up to 32 ancestors per vault, scoped to this
+query. A missing or partial graph cannot establish a fork by omission. Verified parent
+edges determine precedence. Wall clocks, arrival order and device preference do not.
+
+Each witness covers the whole site search for its vault, even when empty. A proven
+descendant supersedes the previous search after a deletion, recycle-bin move, expiry or
+URL change. This avoids sending deleted IDs or matching records from other sites. The
+picker keeps opaque evidence of withdrawn versions until this round ends. A refresh starts
+with fresh identifiers. Offline devices can hold unseen edits, so missing responders
+require review. Lookup never changes a KDBX or performs a merge.
 
 ## Mesh prototype
 

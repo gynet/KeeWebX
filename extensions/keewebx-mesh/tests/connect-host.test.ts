@@ -824,10 +824,20 @@ test('owner and signed copy share opaque lookup references only for the same que
         await receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
         const member = await b.direct();
         const untracked = await member.lookup(admission, signal);
-        expect(await untracked.references(b.file, query, entryId)).toBeUndefined();
+        const unproven = (await untracked.references(b.file, query, entryId))!;
+        expect(unproven.entryRef).toBe(refs.entryRef);
+        expect(unproven.versionRef).not.toBe(refs.versionRef);
+        expect(await untracked.version(b.file, query)).toEqual({
+            vaultRef: refs.vaultRef, head: null, ancestors: [], complete: false, superseded: false
+        });
         rememberLocalSave(b.model, b.file, bytes);
         const copy = await member.lookup(admission, signal);
         expect(await copy.references(b.file, query, entryId)).toEqual(refs);
+        const saved = await copy.version(b.file, query);
+        expect(saved.vaultRef).toBe(refs.vaultRef);
+        expect(isDigest(saved.head)).toBe(true);
+        expect(saved.head).not.toBe(await hash(bytes));
+        expect((await copy.version(b.file, nonce())).head).not.toBe(saved.head);
 
         // A save can replace the baseline without changing the open database or edit counter.
         b.file.db.getDefaultGroup().entries[0].fields.set('Password', ProtectedValue.fromString('synthetic'));
@@ -837,6 +847,7 @@ test('owner and signed copy share opaque lookup references only for the same que
         await expect(copy.verify()).rejects.toThrow();
         expect(copy.current()).toBe(false);
         await expect(copy.references(b.file, query, entryId)).rejects.toThrow();
+        await expect(copy.version(b.file, query)).rejects.toThrow();
         const newer = await member.lookup(admission, signal);
         expect((await newer.references(b.file, query, entryId))!.versionRef).not.toBe(refs.versionRef);
 

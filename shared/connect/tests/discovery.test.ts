@@ -124,7 +124,11 @@ test('a refreshed scan rejects both stale rows and copies of fresh ones', async 
         await expect(d.requestFill(old)).rejects.toThrow();
         await expect(d.requestFill({ ...row })).rejects.toThrow();
         expect(state.prompts).toBe(0);
-        expect(await d.requestFill(row)).toBe('denied');
+        const [account] = d.snapshot.accounts;
+        expect(account.status).toBe('unknown');
+        await expect(d.requestFill(row)).rejects.toThrow('review');
+        await expect(d.requestFill(row, { ...account })).rejects.toThrow('review');
+        expect(await d.requestFill(row, account)).toBe('denied');
         await expect(d.requestFill(row)).rejects.toThrow();
         expect(state.prompts).toBe(1);
         expect(state.deliveries).toBe(0);
@@ -151,7 +155,7 @@ test('a delayed response cannot repopulate a newer generation', async () => {
     } finally { late.resolve(); d.close(); }
 });
 
-test('fast results can be selected while another peer and the owner directory are pending', async () => {
+test('partial matches cannot race an outstanding peer or directory update', async () => {
     const { options, serve, owner, id, state, endpoints } = await fixture();
     const first = Promise.withResolvers<DiscoverySnapshot>();
     const d = new ConnectDiscovery({ ...options, providers: [owner.publicKey, id], onChange(view) {
@@ -164,11 +168,16 @@ test('fast results can be selected while another peer and the owner directory ar
         expect(view.checking).toBe(true);
         expect(state.prompts).toBe(0);
         const [row] = view.sources.flatMap(s => s.matches);
-        const pending = d.requestFill(row);
+        const [partial] = view.accounts;
+        expect(partial.status).toBe('checking');
+        await expect(d.requestFill(row, partial)).rejects.toThrow('busy');
+        await scan;
+        await expect(d.requestFill(row, partial)).rejects.toThrow('review');
+        expect(state.prompts).toBe(0);
+        const pending = d.requestFill(row, d.snapshot.accounts[0]);
         await expect(d.requestFill(row)).rejects.toThrow();
         await expect(d.refresh()).rejects.toThrow();
         expect(await pending).toBe('denied');
-        await scan;
         expect(state.prompts).toBe(1);
         expect(d.snapshot.sources).toHaveLength(0);
         expect(endpoints.every(p => p.closed)).toBe(true);

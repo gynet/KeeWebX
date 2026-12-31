@@ -1,11 +1,12 @@
 import { nonce } from '@keewebx/crypto';
-import { aggregateMatches, type AccountMatch } from './aggregation';
+import { aggregateMatches } from './aggregation';
+import { VersionIndex, type AccountMatch } from './versions';
 import { withLookupClient, type LookupClientOptions, type EntryMatch } from './lookup-client';
 import { checkedLink } from './pair';
 import { providerKeys, receiveDirectDirectory } from './query-channel';
 import { QueryError, requireQuery } from './query-contract';
 
-export type { AccountMatch } from './aggregation';
+export type { AccountMatch, VersionStatus } from './versions';
 
 type Provider = EntryMatch['provider'];
 type Outcome = 'filled' | 'denied';
@@ -77,6 +78,8 @@ const emptyMatches: readonly EntryMatch[] = Object.freeze([]);
 
 class Round {
     readonly queryId = nonce();
+    readonly versions = new VersionIndex();
+    view?: DiscoverySnapshot;
     readonly directory = new AbortController();
     readonly sources = new Map<string, Source>();
     readonly lifetimeLeft: () => number;
@@ -143,8 +146,12 @@ export class ConnectDiscovery {
     get snapshot(): DiscoverySnapshot {
         const round = this.#round;
         if (!round || !this.active(round) || round.selected) return empty;
+        if (round.view) return round.view;
         const sources = Object.freeze(Array.from(round.sources.values(), s => s.view()));
-        return Object.freeze({ checking: round.checking, sources, accounts: aggregateMatches(sources) });
+        const checking = round.checking;
+        const accounts = round.versions.resolve(aggregateMatches(sources), [...round.sources.keys()], checking);
+        round.view = Object.freeze({ checking, sources, accounts });
+        return round.view;
     }
 
     private current() {
@@ -232,6 +239,7 @@ export class ConnectDiscovery {
 
     private endScan(round: Round) {
         if (!this.active(round) || round.selected) return;
+        round.view = undefined;
         for (const source of round.sources.values()) {
             if (source.status === 'pending') source.retire('timeout');
         }
@@ -241,6 +249,7 @@ export class ConnectDiscovery {
 
     private advance(round: Round) {
         if (!this.active(round) || round.selected) return;
+        round.view = undefined;
         if (!round.scanLeft() && round.checking) return this.endScan(round);
         const pending = [...round.sources.values()].filter(s => s.status === 'pending');
         const waiting = pending.filter(s => !s.job);
@@ -269,8 +278,9 @@ export class ConnectDiscovery {
             ...host, provider: s.provider, current, signal: s.stop.signal, timeoutMs: this.lifetime
         }, async (client, signal) => {
             // The SDK invokes this only after the pinned provider signs its lookup capability.
-            const matches = await client.query(host.origin, round.queryId);
+            const { matches, versions } = await client.queryVersions(host.origin, round.queryId);
             requireQuery(current() && !signal.aborted, 'stale');
+            round.versions.record(s.provider.id, versions, matches);
             clearTimeout(s.timer);
             s.status = 'ready';
             s.matches = matches;
@@ -290,12 +300,16 @@ export class ConnectDiscovery {
         });
     }
 
-    /** Only an original, live row can consume the existing session. Never fall back on failure. */
-    async requestFill(row: EntryMatch): Promise<Outcome> {
+    /** An ambiguous version requires the exact account reviewed in the current picker view. */
+    async requestFill(row: EntryMatch, reviewed?: AccountMatch): Promise<Outcome> {
         const round = this.#round;
         requireQuery(round && this.active(round) && !round.selected, 'stale');
         const source = [...round.sources.values()].find(s => s.matches.includes(row));
         requireQuery(source?.select, 'stale');
+        requireQuery(!round.checking, 'busy');
+        const account = this.snapshot.accounts.find(a => a.sources.includes(row));
+        requireQuery(account, 'stale');
+        requireQuery(reviewed ? reviewed === account : account.status === 'current', 'review');
         round.selected = source;
         round.finishScan();
         for (const s of round.sources.values()) if (s !== source) s.retire('unavailable');

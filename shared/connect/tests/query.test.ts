@@ -80,6 +80,28 @@ test('advertising a version or being paired grants no metadata access on either 
     expect(calls.find).toBe(0);
 });
 
+for (const stage of ['selection', 'approval']) {
+    test('a signed successor arriving during ' + stage + ' prevents reading the old password', async () => {
+        const { client, host, candidates, calls } = fixture();
+        const versions = candidates.map(({ metadata }) => ({
+            vaultRef: metadata.vaultRef, head: nonce(), ancestors: [], complete: true, superseded: false
+        }));
+        let checks = 0;
+        host.versions = async () => {
+            if (++checks === (stage === 'selection' ? 2 : 3)) versions[0].superseded = true;
+            return versions;
+        };
+        await client.query(origin);
+        expect(checks).toBe(0);
+        const { matches, versions: initial } = await client.queryVersions(origin, nonce());
+        expect(initial).toEqual(versions);
+        await expect(client.requestFill(matches[0])).rejects.toThrow('stale');
+        expect(calls.approve.length).toBe(stage === 'selection' ? 0 : 1);
+        expect(calls.read).toBe(0);
+        expect(calls.delivered).toEqual([]);
+    });
+}
+
 test('a different origin is rejected before the provider searches', async () => {
     const { client, server, calls } = fixture();
     await expect(client.query(other)).rejects.toThrow('forbidden');

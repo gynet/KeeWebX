@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { Kdbx, ProtectedValue } from '../../core/db';
 import { serveKdbxLookup } from '../../extensions/connect/app/mesh/kdbx-lookup';
-import { lookupReferences } from '../../extensions/keewebx-mesh/lookup-references';
+import { lookupReferences, lookupVersion } from '../../extensions/keewebx-mesh/lookup-references';
 import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
 import { providerLink } from '../../shared/connect/src/mesh/pair';
 import { wire } from '../../shared/connect/tests/pair-wire';
@@ -56,6 +56,9 @@ test('signed discovery groups replicas, keeps identical labels separate and fill
                 const live = AbortSignal.any([active, lease]);
                 return { identity: peer, link: await providerLink(link, peer.publicKey), files, signal: live,
                     current: () => !live.aborted, async verify() {},
+                    async version(file: typeof first, queryId: string) {
+                        return lookupVersion(file.scope, queryId, { ancestors: [], complete: false });
+                    },
                     async references(file: typeof first, queryId: string, entryId: string) {
                         const refs = await lookupReferences(file.scope, queryId, entryId);
                         if (file === second && entryId === extra.uuid.id) targetRef = refs.entryRef;

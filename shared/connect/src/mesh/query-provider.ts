@@ -1,9 +1,9 @@
 import { nonce } from '@keewebx/crypto';
 import type { MeshFillApproval } from './approval-types';
 import { values } from './protocol';
-import { checkBinding, maxMatches, QueryError, queryProtocol, readMetadata, readQueryMessage, requireQuery,
+import { checkBinding, maxMatches, QueryError, queryProtocol, readMetadata, readQueryMessage, readVersions, requireQuery,
     type FillResult, type MatchMetadata, type QueryBinding, type QueryMatches, type QueryRequest,
-    type SelectRequest } from './query-contract';
+    type SelectRequest, type VaultVersion } from './query-contract';
 
 export type QueryApproval = MeshFillApproval;
 export { maxMatches, nonce as newMatchRef };
@@ -17,12 +17,14 @@ export interface QueryCandidate {
 export interface QueryProviderAdapter extends QueryBinding {
     /** Live adapters re-read durable policy before disclosure and at transport dispatch. */
     verify?(): Promise<void>;
+    versions?(request: QueryRequest): Promise<readonly VaultVersion[]>;
     /** Filter by live vault access and site before returning any metadata. */
     find(request: QueryRequest, signal: AbortSignal): Promise<readonly QueryCandidate[]>;
 }
 
 interface Pending {
     queryId: string;
+    versions?: readonly VaultVersion[];
     choices: Map<string, { candidate: QueryCandidate; metadata: MatchMetadata }>;
 }
 
@@ -70,13 +72,17 @@ export class ConnectQueryProvider {
             await this.revalidate();
             if (request.kind === 'query') {
                 const candidates = await this.adapter.find(Object.freeze(request), this.adapter.signal);
+                const versions = request.versioned && this.adapter.versions
+                    ? await this.adapter.versions(request) : undefined;
                 await this.revalidate();
-                return this.matches(request, candidates);
+                return this.matches(request, candidates, versions);
             }
             requireQuery(pending && pending.queryId === request.queryId, 'stale');
             const choice = pending.choices.get(request.matchToken);
             requireQuery(choice, 'stale');
+            if (pending.versions) await this.checkVersion(pending, choice.metadata);
             const approval = await choice.candidate.approve(Object.freeze(request), this.adapter.signal);
+            if (approval && pending.versions) await this.checkVersion(pending, choice.metadata);
             await this.revalidate();
             const { protocol, queryId, origin, requestId } = request;
             const base = { protocol, queryId, origin, requestId };
@@ -93,7 +99,20 @@ export class ConnectQueryProvider {
         } finally { this.busy = false; }
     }
 
-    private matches(request: QueryRequest, candidates: readonly QueryCandidate[]): QueryMatches {
+    // A newly admitted child can make the opened file obsolete without an edit to that file.
+    private async checkVersion(pending: Pending, metadata: MatchMetadata) {
+        const pinned = pending.versions?.find(v => v.vaultRef === metadata.vaultRef);
+        requireQuery(pinned && !pinned.superseded && this.adapter.versions, 'stale');
+        const versions = await this.adapter.versions({ protocol: queryProtocol, kind: 'query',
+            queryId: pending.queryId, origin: this.origin, versioned: true });
+        const live = versions.find(v => v.vaultRef === metadata.vaultRef);
+        requireQuery(live && !live.superseded && live.head === pinned.head &&
+            live.complete === pinned.complete && live.ancestors.length === pinned.ancestors.length &&
+            live.ancestors.every(id => pinned.ancestors.includes(id)), 'stale');
+        checkBinding(this.adapter, this.origin);
+    }
+
+    private matches(request: QueryRequest, candidates: readonly QueryCandidate[], evidence?: readonly VaultVersion[]): QueryMatches {
         requireQuery(Array.isArray(candidates) && candidates.length <= maxMatches);
         const choices: Pending['choices'] = new Map();
         const matches = candidates.map(candidate => {
@@ -102,8 +121,10 @@ export class ConnectQueryProvider {
             choices.set(matchToken, { candidate, metadata });
             return { ...metadata, matchToken };
         });
+        const versions = evidence && readVersions(evidence, matches);
         checkBinding(this.adapter, this.origin);
-        this.pending = { queryId: request.queryId, choices };
-        return { ...request, kind: 'matches', matches };
+        this.pending = { queryId: request.queryId, choices, versions };
+        const { origin, protocol, queryId } = request;
+        return { origin, protocol, queryId, kind: 'matches', matches, ...(versions && { versions }) };
     }
 }

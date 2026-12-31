@@ -1,4 +1,4 @@
-import type { MatchMetadata, QueryRequest } from '@keewebx/connect-sdk/mesh/query';
+import type { MatchMetadata, QueryRequest, VaultVersion } from '@keewebx/connect-sdk/mesh/query';
 import { maxMatches, serveLookup, type LookupProviderOptions, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
 
 type References = Pick<MatchMetadata, 'vaultRef' | 'entryRef' | 'versionRef'>;
@@ -6,6 +6,7 @@ type References = Pick<MatchMetadata, 'vaultRef' | 'entryRef' | 'versionRef'>;
 interface LookupLease<Vault> extends Pick<LookupProviderOptions, 'identity' | 'link'> {
     readonly files: readonly Vault[];
     references?(file: Vault, queryId: string, entryId: string): Promise<References | undefined>;
+    version?(file: Vault, queryId: string): Promise<VaultVersion>;
     readonly signal: AbortSignal;
     current(): boolean;
     verify(): Promise<void>;
@@ -44,6 +45,16 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
             adapter: {
                 signal: lease.signal, origin: lease.link.origin,
                 current: lease.current, allowsMetadata: lease.current, verify: lease.verify,
+                // A newer scoped search can have no eligible rows after a deletion or URL edit.
+                versions: lease.version && (async request => {
+                    if (lease.files.length > 32) throw Error('Too many lookup vaults');
+                    const versions: VaultVersion[] = [];
+                    for (const file of lease.files) {
+                        if (!lease.current()) throw Error('Inactive lookup');
+                        versions.push(await lease.version!(file, request.queryId));
+                    }
+                    return versions;
+                }),
                 async find(request, signal) {
                     const matches: QueryCandidate[] = [];
                     for (const file of lease.files) {

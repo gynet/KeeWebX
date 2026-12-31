@@ -4,7 +4,7 @@ import { checkBinding, negotiateQuery, QueryError, queryProtocol, readQueryMessa
     type MatchMetadata, type QueryBinding, type QueryRequest, type SelectRequest } from './query-contract';
 
 export { negotiateQuery, QueryError, queryProtocol, readQueryMessage, type QueryErrorCode, type MatchMetadata,
-    type QueryRequest, type QueryMatches, type SelectRequest, type FillResult, type QueryMessage } from './query-contract';
+    type QueryRequest, type QueryMatches, type SelectRequest, type FillResult, type QueryMessage, type VaultVersion } from './query-contract';
 
 export interface QueryClientAdapter extends QueryBinding {
     /** Verified during setup. Do not ask a frame or form page for a peer, name or capability. */
@@ -43,22 +43,32 @@ export class ConnectQueryClient {
         return response;
     }
 
-    /** A trusted multi-provider picker shares one random id across its independent sessions. */
     async query(origin: string, queryId = nonce()): Promise<readonly EntryMatch[]> {
+        return (await this.scan(origin, queryId, false)).matches;
+    }
+
+    /** Discovery shares a fresh ID across providers and requests scoped version evidence. */
+    queryVersions(origin: string, queryId: string) {
+        return this.scan(origin, queryId, true);
+    }
+
+    private async scan(origin: string, queryId: string, versioned: boolean) {
         requireQuery(!this.busy, 'busy');
         this.busy = true;
         this.choices = new WeakMap();
         try {
             requireQuery(origin === this.origin, 'forbidden');
             requireQuery(isDigest(queryId));
-            const response = await this.exchange({ protocol: queryProtocol, kind: 'query', queryId, origin });
+            const response = await this.exchange({ protocol: queryProtocol, kind: 'query', queryId, origin,
+                ...(versioned && { versioned: true as const }) });
             checkBinding(this.adapter, origin);
-            requireQuery(response.kind === 'matches');
-            return Object.freeze(response.matches.map(({ matchToken, ...metadata }) => {
+            requireQuery(response.kind === 'matches' && (versioned || !response.versions));
+            const matches = Object.freeze(response.matches.map(({ matchToken, ...metadata }) => {
                 const match = Object.freeze({ ...metadata, provider: this.provider });
                 this.choices.set(match, { queryId, token: matchToken });
                 return match;
             }));
+            return { matches, versions: response.versions };
         } catch (error) {
             throw this.failure(error);
         } finally { this.busy = false; }

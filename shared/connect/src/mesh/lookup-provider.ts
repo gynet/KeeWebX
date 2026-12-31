@@ -25,7 +25,8 @@ class LookupProvider extends FillSession<void> {
         this.provider = new ConnectQueryProvider({
             origin: adapter.origin, signal: AbortSignal.any([this.signal, adapter.signal]),
             current: () => adapter.current(), allowsMetadata: () => adapter.allowsMetadata(),
-            verify: () => adapter.verify(), find: (request, signal) => adapter.find(request, signal)
+            verify: () => adapter.verify(), find: (request, signal) => adapter.find(request, signal),
+            versions: adapter.versions?.bind(adapter)
         });
     }
 

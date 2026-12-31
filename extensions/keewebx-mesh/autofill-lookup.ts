@@ -6,7 +6,8 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { clean } from './host';
 import { autofillChanged, lookupAudience } from './autofill-records';
-import { lookupReferences } from './lookup-references';
+import { lookupReferences, lookupVersion } from './lookup-references';
+import { lookupAncestry } from './lookup-ancestry';
 
 interface Grant {
     readonly issuer: string;
@@ -66,13 +67,22 @@ export async function openLookup(model: AppModel, host: AutofillHost, link: Auto
         async function references(file: FileModel, queryId: string, entryId: string) {
             const bound = pins.find(pin => pin.file === file);
             check(bound && current(), 'Inactive lookup');
-            if (!bound.head) return;
             const refs = await lookupReferences({ ...bound.grant, audience, head: bound.head }, queryId, entryId);
             check(current(), 'Inactive lookup');
             return refs;
         }
+        async function version(file: FileModel, queryId: string) {
+            const bound = pins.find(pin => pin.file === file);
+            const guard = () => check(current(), 'Inactive lookup');
+            check(bound && current(), 'Inactive lookup');
+            const history = bound.head ? await lookupAncestry(file.id, bound.grant.vaultId, bound.head, guard)
+                : { ancestors: [], complete: false };
+            const refs = await lookupVersion({ ...bound.grant, audience, head: bound.head }, queryId, history);
+            guard();
+            return refs;
+        }
         await verify();
-        return Object.freeze({ link, files: Object.freeze(pins.map(pin => pin.file)), signal, current, verify, references });
+        return Object.freeze({ link, files: Object.freeze(pins.map(pin => pin.file)), signal, current, verify, references, version });
     } catch (error) {
         end();
         throw error;

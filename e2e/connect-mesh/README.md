@@ -27,7 +27,7 @@ Use the repository's Bun and Node dependencies. Build the database workspace if
 ```sh
 bun run --filter @keewebx/db build
 bun test ./shared/mesh/tests/connect.test.ts ./shared/connect/tests/ ./extensions/connect/tests/kdbx-approval.test.ts ./extensions/connect/tests/kdbx-lookup.test.ts ./extensions/connect/tests/mesh-approval.test.ts
-bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./permissions.test.ts ./headless.test.ts
+bun test --cwd e2e/connect-mesh ./vault.test.ts ./lookup.test.ts ./discovery.test.ts ./aggregation.test.ts ./versions.test.ts ./permissions.test.ts ./headless.test.ts
 core/ui/node_modules/.bin/tsc -p e2e/connect-mesh
 ```
 
@@ -119,6 +119,11 @@ Press Enter in the terminal to close the temporary profile. The demo ends after 
   and adds an independent vault with the same labels. Five signed matches produce three
   accounts. Withdrawing one lease removes its choices. Only the selected surviving device
   gets a prompt and reads one protected password. Grant leases and transport are simulated.
+* [The version tests](versions.test.ts) use signed in-memory sessions, synthetic KDBX saves
+  and simulated grant and ancestry data. They delay newer replies, skew entry timestamps,
+  delete an entry, disconnect a provider, fork edits and change the selected revision
+  during approval. Only the reviewed choice may read a password. The Mesh ancestry tests
+  separately verify signed revision graphs with a simulated storage adapter.
 * [The permission tests](permissions.test.ts) use an in-memory channel with real signing and
   KDBX access. They attempt unauthorized operations on an authenticated connection, including
   listing, database and backup access, sync and role changes. They count protected-value reads,
