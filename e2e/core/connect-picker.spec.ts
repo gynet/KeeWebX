@@ -29,7 +29,8 @@ for (const status of ['current', 'conflict', 'unknown']) {
         await expect(picker.locator('b')).toHaveCount(0);
         const ready = status === 'current';
         await expect(picker.getByRole('button')).toHaveCount(ready ? 1 : 0);
-        if (!ready) await expect(picker.locator('.warning')).toContainText(status === 'conflict' ? 'Conflicting' : 'unknown');
+        if (status === 'conflict') await expect(picker.locator('.warning')).toContainText('Conflicting');
+        if (status === 'unknown') await expect(picker.locator('.review-note')).toContainText('which copy is newer');
         await picker.locator('summary').tap();
         await expect(page.locator('output')).toBeEmpty();
         const button = picker.getByRole('button', { name: /Two/ });

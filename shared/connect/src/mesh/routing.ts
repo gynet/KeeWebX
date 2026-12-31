@@ -11,7 +11,8 @@ function compare(a: string, b: string) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Rank only live, version-filtered rows. Arrival time and mutable device names cannot break ties. */
+/** Rank only live, version-filtered rows. A recommendation chooses an approval
+ * device among observed replies and says nothing about offline copies. */
 export function rankAccounts(accounts: readonly VersionedAccount[], paths: ReadonlyMap<string, Quality>): readonly AccountMatch[] {
     const score = (row: EntryMatch) => pathScore[paths.get(row.provider.id) ?? 'unknown'];
     const ranked = accounts.map(account => {

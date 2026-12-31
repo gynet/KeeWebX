@@ -146,13 +146,15 @@ test('a paired owner can approve a relayed login while the device list is unavai
         await expect(live).toHaveCount(0);
         expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 0, select: 0 });
         const serving = page.evaluate(() => window.connectTurn.serve());
-        await expect(choices.getByText('Latest version unknown.', { exact: false })).toBeVisible({ timeout: 32_000 });
+        const request = choices.getByRole('button', { name: /Request from .*Relay/ });
+        await expect(request).toBeVisible({ timeout: 32_000 });
         await expect(choices.getByText('synthetic')).toBeVisible();
         const approve = page.getByRole('button', { name: 'Approve one fill' });
         await expect(approve).toBeHidden();
-        // A partial directory cannot make a copy current. Review it explicitly.
+        // A missing directory alone does not make the signed online answer ambiguous.
+        await expect(choices.locator('.warning, .review-note')).toHaveCount(0);
         await expect(choices.getByText('Review devices')).toHaveCount(0);
-        await choices.getByRole('button', { name: /Use this copy from .*Relay/ }).click();
+        await request.click();
         await expect(approve).toBeVisible();
         expect(await page.evaluate(() => window.connectTurn.reads)).toBe(0);
         await approve.click();
@@ -184,8 +186,10 @@ test('a paired owner can approve a relayed login while the device list is unavai
         expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 2, select: 0 });
         expect(await client.evaluate(() => window.connectTurn.opened)).toBe(opened);
         await review.click();
-        await expect(choices.getByText('Latest version unknown.', { exact: false })).toBeVisible();
-        await expect(choices.getByRole('button', { name: /Use this copy from .*Relay/ })).toBeVisible();
+        await expect(request).toBeVisible();
+        await expect(choices.locator('.warning, .review-note')).toHaveCount(0);
+        await expect(choices.getByText('Review devices')).toHaveCount(0);
+        expect(await client.evaluate(() => window.connectTurn.receipts.select)).toBe(0);
         await client.locator('#cancel-fill').click();
         await listing;
         await expect(approve).toBeHidden();

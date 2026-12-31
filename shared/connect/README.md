@@ -113,8 +113,7 @@ void providers.refresh(signal).catch(showDirectoryWarning);
 - The host refreshes the directory on pairing and restore. Concurrent reads share one
   exchange. An offline owner leaves previously verified keys usable. The change callback
   updates preflight routes. Removing a route in use invalidates the search. Devices added
-  during a query wait for the next one and make the current results incomplete.
-  Headless has no lookup role.
+  during a query wait for the next one. Headless has no lookup role.
 - After a trusted click, call `searchOnline()` once to query only the live signed channels.
   If none are ready, the host can wait within the original request deadline for the first
   signed reply. A source still connecting when the query starts is `unconfirmed` and
@@ -143,15 +142,15 @@ Render only `snapshot.accounts` as choices. Raw device replies in `snapshot.sour
 may include obsolete matches. Use the account's `status` to decide how to present it.
 Replace the view on every `onChange`. Keep partial results read-only. If the user
 chooses **Review available logins**, call `discovery.reviewAvailable(snapshot)` to stop
-waiting. Require explicit source selection from the new view. An incomplete directory
-or unanswered provider also prevents an automatic recommendation.
+waiting. Show the new view and wait for a user selection. A missing directory or
+an unresponsive device alone does not require a separate review.
 
 | Status | Picker behavior |
 | --- | --- |
 | `checking` | Show progress. Selection is blocked while a later result could supersede this row. |
-| `current` | The active results agree or there is a verified successor. Let the user choose a source. |
+| `current` | The observed replies offer an unambiguous copy. Let the user request it from a live source. |
 | `conflict` | Show “These copies changed independently. Choose the version to use.” A concurrent removal can leave only one visible branch. |
-| `unknown` | Show “The latest version could not be verified. Check the device and choose a version.” Leave the choice unselected. |
+| `unknown` | Explain once that KeeWebX cannot order the copies. Require the user to choose a specific copy. |
 
 Use `discovery.requestAccount(account)` for a current account or pass an original row as
 the second argument to choose a different source. The SDK ranks only live, eligible copies
@@ -177,8 +176,8 @@ Each witness covers the whole site search for its vault, even when empty. A prov
 descendant supersedes the previous search after a deletion, recycle-bin move, expiry or
 URL change. This avoids sending deleted IDs or matching records from other sites. The
 picker keeps opaque evidence of withdrawn versions until this round ends. A refresh starts
-with fresh identifiers. Offline devices can hold unseen edits, so missing responders
-require review. Lookup never changes a KDBX or performs a merge.
+with fresh identifiers. Offline devices can hold unseen edits. A recommendation applies
+only to the replies observed in this search. Lookup never changes a KDBX or performs a merge.
 
 ## Mesh prototype
 

@@ -1,4 +1,4 @@
-import { expiredStatus, lookupStatus } from './picker';
+import { expiredStatus, groupChoices, lookupStatus } from './picker';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -538,14 +538,33 @@ test('only ready devices count as responses while other sources expire, wait or 
     const waiting = lookupStatus({ checking: true, sources: [ready, timeout, unavailable, skipped, pending], accounts: [account] });
     expect(waiting).toContain('1 ready · 1 timed out · 1 did not respond · 1 skipped · 1 waiting');
     expect(waiting).not.toMatch(/checked|private|Choose a login/i);
-    const reviewing = lookupStatus({
-        checking: false, sources: [ready, skipped], accounts: [{ ...account, status: 'unknown' }]
-    });
-    expect(reviewing).toContain('Choose a login. 1 ready · 1 skipped.');
-    expect(reviewing).toContain('Refresh devices');
-    expect(reviewing).not.toMatch(/timed out|private/i);
-    expect(lookupStatus({ checking: false, sources: [ready], accounts: [{ ...account, status: 'current' }] }))
-        .toBe('Choose a login.');
+    const unconfirmed = { ...pending, status: 'unconfirmed' as const };
+    const online = { ...account, status: 'current' as const, recommended: row };
+    for (const sources of [[ready], [ready, timeout, unavailable, skipped, unconfirmed]]) {
+        expect(lookupStatus({ checking: false, sources, accounts: [online] })).toBe('Choose a login.');
+    }
+    const empty = lookupStatus({ checking: false, sources: [skipped, unconfirmed], accounts: [] });
+    expect(empty).toContain('1 not queried · 1 skipped');
+    expect(empty).toContain('Refresh devices');
+    expect(empty).not.toMatch(/timed out|private/i);
+});
+
+test('the picker groups uncertain versions once and preserves each original choice and conflict', () => {
+    const row = {
+        provider: { id: 'a', name: 'Member' }, username: 'synthetic',
+        title: 'Login', vaultName: 'Lab', vaultRef: 'vault', versionRef: 'v', entryRef: 'entry'
+    };
+    const account = { ...row, sources: [row], status: 'current' as const, recommended: row };
+    const first = { ...row, sources: [row], status: 'unknown' as const };
+    const second = { ...first, entryRef: 'another-entry' };
+    const conflict = { ...first, status: 'conflict' as const };
+    const groups = groupChoices([account, first, conflict, second]);
+    expect([...groups.keys()]).toEqual(['current', 'unknown', 'conflict']);
+    expect(groups.get('current')![0].recommended).toBe(row);
+    expect(groups.get('unknown')![0]).toBe(first);
+    expect(groups.get('unknown')![1]).toBe(second);
+    expect(groups.get('conflict')![0]).toBe(conflict);
+    expect(groups.get('unknown')!.every(choice => !choice.recommended)).toBe(true);
 });
 
 test('a pending directory remains visible when all known devices have replied', () => {

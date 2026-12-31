@@ -111,9 +111,9 @@ async function fixture(decision: Decision = 'approve', missingPeer = false) {
         expect(discovery.snapshot.accounts).toHaveLength(2);
         const chosen = account();
         expect(chosen.sources.map(row => row.provider.id)).toEqual([direct, relay]);
-        expect(chosen.status).toBe(missingPeer ? 'unknown' : 'current');
+        expect(chosen.status).toBe('current');
         const [preferred, alternate] = chosen.sources;
-        expect(chosen.recommended).toBe(missingPeer ? undefined : preferred);
+        expect(chosen.recommended).toBe(preferred);
         return { chosen, alternate };
     }
     async function withdraw() {
@@ -174,15 +174,14 @@ test('withdrawal invalidates the previous account even for an unchanged alternat
     } finally { await f.close(); }
 });
 
-test('an unanswered device prevents a default route even with two matching live replicas', async () => {
+test('an unanswered device does not prevent choosing between matching live replicas', async () => {
     const f = await fixture('approve', true);
     try {
-        const { chosen, alternate } = await f.scan();
+        const { chosen } = await f.scan();
         expect(f.discovery.snapshot.sources.some(s => s.status === 'timeout')).toBe(true);
-        await expect(f.discovery.requestAccount(chosen)).rejects.toThrow('review');
         await f.check();
-        expect(await f.discovery.requestAccount(chosen, alternate)).toBe('filled');
-        await f.check(f.relay, true);
+        expect(await f.discovery.requestAccount(chosen)).toBe('filled');
+        await f.check(f.direct, true);
     } finally { await f.close(); }
 });
 

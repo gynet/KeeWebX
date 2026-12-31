@@ -153,9 +153,10 @@ test('with Owner and Headless offline, cached member keys support lookup and one
 
         const selected = rows.find(row => row.provider.id === phone.publicKey)!;
         const account = discovery.snapshot.accounts.find(a => a.sources.includes(selected))!;
-        expect(account.status).toBe('unknown');
-        await expect(discovery.requestFill(selected)).rejects.toThrow('review');
-        expect(await discovery.requestFill(selected, account)).toBe('filled');
+        expect(discovery.snapshot.accounts).toHaveLength(2);
+        expect(account.status).toBe('current');
+        expect(account.recommended).toBe(selected);
+        expect(await discovery.requestAccount(account)).toBe('filled');
         expect(f.operations.filter(op => op === 'select')).toHaveLength(1);
         expect(f.approvals).toEqual([phone.publicKey]);
         expect(f.opened()).toEqual([f.password]);

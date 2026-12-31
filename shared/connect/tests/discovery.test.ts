@@ -3,6 +3,7 @@ import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { ConnectDiscovery, PairedDirectory, type DiscoveryOptions, type DiscoverySnapshot } from '@keewebx/connect-sdk/mesh/discovery';
 import { serveLookup } from '@keewebx/connect-sdk/mesh/query-provider';
 import { providerLink } from '../src/mesh/pair';
+import type { VaultVersion } from '../src/mesh/query';
 import { sendDirectDirectory } from '../src/mesh/query-channel';
 import { wire } from './pair-wire';
 
@@ -10,6 +11,8 @@ const origin = 'https://login.example.test';
 const network = { relays: [], stun: [] };
 const device = () => generateIdentity().then(identity);
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const witness = (vaultRef = nonce(), ancestors: string[] = []): VaultVersion =>
+    ({ vaultRef, head: nonce(), ancestors, complete: true, superseded: false });
 
 async function fixture() {
     const [owner, member, keys] = await Promise.all([device(), device(), generateIdentity()]);
@@ -27,19 +30,20 @@ async function fixture() {
         current: () => state.current, onChange() {}, async deliver() { state.deliveries++; }
     };
     const directory = (peers: readonly string[]) => sendDirectDirectory(channel, owner, link, peers, signal);
-    async function serve(title: string, before = async () => {}, who = member) {
+    async function serve(title: string, before = async () => {}, who = member, version?: VaultVersion) {
         const grant = new AbortController();
         const active = AbortSignal.any([signal, grant.signal]);
         const service = serveLookup({
             ...channel, identity: who, link: await providerLink(link, who.publicKey),
             adapter: {
                 origin, signal: active, allowsMetadata: () => true, current: () => true, async verify() {},
+                versions: version ? async () => [version] : undefined,
                 async find() {
                     state.queries++;
                     await before();
                     return title ? [{
                         metadata: { title, username: 'demo', vaultName: 'Personal',
-                            entryRef: nonce(), vaultRef: nonce(), versionRef: nonce() },
+                            entryRef: nonce(), vaultRef: version?.vaultRef ?? nonce(), versionRef: nonce() },
                         async approve() { state.prompts++; return null; }
                     }] : [];
                 }
@@ -125,8 +129,8 @@ test('a refreshed scan rejects both stale rows and copies of fresh ones', async 
         await expect(d.requestFill({ ...row })).rejects.toThrow();
         expect(state.prompts).toBe(0);
         const [account] = d.snapshot.accounts;
-        expect(account.status).toBe('unknown');
-        await expect(d.requestFill(row)).rejects.toThrow('review');
+        expect(account.status).toBe('current');
+        expect(account.recommended).toBe(row);
         await expect(d.requestFill(row, { ...account })).rejects.toThrow('review');
         expect(await d.requestFill(row, account)).toBe('denied');
         await expect(d.requestFill(row)).rejects.toThrow();
@@ -269,17 +273,16 @@ test('only the authenticated owner is a candidate before the first list, includi
     const join = list.refresh(options.signal).catch(() => undefined);
     const d = new ConnectDiscovery({ ...options, providers: list, silentMs: 80 });
     try {
-        await serve('Paired device', undefined, owner);
+        await serve('Paired device', undefined, owner, witness());
         await d.refresh();
         await join;
         expect(endpoints).toHaveLength(3); // One directory connection shared with Find, one lookup pair.
         expect(d.snapshot.sources.map(s => s.provider.id)).toEqual([owner.publicKey]);
         const [account] = d.snapshot.accounts;
-        expect(account.status).toBe('unknown');
-        expect(account.recommended).toBeUndefined();
-        await expect(d.requestAccount(account)).rejects.toThrow('review');
+        expect(account.status).toBe('current');
+        expect(account.recommended).toBe(account.sources[0]);
         expect(state.prompts).toBe(0);
-        expect(await d.requestAccount(account, account.sources[0])).toBe('denied');
+        expect(await d.requestAccount(account)).toBe('denied');
         expect(state.prompts).toBe(1);
         expect(state.deliveries).toBe(0);
     } finally { d.close(); }
@@ -324,9 +327,8 @@ test('reviewing available results retires pending routes, invalidates old choice
         expect(state.prompts).toBe(0);
         await expect(d.requestAccount(view.accounts[0], view.accounts[0].sources[0])).rejects.toThrow('stale');
         const [reviewed] = d.snapshot.accounts;
-        expect(reviewed.recommended).toBeUndefined();
-        await expect(d.requestAccount(reviewed)).rejects.toThrow('review');
-        expect(await d.requestAccount(reviewed, reviewed.sources[0])).toBe('denied');
+        expect(reviewed.recommended).toBe(reviewed.sources[0]);
+        expect(await d.requestAccount(reviewed)).toBe('denied');
         expect(state.prompts).toBe(1);
         expect(state.deliveries).toBe(0);
     } finally { d.close(); }
@@ -366,7 +368,7 @@ test('one live peer and four silent devices: check readiness without querying, r
             if (view.accounts.length && !view.checking) results.resolve(view);
         } });
     try {
-        await serve('Online');
+        await serve('Online', undefined, undefined, witness());
         d.prepare();
         await ready.promise;
         expect(d.snapshot.sources.filter(s => s.online).map(s => s.provider.id)).toEqual([id]);
@@ -382,14 +384,64 @@ test('one live peer and four silent devices: check readiness without querying, r
         expect(endpoints.filter(e => !e.closed)).toHaveLength(2);
         expect(state.queries).toBe(1);
         expect(state.prompts).toBe(0);
-        expect(view.accounts[0].status).toBe('unknown');
-        expect(view.accounts[0].recommended).toBeUndefined();
+        expect(view.accounts[0].status).toBe('current');
+        expect(view.accounts[0].recommended).toBe(view.accounts[0].sources[0]);
         expect(() => d.searchOnline()).toThrow('stale');
-        await expect(d.requestAccount(view.accounts[0])).rejects.toThrow('review');
-        expect(state.prompts).toBe(0);
-        expect(await d.requestAccount(view.accounts[0], view.accounts[0].sources[0])).toBe('denied');
+        expect(await d.requestAccount(view.accounts[0])).toBe('denied');
         expect(state.prompts).toBe(1);
         expect(state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+for (const status of ['unknown', 'conflict'] as const) {
+    test('observed ' + status + ' copies still require an explicit choice after a provider disconnects', async () => {
+        const { options, owner, id, state, serve, directory } = await fixture();
+        const providers = [owner.publicKey, id];
+        const withdrawn = Promise.withResolvers<void>();
+        const d = new ConnectDiscovery({ ...options, providers, onChange(view) {
+            if (view.sources[0]?.status === 'unavailable') withdrawn.resolve();
+        } });
+        try {
+            const vault = nonce(), parents = status === 'conflict' ? [nonce()] : [];
+            const peer = await serve('Owner', undefined, owner, witness(vault, parents));
+            await serve('Member', undefined, undefined, witness(vault, parents));
+            await Promise.all([directory(providers), d.refresh()]);
+            const initial = d.snapshot.accounts;
+            expect(initial.map(account => account.status)).toEqual([status, status]);
+            peer.grant.abort();
+            await withdrawn.promise;
+            const [account] = d.snapshot.accounts;
+            expect(account.status).toBe(status);
+            expect(account.recommended).toBeUndefined();
+            await expect(d.requestAccount(initial[0], initial[0].sources[0])).rejects.toThrow('stale');
+            await expect(d.requestAccount(account)).rejects.toThrow('review');
+            await expect(d.requestFill(account.sources[0])).rejects.toThrow('review');
+            expect(state.prompts).toBe(0);
+            expect(await d.requestAccount(account, account.sources[0])).toBe('denied');
+            expect(state.prompts).toBe(1);
+        } finally { d.close(); }
+    });
+}
+
+test('a late directory addition cannot receive the search, and removal invalidates the recommendation', async () => {
+    const { options, owner, id, serve, directory, state } = await fixture();
+    const list = new PairedDirectory(options, options.profile, [id], () => d.directoryChanged());
+    const d = new ConnectDiscovery({ ...options, providers: list });
+    try {
+        await serve('Member');
+        await Promise.all([directory([id]), d.refresh()]);
+        const [account] = d.snapshot.accounts;
+        expect(account.recommended).toBe(account.sources[0]);
+        const late = await serve('Late', undefined, owner);
+        try {
+            await Promise.all([directory([id, owner.publicKey]), list.refresh(options.signal)]);
+            expect(d.snapshot.sources.map(source => source.provider.id)).toEqual([id]);
+            expect(state.queries).toBe(1);
+            await Promise.all([directory([owner.publicKey]), list.refresh(options.signal)]);
+            expect(d.snapshot.accounts).toHaveLength(0);
+            await expect(d.requestAccount(account)).rejects.toThrow('stale');
+            expect(state.prompts + state.deliveries).toBe(0);
+        } finally { late.grant.abort(); }
     } finally { d.close(); }
 });
 

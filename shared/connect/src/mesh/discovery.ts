@@ -116,7 +116,6 @@ class Round {
     selected?: Source;
     checkingDirectory = true;
     preparing = false;
-    partial = false;
 
     constructor(lifetime: number, scan: number) {
         this.lifetimeLeft = timeLeft(lifetime);
@@ -181,8 +180,7 @@ export class ConnectDiscovery {
         if (round.view) return round.view;
         const sources = Object.freeze(Array.from(round.sources.values(), s => s.view()));
         const checking = round.checking;
-        const eligible = round.versions.resolve(aggregateMatches(sources), [...round.sources.keys()], checking,
-            round.partial || !this.#directory.confirmed);
+        const eligible = round.versions.resolve(aggregateMatches(sources), checking);
         const accounts = rankAccounts(eligible, round.paths);
         round.view = Object.freeze({ checking, sources, accounts });
         return round.view;
@@ -246,10 +244,6 @@ export class ConnectDiscovery {
         if (round.preparing) return this.reconcile(round);
         // Never extend an in-flight user request to a newly added device.
         if ([...round.sources.keys()].some(id => !this.#directory.keys.includes(id))) return this.discard(round);
-        if (this.#directory.keys.some(id => !round.sources.has(id))) {
-            round.partial = true;
-            this.advance(round);
-        }
     }
 
     /** Take the set of live signed channels now. No late device can join the query. */
@@ -338,20 +332,19 @@ export class ConnectDiscovery {
         this.advance(round);
     }
 
-    /** Freeze a partial scan for review. The original rows are never fillable.
-     * The caller must choose a source from the new, unranked snapshot. */
+    /** Stop pending lookups and rank only signed answers in the new snapshot.
+     * Choices from the previous snapshot are invalidated. */
     reviewAvailable(view: DiscoverySnapshot) {
         const round = this.#round;
         if (!round || this.snapshot !== view || !view.checking || !view.accounts.length || round.selected) return;
-        round.partial = true;
-        this.endScan(round);
+        this.endScan(round, 'unavailable');
     }
 
-    private endScan(round: Round) {
+    private endScan(round: Round, status: 'timeout' | 'unavailable' = 'timeout') {
         if (!this.active(round) || round.selected) return;
         round.view = undefined;
         for (const source of round.sources.values()) {
-            if (source.status === 'pending') source.retire(round.partial ? 'unavailable' : 'timeout');
+            if (source.status === 'pending') source.retire(status);
         }
         round.finishScan();
         this.notify(this.snapshot);

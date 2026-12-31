@@ -72,14 +72,15 @@ and synthetic credentials with a loopback TCP relay.
 - The SDK case checks pairing, the first signed list, refresh and a concurrent
   directory exchange and login search.
 - The demo case keeps the directory unavailable during the first request.
-  The paired owner must sign a readiness reply before the query. The picker
-  warns that the latest version is unknown and requires an explicit choice.
-  Only approval permits one password read.
+  The paired owner must sign a readiness reply before the query. A single
+  unambiguous reply offers **Request from** directly. Only explicit selection
+  and approval permit one password read.
 - On reload, a signed list adds a slow member and a silent member. Two devices
   become online with zero account queries before the click. **Find logins**
   reuses those two channels. Partial matches stay read-only.
-  **Review available logins** stops the search and requires device review. Cancelling at this
-  point must leave the form empty and the password read count unchanged.
+  **Review available logins** stops the search and shows the available account
+  without a version warning. Cancelling at this point must leave the form
+  empty and the password read count unchanged.
 
 The loopback demo uses a test installer shim. The Firefox run below exercises
 the actual userscript manager.

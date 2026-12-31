@@ -17,8 +17,7 @@ function copy(id: string, head: string | null, ancestors: string[] = [], overrid
 function resolve(...copies: ReturnType<typeof copy>[]) {
     const index = new VersionIndex();
     for (const c of copies) index.record(c.provider.id, [c.version], c.matches);
-    return index.resolve(aggregateMatches(copies.map(c => ({ ...c, status: 'ready' }))),
-        copies.map(c => c.provider.id), false);
+    return index.resolve(aggregateMatches(copies.map(c => ({ ...c, status: 'ready' }))), false);
 }
 const old = copy('old', root);
 const a = copy('a', left, [root]), b = copy('b', right, [root]);
@@ -52,12 +51,58 @@ test('partial, independent or unknown histories never infer a winner', () => {
     }
 });
 
-test('a missing response leaves the candidate review-only', () => {
+test('one online answer without history is usable after checking, including legacy replies', () => {
+    const solo = copy('a', null);
+    const groups = aggregateMatches([{ ...solo, status: 'ready' }]);
+    for (const versions of [[solo.version], undefined]) {
+        const index = new VersionIndex();
+        index.record('a', versions, solo.matches);
+        expect(index.resolve(groups, true)[0].status).toBe('checking');
+        expect(index.resolve(groups, false)[0].status).toBe('current');
+    }
+});
+
+test('an unversioned online answer requires review only alongside other evidence for the same vault', () => {
     const index = new VersionIndex();
+    const legacy = copy('legacy', null);
+    const other = copy('legacy', null, [], { vaultRef: nonce() });
+    const matches = [...legacy.matches, ...other.matches];
     index.record('a', [a.version], a.matches);
-    const groups = aggregateMatches([{ ...a, status: 'ready' }]);
-    expect(index.resolve(groups, ['a', 'b'], true)[0].status).toBe('checking');
-    expect(index.resolve(groups, ['a', 'b'], false)[0].status).toBe('unknown');
+    index.record('legacy', undefined, matches);
+    const groups = aggregateMatches([{ ...a, status: 'ready' }, { provider: legacy.provider, matches, status: 'ready' }]);
+    const accounts = index.resolve(groups, false);
+    expect(accounts.filter(row => row.vaultRef === vaultRef).map(row => row.status)).toEqual(['unknown', 'unknown']);
+    expect(accounts.find(row => row.vaultRef === other.version.vaultRef)?.status).toBe('current');
+    // A disconnect must not erase previously observed, potentially divergent evidence.
+    const remaining = aggregateMatches([{ ...a, status: 'ready' }]);
+    expect(index.resolve(remaining, false)[0].status).toBe('unknown');
+});
+
+test('two copies without history cannot implicitly agree through identical picker labels', () => {
+    const one = copy('one', null), two = copy('two', null);
+    expect(resolve(one, two).map(row => row.status)).toEqual(['unknown', 'unknown']);
+    expect(resolve(one, { ...two, matches: [] })[0].status).toBe('unknown');
+});
+
+test('a single legacy responder cannot nominate two versions of one entry as current', () => {
+    const index = new VersionIndex();
+    const { provider, matches: [row] } = copy('legacy', null);
+    const matches = [row, { ...row, versionRef: nonce() }];
+    index.record(provider.id, undefined, matches);
+    const groups = aggregateMatches([{ provider, matches, status: 'ready' }]);
+    expect(index.resolve(groups, false).map(item => item.status)).toEqual(['unknown', 'unknown']);
+});
+
+test('a proven conflict or a deletion takes precedence over partial coverage', () => {
+    const index = new VersionIndex();
+    const groups = aggregateMatches([{ ...a, status: 'ready' }, { ...old, status: 'ready' }]);
+    index.record('a', [a.version], a.matches);
+    index.record('old', [old.version], old.matches);
+    index.record('b', [b.version], []);
+    const accounts = index.resolve(groups, false);
+    expect(accounts.map(row => row.status)).toEqual(['conflict']);
+    index.record('removed', [copy('removed', merged, [left, right, root]).version], []);
+    expect(index.resolve(groups, false)).toEqual([]);
 });
 
 test('an unrelated vault cannot suppress a login even with a duplicated ancestor marker', () => {

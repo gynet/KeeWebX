@@ -59,8 +59,9 @@ Only the device you choose receives a fill request.
    **Other approval devices**.
    - While results arrive, account labels are read-only. **Review available logins**
      stops waiting. You may miss changes on other devices.
-   - If a device did not respond, the list is incomplete or versions conflict,
-     check the copy on the device first. For multiple copies, expand
+   - Offline devices need no extra steps. If the responding devices show
+     conflicting copies or KeeWebX cannot tell which is newer, check the
+     login on the device first. For multiple copies, expand
      **Review devices**. Choose **Use this copy from** for the device you
      verified. Cancel if unsure.
 8. Review the browser, site and account in KeeWebX. Choose **Allow once**.
