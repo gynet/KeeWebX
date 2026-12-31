@@ -379,7 +379,22 @@
 .device-sync__vault .cardlist__row small { grid-column: 1 / -1; }
 .device-sync__vault .cardlist__row time { grid-area: 1 / 2; }
 .device-sync__vault > .vault-owner, .vault-offer > span > small { display: block; color: var(--kx-muted); }
-.vault-offers { padding: var(--kx-space-2) var(--mesh-inset); }
+.vault-offers, .vault-review { padding: var(--kx-space-2) var(--mesh-inset); }
+.vault-offers > summary small, .vault-review small {
+    display: block;
+    margin-block-start: var(--kx-space-1);
+    font-weight: normal;
+}
+.vault-review > summary, .device-sync .mesh-sharing-link {
+    color: var(--kx-link);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    min-height: var(--kx-hit);
+    align-content: center;
+}
+.vault-review > summary { font-weight: var(--kx-weight-label); }
+.vault-review > button { margin-block: var(--kx-space-2); max-width: 100%; white-space: normal; }
+.device-sync__added { flex-wrap: wrap; }
 :is(.vault-links, .vault-offers) > summary {
     display: flex;
     align-items: center;

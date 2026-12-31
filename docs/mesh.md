@@ -54,9 +54,13 @@ Create a new test vault and save it in the browser. Mesh needs a writable browse
 | --- | --- |
 | **Private** | No Mesh member receives a new copy. |
 | **Backup only** | Headless stores encrypted copies. Other members cannot fetch the vault through Mesh. |
-| **Share with all members** | Browser members can receive and edit the vault. Use this only with trusted devices. An authorized Headless node can also hold backups and exchange edits. |
+| **Share with all members** | Current browser members can receive and edit the vault. Use this only with trusted devices. An authorized Headless node can also hold backups and exchange edits. |
 
-Options depend on your members. If **Partially shared** appears after a membership change, review the recipients on the original device. A Headless node must receive the change before it can enforce a revocation. Turning off sharing cannot erase copies another device already received.
+Joining a network does not grant vault access. If **Partially shared** appears, unlock the vault on the device that owns it. Choose **Mesh → Devices → Review vault sharing** or go to **Mesh → Vaults**. Expand the new device's row, verify the device and select only the vaults it should receive. Nothing is checked by default. Private vaults and vaults used only for backup stay out of this review.
+
+On a new member, choose **View shared vaults** to check for offers. Keep the devices online while KeeWebX checks. If no vaults are shared, ask the vault owner to grant access to this device.
+
+A Headless node must receive the change before it can enforce a revocation. Turning off sharing cannot erase copies another device already received.
 
 **Check old connections separately.** The choices above apply to Mesh members. **Share with linked devices** and **Local backups** have independent switches and can still send copies when you select **Private**.
 
@@ -66,7 +70,7 @@ On the other device, open **Mesh → Vaults → Available vaults**. Choose the s
 
 ## Check which version arrived
 
-**Online** means a device is connected. Check the entry for each receiving device. A browser confirmation concerns a saved version. The Headless receipt **Backup confirmed for this version** means the node stored that version. After another save, wait for the corresponding new receipt before relying on the backup.
+The green dot next to **Online** means a device is connected. Check **Sync** for browser confirmations and **Backup** for backup nodes. An original owner outside the sync group appears under **Device status**. Its connection status does not affect the backup count. The Headless receipt **Backup confirmed for this version** means the node stored that version. After another save, wait for the corresponding new receipt before relying on the backup.
 
 <img src="../screenshots/mesh-backup.png" width="370" alt="Travel is set to Backup only. The Mac mini has confirmed this version.">
 

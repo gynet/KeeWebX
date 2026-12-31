@@ -66,11 +66,11 @@ mock.module('app/i18n', () => ({
 }));
 const { DeviceCatalog, useListings, VaultOffers } = await import('../shared-vaults');
 
-function Panel({ devices }: { devices: Device[] }) {
+function Panel({ devices, member, offline }: { devices: Device[]; member?: boolean; offline?: boolean }) {
     const { listings, publish } = useListings(devices);
     return h(Fragment, null,
         ...devices.map(device => h(DeviceCatalog, { key: device.key, model, device, publish, receive })),
-        h(VaultOffers, { model, listings, browse: true, toggle() {}, withdrawn: new Set<string>() }));
+        h(VaultOffers, { model, listings, member, offline, browse: true, toggle() {}, withdrawn: new Set<string>() }));
 }
 let root: Element;
 const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -94,8 +94,8 @@ afterEach(async () => {
     else Reflect.deleteProperty(globalThis, 'document');
 });
 
-function show(devices = [owner, node]) {
-    return act(async () => { render(h(Panel, { devices }), root); await Promise.resolve(); });
+function show(devices = [owner, node], { member = false, offline = false } = {}) {
+    return act(async () => { render(h(Panel, { devices, member, offline }), root); await Promise.resolve(); });
 }
 function click(label: string) {
     const button = Array.from(root.getElementsByTagName('button')).find(item => item.textContent === label);
@@ -112,6 +112,29 @@ function delayDownload() {
     download.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     return () => act(async () => { finish(bytes); await Promise.resolve(); });
 }
+
+test('member guidance distinguishes offline, checking, partial and complete browser catalogs', async () => {
+    offers = [];
+    const laptop = { ...common, key: 'laptop', secret: 'laptop-link', name: 'Laptop' };
+    const devices = [owner, node, laptop];
+    const ready = (device: Device) => act(() => observers.get(device.key)!.changed({
+        ready: true, available: [], request, cancel() {}
+    }));
+    await show(devices, { member: true, offline: true });
+    expect(root.textContent).toContain('Connect to the internet to check for shared vaults.');
+    await show(devices, { member: true });
+    await ready(node);
+    expect(root.textContent).toContain('Checking for shared vaults…');
+    await ready(owner);
+    expect(root.textContent).toContain('No vaults available from connected devices. Other devices may still be offline.');
+    expect(root.textContent).not.toContain('No vaults shared yet.');
+    await ready(laptop);
+    expect(root.textContent).toContain('No vaults shared yet. Ask the vault owner to share with this device.');
+    await direct();
+    expect(root.textContent).not.toContain('Ask the vault owner');
+    expect(root.textContent).toContain('Open shared vault');
+    for (const action of [prepare, request, download, receive]) expect(action).not.toHaveBeenCalled();
+});
 
 test('a node delivers the requested backup through the original owner’s normal unlock path', async () => {
     await show();
@@ -167,7 +190,7 @@ test('an open received copy is not described as an empty share', async () => {
     files.push(file);
     infos.push({ id: file.id, shareSource: source });
     matches.set(grant.id, file);
-    await show();
+    await show([owner, node], { member: true });
     await act(() => observers.get(owner.key)!.changed({
         ready: true, available: [], request, cancel() {}
     }));

@@ -19,7 +19,7 @@ import { canAccessDevices, clean, eligible, ownsVault } from './host';
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName } from './member-presence';
-import type { useVaultReport } from './vault-status';
+import type { VaultAccess } from './vault-status';
 
 interface DeviceListing {
     device: Device;
@@ -145,10 +145,93 @@ export function DeviceCatalog({ model, device, receive, publish }: {
     return null;
 }
 
+// Use the same exclusions for an individual vault and the post-join review.
+function mayOffer(file: FileModel, device: Device, sharing: VaultAccess, listings: Listings) {
+    if (!sharing.targets || sharing.targets.has(device.key)) return false;
+    return !listings.some(({ device: peer, view }) => peer.key === device.key &&
+        view?.available.some(offer => view.matches.get(offer.id) === file));
+}
+
+function ambiguousCopy(model: AppModel, file: FileModel) {
+    const root = vaultRoot(file);
+    return model.files.some(other => other !== file && eligible(model, other) && vaultRoot(other) === root);
+}
+
+function canShare(model: AppModel, file: FileModel, ambiguous = ambiguousCopy(model, file)) {
+    return !ambiguous && clean(model, file) && validName(file.name.replace(/\.kdbx$/i, ''));
+}
+
+// Missing access can also be intentional. Never select a vault by default or
+// infer an entitlement from network membership, device presence or a name.
+export function sharingReviews(model: AppModel, files: FileModel[], list: Device[], listings: Listings,
+    access: ReadonlyMap<FileModel, VaultAccess>) {
+    const devices = list.filter(device => isRosterMember(device) && device.kind !== 'headless');
+    const reviews = new Map<Device, FileModel[]>();
+    for (const file of files) {
+        const sharing = access.get(file);
+        if (!sharing || !ownsVault(model, file) || !eligible(model, file) ||
+            !devices.some(device => sharing.shared.has(device.key)) || !canShare(model, file)) continue;
+        for (const device of devices) {
+            if (sharing.shared.has(device.key) || !mayOffer(file, device, sharing, listings)) continue;
+            const choices = reviews.get(device) ?? [];
+            choices.push(file);
+            reviews.set(device, choices);
+        }
+    }
+    return reviews;
+}
+
+export function ReviewSharing({ model, device, files, access, offline }: {
+    model: AppModel; device: Device; files: FileModel[]; access: ReadonlyMap<FileModel, VaultAccess>; offline: boolean;
+}) {
+    const [selected, setSelected] = useState(new Map<FileModel, { db: FileModel['db']; device: Device; history?: string }>());
+    const [busy, setBusy] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const name = deviceName(device);
+    const chosen = files.filter(file => {
+        const choice = selected.get(file);
+        return choice && choice.db === file.db && sameLink(choice.device, device) &&
+            choice.history === access.get(file)?.historyNetworkId;
+    });
+    async function share() {
+        if (!chosen.length || busy || offline) return;
+        setBusy(true);
+        setFailed(false);
+        // Each grant is a separate, owner-checked vault transaction. A failed
+        // grant leaves the other selections and their receipts intact.
+        const results = await Promise.allSettled(chosen.map(async file => {
+            await runtime(model).allowCopies(file, [device], true);
+        }));
+        setSelected(new Map());
+        setFailed(results.some(result => result.status === 'rejected'));
+        setBusy(false);
+    }
+    return <details class="kx-card vault-review">
+        <summary>{t('Review sharing with {}', name)}</summary>
+        <small class="muted">{t('{} does not have access to these vaults. Select only the vaults it can read and edit.', name)}</small>
+        {files.map(file => <label key={file.id} class="cardlist__row">
+            <span>{vaultDisplayName(model, file)}
+                {access.get(file)?.historyNetworkId && <small class="muted">{t('Includes version history')}</small>}
+            </span>
+            <input type="checkbox" checked={chosen.includes(file)} disabled={busy || offline}
+                onChange={event => {
+                    const next = new Map(selected);
+                    if (event.currentTarget.checked) next.set(file, { db: file.db, device, history: access.get(file)?.historyNetworkId });
+                    else next.delete(file);
+                    setSelected(next);
+                }} />
+        </label>)}
+        <button type="button" class="pill" disabled={offline || busy || !chosen.length} onClick={() => void share()}>
+            {busy ? t('Saving…') : t('Share selected with {}', name)}
+        </button>
+        {failed && <small role="alert">{t('Some vaults could not be shared. Review the remaining vaults and try again.')}</small>}
+    </details>;
+}
+
 export function VaultSharing({ model, file, list, listings, offline, sharing, compact }: {
     model: AppModel; file: FileModel; list: Device[]; listings: Listings; offline: boolean;
     compact?: boolean;
-    sharing: NonNullable<ReturnType<typeof useVaultReport>['sharing']>;
+    sharing: VaultAccess;
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
@@ -161,17 +244,11 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
     }
     // Only the owner's local copy can be offered. Existing permissions can
     // always be withdrawn, even if a new offer would now be ambiguous.
-    const available = list.filter(device => {
-        if (sharing.shared.has(device.key)) return true;
-        if (!sharing.targets || sharing.targets.has(device.key)) return false;
-        return !listings.some(({ device: peer, view }) =>
-            peer.key === device.key && view?.available.some(offer => view.matches.get(offer.id) === file));
-    });
+    const available = list.filter(device => sharing.shared.has(device.key) || mayOffer(file, device, sharing, listings));
     if (!available.length) return null;
     const name = vaultDisplayName(model, file);
-    const root = vaultRoot(file);
-    const ambiguous = model.files.some(other => other !== file && eligible(model, other) && vaultRoot(other) === root);
-    const blocked = offline || ambiguous || !clean(model, file) || !validName(file.name.replace(/\.kdbx$/i, ''));
+    const ambiguous = ambiguousCopy(model, file);
+    const blocked = offline || !canShare(model, file, ambiguous);
     async function save(granting: boolean, apply: () => Promise<void>) {
         if (busy || (granting && blocked)) return;
         setBusy(true);
@@ -381,7 +458,8 @@ function useAvailableVaults(model: AppModel, listings: Listings) {
     return { offers, pending, download, cancel, failed };
 }
 
-export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
+export function VaultOffers({ model, listings, browse, toggle, withdrawn, member, offline }: {
+    member?: boolean; offline?: boolean;
     withdrawn: ReadonlySet<string>;
     model: AppModel; listings: Listings; browse: boolean; toggle(open: boolean): void;
 }) {
@@ -390,15 +468,24 @@ export function VaultOffers({ model, listings, browse, toggle, withdrawn }: {
     const ready = listings.some(item => item.view?.ready && (item.device.kind !== 'headless' || item.device.roster));
     const pending = !!transfer.pending || listings.some(item => item.busy || item.view?.requested);
     const received = model.files.some(file => !!model.fileInfos.get(file.id)?.shareSource);
+    const guide = member && !received && !offers.length && !listings.some(item => item.error);
+    const checked = listings.some(item => item.device.kind !== 'headless' && isRosterMember(item.device) && item.view?.ready);
+    const hint = offline ? t('Connect to the internet to check for shared vaults.') :
+        !checked ? t('Checking for shared vaults… Keep both devices online and KeeWebX open.') :
+        listings.some(item => isRosterMember(item.device) && item.device.kind !== 'headless' && !item.view?.ready) ?
+            t('No vaults available from connected devices. Other devices may still be offline.') :
+            t('No vaults shared yet. Ask the vault owner to share with this device.');
     return <>
         {listings.some(item => item.error) &&
             <small role="alert">{t('Could not update sync data. Check browser storage and try again.')}</small>}
-        {(offers.length > 0 || listings.some(item => item.device.kind !== 'headless')) &&
+        {(guide || offers.length > 0 || listings.some(item => item.device.kind !== 'headless')) &&
             <details class="kx-card vault-offers" open={browse} onToggle={event => {
                 if (event.currentTarget.open !== browse) toggle(event.currentTarget.open);
             }}>
-                <summary>{t('Available vaults')} {offers.length > 0 && <span>({offers.length})</span>}</summary>
-                {!offers.length && <small class="muted">{!ready ? t('Keep both devices online and KeeWebX open.') :
+                <summary><span>{t('Available vaults')} {offers.length > 0 && <span>({offers.length})</span>}
+                    {guide && <small role="status" class="muted">{hint}</small>}
+                </span></summary>
+                {!guide && !offers.length && <small class="muted">{!ready ? t('Keep both devices online and KeeWebX open.') :
                     received ? t('No other vaults available.') : t('No vaults shared yet.')}</small>}
                 {offers.map(({ listing, offer, backup, via }) => {
                     const stored = model.fileInfos.find(info => info.shareSource?.id === offer.id);

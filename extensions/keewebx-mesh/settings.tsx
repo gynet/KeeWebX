@@ -31,7 +31,7 @@ import { HeadlessInfo } from './headless-info';
 import { NetworkOwner, NetworkManagement, OwnerChoice, OwnershipNotice } from './ownership-ui';
 import { JoinRequests, joinRequestView } from './join-requests';
 import { MeshTabs, type MeshTab } from './mesh-tabs';
-import { DeviceCatalog, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
+import { DeviceCatalog, ReviewSharing, sharingReviews, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
 import { selfName } from './device-name';
 import { deviceName } from './member-presence';
 import { DeviceReceipt, VaultDeviceRows, useStorageTargets, useVaultReport } from './vault-status';
@@ -311,7 +311,7 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     const { canManageDevices, lastAdded, added, removed, list, failed, loading, retry, network: membership,
         rosterVersion, pendingOwnership, refreshing } = useDeviceDirectory(model);
     const [, repaint] = useState(0);
-    const { register, selectedVaults } = useStorageTargets();
+    const { register, selectedVaults, access } = useStorageTargets();
     const [offline, setOffline] = useState(navigator.onLine === false);
     useEffect(() => {
         const update = () => setOffline(navigator.onLine === false);
@@ -324,14 +324,18 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     }, []);
     const { listings, publish } = useListings(list);
     const [expanded, expand] = useState<boolean>();
-    const browse = expanded ?? ((!target && list.length === 1) || !!lastAdded);
+    const member = membership?.phase === 'joined' && membership.role === 'member';
+    const browse = expanded ?? ((!target && (list.length === 1 || member)) || !!lastAdded);
     const [showSuccess, setShowSuccess] = useState(false);
     const latestDevice = lastAdded && list.find(device => device.key === lastAdded.key && device.secret === lastAdded.secret);
     const [error, setError] = useState(false);
     const { enabled, network } = sync.config;
     useEffect(() => {
+        // A delegated invitation can finish through a later directory update
+        // without an onAdded callback on the joining device.
+        if (enabled && joining && member) setShowSuccess(true);
         if (!enabled || membership?.phase === 'joined') setJoining(false);
-    }, [enabled, membership?.phase]);
+    }, [enabled, joining, member, membership?.phase]);
     const grant = sync.turn;
     const stopTurn = () => sync.directOnly();
     const [networkOpen, setNetworkOpen] = useState(false);
@@ -379,6 +383,14 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     const networkAutofill = canManageDevices && enabled && !draft && !awaitingOwner &&
         membership?.phase === 'joined' ? autofill : undefined;
     const restricted = networkAutofill ? browsers : undefined;
+    const reviews = enabled && canManageDevices && membership?.phase === 'joined' && !awaitingOwner
+        ? sharingReviews(model, files, list, listings, access) : new Map<Device, FileModel[]>();
+    const reviewNeeded = reviews.size > 0;
+    function viewVaults() {
+        setShowSuccess(false);
+        expand(true);
+        setTab('vaults');
+    }
     // Keep a single setup session mounted as the first member appears.
     // Expanding the list, opening a vault or receiving a heartbeat must not restart it.
     const devices = canManageDevices && <>
@@ -407,8 +419,15 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
                     onBusy={setSetupBusy} onStart={() => setShowSuccess(false)}
                     onAdded={device => { added(device); setShowSuccess(true); }} />}
         </Card>
-        {showSuccess && latestDevice && enabled &&
-            <p class="device-sync__added" role="status"><Icon name="check" size={18} />{t('Added {}', deviceName(latestDevice))}</p>}
+        {showSuccess && (latestDevice || member) && enabled &&
+            <p class="device-sync__added" role="status"><Icon name="check" size={18} />
+                {latestDevice && <span>{t('Added {}', deviceName(latestDevice))}</span>}
+                {member && <span>{t('Joined the network.')}</span>}
+            </p>}
+        {!setupBusy && (reviewNeeded || (showSuccess && (latestDevice || member) && enabled && openVault)) &&
+            <button type="button" class="link mesh-sharing-link" onClick={viewVaults}>
+                {reviewNeeded ? t('Review vault sharing') : member ? t('View shared vaults') : t('Manage vault sharing')}
+            </button>}
         <Members model={model} list={list} browsers={restricted}
             canAdmitBackup={owner && canSetup && enabled && !draft && !setupBusy && !awaitingOwner}
             owner={owner || legacy} ownerKey={networkOwner?.key} justAdded={!!(latestDevice && showSuccess)}
@@ -494,9 +513,13 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
     </>;
     const vaults = <>
         {recovery}
+        {Array.from(reviews, ([device, choices]) =>
+            <ReviewSharing key={device.key + ':' + device.admission} model={model} device={device}
+                files={choices} access={access} offline={offline} />)}
         {enabled && openVault && canManageDevices && <VaultOffers withdrawn={withdrawn.ids} model={model} listings={listings}
-            browse={browse} toggle={expand} />}
-        {!files.length && <p class="muted">{t('Open a vault to manage sharing.')}</p>}
+            member={member} offline={offline} browse={browse} toggle={expand} />}
+        {!files.length && !(member && enabled && canManageDevices && openVault) &&
+            <p class="muted">{t('Open a vault to manage sharing.')}</p>}
         {files.length > 0 && <div role="region" aria-label={t('Vaults')} class="mesh-vaults">
             <h3 class="mesh-section-title">{t('Open vaults')}</h3>
             {files.map(file => file.storage ?

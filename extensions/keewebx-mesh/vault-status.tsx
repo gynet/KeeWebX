@@ -101,15 +101,15 @@ async function hasStorageSelection(file: FileModel, record: VaultState) {
     return record.storageGrants.some(grant => grant.scope === vaultId);
 }
 
-type TargetMap = ReadonlyMap<string, StorageTarget>;
+export type VaultAccess = NonNullable<Report['sharing']>;
 
 // Share the settings report with the per-device catalogs. An absent report
 // means the vault is still loading, not that every device can edit it.
 export function useStorageTargets() {
-    const [targets, setTargets] = useState(() => new Map<FileModel, TargetMap>());
-    const register = useCallback((file: FileModel, choices: TargetMap) => {
-        setTargets(previous => new Map(previous).set(file, choices));
-        return () => setTargets(previous => {
+    const [access, setAccess] = useState(() => new Map<FileModel, VaultAccess>());
+    const register = useCallback((file: FileModel, sharing: VaultAccess) => {
+        setAccess(previous => new Map(previous).set(file, sharing));
+        return () => setAccess(previous => {
             const next = new Map(previous);
             next.delete(file);
             return next;
@@ -117,10 +117,10 @@ export function useStorageTargets() {
     }, []);
     function selectedVaults(key: string) {
         let count = 0;
-        for (const choices of targets.values()) if (choices.get(key)?.selected) count++;
+        for (const sharing of access.values()) if (sharing.targets?.get(key)?.selected) count++;
         return count;
     }
-    return { register, selectedVaults };
+    return { register, selectedVaults, access };
 }
 
 // Catalog publication is independent of live sync. Avoid reopening the
@@ -259,8 +259,10 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
         return () => { active = false; stop?.(); };
     }, [sync, file, fileId, database, editSeq, syncDate, created, linked, ready, revision, directoryVersion, received, root, reportVersion, register]);
     const record = report?.file === file && report.fileId === fileId && report.database === database ? report : undefined;
-    const targets = record?.sharing?.targets;
-    useLayoutEffect(() => targets && register?.(file, targets), [file, targets, register]);
+    const sharing = record?.sharing;
+    useLayoutEffect(() => {
+        if (sharing?.targets) return register?.(file, sharing);
+    }, [file, sharing, register]);
     const latest = record?.ready === ready && record.linked === linked && record.editSeq === editSeq &&
         record.syncDate === syncDate && record.revision === revision && record.reportVersion === reportVersion;
     const valid = latest && !record.error;

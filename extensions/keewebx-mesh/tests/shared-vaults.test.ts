@@ -5,6 +5,7 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import type { StorageTarget } from '../revisions/destinations';
 import type { Device } from '../store';
+import type { VaultAccess } from '../vault-status';
 import { container } from './mesh-dom';
 
 const file = { id: 'work', name: 'Work.kdbx' } as FileModel;
@@ -23,7 +24,7 @@ mock.module('../host', () => ({ canAccessDevices: () => true, clean: () => true,
 mock.module('../discovery', () => ({ matchOpenVaults: mock() }));
 mock.module('../enrollment', () => ({ prepareImport: mock() }));
 mock.module('app/vault-sync-host', () => ({ vaultRoot: (file: FileModel) => file.id }));
-mock.module('app/vault-location', () => ({ vaultDisplayName: () => 'Work' }));
+mock.module('app/vault-location', () => ({ vaultDisplayName: (_model: AppModel, file: FileModel) => file.name.replace(/\.kdbx$/, '') }));
 mock.module('comp/app/session-access', () => ({ getSessionAccess: mock() }));
 mock.module('ui-kit/components', () => ({ IconTile: () => null }));
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
@@ -31,7 +32,7 @@ mock.module('../member-presence', () => ({ deviceName: (device: Device) => devic
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text)
 }));
-const { VaultSharing } = await import('../shared-vaults');
+const { ReviewSharing, sharingReviews, VaultSharing } = await import('../shared-vaults');
 
 let root: Element;
 beforeEach(() => {
@@ -89,6 +90,76 @@ function description(control: HTMLSelectElement | HTMLInputElement) {
     expect(hints).toHaveLength(1);
     return hints[0].textContent;
 }
+
+const tablet: Device = { ...membership, key: 'tablet', secret: 'pair', admission: 'one', name: 'Tablet' };
+const travel = { id: 'travel', name: 'Travel.kdbx' } as FileModel;
+const home = { id: 'home', name: 'Home.kdbx' } as FileModel;
+function grants(...devices: Device[]): VaultAccess {
+    return { names: [], shared: new Set(devices.map(d => d.key)), linked: new Set(), backups: new Map(), targets: new Map() };
+}
+
+test('sharing review requires a browser member grant and skips private, backup-only and already shared vaults', () => {
+    const linked = { key: 'linked', name: 'Laptop', secret: 'local' };
+    const devices = [phone, node, backup, tablet, linked];
+    const access = new Map([[file, grants(phone, node)], [travel, grants(node, backup)], [home, grants()]]);
+    const reviews = () => [...sharingReviews(model, [file, travel, home], devices, [], access)];
+    expect(reviews()).toEqual([[tablet, [file]]]);
+    access.set(file, grants(phone, tablet));
+    access.set(home, grants(linked));
+    expect(reviews()).toEqual([]);
+    access.set(travel, grants(phone));
+    access.get(travel)!.targets!.set(tablet.key, { key: tablet.key } as StorageTarget);
+    expect(reviews()).toEqual([]);
+    expect(allowCopies).not.toHaveBeenCalled();
+});
+
+function review(device = tablet, offline = false) {
+    const files = [file, travel, home];
+    const access = new Map(files.map(vault => [vault, grants(phone)]));
+    access.get(travel)!.historyNetworkId = membership.networkId;
+    return act(() => render(h(ReviewSharing, { model, device, files, access, offline }), root));
+}
+function chooseVault(index: number) {
+    const input = root.getElementsByTagName('input')[index];
+    return act(() => {
+        input.checked = true;
+        input.dispatchEvent(new Event('change'));
+    });
+}
+
+test('review grants exactly the checked vaults to one device only after confirmation', async () => {
+    await review();
+    const button = root.getElementsByTagName('button')[0];
+    expect(button.textContent).toBe('Share selected with Tablet');
+    expect(button.hasAttribute('disabled')).toBe(true);
+    expect(Array.from(root.getElementsByTagName('input'), input => input.checked)).toEqual([false, false, false]);
+    const label = root.getElementsByTagName('label')[1];
+    expect(label.textContent).toContain('Travel');
+    expect(label.getElementsByTagName('small')[0].textContent).toBe('Includes version history');
+    await chooseVault(0);
+    await chooseVault(1);
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(allowCopies).not.toHaveBeenCalled();
+    await act(async () => { button.click(); await Promise.resolve(); });
+    expect(allowCopies.mock.calls).toEqual([[file, [tablet], true], [travel, [tablet], true]]);
+    expect(shareHistory).not.toHaveBeenCalled();
+    expect(button.hasAttribute('disabled')).toBe(true);
+});
+
+test('offline review blocks sharing and a replacement link cannot inherit the selection', async () => {
+    await review();
+    await chooseVault(0);
+    await review(tablet, true);
+    const button = root.getElementsByTagName('button')[0];
+    expect(button.hasAttribute('disabled')).toBe(true);
+    expect(root.getElementsByTagName('input')[0].hasAttribute('disabled')).toBe(true);
+    await act(() => button.click());
+    await review({ ...tablet, admission: 'two' });
+    expect(root.getElementsByTagName('input')[0].checked).toBe(false);
+    expect(button.hasAttribute('disabled')).toBe(true);
+    await act(() => button.click());
+    expect(allowCopies).not.toHaveBeenCalled();
+});
 
 test('each mode explains its scope even before opening vault details', async () => {
     await show([], undefined, { expanded: false });

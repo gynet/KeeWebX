@@ -2,16 +2,16 @@
 
 ## Install or upgrade
 
-Use the **Mesh (Beta)** extension in [KeeWebX](https://keewebx.app/app) 0.5 or later with Headless 0.5.2 Beta 8.
-Download the [0.5.2 Beta 8 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.2-beta.8)
+Use the **Mesh (Beta)** extension in [KeeWebX](https://keewebx.app/app) 0.5 or later with Headless 0.5.2 Beta 9.
+Download the [0.5.2 Beta 9 archive](https://github.com/gynet/KeeWebX/releases/tag/v0.5.2-beta.9)
 for your machine and its matching `.sha256` file. The executable includes its runtime.
 
 | Platform | Archive |
 | --- | --- |
-| Apple silicon | `keewebx-headless-v0.5.2-beta.8-macos-arm64.tar.gz` |
-| Intel Mac | `keewebx-headless-v0.5.2-beta.8-macos-x64.tar.gz` |
-| Linux x64 | `keewebx-headless-v0.5.2-beta.8-linux-x64.tar.gz` |
-| Linux ARM64 | `keewebx-headless-v0.5.2-beta.8-linux-arm64.tar.gz` |
+| Apple silicon | `keewebx-headless-v0.5.2-beta.9-macos-arm64.tar.gz` |
+| Intel Mac | `keewebx-headless-v0.5.2-beta.9-macos-x64.tar.gz` |
+| Linux x64 | `keewebx-headless-v0.5.2-beta.9-linux-x64.tar.gz` |
+| Linux ARM64 | `keewebx-headless-v0.5.2-beta.9-linux-arm64.tar.gz` |
 
 The macOS builds have no Developer ID signature or notarization. Linux requires
 glibc, and x64 requires SSE4.2. For a **KeeWebX Headless** workflow artifact,
@@ -21,7 +21,7 @@ In the download folder, verify and unpack the archive. This example uses an
 Apple silicon Mac. Substitute the matching filename for a different machine.
 
 ```sh
-archive=keewebx-headless-v0.5.2-beta.8-macos-arm64.tar.gz
+archive=keewebx-headless-v0.5.2-beta.9-macos-arm64.tar.gz
 shasum -a 256 --check "$archive.sha256" && tar -xzf "$archive"
 ```
 

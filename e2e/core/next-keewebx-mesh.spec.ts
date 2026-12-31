@@ -1985,14 +1985,29 @@ test('a received vault counts a later member only after sharing and version conf
         const laptop = await device('Laptop', 1280);
         await selectMeshTab(phone, 'Devices');
         await inviteMember(phone, laptop, { viaFile: true });
+        await button(laptop, 'View shared vaults').click();
+        const empty = laptop.locator('details.vault-offers');
+        await expect(empty.locator('summary')).toContainText(/Ask the vault owner|Other devices may still be offline/, { timeout: 30000 });
+        await expect(empty.locator('.vault-offer')).toHaveCount(0);
+        await empty.locator('summary').click();
+        await expect(empty.locator('summary')).toContainText(/Ask the vault owner|Other devices may still be offline/);
+        await empty.locator('summary').click();
         await openMeshFromExtensions(tablet);
         await expectMembers(tablet, ['iPhone', 'Laptop']);
         const received = await expandVaultDetails(tablet, 'Travel');
         await expect(received.locator('.vault-device-row')).toHaveCount(1);
-        await selectMeshTab(phone, 'Vaults');
+        await button(phone, 'Review vault sharing').click();
         await expect(share).toHaveJSProperty('indeterminate', true);
-        await share.click();
+        const review = phone.locator('.vault-review').filter({ hasText: 'Review sharing with Laptop' });
+        await review.locator('summary').click();
+        const choice = review.getByRole('checkbox');
+        await expect(choice).not.toBeChecked();
+        const grant = button(phone, 'Share selected with Laptop');
+        await expect(grant).toBeDisabled();
+        await choice.check();
+        await grant.click();
         await expect(share).toBeChecked();
+        await expect(review).toHaveCount(0);
 
         const laptopRow = received.locator('.vault-device-row').filter({ hasText: 'Laptop' });
         await expect(received.getByText('Mesh · 1 of 2 confirmed')).toBeVisible({ timeout: 30000 });
@@ -3221,8 +3236,11 @@ test('a member scans an applicant QR but only the owner can approve admission', 
         await expect(applicant.locator('.device-sync__peer')).toHaveCount(0);
         await expect(button(member, 'Approve')).toHaveCount(0);
         await expectMembers(member, ['Laptop']);
+        await expect(button(applicant, 'View shared vaults')).toHaveCount(0);
         await request.getByRole('button', { name: 'Approve', exact: true }).click();
         await expectThreeConnected(pages, names);
+        await button(applicant, 'View shared vaults').click({ timeout: 10000 });
+        await expect(applicant.locator('details.vault-offers summary')).toContainText('Ask the vault owner', { timeout: 30000 });
     } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
