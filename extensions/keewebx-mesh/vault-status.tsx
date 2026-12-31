@@ -492,7 +492,11 @@ export function VaultDeviceRows({ model, file, report, compact = false }: {
     if (compact) return <>
         <ReceiptGroup title={t('Sync')} count={confirmedCount} total={total}>{editors}</ReceiptGroup>
         <ReceiptGroup title={t('Backup')} count={confirmedBackups} total={backups.length}>{nodes}</ReceiptGroup>
-        {presenceRows}
+        {(owner || report.presenceOnly.length > 0) &&
+            <div class="vault-receipts" role="group" aria-label={t('Device status')}>
+                <h3>{t('Device status')}</h3>
+                {presenceRows}
+            </div>}
     </>;
     return <>
         {editors}

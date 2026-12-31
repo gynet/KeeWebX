@@ -624,6 +624,13 @@ test('an independent Headless route shows the live editor directory with the ori
     const view = await deviceRows();
     expect(view.groups()).toEqual([['Backup', '1/1']]);
     expect(view.rows()).toEqual([[node.name, 'online', 'confirmed', 'Backup confirmed for this version']]);
+    const statusGroup = Array.from(root.getElementsByTagName('div'))
+        .find(el => el.getAttribute('aria-label') === 'Device status');
+    expect(statusGroup?.textContent).toContain('Original owner · iPhone');
+    expect(statusGroup?.textContent).toContain(laptop.name);
+    expect(statusGroup?.textContent).not.toContain(node.name);
+    expect(statusGroup?.getElementsByTagName('h3')[0].textContent).toBe('Device status');
+    expect(root.getElementsByTagName('section')[0].textContent).not.toContain('Original owner');
     expect(root.textContent).toContain(laptop.name + 'Online');
     expect(root.textContent).not.toContain('Waiting for vault confirmation');
     expect(root.textContent).not.toContain(outsider.name);
