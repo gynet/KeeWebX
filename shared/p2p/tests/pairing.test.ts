@@ -26,6 +26,22 @@ test('malformed, expired and overlong invitations never start discovery', async 
     expect(endpoints).toHaveLength(0);
 });
 
+test('an application join context must match its direction and cannot be used for device pairing', async () => {
+    const { transport, endpoints } = link();
+    const key = await me();
+    const events = {
+        current: () => true, invite() {}, failed() {}, complete() {}, compare() {}, async paired() {}
+    };
+    const receive = () => {};
+    const raw = JSON.stringify(['kwx2', Date.now() + 60000, nonce(), nonce()]);
+    await expect(pair(transport, key, 'device', network, undefined, { ...events, joinContext: receive })).rejects.toThrow();
+    await expect(pair(transport, key, 'device', network, raw, { ...events, membership: {}, joinContext: nonce() })).rejects.toThrow();
+    await expect(pair(transport, key, 'app', network, undefined, { ...events, joinContext: nonce() })).rejects.toThrow();
+    await expect(pair(transport, key, 'app', network, raw, { ...events, joinContext: receive })).rejects.toThrow();
+    await expect(pair(transport, key, 'app', network, raw, { ...events, joinContext: 'bad' })).rejects.toThrow();
+    expect(endpoints).toHaveLength(0);
+});
+
 test('an issued invitation has a ten-minute lifetime', async () => {
     const { transport } = link();
     const identity = await me();

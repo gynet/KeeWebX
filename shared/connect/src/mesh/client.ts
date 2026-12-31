@@ -56,6 +56,7 @@ export async function requestMeshFill(options: MeshFillClient): Promise<MeshFill
 }
 
 export { joinConnect, openConnectClient, type ConnectProfile, type ClientNetwork } from './profile';
+export { isConnectOwnerInvitation } from './pair';
 export { requestMemberFill } from './request-member';
 export type { FillGrant } from './delegation';
 export { receiveClientGrant } from './grant-delivery';

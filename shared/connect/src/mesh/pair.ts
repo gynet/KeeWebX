@@ -19,21 +19,62 @@ interface PairInput {
     readonly identity: Identity;
     readonly origin: string;
     readonly signal: AbortSignal;
-    readonly intent: { networkId: string } | { invitation: string };
+    readonly intent: { networkId: string; browserRequest?: string } | { invitation: string } | { showBrowserRequest: true };
     invite(text: string): void;
     confirm(code: string, signal: AbortSignal): Promise<boolean>;
-    /** Issuer only. Reject before sending the signed saved receipt if the grant cannot be issued. */
+    /** Owner only. Reject before sending the signed saved receipt if the grant cannot be issued. */
     prepareAdmission?(link: ConnectLink, signal: AbortSignal): Promise<void>;
 }
 
 const purpose = 'kwx/connect-pair/1';
+const requestPurpose = 'kwx/connect-request/1';
 const lifetimeMs = 120_000;
 const validKey = (key: string) => typeof key === 'string' && /^04[0-9a-f]{128}$/.test(key);
 
-function readIntent(intent: PairInput['intent']) {
+function readBrowserRequest(text: string) {
+    check(typeof text === 'string' && text.length < 384, 'invalid request');
+    const tuple = JSON.parse(text);
+    check(Array.isArray(tuple) && tuple.length === 3 && JSON.stringify(tuple) === text, 'invalid request');
+    const [tag, expires, invitation] = tuple;
+    const now = Date.now();
+    check(tag === requestPurpose && Number.isSafeInteger(expires) && expires > now && expires <= now + lifetimeMs &&
+        typeof invitation === 'string', 'invalid request');
+    const parsed = parseInvitation(invitation);
+    check(parsed.version === 'kwx2' && expires <= parsed.expiry &&
+        JSON.stringify([parsed.version, parsed.expiry, parsed.secret, parsed.issuer]) === invitation, 'invalid request');
+    return { expires: expires as number, invitation };
+}
+
+/** Validate camera input before opening discovery. A device invitation is never a Connect request. */
+export function isConnectBrowserRequest(text: string) {
+    try { readBrowserRequest(text); return true; } catch { return false; }
+}
+
+/** Browser-side camera filter for the existing owner-issued envelope. */
+export function isConnectOwnerInvitation(text: string) {
+    try { readIntent({ invitation: text }); return true; } catch { return false; }
+}
+
+interface Intent {
+    owner: boolean;
+    networkId?: string;
+    admission?: string;
+    invitation?: string;
+    requestExpires?: number;
+}
+
+function readIntent(intent: PairInput['intent']): Intent {
     if ('networkId' in intent) {
-        check(!('invitation' in intent) && isDigest(intent.networkId), 'invalid network');
-        return { networkId: intent.networkId, admission: nonce(), invitation: undefined };
+        check(!('invitation' in intent) && !('showBrowserRequest' in intent) && isDigest(intent.networkId), 'invalid network');
+        if (intent.browserRequest !== undefined) {
+            const { expires, invitation } = readBrowserRequest(intent.browserRequest);
+            return { owner: true, networkId: intent.networkId, requestExpires: expires, invitation };
+        }
+        return { owner: true, networkId: intent.networkId, admission: nonce() };
+    }
+    if ('showBrowserRequest' in intent) {
+        check(intent.showBrowserRequest === true && !('invitation' in intent), 'invalid request');
+        return { owner: false, requestExpires: Date.now() + lifetimeMs };
     }
     const text = intent.invitation;
     check(typeof text === 'string' && text.length < 512, 'invalid invitation');
@@ -42,13 +83,14 @@ function readIntent(intent: PairInput['intent']) {
     const [tag, networkId, admission, invitation]: unknown[] = tuple;
     check(tag === purpose && isDigest(networkId) && isDigest(admission) && typeof invitation === 'string' &&
         parseInvitation(invitation).version === 'kwx2', 'invalid invitation');
-    return { networkId, admission, invitation };
+    return { owner: false, networkId, admission, invitation };
 }
 
 class ConnectPairing {
     private readonly lifetime = new AbortController();
     private readonly started = Date.now();
-    private readonly deadline = performance.now() + lifetimeMs;
+    private readonly expires: number;
+    private readonly deadline: number;
     private readonly local: string;
     private readonly intent: ReturnType<typeof readIntent>;
     private job?: Awaited<ReturnType<typeof pair>>;
@@ -61,11 +103,13 @@ class ConnectPairing {
         this.local = input.identity.publicKey;
         check(validKey(this.local) && isMeshFillOrigin(input.origin), 'invalid pairing');
         this.intent = readIntent(input.intent);
+        this.expires = this.intent.requestExpires ?? this.started + lifetimeMs;
+        this.deadline = performance.now() + (this.expires - this.started);
     }
 
     private readonly current = () => !this.lifetime.signal.aborted && !this.input.signal.aborted &&
         this.input.identity.publicKey === this.local && Date.now() >= this.started &&
-        Date.now() < this.started + lifetimeMs && performance.now() < this.deadline;
+        Date.now() < this.expires && performance.now() < this.deadline;
 
     private readonly fail = () => {
         if (this.lifetime.signal.aborted) return;
@@ -88,8 +132,13 @@ class ConnectPairing {
     private async stage(peer: Pair) {
         check(this.current() && this.confirmed && !this.staged && validKey(peer.key) &&
             peer.key !== this.local && isDigest(peer.secret), 'invalid peer');
-        const { networkId, admission, invitation } = this.intent;
-        const owner = invitation === undefined;
+        const { networkId, owner } = this.intent;
+        check(isDigest(networkId), 'missing network');
+        // A browser cannot choose its own admission ID. Both peers contribute
+        // fresh randomness to the pairing secret after comparing codes.
+        const admission = this.intent.admission ??
+            await hash(encode(requestPurpose, peer.secret, networkId, this.input.origin).buffer);
+        check(this.current(), 'pairing expired');
         const link = Object.freeze({
             networkId, admission, secret: peer.secret, origin: this.input.origin,
             ownerKey: owner ? this.local : peer.key, clientKey: owner ? peer.key : this.local
@@ -101,11 +150,12 @@ class ConnectPairing {
 
     async run(): Promise<ConnectLink> {
         const { identity, network, origin, signal, transport } = this.input;
-        const { networkId, admission, invitation } = this.intent;
+        const { networkId, admission, invitation, requestExpires } = this.intent;
         // Both hosts supply the origin independently. pair() binds this purpose,
         // the issuer tag, the two keys and channel bindings before comparison.
-        const scope = JSON.stringify([purpose, networkId, admission, origin]);
-        const timer = setTimeout(this.fail, lifetimeMs);
+        const scope = JSON.stringify(requestExpires ? [requestPurpose, requestExpires, origin] :
+            [purpose, networkId, admission, origin]);
+        const timer = setTimeout(this.fail, this.expires - Date.now());
         try {
             return await new Promise<ConnectLink>((resolve, reject) => {
                 this.reject = reject;
@@ -113,7 +163,11 @@ class ConnectPairing {
                 signal.addEventListener('abort', this.fail, { once: true });
                 void pair(transport, identity, scope, network, invitation, {
                     current: this.current,
-                    invite: text => this.input.invite(JSON.stringify([purpose, networkId, admission, text])),
+                    invite: text => this.input.invite(JSON.stringify(requestExpires ?
+                        [requestPurpose, requestExpires, text] : [purpose, networkId, admission, text])),
+                    // In QR mode only the scanning Owner knows the network.
+                    // Send its ID after consent, outside device enrollment.
+                    joinContext: requestExpires ? networkId ?? (id => { this.intent.networkId = id; }) : undefined,
                     compare: code => { this.decision = this.compare(code).catch(this.fail); },
                     // Only the issuer has an accept button in the transport API.
                     // The scanner must also consent before it sends a signed join.

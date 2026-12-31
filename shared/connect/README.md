@@ -26,15 +26,26 @@ the legacy protocol.
 
 Supply a confidential, ordered Mesh transport and a network configuration on each side. The
 [owner adapter](../../extensions/connect/app/mesh/owner.ts) uses the joined Network Owner's
-identity and calls `pairConnect` with the active network ID. The companion calls `joinConnect`
-with the invitation and generates a fresh, non-exportable signing key. Both hosts independently
-supply the same canonical HTTPS origin. The signed pairing scope binds `kwx/connect-pair/1`,
-the network ID, a random admission ID and the origin. The invitation omits the site and pair
-secret. Compare the codes and require explicit consent on both sides within two minutes.
+identity and calls `pairConnect` with the active network ID. The browser calls `joinConnect`
+and generates a fresh, non-exportable signing key. Both hosts independently supply the same
+canonical HTTPS origin. Compare the site and codes and require explicit consent on both sides
+within two minutes. Either device can show the temporary code.
+
+- When the owner displays an invitation, the browser accepts it through `invitation`.
+  The signed scope binds `kwx/connect-pair/1`, the network ID, a random admission ID and the
+  origin. This format also supports manual entry.
+- When the browser displays a request through `showRequest`, the owner scans it and supplies
+  `browserRequest`. The signed scope binds `kwx/connect-request/1`, the deadline and the origin.
+  After comparison the owner sends its network ID in the signed join. Both sides derive the
+  admission ID from the fresh pairing secret, network ID and origin.
+
+Use `isConnectOwnerInvitation` on the browser and `isConnectBrowserRequest` on the owner
+to filter camera input locally. Both formats exclude the site, long-lived link secret, vault
+contents and credentials. Keep the temporary rendezvous information private.
 
 Pairing establishes a private link. The [Mesh membership layer](../mesh/src/connect.ts) separately
 checks the owner and signs a session-specific `connect` membership with only the `fill` permission.
-The issuer prepares the grant before sending its saved receipt and rolls it back if the exchange
+The owner prepares the grant before sending its saved receipt and rolls it back if the exchange
 fails. The owner keeps the direct grant in memory and binds it to one selected unlocked vault. A signed
 record or a saved client profile cannot restore a revoked grant. The host must invalidate direct grants
 on lock, profile change or provider shutdown. Pair again to obtain a new grant.

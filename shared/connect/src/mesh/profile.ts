@@ -15,17 +15,21 @@ export interface ClientNetwork {
 
 /** Trusted companion only. Every installation/pairing gets a key distinct from every sync identity. */
 export async function joinConnect(options: ClientNetwork & {
-    invitation: string;
     origin: string;
     signal: AbortSignal;
     confirm(code: string, signal: AbortSignal): Promise<boolean>;
-}): Promise<ConnectProfile> {
-    const { network, transport, invitation, origin, signal, confirm } = options;
+} & ({ invitation: string } | { showRequest(text: string): void })): Promise<ConnectProfile> {
+    const { network, transport, origin, signal, confirm } = options;
     signal.throwIfAborted();
     const keys = await generateIdentity();
     const link = await pairConnect({
         identity: await identity(keys), network, transport, signal, origin,
-        intent: { invitation }, confirm, invite() { throw Error('Unexpected invitation'); }
+        intent: 'invitation' in options ? { invitation: options.invitation } : { showBrowserRequest: true },
+        confirm,
+        invite(text) {
+            check('showRequest' in options, 'unexpected invitation');
+            options.showRequest(text);
+        }
     });
     signal.throwIfAborted();
     return Object.freeze({ keys, link });

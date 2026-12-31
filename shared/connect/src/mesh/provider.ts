@@ -92,7 +92,7 @@ export async function serveMeshFill(options: MeshFillProvider): Promise<Outcome>
     return new Provider(options).run();
 }
 
-export { pairConnect, connectRoute, type ConnectLink } from './pair';
+export { pairConnect, connectRoute, isConnectBrowserRequest, type ConnectLink } from './pair';
 export type { Network, PairTransport } from '@keewebx/p2p/transport';
 
 export { issueFillGrant, verifyFillGrant, maxDelegationMs, type FillGrant, type MemberTarget } from './delegation';

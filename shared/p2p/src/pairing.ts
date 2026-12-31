@@ -120,6 +120,9 @@ export interface PairEvents {
     compare(code: string): void;
     /** Scanner only. Check the approved issuer before join lets either endpoint persist the pairing. */
     beforeJoin?(key: string, kind?: 'headless'): Promise<boolean>;
+    /** Optional application digest on the signed join. Scanner sends, issuer receives.
+     * Never interpreted as a device membership or persisted on Pair. */
+    joinContext?: string | ((digest: string) => void);
     /** Persist the local pairing. The peer may still fail to save or acknowledge it. */
     paired(pair: Pair, kind?: 'headless', name?: string): Promise<void>;
     /** Called only after local persistence and a verified receipt from the peer. */
@@ -152,6 +155,11 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
     const { version, expiry, secret, issuer } = invited;
     const networked = version === 'kwx3';
     check(!networked || membership, 'device membership required');
+    const { joinContext } = events;
+    if (joinContext !== undefined) {
+        check(!membership && !role && scope !== 'device' &&
+            (issuing ? typeof joinContext === 'function' : isDigest(joinContext)), 'invalid join context');
+    }
     let networkId = invited.networkId;
     function current() {
         check(events.current(), 'expired');
@@ -371,6 +379,9 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                     check(fields.length === 3 && isDigest(fields[2]), 'network join');
                     if (networkId && networkId !== fields[2]) return fail('different-network');
                     networkId = fields[2];
+                } else if (typeof joinContext === 'function') {
+                    check(fields.length === 3 && isDigest(fields[2]), 'missing join context');
+                    joinContext(fields[2]);
                 } else check(fields.length === 2 || identified, 'pair');
                 if (identified) kind = 'headless';
                 remote = fields[1];
@@ -392,7 +403,7 @@ export async function pair(transport: PairTransport, me: Identity, scope: string
                         if (networked) {
                             check(networkId, 'missing device network');
                             join.push(networkId);
-                        }
+                        } else if (typeof joinContext === 'string') join.push(joinContext);
                         await session.send(join);
                         if (finished) return;
                     } catch { return fail('interrupted'); }

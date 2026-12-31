@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { generateIdentity, identity, nonce } from '@keewebx/crypto';
 import { pair, route } from '@keewebx/p2p/pairing';
 import { wire } from './pair-wire';
-import { connectRoute, pairConnect, type ConnectLink } from '../src/mesh/pair';
-import { joinConnect, openConnectClient } from '../src/mesh/client';
+import { connectRoute, isConnectBrowserRequest, pairConnect, type ConnectLink } from '../src/mesh/pair';
+import { isConnectOwnerInvitation, joinConnect, openConnectClient } from '../src/mesh/client';
 
 const origin = 'https://login.example.test:8443';
 const network = { relays: [], stun: [] };
@@ -31,12 +31,77 @@ async function denied(a: Promise<ConnectLink>, b: Promise<ConnectLink>) {
     }
 }
 
+test('browser QR lets the scanning owner admit the browser only after both comparisons', async () => {
+    const { issuer: owner, scanner: browser, networkId, invitation, sent, endpoints } = await setup();
+    const codes: string[] = [];
+    const admitted: ConnectLink[] = [];
+    async function confirm(code: string) { codes.push(code); return true; }
+    const request = joinConnect({ ...browser, showRequest: owner.invite, confirm });
+    const text = await invitation;
+    expect(isConnectBrowserRequest(text)).toBe(true);
+    expect(isConnectOwnerInvitation(text)).toBe(false);
+    expect(sent).toHaveLength(0);
+    const link = await pairConnect({ ...owner, confirm, intent: { networkId, browserRequest: text },
+        prepareAdmission: async link => {
+            expect(codes).toEqual([expect.stringMatching(/^[0-9A-F]{10}$/), codes[0]]);
+            admitted.push(link);
+        } });
+    const profile = await request;
+    expect(link).toEqual(profile.link);
+    expect(link.ownerKey).toBe(owner.identity.publicKey);
+    expect(link.clientKey).toBe((await identity(profile.keys)).publicKey);
+    expect(link.networkId).toBe(networkId);
+    expect(admitted).toEqual([link]);
+    for (const privateValue of [origin, networkId, link.admission, link.ownerKey, link.clientKey, link.secret]) {
+        expect(text).not.toContain(privateValue);
+    }
+    expect(sent.slice(-4)).toEqual(['approve', 'join', 'saved', 'saved']);
+    expect(endpoints.every(e => e.closed && !e.events.liveCatalog && !e.events.offlineVaults)).toBe(true);
+    expect(await connectRoute(profile.link, network)).toEqual(await connectRoute(link, network));
+});
+
+test('browser QR cannot admit itself or complete on refusal, failed authorization or changed scope', async () => {
+    for (const reason of ['browser', 'owner', 'admission', 'origin', 'expiry']) {
+        const { issuer: owner, scanner: browser, networkId, invitation, sent } = await setup();
+        let prepared = 0, prompts = 0;
+        const request = pairConnect({ ...browser, intent: { showBrowserRequest: true }, invite: owner.invite,
+            confirm: async () => { prompts++; return reason !== 'browser'; },
+            prepareAdmission: async () => { prepared++; } });
+        const tuple = JSON.parse(await invitation);
+        if (reason === 'expiry') tuple[1] -= 1000;
+        await denied(request, pairConnect({ ...owner, intent: { networkId, browserRequest: JSON.stringify(tuple) },
+            origin: reason === 'origin' ? 'https://other.example.test' : origin,
+            confirm: async () => { prompts++; return reason !== 'owner'; },
+            prepareAdmission: async () => { prepared++; throw Error('revoked'); } }));
+        expect(prepared).toBe(reason === 'admission' ? 1 : 0);
+        if (reason !== 'admission') expect(sent).not.toContain('join');
+        if (reason === 'origin' || reason === 'expiry') expect(prompts).toBe(0);
+    }
+});
+
+test('scanner refuses normal device and manual invites, malformed or expired requests before discovery', async () => {
+    const { issuer: owner, endpoints, networkId } = await setup();
+    const valid = Date.now() + 60_000;
+    const body = [valid + 10_000, nonce(), nonce()];
+    const raw = JSON.stringify(['kwx2', ...body]);
+    const wrap = (inner: string, deadline = valid) => JSON.stringify(['kwx/connect-request/1', deadline, inner]);
+    for (const browserRequest of ['', 'x'.repeat(400), raw, JSON.stringify(['kwx/connect-pair/1', networkId, nonce(), raw]),
+        wrap(JSON.stringify(['kwx3', ...body, 'browser', networkId])), wrap(raw + ' '), wrap(raw) + ' ',
+        wrap(raw, Date.now() - 1), wrap(raw, Date.now() + 180_000)]) {
+        expect(isConnectBrowserRequest(browserRequest)).toBe(false);
+        await expect(pairConnect({ ...owner, intent: { networkId, browserRequest } })).rejects.toThrow('Connect pairing unavailable');
+    }
+    expect(endpoints).toHaveLength(0);
+});
+
 test('pairing pins both keys, shows matching codes and enables no device capabilities', async () => {
     const { issuer, scanner, networkId, invitation, sent, endpoints } = await setup();
     const codes: string[] = [];
     async function confirm(code: string) { codes.push(code); return true; }
     const owner = pairConnect({ ...issuer, confirm });
     const text = await invitation;
+    expect(isConnectOwnerInvitation(text)).toBe(true);
+    expect(isConnectBrowserRequest(text)).toBe(false);
     const [link, client] = await Promise.all([owner, pairConnect({ ...scanner, confirm, intent: { invitation: text } })]);
     expect(client).toEqual(link);
     expect(Object.isFrozen(link)).toBe(true);

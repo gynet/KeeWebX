@@ -82,7 +82,7 @@ export class ConnectVaultOwner {
         if (!this.database()) throw Error('Vault unavailable');
     }
 
-    async invite(origin: string, callbacks: Invitation, signal: AbortSignal): Promise<ConnectMember> {
+    async invite(origin: string, callbacks: Invitation, signal: AbortSignal, browserRequest?: string): Promise<ConnectMember> {
         const { transport, network, identity } = this.host;
         const active = AbortSignal.any([signal, this.lifetime.signal]);
         active.throwIfAborted();
@@ -90,11 +90,12 @@ export class ConnectVaultOwner {
         let lease: ConnectLease | undefined;
         try {
             const link = await pairConnect({
-                transport, network, identity, signal: active, origin, intent: { networkId: this.members.networkId },
+                transport, network, identity, signal: active, origin,
+                intent: { networkId: this.members.networkId, browserRequest },
                 invite: text => callbacks.invite(text),
                 confirm: async (code, current) => !!this.database() && await callbacks.confirm(code, current),
                 prepareAdmission: async (candidate, pairing) => {
-                    // Sign before the scanner saves its profile. Do not serve until both receipts arrive.
+                    // Sign before acknowledging the pairing. Do not serve until both receipts arrive.
                     await this.revalidate(pairing);
                     const reserved = await this.members.admit(candidate, pairing);
                     if (pairing.aborted || !this.database() || !reserved.permits(candidate.clientKey, origin)) {
