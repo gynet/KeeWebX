@@ -38,9 +38,10 @@ never starts device sync or joins a network. No extra Marketplace package is req
 The settings panel checks Mesh 0.2.0 or later, its identity, transport and membership
 capabilities, and this device's saved membership. If the profile cannot be read, access stays
 blocked until a successful check. Bringing the window back into focus retries a failed check.
-Joining Mesh does not authorize a password request. The [Userscript Beta](../../scripts/connect-beta) requires an opt-in Web build
-and a separate test Mesh. Use synthetic accounts only. The installer and the test form
-are bundled with the Beta App on the same host.
+Joining Mesh does not authorize a password request. The [Userscript Beta](../../scripts/connect-beta)
+requires an opt-in Web build and a separate test Mesh. Use synthetic accounts only.
+The installer and the test form share the Beta App's host. QR pairing has not yet
+been deployed to the public Beta site.
 
 Each provider binds a session to its own device's Mesh lifetime. Disabling Mesh, leaving the
 network or losing local permission cancels pending approvals on that device. Rejoining requires
@@ -56,10 +57,19 @@ personal Mesh profiles out of the lab. The default Web build omits the approval 
 1. The [provider](app/mesh/owner.ts) uses the Network Owner's Mesh directory and identity.
    The host selects one unlocked database it is authorized to serve. Network ownership alone
    gives no access to a vault.
-2. In the preview, choose **Open Connect** and paste the invitation. Check the site
-   and compare the codes on both sides. The preview keeps the client key in the tab
-   for one request. Resetting or reloading requires pairing again.
-3. The owner signs a [restricted membership](../../shared/mesh/src/connect.ts) for that client
+2. In the Beta preview, the owner opens **Connect**, selects the unlocked
+   test vault, chooses **Check access** and selects a Headless node and trusted Member.
+3. Either side can choose **Show QR code**. If the requesting browser shows the
+   code, the owner chooses **Scan browser QR** in Connect. If the owner shows the
+   code, the browser user chooses **Scan owner QR** on the demo page. Scanning
+   requires camera support and permission. For manual pairing, the owner chooses
+   **Show QR code** and expands **Invitation** below the code. Paste that invitation
+   under **Enter invitation instead** in the requesting browser.
+4. Check the site and comparison code on both devices. Confirm on both only if they
+   match. The preview keeps the client key in the tab for one request. Resetting or
+   reloading requires pairing again.
+5. Whichever device displays the invitation, the owner signs a
+   [restricted membership](../../shared/mesh/src/connect.ts) for that client
    and origin. The client stays outside the sync device roster. Its only permission is `fill`.
    It cannot list entries, download a database or backup, sync, or admit other devices.
 

@@ -82,6 +82,13 @@ test('the invitation, comparison and reset controls are independent of the test 
     const pair = body.match(/<section id="pair">([\s\S]*?)<\/section>/)?.[1];
     expect(pair).toContain('<textarea id="invitation"');
     expect(pair).toContain('id="join"');
+    expect(pair).toContain('id="show-qr"');
+    expect(pair).toContain('id="scan-qr"');
+    expect(body).toContain('<section id="camera" hidden>');
+    expect(body).toContain('id="cancel-scan"');
+    expect(pair).toContain('<details id="manual">');
+    expect(body).toContain('<section id="scan" hidden>');
+    expect(body).toContain('<img id="browser-qr" alt="Temporary Connect pairing code" draggable="false" hidden>');
     const compare = body.match(/<section id="compare" hidden>([\s\S]*?)<\/section>/)?.[1];
     expect(compare).toContain('<code></code>');
     expect(compare).toContain('id="matches"');

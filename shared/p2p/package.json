@@ -9,6 +9,7 @@
     "./transport": "./src/transport.ts",
     "./session": "./src/session.ts",
     "./pairing": "./src/pairing.ts",
+    "./camera": "./src/camera.ts",
     "./qr": "./src/qr.ts",
     "./qr-encode": "./src/qr-encode.ts",
     "./headless": {

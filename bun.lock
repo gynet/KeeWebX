@@ -137,6 +137,7 @@
       "dependencies": {
         "@keewebx/connect-sdk": "workspace:*",
         "@keewebx/mesh": "workspace:*",
+        "@keewebx/p2p": "workspace:*",
         "@keewebx/ui-kit": "workspace:*",
         "kdbxweb": "workspace:@keewebx/db@*",
         "preact": "^11.3.0",

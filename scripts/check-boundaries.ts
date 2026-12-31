@@ -275,6 +275,8 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
     }
     if (from === meshApp + 'owner.ts' && target.name === 'mesh' &&
         request === '@keewebx/mesh/connect' && to === 'shared/mesh/src/connect.ts') return;
+    if (from === meshApp + 'scan.tsx' && target.name === 'p2p' &&
+        ['camera', 'qr-encode'].some(name => request === '@keewebx/p2p/' + name && to === 'shared/p2p/src/' + name + '.ts')) return;
     if (source.name === 'sync' && target.name === 'mesh') {
         if (typeOnly(node)) return;
         return 'Sync may only import types from Mesh';

@@ -4,9 +4,10 @@ import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
-import { receiveMemberGrant, approvalRoute } from '@keewebx/connect-sdk/mesh/provider';
+import { receiveMemberGrant, approvalRoute, isConnectBrowserRequest } from '@keewebx/connect-sdk/mesh/provider';
 import { betaOrigin as site, betaDemo as enrollment } from './beta';
 import { ConnectVaultOwner } from './owner';
+import { BrowserInvitation, ScanConnect } from './scan';
 import { serveUnlockedMember } from './member';
 import { requireConnectMesh, type ConnectMeshAccess } from '../mesh-dependency';
 
@@ -101,7 +102,7 @@ export class ConnectApprovalSession {
         });
     }
 
-    async run(action: NonNullable<View['action']>, node: string, member: string) {
+    async run(action: NonNullable<View['action']>, node: string, member: string, browserRequest?: string) {
         const host = this.host;
         if (!host || this.running || this.lifetime.signal.aborted || action !== this.action) return;
         this.running = true;
@@ -127,9 +128,9 @@ export class ConnectApprovalSession {
                     confirm: async () => false
                 });
                 this.client = await owner.invite(site, {
-                    invite: invitation => this.show({ status: t('Paste this private invitation into Connect. Keep it out of logs.'), invitation }),
+                    invite: invitation => this.show({ status: t('Choose “Scan owner QR” in the requesting browser. Keep this code private.'), invitation }),
                     confirm: (code, active) => this.decide(t('Do both devices show this code for the same site?'), code, active)
-                }, signal);
+                }, signal, browserRequest);
                 this.show({ status: t('The browser now waits for approval automatically. Once the Member selects “Receive one request”, choose “Authorize one attempt”. The authorization lasts two minutes.'),
                     action: 'authorize' });
             } else if (action === 'authorize') {
@@ -215,10 +216,12 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
     const [file, chooseFile] = useState<FileModel>();
     const [node, chooseNode] = useState('');
     const [member, chooseMember] = useState('');
+    const [scanning, setScanning] = useState(false);
     const files = sync.listConnectVaults?.(model) ?? [];
     const reset = () => {
         session.current?.close();
         session.current = undefined;
+        setScanning(false);
         setView(undefined);
         chooseFile(undefined);
         chooseMember('');
@@ -237,15 +240,16 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
     }, [signal]);
     if (!signal || signal.aborted || !sync.openConnect) return null;
     const { action, prompt, selection } = view ?? {};
+    const scanningRequest = scanning && action === 'invite';
     const demoUrl = <p>{t('URL')} · <bdi dir="ltr" style={{ overflowWrap: 'anywhere' }}>{enrollment}</bdi></p>;
     const buttons = {
-        invite: t('Invite browser'), authorize: t('Authorize one attempt'),
+        invite: t('Show QR code'), authorize: t('Authorize one attempt'),
         receive: t('Receive one request'), withdraw: t('Revoke on Headless')
     };
     const trusted = (event: Event) => event.isTrusted && document.hasFocus() && !document.hidden && !signal.aborted;
     const peer = (list: readonly Peer[], value: string, choose: (key: string) => void, label: string) =>
         <label class="vault-form__field">{label}
-            <select class="input" value={value} onChange={e => choose(e.currentTarget.value)}>
+            <select class="input" value={value} disabled={scanningRequest} onChange={e => choose(e.currentTarget.value)}>
                 <option value="">—</option>
                 {list.map(item => <option value={item.key} key={item.key}>{item.name} · {item.key.slice(-10)}</option>)}
             </select>
@@ -278,7 +282,13 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
             {selection?.member && <p>{t('Trusted Member')} · <bdi>{selection.member.name}</bdi> · <code>{selection.member.key.slice(-10)}</code></p>}
             {selection?.clientKey && <p>Connect · <code>{selection.clientKey.slice(-10)}</code></p>}
             <p role="status">{view.status}</p>
-            {view.invitation && <textarea aria-label={t('Invitation')} readOnly value={view.invitation} autoComplete="off" />}
+            {view.invitation && <>
+                <BrowserInvitation text={view.invitation} />
+                <details>
+                    <summary>{t('Invitation')}</summary>
+                    <textarea aria-label={t('Invitation')} readOnly value={view.invitation} autoComplete="off" />
+                </details>
+            </>}
             {view.expires && <p><time>{new Date(view.expires).toLocaleTimeString()}</time></p>}
             {prompt && <div role="group" aria-label={prompt.label}>
                 {demoUrl}
@@ -288,7 +298,16 @@ export function MeshApprovalSettings({ model, mesh, sync }: Props) {
                     if (trusted(event)) prompt.answer(true);
                 }}>{t('Confirm')}</button>
             </div>}
-            {action && <button type="button" class="pill" disabled={!node || (action === 'invite' && !member)}
+            {scanningRequest && <ScanConnect signal={signal} valid={isConnectBrowserRequest}
+                onCancel={() => setScanning(false)} onScan={text => {
+                    setScanning(false);
+                    if (!signal.aborted && !document.hidden) void session.current?.run('invite', node, member, text);
+                }} />}
+            {action === 'invite' && !scanningRequest && <button type="button" class="pill pill--primary"
+                disabled={!node || !member} onClick={event => {
+                    if (trusted(event) && node && member) setScanning(true);
+                }}>{t('Scan browser QR')}</button>}
+            {action && !scanningRequest && <button type="button" class="pill" disabled={!node || (action === 'invite' && !member)}
                 onClick={event => { if (trusted(event)) void session.current?.run(action, node, member); }}>{buttons[action]}</button>}
             <button type="button" class="pill" onClick={reset}>{t('Close session')}</button>
         </>}

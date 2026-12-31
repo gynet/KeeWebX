@@ -1,13 +1,16 @@
-import { decodeInvitation } from '@keewebx/p2p/qr';
+import { decodeInvitation } from './qr';
 
 // The video is visible only during an explicit scan. Sample the same center
 // square the user sees with object-fit: cover, without recording any frames.
-export async function readCamera(video: HTMLVideoElement, signal: AbortSignal): Promise<string> {
+// Ignore unrelated codes without opening a new stream or extending the deadline.
+export async function readCamera(video: HTMLVideoElement, signal: AbortSignal,
+    accept?: (text: string) => boolean): Promise<string> {
+    if (signal.aborted || document.hidden) throw Error('canceled');
+    const canvas = document.createElement('canvas');
     const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
     });
-    const canvas = document.createElement('canvas');
     try {
         // Permission prompts can outlive the pairing panel.
         if (signal.aborted || document.hidden) throw Error('canceled');
@@ -42,7 +45,7 @@ export async function readCamera(video: HTMLVideoElement, signal: AbortSignal): 
                         ctx!.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
                         const pixels = ctx!.getImageData(0, 0, size, size);
                         const result = decodeInvitation(pixels, true);
-                        if (result) return finish(result);
+                        if (result && (!accept || accept(result))) return finish(result);
                     } catch { return interrupted(); }
                 }
                 timer = window.setTimeout(sample, 180);

@@ -23,15 +23,33 @@ export function page(policy: string, script: string, styles: string, icon: strin
         <p class="warning"><strong>Use synthetic data only.</strong> This page can read filled values. Never use a real password.</p>
         <p id="missing"><a href="/connect/keewebx-connect-mesh.user.js" target="_blank" rel="noopener noreferrer">Install the test userscript</a> in Violentmonkey for Firefox, then reload this page.</p>
         <div class="progress">
-            <output id="output" aria-live="polite">Waiting for an invitation</output>
+            <output id="output" aria-live="polite">Pair this browser</output>
             <button type="button" class="secondary" id="reset">Reset</button>
         </div>
         <section id="pair">
-            <label for="invitation">Private invitation</label>
-            <p>In KeeWebX Connect, choose <strong>Invite browser</strong>. Paste the invitation below.</p>
-            <textarea id="invitation" rows="2" maxlength="512" spellcheck="false" autocomplete="off"
-                autocapitalize="off" placeholder="Paste invitation"></textarea>
-            <button type="button" id="join">Pair browser</button>
+            <div class="actions">
+                <button type="button" id="show-qr">Show QR code</button>
+                <button type="button" id="scan-qr" class="secondary">Scan owner QR</button>
+            </div>
+            <details id="manual">
+                <summary>Enter invitation instead</summary>
+                <p>On the owner device, choose <strong>Show QR code</strong> in Connect and open <strong>Invitation</strong>. Paste the text below.</p>
+                <label for="invitation">Private invitation</label>
+                <textarea id="invitation" rows="2" maxlength="512" spellcheck="false" autocomplete="off"
+                    autocapitalize="off" placeholder="Paste invitation"></textarea>
+                <button type="button" id="join">Pair browser</button>
+            </details>
+        </section>
+        <section id="scan" hidden>
+            <h2>Scan with KeeWebX</h2>
+            <p>On the owner device, open Connect and choose <strong>Scan browser QR</strong>. Keep this code private. It expires in two minutes.</p>
+            <img id="browser-qr" alt="Temporary Connect pairing code" draggable="false" hidden>
+        </section>
+        <section id="camera" hidden>
+            <h2>Scan the owner’s QR code</h2>
+            <p>On the owner device, choose <strong>Show QR code</strong> in Connect.</p>
+            <video id="preview" muted playsinline disablepictureinpicture disableremoteplayback></video>
+            <button type="button" id="cancel-scan" class="secondary">Cancel</button>
         </section>
         <section id="compare" hidden>
             <h2>Compare both codes</h2>

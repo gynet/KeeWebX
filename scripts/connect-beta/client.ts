@@ -1,7 +1,10 @@
-import { joinConnect, receiveClientGrant, requestMemberFill, type ClientNetwork } from '../../shared/connect/src/mesh/client';
+import { isConnectOwnerInvitation, joinConnect, receiveClientGrant, requestMemberFill,
+    type ClientNetwork } from '../../shared/connect/src/mesh/client';
 import { betaOrigin, fillDeadline, onDemoPage, requestDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
+import { invitationImage } from '../../shared/p2p/src/qr-encode';
+import { readCamera } from '../../shared/p2p/src/camera';
 
 declare const __CONNECT_STUN__: string[];
 
@@ -9,6 +12,7 @@ const element = (id: string) => document.getElementById(id)!;
 const button = (id: string) => element(id) as HTMLButtonElement;
 const output = element('output');
 const invitation = element('invitation') as HTMLTextAreaElement;
+const qr = element('browser-qr') as HTMLImageElement;
 const fill = button('fill');
 
 // No durable profile on the shared App origin. The pairing key lives only in
@@ -16,6 +20,7 @@ const fill = button('fill');
 class Demo {
     private readonly lifetime = new AbortController();
     private timer?: ReturnType<typeof setTimeout>;
+    private camera?: AbortController;
     private port?: MessagePort;
     private readonly signal = this.lifetime.signal;
 
@@ -30,9 +35,50 @@ class Demo {
             this.clear();
             location.reload();
         };
-        button('join').onclick = event => {
-            if (this.liveClick(event) && !button('join').disabled) void this.pair();
-        };
+        button('cancel-scan').onclick = () => this.camera?.abort();
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) this.camera?.abort();
+        }, { signal: this.signal });
+        for (const id of ['show-qr', 'scan-qr', 'join'] as const) {
+            button(id).onclick = event => {
+                if (this.liveClick(event) && !element('pair').hidden) void this.pair(id);
+            };
+        }
+    }
+
+    private hideRequest() {
+        qr.hidden = true;
+        qr.removeAttribute('src');
+        element('scan').hidden = true;
+    }
+
+    private async scanOwner() {
+        const camera = this.camera = new AbortController();
+        const signal = AbortSignal.any([this.signal, camera.signal]);
+        const preview = element('preview') as HTMLVideoElement;
+        element('camera').hidden = false;
+        output.textContent = 'Scanning owner QR';
+        preview.scrollIntoView({ block: 'nearest' });
+        try {
+            // The browser may leave its permission prompt unanswered indefinitely.
+            // Restore the controls immediately. readCamera stops any late stream.
+            const canceled = new Promise<undefined>(resolve => { signal.onabort = () => resolve(undefined); });
+            const scan = readCamera(preview, signal, candidate => {
+                if (isConnectOwnerInvitation(candidate)) return true;
+                output.textContent = 'Scan a valid Connect invitation from the owner.';
+                return false;
+            });
+            const text = await Promise.race([scan, canceled]);
+            if (!signal.aborted && onDemoPage() && !document.hidden) return text;
+        } catch (error) {
+            if (!signal.aborted) output.textContent = error instanceof Error && error.message === 'qr' ?
+                'Scan timed out. Try again.' : 'Camera unavailable. Allow access or choose another pairing option.';
+        } finally {
+            signal.onabort = null;
+            this.camera = undefined;
+            element('camera').hidden = true;
+        }
+        if (camera.signal.aborted && !this.signal.aborted) output.textContent = 'Scan canceled';
     }
 
     private liveClick(event: MouseEvent) {
@@ -42,6 +88,7 @@ class Demo {
     private end(message: string) {
         if (this.signal.aborted) return;
         this.lifetime.abort();
+        this.hideRequest();
         clearTimeout(this.timer);
         this.port?.postMessage(null);
         this.port?.close();
@@ -69,6 +116,7 @@ class Demo {
         };
         const deny = () => complete(false);
         if (signal.aborted) return deny();
+        this.hideRequest();
         output.textContent = 'Compare both codes';
         document.querySelector('code')!.textContent = code;
         element('compare').hidden = false;
@@ -77,21 +125,33 @@ class Demo {
         signal.addEventListener('abort', deny, { once: true });
     });
 
-    private async pair() {
-        if (!invitation.value.trim()) return invitation.focus();
+    private async pair(mode: 'show-qr' | 'scan-qr' | 'join') {
+        if (mode === 'join' && !invitation.value.trim()) return invitation.focus();
         if (!element('missing').hidden) {
             output.textContent = 'Install the test userscript and reload before pairing.';
             return;
         }
-        button('join').disabled = true;
         element('pair').hidden = true;
-        output.textContent = 'Pairing';
         const signal = this.signal;
         try {
-            const token = invitation.value.trim();
+            const pasted = invitation.value.trim();
             invitation.value = '';
-            const profile = await joinConnect({ ...this.client, origin: betaOrigin, signal,
-                invitation: token, confirm: this.compare });
+            const token = mode === 'scan-qr' ? await this.scanOwner() : pasted;
+            if (token === undefined) {
+                if (!signal.aborted) element('pair').hidden = false;
+                return;
+            }
+            signal.throwIfAborted();
+            output.textContent = 'Pairing';
+            const profile = await joinConnect({ ...this.client, origin: betaOrigin, signal, confirm: this.compare,
+                ...(mode === 'show-qr' ? {
+                    showRequest(text: string) {
+                        signal.throwIfAborted();
+                        qr.src = invitationImage(text);
+                        element('scan').hidden = qr.hidden = false;
+                        output.textContent = 'Waiting for a scan';
+                    }
+                } : { invitation: token }) });
             signal.throwIfAborted();
             output.textContent = 'Paired. On the Member choose Receive one request, then authorize on the owner.';
             const grant = await receiveClientGrant(this.client, profile, signal);
@@ -141,6 +201,6 @@ if (onDemoPage()) {
         relays: defaultDiscoveryRelays(), stun: __CONNECT_STUN__
     } });
 } else {
-    button('join').disabled = true;
+    button('show-qr').disabled = button('scan-qr').disabled = button('join').disabled = true;
     output.textContent = 'Open Connect from the Beta App in a separate tab.';
 }

@@ -6,7 +6,7 @@ import { PairingConnection, type PairingPhase } from './pairing-connection';
 import { OwnerChoice } from './ownership-ui';
 import { parseDeviceInvitation } from './member-invitation';
 import { invitationFileAccept } from 'app/database-file-accept';
-import { readCamera } from './camera';
+import { readCamera } from '@keewebx/p2p/camera';
 import { connectionLog } from './connection-log';
 import { readInvitation } from './invitation';
 import { getSessionAccess } from 'comp/app/session-access';

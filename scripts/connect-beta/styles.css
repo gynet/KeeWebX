@@ -47,3 +47,8 @@ button:disabled { cursor: default; opacity: .58; }
 :focus-visible { outline: 3px solid #3278df; outline-offset: 3px; }
 code { display: block; font-size: 1.45rem; margin: .5rem 0 1rem; overflow-wrap: anywhere; }
 #reset { flex-shrink: 0; }
+#manual { margin-top: 1rem; }
+summary { cursor: pointer; color: #174798; }
+#browser-qr { width: min(100%, 21rem); height: auto; image-rendering: pixelated; }
+#browser-qr:not([hidden]) { display: block; margin: 0 auto; }
+#preview { display: block; width: min(100%, 20rem, 42vh); aspect-ratio: 1; object-fit: cover; background: #111; border-radius: .65rem; margin: 0 auto 1rem; }
