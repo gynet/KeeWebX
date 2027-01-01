@@ -107,7 +107,8 @@ class LoginSearch {
     private createDiscovery() {
         const { site, channel, profile, target, reminders } = this;
         const { signal } = this.controller;
-        return new ConnectDiscovery({ ...channel, profile, providers: target ? [target] : this.directory, reminders, origin: site.origin, signal,
+        return new ConnectDiscovery({ ...channel, profile, providers: target ? [target] : this.directory,
+            reminders, origin: site.origin, signal, silentMs: 5000,
             current: () => !signal.aborted && !document.hidden && site.current() && (!target || this.directory.keys.includes(target)),
             deliver: async (fields, active) => {
                 await checkPairing(profile);
@@ -193,9 +194,18 @@ class LoginSearch {
             signal.throwIfAborted();
             status('Finding online devices…');
             this.discovery.prepare();
-            void this.directory.refresh(signal).then(() => {
+            // An absent owner must not consume the entire 60s form lifetime.
+            // Keep the longer TURN window only for a responding directory.
+            const scan = new AbortController();
+            const silence = setTimeout(() => {
+                if (!this.directory.responding) scan.abort();
+            }, 5000);
+            const limit = setTimeout(() => scan.abort(), 20_000);
+            void this.directory.refresh(AbortSignal.any([signal, scan.signal])).then(() => {
                 if (!signal.aborted) this.discovery.directoryChanged();
             }).catch(() => {}).finally(() => {
+                clearTimeout(silence);
+                clearTimeout(limit);
                 this.directoryPending = false;
                 if (this.stage === 'connecting') this.changed(this.discovery.snapshot);
             });

@@ -10,6 +10,7 @@ const { Builder, By, Key, until } = require('selenium-webdriver');
 const firefox = require('selenium-webdriver/firefox');
 
 async function main() {
+    const reminders = process.argv.includes('--reminders');
     const { KX_VM_XPI, KX_FIREFOX, KX_GECKODRIVER, KX_SITES_SCREENSHOTS } = process.env;
     assert(KX_VM_XPI && KX_FIREFOX && KX_GECKODRIVER, 'Set KX_VM_XPI, KX_FIREFOX and KX_GECKODRIVER');
     const lab = spawn('bun', [resolve(__dirname, 'sites-lab.ts')], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -77,7 +78,7 @@ async function main() {
         await switchTo(form);
         await driver.switchTo().newWindow('window');
         const owner = await driver.getWindowHandle();
-        await driver.get(provider + '/');
+        await driver.get(provider + (reminders ? '/?reminders' : '/'));
         await driver.wait(() => driver.executeScript('return !!window.siteOwner'), 10000);
         const reads = () => driver.executeScript('return siteOwner.reads()');
         const empty = () => driver.executeScript(`
@@ -208,6 +209,53 @@ async function main() {
         console.log('PASS Firefox: trusted site action and two-sided QR pairing');
 
         const identity = await browserIdentity();
+        if (reminders) {
+            const titles = async () => {
+                const picker = await (await find('#choices')).getShadowRoot();
+                const cards = await picker.findElements(By.css('article.account .account-info span bdi'));
+                return Promise.all(cards.map(card => card.getText()));
+            };
+            await status(/^Choose one login/);
+            assert.deepEqual(await titles(), ['Demo login']);
+            await driver.close();
+            await switchTo(owner);
+            await driver.executeScript('siteOwner.offline()');
+            await status(/^Offline/);
+            const popup = await openPicker(login);
+            await status(/^No device online/);
+            const targets = await driver.findElements(By.css('#reminders button'));
+            assert.equal(targets.length, 1, 'Offer only the bound phone');
+            assert.match(await targets[0].getText(), /^Remind Lab phone · [0-9a-f]{10}$/);
+            assert.deepEqual(await titles(), []);
+            await click('#reminders button');
+            await status(/^Could not confirm the reminder/);
+            assert.equal((await driver.findElements(By.css('#reminders button'))).length, 0);
+            await switchTo(owner);
+            assert.equal(await reads(), 0);
+            assert.equal(await driver.executeScript('return siteOwner.approvals()'), 0);
+            await driver.executeScript('siteOwner.reopen()');
+            await switchTo(popup);
+            await status(/^Choose one login/);
+            assert.deepEqual(await titles(), ['Updated login'], 'Only the fresh query may be selected');
+            assert.deepEqual(await browserIdentity(), identity);
+            await switchTo(owner);
+            assert.equal(await driver.executeScript('return siteOwner.approvals()'), 0);
+            await switchTo(popup);
+            await driver.actions().sendKeys(Key.ENTER).perform();
+            await status(/^Your device received the request/);
+            await switchTo(owner);
+            await visible('#deny');
+            assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
+            await click('#deny');
+            await switchTo(popup);
+            await status(/^Request declined/);
+            await switchTo(owner);
+            assert.equal(await reads(), 0);
+            await switchTo(form);
+            assert(await empty());
+            console.log('PASS Firefox + Violentmonkey: offline, one blocked reminder, fresh query, denial, no fill');
+            return;
+        }
         let approved = 0;
         for (const [origin, decision] of [[login, 'approve'], [otherLogin, 'approve'], [login, 'deny'], [otherLogin, 'revoke']]) {
             const firstRequest = approved === 0;
@@ -229,7 +277,7 @@ async function main() {
             assert.equal(await cards[0].findElement(By.css('strong bdi')).getText(), username);
             assert.equal(await cards[0].findElement(By.css('.account-info span bdi')).getText(), title);
             await driver.actions().sendKeys(Key.ENTER).perform();
-            await status(/^Approve on /);
+            await status(/^Your device received the request/);
             await switchTo(owner);
             await visible('#approve');
             assert.equal(await (await find('#site')).getText(), origin);

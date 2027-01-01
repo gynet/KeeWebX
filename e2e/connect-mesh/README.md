@@ -13,6 +13,13 @@ and Violentmonkey variables described below. It opens two synthetic login sites,
 chooser and a local Mesh owner on four HTTPS origins. It checks both sites with one pairing.
 It runs independently of the demo flow.
 
+Run `node e2e/connect-mesh/sites-firefox.cjs --reminders` to stop both the directory and the
+lookup provider after an authorized query. The lab blocks the synthetic push before dispatch,
+reopens the provider with a changed record and checks that denial reads no password.
+Run `node e2e/connect-mesh/reminders-browser.cjs` for isolated Chromium and Firefox tests of
+IndexedDB key persistence, throttling, cancellation and endpoint expiry. These tests simulate
+the push service. They do not demonstrate delivery to a physical phone.
+
 For the [hosted Beta demo](../../scripts/connect-beta), enable **Autofill via Mesh**
 in Connect. This switch is off by default. On the demo, choose **Show QR code**.
 The network owner scans it under **Mesh → Devices → Add device → Scan QR code**.

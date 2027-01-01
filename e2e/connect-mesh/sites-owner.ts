@@ -21,6 +21,10 @@ const lifetime = new AbortController();
 window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
 let reads = 0, approvals = 0;
 let started = false;
+const reminderTrial = location.search === '?reminders';
+let offline: (() => void) | undefined;
+let reopen: (() => void) | undefined;
+let title = 'Demo login';
 
 async function twoSiteVault() {
     const db = await openDemoVault(login);
@@ -113,17 +117,24 @@ async function run(qr: string) {
         status('Revoked');
     };
     const providers = [identity.publicKey];
-    void serveDirectories({ ...channel, identity, clients: [link], owner: true, signal, providers,
-        verify: verifyDirectory, async updateProviders() { return providers; } }, signal, current);
-    async function listen() {
-        while (current()) {
+    async function listen(active: AbortSignal) {
+        while (current() && !active.aborted) {
             status('Ready');
             try {
-                await serveKdbxLookup(host, link.admission, signal, {
+                await serveKdbxLookup(host, link.admission, active, {
                     name: vault => vault.db.meta.name!,
+                    reminders: {
+                        async receive(offer) {
+                            if (offer.type !== 'userscript' || offer.vapidPublicKey === link.clientKey) throw Error('Invalid sender');
+                            // Synthetic token only. The lab adapter blocks every request before native fetch.
+                            return { name: 'Lab phone', vapidPublicKey: offer.vapidPublicKey,
+                                endpoint: reminderTrial ? 'https://web.push.apple.com/fixture_offline_only' : null,
+                                expires: reminderTrial ? Date.now() + 120_000 : 0 };
+                        }
+                    },
                     async confirm(row, cancel) {
                         if (!current() || row.clientKey !== link.clientKey) return false;
-                        const first = row.origin === login && row.username === 'demo@example.test' && row.title === 'Demo login';
+                        const first = row.origin === login && row.username === 'demo@example.test' && row.title === title;
                         const second = row.origin === otherLogin && row.username === 'other@example.test' && row.title === 'Second login';
                         if (!first && !second) return false;
                         approvals++;
@@ -139,12 +150,34 @@ async function run(qr: string) {
             }
         }
     }
-    void listen().catch(() => status('Lookup failed'));
+    function openPhone() {
+        if (!current()) throw Error('Inactive pairing');
+        const phone = new AbortController();
+        const active = AbortSignal.any([signal, phone.signal]);
+        void serveDirectories({ ...channel, identity, clients: [link], owner: true, signal: active, providers,
+            verify: verifyDirectory, async updateProviders() { return providers; } }, active, current);
+        void listen(active).catch(() => status('Lookup failed'));
+        if (reminderTrial) offline = () => {
+            phone.abort();
+            offline = undefined;
+            status('Offline');
+            // Change visible metadata between sessions. A cached picker would retain the old title.
+            const entry = [...file.db.getDefaultGroup().allEntries()].find(e => e.fields.get('Title') === title);
+            if (!entry) throw Error('Missing fixture');
+            title = 'Updated login';
+            entry.fields.set('Title', title);
+            entry.times.update();
+            scope.head = nonce();
+            reopen = () => { reopen = undefined; openPhone(); };
+        };
+    }
+    openPhone();
 }
 
 const siteOwner = {
     run: (qr: string) => run(qr).catch(() => { status('Pairing failed'); throw Error('Pairing failed'); }),
-    reads: () => reads, approvals: () => approvals
+    reads: () => reads, approvals: () => approvals,
+    offline: () => offline?.(), reopen: () => reopen?.()
 };
 declare global { interface Window { siteOwner: typeof siteOwner } }
 window.siteOwner = siteOwner;
