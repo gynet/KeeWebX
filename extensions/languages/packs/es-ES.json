@@ -1979,6 +1979,8 @@
       "Discovery relays and STUN servers never receive your vault or master password.": "Los servidores de detección y los servidores STUN nunca reciben tu caja fuerte ni tu contraseña maestra.",
       "Connection mode for this tab": "Modo de conexión de esta pestaña",
       "Direct only": "Solo conexión directa",
+      "Relay only": "Solo por relé",
+      "Skip direct connections on this device. Both devices must allow KeeWebX Relay. If the relay is unavailable, the connection fails.": "Omitir las conexiones directas en este dispositivo. Ambos dispositivos deben permitir el uso de KeeWebX Relay. Si el relé no está disponible, la conexión fallará.",
       "Stop TURN": "Detener TURN",
       "Change TURN settings": "Cambiar los ajustes de TURN",
       "Choose the same TURN type and URL on both devices. You specify the type. KeeWebX cannot verify the operator.": "Elige el mismo tipo de TURN y la misma URL en ambos dispositivos. Tú indicas el tipo. KeeWebX no puede verificar el operador.",
