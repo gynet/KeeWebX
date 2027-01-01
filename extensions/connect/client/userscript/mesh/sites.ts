@@ -1,7 +1,8 @@
 import { targets, type Targets } from '../../autofill';
+import { LauncherLease } from './launcher-lease';
 import { LauncherPosition } from './launcher-position';
-import { siteForm, writeLogin } from './safe-form';
-import { host, popupUrl, lifetime, attach, accepted, ready, validDeadline } from './site-contract';
+import { SiteFormError, siteForm, writeLogin } from './safe-form';
+import { host, popupUrl, lifetime, attach, accepted, ready, validDeadline, type FormIssue } from './site-contract';
 
 declare const GM_info: { injectInto?: string };
 declare const GM: {
@@ -40,12 +41,16 @@ function receive(reminderPort?: (until: number) => MessagePort) {
             event.data?.kind !== attach || event.ports.length !== 1) return;
         const { id, proof } = event.data;
         if (!uuid(id) || !uuid(proof)) return;
-        const ticket = await GM.getValue(key(id)) as { digest: string; until: number } | undefined;
+        const ticket = await GM.getValue(key(id)) as { digest: string; until: number; owner?: string } | undefined;
         if (!ticket || !validDeadline(ticket.until) ||
             ticket.digest !== await binding(id, proof, event.origin, ticket.until) || used || !current()) return;
         used = true;
         await GM.deleteValue(key(id));
         if (current() && validDeadline(ticket.until)) {
+            if (uuid(ticket.owner)) {
+                const release = LauncherLease.follow(GM, ticket.owner, ticket.until);
+                window.addEventListener('pagehide', release, { once: true });
+            }
             const ports = [event.ports[0]];
             // The optional second port stays on the trusted popup origin.
             // It is created here, never transferred from or back to the site.
@@ -63,16 +68,6 @@ function receive(reminderPort?: (until: number) => MessagePort) {
     else window.addEventListener('load', announce, { once: true, signal });
 }
 
-// Short manager-private hint for rapid clicks across login tabs. It carries no
-// site or ticket and grants no access. The picker origin arbitrates races.
-const openHint = 'kwx-picker-open';
-const hintMs = 8000;
-async function anotherPicker() {
-    const until = await GM.getValue(openHint);
-    const now = Date.now();
-    return typeof until === 'number' && until > now && until <= now + hintMs;
-}
-
 class Attempt {
     private readonly page = location.href;
     private readonly id = crypto.randomUUID();
@@ -83,15 +78,10 @@ class Attempt {
     private readonly channel = new MessageChannel();
     private popup?: Window | null;
     private sent = false;
-    private hint = 0;
+    get closed() { return this.popup?.closed === true; }
 
-    private markOpen() {
-        if (this.hint > Date.now() + hintMs / 2) return;
-        this.hint = Date.now() + hintMs;
-        void GM.setValue(openHint, this.hint).catch(() => {});
-    }
-
-    constructor(private target: Targets | undefined, private button: HTMLButtonElement, private done: (text: string) => void) {}
+    constructor(private readonly target: Targets | undefined, private readonly issue: FormIssue,
+        private button: HTMLButtonElement, private done: (text: string) => void) {}
 
     private check = (user = '', password = '') => {
         if (!this.button.isConnected || this.controller.signal.aborted || !validDeadline(this.deadline) ||
@@ -100,11 +90,16 @@ class Attempt {
         if (this.target) siteForm(this.target, this.page, user, password);
     };
 
-    readonly cancel = () => this.finish('Fill with KeeWebX');
-    dismiss() {
-        this.cancel();
+    readonly cancel = () => {
+        this.finish('Fill with KeeWebX');
+        // Until the port is transferred there is no receiver to dismiss
+        // a pending blank window or a slow-loading picker.
+        if (!this.sent) this.popup?.close();
+    };
+    readonly dismiss = () => {
+        this.finish('Fill with KeeWebX');
         this.popup?.close();
-    }
+    };
     private finish(text: string, filled = false) {
         if (this.controller.signal.aborted) return;
         this.controller.abort();
@@ -112,41 +107,39 @@ class Attempt {
         this.channel.port1.close();
         this.channel.port2.close();
         void Promise.resolve().then(() => GM.deleteValue(key(this.id))).catch(() => {});
-        if (this.hint) void GM.getValue(openHint).then(until => {
-            if (until === this.hint) return GM.deleteValue(openHint);
-        }).catch(() => {});
         this.done(text);
     }
 
     async start() {
         const { signal } = this.controller;
         try {
-            if (await anotherPicker()) return this.finish('Finish the other KeeWebX request first');
-            if (signal.aborted || location.href !== this.page || document.hidden || !this.button.isConnected) return this.cancel();
-            if (this.target) siteForm(this.target, this.page);
-            const timer = setInterval(() => {
-                try { this.check(); this.markOpen(); } catch { this.cancel(); }
-            }, 500);
-            signal.addEventListener('abort', () => clearInterval(timer));
-            for (const name of ['pagehide', 'hashchange', 'popstate']) window.addEventListener(name, this.cancel, { signal });
+            for (const name of ['pagehide', 'hashchange', 'popstate']) window.addEventListener(name, this.dismiss, { signal });
             window.addEventListener('input', event => {
                 if (event.isTrusted && this.target && (event.target === this.target.user || event.target === this.target.password)) this.cancel();
             }, { signal, capture: true });
+            const lease = await LauncherLease.claim(GM, signal, this.deadline);
+            if (!lease) return this.finish('Finish the other KeeWebX request first');
+            if (signal.aborted || location.href !== this.page || document.hidden || !this.button.isConnected) return this.cancel();
+            if (this.target) siteForm(this.target, this.page);
+            const timer = setInterval(() => {
+                try { this.check(); } catch { this.cancel(); }
+            }, 500);
+            signal.addEventListener('abort', () => clearInterval(timer));
             window.addEventListener('message', event => {
                 if (this.sent || !event.isTrusted || event.source !== this.popup || event.origin !== host ||
                     event.data !== ready || event.ports.length) return;
-                this.sent = true;
                 try {
                     this.check();
                     this.popup!.postMessage({ kind: attach, id: this.id, proof: this.proof }, host, [this.channel.port2]);
-                } catch { this.cancel(); }
+                    this.sent = true;
+                } catch { this.dismiss(); }
             }, { signal });
             this.channel.port1.onmessage = event => {
                 try {
                     this.check();
                     if (!this.sent || event.data === 'cancel') return this.cancel();
                     if (event.data === 'busy') return this.finish('Finish the other KeeWebX request first');
-                    if (!this.target) return this.channel.port1.postMessage('no-form');
+                    if (!this.target) return this.channel.port1.postMessage(this.issue);
                     if (event.data === 'check') return this.channel.port1.postMessage('ready');
                     writeLogin(this.target, event.data, this.check);
                     this.finish('Filled · Review before signing in', true);
@@ -155,15 +148,17 @@ class Attempt {
             this.channel.port1.onmessageerror = this.cancel;
             this.popup = window.open('about:blank', '_blank', 'popup,width=420,height=640');
             if (!this.popup) return this.finish('Allow the KeeWebX popup and try again');
+            const handshake = setTimeout(() => { if (!this.sent) this.dismiss(); }, 15_000);
+            signal.addEventListener('abort', () => clearTimeout(handshake), { once: true });
             this.check();
             const digest = await binding(this.id, this.proof, location.origin, this.deadline);
             this.check();
-            await GM.setValue(key(this.id), { digest, until: this.deadline });
+            await GM.setValue(key(this.id), { digest, until: this.deadline, owner: lease.owner });
             if (signal.aborted) return void await GM.deleteValue(key(this.id));
+            if (!await lease.current()) return this.dismiss();
             this.check();
-            this.markOpen();
             this.popup.location.replace(popupUrl);
-        } catch { this.cancel(); }
+        } catch { this.dismiss(); }
     }
 }
 
@@ -218,15 +213,21 @@ export function install(reminderPort?: (until: number) => MessagePort) {
         if (!event.isTrusted || event.target !== button || !button.isConnected || document.hidden) return;
         event.preventDefault();
         if (position.suppressClick(event)) return;
-        if (pending) return pending.dismiss();
+        if (pending?.closed) pending.cancel();
+        else if (pending) return pending.dismiss();
         let target: Targets | undefined;
+        let issue: FormIssue = 'no-form';
         try {
             target = targets();
             siteForm(target, location.href);
-        } catch { target = undefined; } // Pairing remains available. Never retarget a pending request.
+        } catch (error) {
+            // Pairing remains available. Never retarget a pending request.
+            target = undefined;
+            if (error instanceof SiteFormError) issue = error.issue;
+        }
         label('Cancel KeeWebX request');
         button.textContent = '×';
-        pending = new Attempt(target, button, text => {
+        pending = new Attempt(target, issue, button, text => {
             pending = undefined;
             label(text);
             button.replaceChildren(icon());

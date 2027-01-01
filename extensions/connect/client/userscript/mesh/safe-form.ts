@@ -1,4 +1,5 @@
 import { assertTargets, fill, type Targets } from '../../autofill';
+import type { FormIssue } from './site-contract';
 
 export function safeForm(target: Targets, page: string, user = '', password = '') {
     assertTargets(target);
@@ -31,9 +32,18 @@ function exposed(input: HTMLInputElement) {
         opacity *= Number(style.opacity);
         if (node.hidden || style.visibility !== 'visible' || opacity < 0.1 || style.filter.includes('opacity(')) return false;
     }
-    // A visible box can still be covered by another control or a dialog.
-    return [0.25, 0.5, 0.75].every(x =>
-        document.elementFromPoint(left + (right - left) * x, (top + bottom) / 2) === input);
+    // A small badge can obscure one sample on an otherwise exposed field.
+    // Require coverage across the width, including both sides of the field.
+    let misses = 0;
+    for (let i = 1; i <= 9; i++) {
+        const hit = document.elementFromPoint(left + (right - left) * i / 10, (top + bottom) / 2);
+        if (hit !== input && ++misses > 1) return false;
+    }
+    return true;
+}
+
+export class SiteFormError extends Error {
+    constructor(readonly issue: FormIssue) { super(issue); }
 }
 
 const destinations = new WeakMap<Targets, string>();
@@ -48,22 +58,32 @@ export function siteForm(target: Targets, page: string, user = '', password = ''
         url.protocol !== 'https:' || url.username || url.password || url.origin !== window.origin ||
         !account || !secret || account === secret || account.type === 'password' || secret.type !== 'password' ||
         !form || form !== target.passwordForm || !form.contains(account) || !form.contains(secret) ||
-        !(account.compareDocumentPosition(secret) & Node.DOCUMENT_POSITION_FOLLOWING) ||
-        account.value !== user || secret.value !== password || !exposed(account) || !exposed(secret) ||
-        document.querySelectorAll('input[type="password" i]').length !== 1) throw Error('Login form changed');
+        !(account.compareDocumentPosition(secret) & Node.DOCUMENT_POSITION_FOLLOWING)) throw new SiteFormError('no-form');
+    if (account.value !== user || secret.value !== password) throw new SiteFormError('form-filled');
+    if (!exposed(account) || !exposed(secret)) throw new SiteFormError('form-covered');
+    for (const input of document.querySelectorAll<HTMLInputElement>('input[type="password" i]')) {
+        if (input === secret) continue;
+        // Ignore only a separate, unrendered form. An extra password in
+        // this form (even hidden or externally associated) is ambiguous.
+        if (input.form && input.form !== form && !input.getClientRects().length &&
+            !input.form.getClientRects().length) continue;
+        throw new SiteFormError('form-multiple');
+    }
 
     // Named controls can shadow form.action, form.method and form.elements.
+    if (form.getAttribute('method')?.toLowerCase() !== 'post') throw new SiteFormError('form-method');
     const action = new URL(form.getAttribute('action') || page, document.baseURI);
     const destination = form.getAttribute('target');
     if (action.protocol !== 'https:' || action.origin !== url.origin || action.username || action.password ||
-        form.getAttribute('method')?.toLowerCase() !== 'post' || (destination && destination !== '_self') ||
+        (destination && destination !== '_self') ||
         document.querySelector('base[target]') || (destinations.has(target) && destinations.get(target) !== action.href)) {
-        throw Error('Submit destination changed');
+        throw new SiteFormError('form-destination');
     }
-    checkSubmitters(form);
+    try { checkSubmitters(form); }
+    catch { throw new SiteFormError('form-destination'); }
     for (const input of document.querySelectorAll<HTMLInputElement>('input[autocomplete]')) {
         if (input.form === form && /(?:^|\s)(?:new-password|one-time-code)(?:\s|$)/i.test(input.getAttribute('autocomplete')!)) {
-            throw Error('Not a login form');
+            throw new SiteFormError('form-purpose');
         }
     }
     destinations.set(target, action.href);

@@ -202,7 +202,20 @@ async function main() {
             console.log('PASS Firefox + Violentmonkey: unverified site opener rejected');
         }
 
-        const first = await openPicker(login, true);
+        let first = await openPicker(login, true);
+        if (!retry && !reminders) {
+            // An SPA can change its URL without firing pagehide. The old
+            // picker used to stay on screen after releasing its lock.
+            await visible('#pair');
+            const count = (await driver.getAllWindowHandles()).length;
+            await switchTo(form);
+            await driver.executeScript('history.pushState(null, "", "/changed")');
+            await driver.wait(async () => !(await driver.getAllWindowHandles()).includes(first),
+                4000, 'Stale picker after a same-document navigation');
+            first = await openPicker(login);
+            assert.equal((await driver.getAllWindowHandles()).length, count, 'Only the new picker should remain');
+            console.log('PASS Firefox: same-document navigation retires the first picker before reopening');
+        }
         await click('#settings-open');
         assert(!await (await find('#pair')).isDisplayed());
         assert(await (await find('#route')).isDisplayed());
@@ -223,6 +236,8 @@ async function main() {
         const competing = await driver.getWindowHandle();
         await driver.get(otherLogin + '/signin');
         const existing = await driver.getAllWindowHandles();
+        // The first picker must survive longer than the manager's 8s hint.
+        if (!reminders && !retry) await driver.sleep(8200);
         await driver.executeScript(`window.markers = 0; window.addEventListener('message', event => {
             if (event.data === 'keewebx/site/1/ready') window.markers++;
         });`);
@@ -403,6 +418,7 @@ async function main() {
                 assert(await driver.executeScript(`
                     return document.querySelector('#username').value === arguments[0]
                         && document.querySelector('#password').value === (arguments[1] ? 'demo-only-123' : 'other-only-456')
+                        && [...document.querySelectorAll('form[hidden] input')].every(field => !field.value)
                         && window.writes === 2 && !window.submitted;
                 `, username, origin === login), 'Fill only this site’s login once and never submit');
             } else assert(await empty(), 'Denied or revoked requests must not fill');
@@ -422,9 +438,25 @@ async function main() {
                 await driver.get(login + '/signin');
                 await driver.executeScript("document.querySelector('#login').action = arguments[0]", otherLogin + '/session');
                 await openWindow(() => click('#kwx-connect'), client + '/connect/fill.html');
-                await status(/^Login form unavailable/);
+                await status(/^This form can submit elsewhere/);
                 await driver.close();
                 await switchTo(form);
+                assert(await empty());
+                // One click immediately after closing, while the old launcher
+                // may still show ×. An invalid form must never start a lookup.
+                const invalid = await openWindow(() => click('#kwx-connect'), client + '/connect/fill.html');
+                await status(/^This form can submit elsewhere/);
+                await switchTo(form);
+                await driver.get(login + '/signin');
+                await driver.wait(async () => !(await driver.getAllWindowHandles()).includes(invalid),
+                    4000, 'Navigation must close a stale picker even after a form error');
+                await driver.executeScript("document.querySelector('#login').method = 'get'");
+                const unsafe = await openWindow(() => click('#kwx-connect'), client + '/connect/fill.html');
+                await status(/^This form does not use POST/);
+                await click('#cancel');
+                await switchTo(form);
+                await driver.wait(async () => !(await driver.getAllWindowHandles()).includes(unsafe),
+                    4000, 'Close must dismiss an unsupported form');
                 assert(await empty());
                 await switchTo(owner);
                 assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);

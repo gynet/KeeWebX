@@ -26,6 +26,14 @@ const signIn = `<form id="login" method="post" action="/session">
     <label>Username<input id="username" name="username" autocomplete="username"></label>
     <label>Password<input id="password" name="password" type="password" autocomplete="current-password"></label>
 </form>`;
+// Plain POST with explicit labels and no autocomplete hints. The inactive
+// registration form must never be filled or block this site's login.
+const plainSignIn = `<form hidden><input name="account"><input type="password"></form>
+    <form name="login" id="login" action="/authenticate" method="post">
+        <div><label for="username">Username</label><input type="text" name="username" id="username"></div>
+        <div><label for="password">Password</label><input type="password" name="password" id="password"></div>
+        <button type="submit">Login</button>
+    </form>`;
 const owner = `<output id="status">Waiting for QR</output>
     <section id="pairing" hidden><code id="compare"></code>
         <button id="accept">Codes match</button><button id="reject">Reject</button></section>
@@ -66,7 +74,7 @@ const server = Bun.serve<Map<string, Filter>>({
             if (path === '/demo.user.js') return response(built.script, 'application/javascript');
         }
         if ((host === login || host === otherLogin) && (path === '/' || path === '/signin')) {
-            return response(page(host === login ? 'Demo login' : 'Other site', signIn));
+            return response(host === login ? page('Demo login', signIn) : page('Other site', plainSignIn));
         }
         if (path === '/lab.css' && host !== client) return response(styles, 'text/css');
         if (host === client && path === '/connect/fill.html') return response(built.html);

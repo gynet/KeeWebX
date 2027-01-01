@@ -41,14 +41,17 @@ may require separate pairing. An older **This site only** pairing stays valid on
 site. Pair once on another site to create a new browser identity and explicitly grant vault access.
 Old grants stay separate. Remove obsolete clients in Mesh when you no longer need them.
 
-A session ends on navigation, a hidden picker, cancellation or expiry.
+The picker closes when the sign-in page changes, the picker is hidden or the request expires.
+If a form check fails, close the picker, address the indicated problem and click the key again.
+A small badge or a separate unrendered form can coexist with the login. Additional password
+fields in the same form, visible competing forms and large obstructions block filling.
 Reopen from the original site if the form changes. Only a visible, unambiguous empty username
 and password form posting to its own HTTPS origin is supported. Frames, IP addresses, KeeWebX
 domains, blocked popups, isolated openers and many multi-step or federated logins are unsupported.
 
 ## Optional reminders
 
-Use the matching Beta app and Sites 0.1.0-beta.4 in Firefox with Violentmonkey. Install the update
+Use the matching Beta app and Sites 0.1.0-beta.5 in Firefox with Violentmonkey. Install the update
 manually and reload the sign-in page. A paired Sites browser keeps its identity in the same profile.
 
 1. Allow autofill for a test vault. Open the vault and choose **Find logins** once while both clients are connected.
@@ -78,9 +81,10 @@ limited to one per receiver every 30 seconds, even across tabs.
 - Loading the launcher does not query a vault. A user click opens the trusted picker. The adapter
   checks the popup origin and source, and the isolated userscript verifies a short-lived ticket
   before transferring a private message port. GM storage holds a random ID, digest and expiry.
-  A short-lived timestamp discourages duplicate popups. A Web Lock on the verified picker origin
-  arbitrates simultaneous requests. Dragging stores only two relative coordinates under a hash
-  of the origin. This keeps positions separate between sites. Home removes that preference.
+  The launcher and verified picker renew a short lease with a random ID to avoid duplicate windows.
+  A Web Lock on the picker origin protects against simultaneous requests while tabs catch up.
+  After a crash, the lease expires in at most eight seconds. Dragging stores only two relative
+  coordinates under a hash of the origin. This keeps positions separate between sites. Home removes that preference.
 - With relay enabled, a paired hosted picker may cache one encrypted TURN pass in its own IndexedDB.
   It binds the pass to this pairing and provider. The browser key is non-exportable, but scripts
   running on the trusted origin can use it. The original expiry never extends. Passes with 165
@@ -104,7 +108,7 @@ limited to one per receiver every 30 seconds, even across tabs.
 Run from the repository root with workspace dependencies installed.
 
 ```sh
-bun test scripts/connect-sites/ scripts/connect-beta/build.test.ts extensions/connect/tests/launcher-position.test.ts
+bun test scripts/connect-sites/ scripts/connect-beta/build.test.ts extensions/connect/tests/launcher-*.test.ts
 bun test shared/connect/tests/sites-scope.test.ts shared/mesh/tests/connect.test.ts
 bun test extensions/connect/tests/lookup-concurrency.test.ts
 KX_VM_XPI=/path/to/violentmonkey.xpi \
@@ -115,8 +119,8 @@ node e2e/connect-mesh/sites-firefox.cjs
 
 The Firefox test uses local HTTPS fixtures, synthetic KDBX data and a disposable profile.
 It pairs once, verifies the same non-exportable key on two login origins and checks approval,
-refusal, revocation, a forged opener and an unsafe form. It does not certify public websites
-or a hosted TURN service. Use the same environment with `sites-firefox.cjs --reminders`
+refusal, revocation, a forged opener, duplicate windows, reopening and unsafe forms. It does not
+certify public websites or a hosted TURN service. Use the same environment with `sites-firefox.cjs --reminders`
 for offline recovery, with `sites-firefox.cjs --retry` for a 6.1-second interruption,
 and with `inline-isolation.cjs` for the inert in-page UI experiment.
 In that experiment, a destination can read labels in ordinary page content. A closed shadow

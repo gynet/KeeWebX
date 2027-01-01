@@ -106,6 +106,18 @@ async function attempt(frame: Page | Frame, change: string) {
                 case 'new-password': password.autocomplete = 'new-password'; break;
                 case 'OTP': append('<input form="login" autocomplete="one-time-code">'); break;
                 case 'extra password': append('<input type="password">'); break;
+                case 'second form': append('<form><input type="password"></form>'); break;
+                case 'hidden in this form': form.insertAdjacentHTML('beforeend', '<input type="password" hidden>'); break;
+                case 'hidden external': append('<form hidden><input form="login" type="password"></form>'); break;
+                case 'hidden becomes visible': document.querySelector('form[hidden]')!.removeAttribute('hidden'); break;
+                case 'partial overlay': {
+                    const rect = password.getBoundingClientRect();
+                    const mask = document.createElement('div');
+                    mask.style.cssText = 'position:fixed;left:' + rect.left + 'px;top:' + rect.top +
+                        'px;width:' + rect.width / 3 + 'px;height:' + rect.height + 'px';
+                    document.body.append(mask);
+                    break;
+                }
                 case 'replace': password.replaceWith(password.cloneNode()); break;
                 case 'reassign': append('<form id="other"></form>'); password.setAttribute('form', 'other'); break;
                 case 'transparent parent': form.style.opacity = '0'; break;
@@ -130,10 +142,32 @@ for (const change of ['valid', 'no action']) {
     });
 }
 
+test('plain POST with labels, a field badge and an inactive form stays pinned to the visible login', async ({ page }) => {
+    await page.setContent(`
+        <form hidden><input name="user"><input type="password"></form>
+        <form name="login" id="login" action="/authenticate" method="post">
+            <div><label for="username">Username</label><input type="text" name="username" id="username"></div>
+            <div><label for="password">Password</label><input type="password" name="password" id="password" style="width:400px"></div>
+            <button type="submit">Login</button>
+        </form>`);
+    await page.evaluate(() => {
+        const rect = document.querySelector('#password')!.getBoundingClientRect();
+        const badge = document.createElement('span');
+        badge.style.cssText = 'position:fixed;left:' + (rect.left + rect.width / 2 - 14) +
+            'px;top:' + rect.top + 'px;width:28px;height:32px';
+        document.body.append(badge);
+    });
+    expect(await attempt(page, 'hidden becomes visible')).toEqual(blocked);
+    await page.locator('form').first().evaluate(form => form.setAttribute('hidden', ''));
+    expect(await attempt(page, 'plain')).toEqual({ ...blocked, filled: true, inputs: 2, passwords: 1, unchanged: false });
+    await expect(page.locator('form[hidden] input[type=password]')).toHaveValue('');
+});
+
 test('userscript rejects altered targets and destinations before writing', async ({ page }) => {
     for (const change of ['GET', 'missing method', 'target', 'base target', 'base URL', 'cross-origin',
         'same-site new path', 'downgrade', 'embedded credentials', 'form action override', 'external image',
         'method override', 'target override', 'new-password', 'OTP', 'extra password', 'prefilled',
+        'second form', 'hidden in this form', 'hidden external', 'partial overlay',
         'replace', 'reassign', 'transparent parent', 'offscreen', 'overlay', 'URL']) {
         await page.goto(site + '/login');
         expect(await attempt(page, change), change).toEqual(blocked);

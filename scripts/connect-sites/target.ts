@@ -1,5 +1,23 @@
 import { isConnectLoginSite, type MeshFillValues } from '../../shared/connect/src/mesh/client';
-import { accepted, host, lifetime, popupUrl, validDeadline } from '../../extensions/connect/client/userscript/mesh/site-contract';
+import { accepted, host, lifetime, popupUrl, validDeadline, type FormIssue } from '../../extensions/connect/client/userscript/mesh/site-contract';
+
+const guidance = {
+    'no-form': 'No supported sign-in form found. Close this window and click the key on a page with one empty username and password form.',
+    'form-filled': 'KeeWebX won’t overwrite existing text. Close this window, clear both fields and click the key again.',
+    'form-covered': 'A field is covered or out of view. Close this window, bring both fields into view and click the key again.',
+    'form-multiple': 'More than one password field found. Open a page with just one sign-in form.',
+    'form-method': 'This form does not use POST. KeeWebX can only fill a POST sign-in form.',
+    'form-destination': 'This form can submit elsewhere. KeeWebX only fills forms that submit to this same site and window.',
+    'form-purpose': 'This form asks for a new password or a one-time code. Open the sign-in form instead.'
+} satisfies Record<FormIssue, string>;
+
+export class FormUnavailable extends Error {
+    constructor(reply: unknown) {
+        // Only display our own copy, even if a peer sends malformed data.
+        super(typeof reply === 'string' && Object.hasOwn(guidance, reply) ?
+            guidance[reply as FormIssue] : 'Could not verify the sign-in form. Reopen KeeWebX from the page.');
+    }
+}
 
 export class Site {
     private readonly deadline: number;
@@ -66,7 +84,7 @@ export class Site {
                 this.pending = undefined;
                 signal.removeEventListener('abort', expire);
                 if (!signal.aborted && this.current() && value === (message === 'check' ? 'ready' : 'filled')) resolve();
-                else reject(Error('Form unavailable'));
+                else reject(new FormUnavailable(value));
             };
             this.port.postMessage(message);
         });
@@ -102,7 +120,6 @@ export async function verifySite(site: Site, signal: AbortSignal) {
 
 export class FormSession {
     constructor(private site: Site, readonly controller: AbortController) {}
-    async connect() { return this.check(); }
     async check() {
         await verifySite(this.site, this.controller.signal);
         await this.site.exchange('check', this.controller.signal);
