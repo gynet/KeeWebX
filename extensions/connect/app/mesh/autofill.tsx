@@ -50,7 +50,12 @@ export function useAutofillHost({ model, mesh, open }: Surface) {
                 if (retryOnce) retry = setTimeout(() => void read(false), 1200);
                 else {
                     setUnavailable(true);
-                    window.addEventListener('focus', refresh, { signal, once: true });
+                    // A Home Screen app can resume without focus. The first
+                    // visible event refreshes the host and aborts all three listeners.
+                    const resume = () => { if (!document.hidden) refresh(); };
+                    window.addEventListener('focus', resume, { signal });
+                    window.addEventListener('pageshow', resume, { signal });
+                    document.addEventListener('visibilitychange', resume, { signal });
                 }
             }
         }

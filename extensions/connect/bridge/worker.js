@@ -411,11 +411,17 @@ if (self.registration?.scope?.startsWith(wakeBase) &&
     self.addEventListener('notificationclick', event => {
         event.notification.close();
         event.waitUntil((async () => {
-            const app = new URL('../app', self.location.href).href;
+            // Installed apps can start at either manifest entry. Match exact
+            // URLs in this deployment, without query strings or fragments.
+            const base = new URL('../', self.location.href).href;
+            const entries = new Set([base + 'app', base + 'app/', base + 'index.html', base + 'next.html']);
             const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-            const open = clients.find(c => c.url === app && outerWindow(c));
-            if (open) await open.focus();
-            else await self.clients.openWindow(app);
+            const open = clients.find(c => outerWindow(c) && entries.has(c.url));
+            if (open) {
+                try { await open.focus(); return; }
+                catch { /* The window may have closed since matchAll. */ }
+            }
+            await self.clients.openWindow(base + 'app');
         })());
     });
 }

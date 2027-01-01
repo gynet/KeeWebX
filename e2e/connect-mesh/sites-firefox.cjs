@@ -10,7 +10,8 @@ const { Builder, By, Key, until } = require('selenium-webdriver');
 const firefox = require('selenium-webdriver/firefox');
 
 async function main() {
-    const reminders = process.argv.includes('--reminders');
+    const measure = process.argv.includes('--measure-reminder');
+    const reminders = measure || process.argv.includes('--reminders');
     const retry = process.argv.includes('--retry');
     assert(!(retry && reminders));
     const { KX_VM_XPI, KX_FIREFOX, KX_GECKODRIVER, KX_SITES_SCREENSHOTS } = process.env;
@@ -38,7 +39,7 @@ async function main() {
             assert(await driver.executeScript(`
                 return !document.querySelector('img[src], code:not(:empty)') &&
                     [...document.querySelectorAll('input')].every(input =>
-                        !input.value || (input.type === 'checkbox' && input.id === 'allow-relay' && input.value === 'on'));
+                        !input.value || (input.type === 'checkbox' && ['allow-relay', 'relay-only'].includes(input.id) && input.value === 'on'));
             `), 'Do not capture pairing or filled fields');
             await mkdir(KX_SITES_SCREENSHOTS, { recursive: true });
             await writeFile(resolve(KX_SITES_SCREENSHOTS, name + '.png'), await driver.takeScreenshot(), 'base64');
@@ -334,26 +335,74 @@ async function main() {
             assert.equal(targets.length, 1, 'Offer only the bound phone');
             assert.match(await targets[0].getText(), /^Remind Lab phone · [0-9a-f]{10}$/);
             assert.deepEqual(await titles(), []);
+            if (measure) await driver.executeScript(`
+                document.querySelector('#reminders button').addEventListener('click', () => {
+                    window.remindedAt = Date.now();
+                }, { once: true, capture: true });
+            `);
             await click('#reminders button');
             await status(/^Could not confirm the reminder/);
+            const reminded = measure && await driver.executeScript('return window.remindedAt');
             assert.equal((await driver.findElements(By.css('#reminders button'))).length, 0);
             await switchTo(owner);
             assert.equal(await reads(), 0);
             assert.equal(await driver.executeScript('return siteOwner.approvals()'), 0);
-            await driver.executeScript('siteOwner.reopen()');
+            if (measure) {
+                await driver.sleep(Math.max(0, reminded + 5000 - Date.now()));
+                await driver.executeScript(`
+                    const button = document.querySelector('#approve');
+                    button.addEventListener('click', () => { window.clickedAt = Date.now(); }, { capture: true, once: true });
+                    const observer = new MutationObserver(() => {
+                        if (button.getClientRects().length) {
+                            window.promptAt = Date.now();
+                            observer.disconnect();
+                        }
+                    });
+                    observer.observe(document.body, { childList: true, attributes: true, subtree: true });
+                    window.wakeAt = Date.now();
+                    siteOwner.reopen();
+                `);
+            } else await driver.executeScript('siteOwner.reopen()');
             await switchTo(popup);
-            await status(/^Choose one login/);
-            assert.deepEqual(await titles(), ['Updated login'], 'Only the fresh query may be selected');
-            assert.deepEqual(await browserIdentity(), identity);
-            await switchTo(owner);
-            assert.equal(await driver.executeScript('return siteOwner.approvals()'), 0);
-            await switchTo(popup);
-            await driver.actions().sendKeys(Key.ENTER).perform();
+            // A single current match on the selected phone goes straight
+            // to approval. No picker click, cached row or password read.
             await status(/^Your device received the request/);
+            assert.deepEqual(await titles(), []);
+            assert.deepEqual(await browserIdentity(), identity);
             assert(!await (await find('#settings-open')).isEnabled(), 'No navigation during approval');
             await switchTo(owner);
             await visible('#deny');
+            assert.equal(await reads(), 0);
+            assert.equal(await (await find('#account')).getText(), 'demo@example.test · Updated login · Connect lab');
             assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
+            if (measure) {
+                await switchTo(form);
+                assert(await empty());
+                await driver.executeScript(`
+                    document.addEventListener('input', () => {
+                        if (document.querySelector('#password').value && document.querySelector('#username').value)
+                            window.filledAt = Date.now();
+                    }, { capture: true });
+                `);
+                await switchTo(owner);
+                await click('#approve');
+                const [wake, prompt, clicked] = await driver.executeScript('return [window.wakeAt, window.promptAt, window.clickedAt]');
+                await driver.wait(async () => !(await driver.getAllWindowHandles()).includes(popup), 8000);
+                assert.equal(await reads(), 1);
+                assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
+                await switchTo(form);
+                const filled = await driver.executeScript(`
+                    return window.writes === 2 && !window.submitted &&
+                        document.querySelector('#username').value === 'demo@example.test' &&
+                        document.querySelector('#password').value === 'demo-only-123' && window.filledAt;
+                `);
+                assert(wake >= reminded && prompt >= wake && clicked >= prompt && filled >= clicked);
+                console.log('MEASURE simulated phone wake (ms)', JSON.stringify({
+                    simulatedWake: wake - reminded, reopenToApproval: prompt - wake,
+                    automation: clicked - prompt, approveToFill: filled - clicked, total: filled - reminded
+                }));
+                return;
+            }
             await click('#deny');
             await switchTo(popup);
             await status(/^Request declined/);
@@ -372,7 +421,7 @@ async function main() {
             assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
             await switchTo(form);
             assert(await empty());
-            console.log('PASS Firefox + Violentmonkey: offline, one blocked reminder, denial and another search without a second reminder or fill');
+            console.log('PASS Firefox + Violentmonkey: one reminder, fresh single match straight to approval, denial, no duplicate or fill');
             return;
         }
         let approved = 0;

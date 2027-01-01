@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import type { Network } from '../../shared/p2p/src/transport';
 import { onConnectRelayPage, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
-import { ConnectConnection } from '../connect-beta/connection';
+import { ConnectConnection, preference, sitesOnlyPreference, sitesRelaySettings } from '../connect-beta/connection';
 import { relayProvider } from '../connect-beta/relay-provider';
 import { buildSites } from './build';
 import { sitesVersion } from './version';
@@ -15,6 +15,26 @@ const lab = {
     login: 'https://login.keewebx.test:8443',
     network: { relays: ['wss://client.keewebx.test:8443/relay'], stun: ['stun:127.0.0.1:3478'] }
 };
+
+test('a saved Sites routing choice cannot grant access on its own', () => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const values = new Map<string, string>();
+    try {
+        Object.defineProperty(globalThis, 'localStorage', { configurable: true,
+            value: { getItem: (key: string) => values.get(key) ?? null } });
+        values.set(sitesOnlyPreference, 'true');
+        expect(sitesRelaySettings()).toEqual({ allow: false, only: false });
+        values.set(preference, 'true');
+        expect(sitesRelaySettings()).toEqual({ allow: true, only: true });
+        values.delete(sitesOnlyPreference);
+        expect(sitesRelaySettings()).toEqual({ allow: true, only: false });
+        Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw Error('Storage blocked'); } });
+        expect(sitesRelaySettings()).toEqual({ allow: false, only: false });
+    } finally {
+        if (before) Object.defineProperty(globalThis, 'localStorage', before);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+});
 
 test('the popup may opt in to relay without enabling the demo bridge or retaining a stale request', async () => {
     const original = new Map(['window', 'document', 'location'].map(key =>
@@ -28,21 +48,35 @@ test('the popup may opt in to relay without enabling the demo bridge or retainin
         for (const [key, value] of Object.entries({ window, document: { hidden: false }, location })) {
             Object.defineProperty(globalThis, key, { configurable: true, value });
         }
+        let requests = 0, label = '';
         const connection = new ConnectConnection(network, {
             path: '/test/grant',
             create(available) {
                 return { state: 'idle', close() {}, async request() {
                     if (!available()) throw Error('Unavailable');
+                    requests++;
                     throw Error('Synthetic grant request');
                 } };
             }
-        }, session.signal, () => {}, onConnectRelayPage);
+        }, session.signal, text => { label = text; }, onConnectRelayPage);
         expect(onDemoPage()).toBe(false);
+        connection.configure(false, true);
         expect(network.requestRelay).toBeUndefined();
-        connection.configure(true);
-        const request = network.requestRelay!;
+        expect(network.relayOnly).toBeUndefined();
+        connection.configure(true, true);
+        expect(label).toBe('Relay only');
+        expect(network.relayOnly).toBe(true);
+        expect(requests).toBe(0);
+        const first = network.requestRelay!;
         const active = new AbortController().signal;
+        connection.configure(true);
+        expect(network.relayOnly).toBeUndefined();
+        expect(label).toBe('Relay allowed');
+        await expect(first(active)).rejects.toThrow('Unavailable');
+        connection.configure(true, true);
+        const request = network.requestRelay!;
         await expect(request(active)).rejects.toThrow('Synthetic grant request');
+        expect(network.relayOnly).toBe(true);
         location.href += '#changed';
         await expect(request(active)).rejects.toThrow('Unavailable');
         location.href = popup;
@@ -51,7 +85,9 @@ test('the popup may opt in to relay without enabling the demo bridge or retainin
         window.opener.closed = false;
         session.abort();
         await expect(request(active)).rejects.toThrow('Unavailable');
+        expect(network.relayOnly).toBeUndefined();
         expect(network.requestRelay).toBeUndefined();
+        expect(requests).toBe(1);
     } finally {
         session.abort();
         for (const [name, descriptor] of original) {
@@ -88,6 +124,8 @@ function checkAdapter(script: string, host: string, matches: string[]) {
 }
 
 function checkPopup(html: string, sources: string[]) {
+    expect(html).toContain('<div id="relay-options" hidden>');
+    expect(html).toContain('type="checkbox" id="relay-only" autocomplete="off"');
     const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)![1];
     expect(html.match(/<script\b/gi)).toHaveLength(1);
     expect(html.match(/<style\b/gi)).toHaveLength(1);

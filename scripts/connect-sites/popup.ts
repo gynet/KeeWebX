@@ -3,6 +3,7 @@ import { ConnectDiscovery, PairedDirectory, type DiscoverySnapshot } from '../..
 import { setupSettings } from './settings';
 import { claimPicker } from './picker-lock';
 import { SiteReminders } from './reminders';
+import { reminderChoice, warmRelay } from './reminder-request';
 import { SearchBudget, type DirectoryState } from './search-budget';
 import { LoginPicker } from '../../extensions/connect/client/mesh/picker';
 import { checkPairing, forgetPairing, rememberSite, siteProfile } from '../../extensions/connect/client/mesh/profile-store';
@@ -22,6 +23,7 @@ const search = button('search');
 const pair = button('pair');
 const cancel = button('cancel');
 const relay = element('allow-relay') as HTMLInputElement;
+const relayOnly = element('relay-only') as HTMLInputElement;
 const trusted = (e: Event) => e.isTrusted && document.hasFocus() && !document.hidden;
 
 type Site = Awaited<ReturnType<typeof currentSite>>;
@@ -53,7 +55,7 @@ function confirm(code: string, signal: AbortSignal, owner?: ConnectOwnerReview) 
 
 async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
     settings.setBusy(true);
-    relay.disabled = true;
+    relayOnly.disabled = relay.disabled = true;
     pair.hidden = true;
     cancel.hidden = false;
     status('Waiting for your device…');
@@ -77,7 +79,7 @@ async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
         qr.removeAttribute('src');
         pair.hidden = false;
         status('Pairing ended. Check Autofill via Mesh and the connection on both devices.');
-    } finally { if (!signal.aborted) { relay.disabled = false; settings.setBusy(false); } }
+    } finally { if (!signal.aborted) { relayOnly.disabled = relay.disabled = false; settings.setBusy(false); } }
 }
 
 class LoginSearch {
@@ -91,6 +93,7 @@ class LoginSearch {
     private wakeTimer?: ReturnType<typeof setTimeout>;
     private retry?: ReturnType<typeof setTimeout>;
     private target?: string;
+    private requestSingle = false;
     private attempts = 0;
     private stage: 'connecting' | 'listing' | 'approval' | 'offline' | 'done' = 'connecting';
     private timer?: ReturnType<typeof setTimeout>;
@@ -131,7 +134,7 @@ class LoginSearch {
         const { signal } = this.controller;
         return new ConnectDiscovery({ ...channel, profile, providers: target ? [target] : this.directory,
             reminders, origin: site.origin, signal, lifetimeMs: this.budget.remaining,
-            silentMs: target ? 5000 : this.budget.silentMs, presence: this.budget.presence,
+            silentMs: target ? 10_000 : this.budget.silentMs, presence: this.budget.presence,
             current: () => this.budget.remaining > 0 && !document.hidden && site.current() && (!target || this.directory.keys.includes(target)),
             deliver: async (fields, active) => {
                 await checkPairing(profile);
@@ -147,7 +150,7 @@ class LoginSearch {
             this.retry ??= setTimeout(() => {
                 this.retry = undefined;
                 if (this.stage === 'connecting') this.discovery.prepare();
-            }, 2200);
+            }, 350);
             return;
         }
         this.stage = 'offline';
@@ -174,7 +177,7 @@ class LoginSearch {
         }
         this.discovery.close();
         const container = element('reminders');
-        status('No device online. Remind one device to open KeeWebX, then unlock it to search again.');
+        status('No device online. Send a reminder and request approval for a single match. If several logins match, choose one here.');
         container.hidden = false;
         for (const { key, label } of options) {
             const invite = document.createElement('button');
@@ -183,6 +186,7 @@ class LoginSearch {
                 if (!trusted(e) || this.stage !== 'offline' || this.target) return;
                 settings.setBusy(true);
                 this.target = key;
+                this.requestSingle = true;
                 this.clearReminders();
                 void this.wake(key, true);
             };
@@ -200,17 +204,24 @@ class LoginSearch {
         try {
             if (this.acknowledged || this.controller.signal.aborted) return;
             if (!await this.verifyRequest()) return;
-            const result = await this.reminders.wake(key);
-            if (this.controller.signal.aborted || this.acknowledged) return;
+            const pending = this.reminders.wake(key);
+            if (searchAgain) {
+                // Do not serialize discovery behind the push service. The
+                // only wire action before a signed ready is device discovery.
+                status('Waiting for KeeWebX to open and unlock…');
+                void warmRelay(this.channel.network, this.controller.signal);
+                this.discovery = this.createDiscovery();
+                settings.setBusy(false);
+                this.stage = 'connecting';
+                this.discovery.prepare();
+            }
+            const result = await pending;
+            if (this.controller.signal.aborted || this.acknowledged ||
+                this.stage !== (searchAgain ? 'connecting' : 'approval')) return;
             if (!searchAgain && result === 'unbound') return;
             status(result === 'accepted' ? 'Push service accepted the reminder. Waiting for KeeWebX…' :
                 result === 'throttled' ? 'Reminder already attempted. Open KeeWebX to continue.' :
                 'Could not confirm the reminder. Open KeeWebX and unlock the vault.');
-            if (!searchAgain) return;
-            this.discovery = this.createDiscovery();
-            settings.setBusy(false);
-            this.stage = 'connecting';
-            this.discovery.prepare();
         } catch { this.controller.abort(); }
     }
 
@@ -231,7 +242,7 @@ class LoginSearch {
 
     async run() {
         settings.setBusy(true);
-        relay.disabled = true;
+        relayOnly.disabled = relay.disabled = true;
         cancel.hidden = false;
         search.hidden = true;
         status('Checking this sign-in form…');
@@ -310,7 +321,7 @@ class LoginSearch {
     }
 
     private picker(view: DiscoverySnapshot) {
-        picker.render(view, async (account, row) => {
+        const request: Parameters<LoginPicker['render']>[1] = async (account, row) => {
             if (this.stage !== 'listing') return;
             this.stage = 'approval';
             settings.setBusy(true);
@@ -345,7 +356,16 @@ class LoginSearch {
                 }
                 this.finish('Request ended. Check the selected device and try again.');
             }
-        });
+        };
+        if (!view.checking && this.requestSingle && this.target) {
+            this.requestSingle = false;
+            const choice = reminderChoice(view, this.target);
+            if (choice && !document.hidden && document.hasFocus()) {
+                request(choice.account, choice.row);
+                return;
+            }
+        }
+        picker.render(view, request);
     }
 
     private finish(message: string, closeOnly = false) {
@@ -360,7 +380,7 @@ class LoginSearch {
         this.controller.abort();
         picker.clear();
         if (stop.signal.aborted) return;
-        relay.disabled = false;
+        relayOnly.disabled = relay.disabled = false;
         settings.setBusy(false);
         status(message);
         cancel.hidden = !closeOnly;
@@ -422,7 +442,7 @@ let forgetting = false;
 let activeSearch: LoginSearch | undefined;
 const settings = setupSettings(stop.signal, () => activeSearch?.leaveForSettings());
 stop.signal.addEventListener('abort', () => {
-    relay.disabled = true;
+    relayOnly.disabled = relay.disabled = true;
     element('manage').hidden = element('disclosure').hidden = true;
     pair.hidden = search.hidden = qr.hidden = true;
     qr.removeAttribute('src');

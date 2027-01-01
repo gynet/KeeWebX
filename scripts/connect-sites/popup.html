@@ -60,8 +60,14 @@
                     <input type="checkbox" id="allow-relay" autocomplete="off" aria-describedby="relay-help">
                     Allow KeeWebX Relay (TURN)
                 </label>
-                <small id="relay-help">Connect tries a direct connection first. If both devices allow it, a relay can forward
-                    encrypted traffic and see your IP address. This choice applies to Connect in this browser.</small>
+                <small id="relay-help">Both devices must allow the relay. It can see your IP address and forwards encrypted traffic.</small>
+                <div id="relay-options" hidden>
+                    <label class="option">
+                        <input type="checkbox" id="relay-only" autocomplete="off" aria-describedby="relay-only-help">
+                        Relay only
+                    </label>
+                    <small id="relay-only-help">Skip direct connections in this picker. If the relay is unavailable, Connect will stop.</small>
+                </div>
             </div>
         </section>
         <section>

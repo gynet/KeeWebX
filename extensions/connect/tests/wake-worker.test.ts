@@ -80,12 +80,40 @@ test('click focuses only an existing outer app window without forwarding action 
     }
 });
 
+test('click reuses the installed app at an exact entry URL in this deployment', async () => {
+    for (const base of [origin + '/', origin + '/vaults/private/']) {
+        for (const path of ['app/', 'index.html', 'next.html']) {
+            const { windows, click, openWindow } = worker(wake, base);
+            const app = new WindowClient(base + path);
+            windows.push(app);
+            await click();
+            expect(app.focus).toHaveBeenCalledTimes(1);
+            expect(app.postMessage).not.toHaveBeenCalled();
+            expect(openWindow).not.toHaveBeenCalled();
+        }
+    }
+});
+
+test('click opens the canonical app if the matching window closes before focus', async () => {
+    const base = origin + '/vaults/private/';
+    const { windows, click, openWindow } = worker(wake, base);
+    const app = new WindowClient(base + 'next.html');
+    app.focus.mockRejectedValueOnce(new Error('Window closed'));
+    windows.push(app);
+    await click();
+    expect(app.focus).toHaveBeenCalledTimes(1);
+    expect(app.postMessage).not.toHaveBeenCalled();
+    expect(openWindow.mock.calls).toEqual([[base + 'app']]);
+});
+
 test('click opens only the app at the worker deployment root when no safe window exists', async () => {
     for (const base of [origin + '/', origin + '/vaults/private/']) {
         const { windows, close, click, openWindow } = worker(wake, base);
         windows.push(new WindowClient(base + 'app#unexpected'), new WindowClient(base + 'connect-port/relay.html'),
             new WindowClient('https://other.example.test/app'), new WindowClient(base + 'app', 'nested'));
-        if (base !== origin + '/') windows.push(new WindowClient(origin + '/app'));
+        windows.push(new WindowClient(base + 'next.html#unexpected'), new WindowClient(base + 'index.html?site=unexpected'),
+            new WindowClient(base + 'next.html', 'nested'), new WindowClient('https://other.example.test/index.html'));
+        if (base !== origin + '/') windows.push(new WindowClient(origin + '/app'), new WindowClient(origin + '/index.html'));
         await click();
         expect(close).toHaveBeenCalledTimes(1);
         expect(openWindow.mock.calls).toEqual([[base + 'app']]);

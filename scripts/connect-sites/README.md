@@ -61,12 +61,16 @@ manually and reload the sign-in page. A paired Sites browser keeps its identity 
    **Test notification** only checks local display.
 3. Find logins again while online to share the subscription with this browser. When no provider
    is online, choose **Remind** for one previously bound device. Keep the picker and form open.
-   Unlock KeeWebX, select a fresh result and approve once. Declining never tries another copy.
+   Unlock KeeWebX. If the device finds one current match, it shows the approval directly.
+   Check the site and account on that device. When several logins match or a version needs
+   review, choose a result in the picker first. Declining never tries another copy.
 4. Turn reminders off for this browser to unsubscribe. Remove the browser to revoke its access.
 
 The notification contains no account, site, vault or approval token. A push service can see
 the endpoint, sender, timing and network address. A successful response only means the service
-accepted the request. If delivery fails, open KeeWebX and run the search again. Offline changes
+accepted the request. The pending request stays in the picker. Discovery starts in parallel
+with delivery, so opening KeeWebX yourself also works until the original search expires.
+The picker rechecks the form, pairing and live device before requesting a login. Offline changes
 to access take effect as they reach each peer. A queued reminder cannot authorize a fill.
 
 The trusted picker stores a separate non-exportable signing key per receiver. It shares a short-lived
@@ -124,7 +128,9 @@ The Firefox test uses local HTTPS fixtures, synthetic KDBX data and a disposable
 It pairs once, verifies the same non-exportable key on two login origins and checks approval,
 refusal, revocation, a forged opener, duplicate windows, reopening and unsafe forms. It does not
 certify public websites or a hosted TURN service. Use the same environment with `sites-firefox.cjs --reminders`
-for offline recovery, with `sites-firefox.cjs --retry` for separate 6.1-second interruptions
+for offline recovery and denial. Use `sites-firefox.cjs --measure-reminder` to time the
+single-match path with a simulated five-second wake, one approval and a real test form.
+This measures local recovery, not delivery by a push service. Use `sites-firefox.cjs --retry` for separate 6.1-second interruptions
 of all discovery traffic and of the lookup listener alone,
 and with `inline-isolation.cjs` for the inert in-page UI experiment.
 In that experiment, a destination can read labels in ordinary page content. A closed shadow
@@ -138,4 +144,9 @@ Standalone assets can be inspected with `bun scripts/connect-sites/build.ts <emp
 Keep the exact HTML hashes, no-store policy, frame denial and popup opener relationship.
 Static builds support direct connections. A hosted build can inject the existing relay provider
 using the dedicated `onConnectRelayPage` guard. Relay requires consent on both devices.
+Direct only is the default. With **Allow KeeWebX Relay (TURN)** enabled, the picker tries
+direct first. For networks where direct connections regularly fail, select **Relay only**.
+The picker can prepare a relay pass when you send a reminder in this mode. The initial
+discovery exchange still runs, but no direct connection is used. Relay failure ends the
+attempt. Each browser keeps its own choice, independent of the Mesh app settings.
 Keep the demo message bridge restricted to `onDemoPage`. Install updates manually.
