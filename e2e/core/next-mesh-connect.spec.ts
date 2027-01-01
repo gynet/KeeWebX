@@ -601,8 +601,9 @@ test('an offline owner and no Headless still allow a member to approve only the 
         const output = tab.locator('output');
         const choices = tab.locator('#choices button');
         await tab.locator('#fill').click();
-        await expect(choices).toHaveText(['demo-user · Travel · unknown · Member',
-            'second-user · Travel · unknown · Member'], { timeout: 30000 });
+        // The only responding member has two distinct entries and no competing versions.
+        await expect(choices).toHaveText(['demo-user · Travel · current · Member',
+            'second-user · Travel · current · Member'], { timeout: 30000 });
         await expect(output).toHaveAttribute('data-queries', '1');
         expect(await output.getAttribute('data-requests')).toBeNull();
         await expect(prompt).toHaveCount(0);
