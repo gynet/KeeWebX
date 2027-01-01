@@ -97,10 +97,13 @@ test('two encrypted versions survive reload and preview expiry, with offline ver
         if (/^https?:/.test(request.url())) requests.push(request.url());
     });
     // WebKit's Playwright offline emulation also blocks local files and blob workers.
-    // Block HTTP(S) there to preserve the browser's local file and crypto operations.
+    // Simulate both the offline signal and HTTP(S) failure there, leaving blobs usable.
     const network = /^https?:/;
-    if (browserName === 'webkit') await page.route(network, route => route.abort('internetdisconnected'));
-    else await context.setOffline(true);
+    if (browserName === 'webkit') {
+        await page.route(network, route => route.abort('internetdisconnected'));
+        await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }); });
+    } else await context.setOffline(true);
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
     await openHistory(page, true);
     await expect(versions(page)).toHaveCount(2);
     await expect(button(page, 'Show changes')).toHaveCount(0);
@@ -131,8 +134,10 @@ test('two encrypted versions survive reload and preview expiry, with offline ver
     await button(page, 'Remove backup').click();
     await expect(versions(page)).toHaveCount(1);
     expect(requests).toEqual([]);
-    if (browserName === 'webkit') await page.unroute(network);
-    else await context.setOffline(false);
+    if (browserName === 'webkit') {
+        await page.evaluate(() => Reflect.deleteProperty(navigator, 'onLine'));
+        await page.unroute(network);
+    } else await context.setOffline(false);
     await page.reload();
     await openHistory(page, true);
     await expect(versions(page)).toHaveCount(1);

@@ -79,6 +79,8 @@ function allowedOrigin() {
 }
 
 async function download(path: string, limit: number, signal: AbortSignal) {
+    // Opening Marketplace also exposes local tools such as backup recovery.
+    if (globalThis.navigator?.onLine === false) throw new RegistryError('network');
     const url = new URL('/official-packs/' + path, location.origin);
     const controller = new AbortController();
     const abort = () => controller.abort();

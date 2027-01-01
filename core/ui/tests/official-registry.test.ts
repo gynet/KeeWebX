@@ -118,6 +118,34 @@ test('no background request before consent, then bounded same-origin downloads a
     expect(requests).toHaveLength(2);
 });
 
+test('offline startup and Marketplace use cached packs without requests, then refresh works online', async () => {
+    const { open, serve, requests } = await fixture();
+    const first = await open();
+    await serve(1, [language, theme]);
+    await first.refresh();
+    await first.install(id);
+    first.dispose();
+    requests.length = 0;
+    const originalOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    try {
+        const registry = await open();
+        await idle(registry);
+        await registry.refresh();
+        await registry.install(theme.id);
+        expect(requests).toHaveLength(0);
+        expect(registry.state.error).toBe('network');
+        expect(registry.state.installed.map(item => item.pack.id)).toEqual([id]);
+        Object.defineProperty(navigator, 'onLine', { value: true });
+        await registry.refresh();
+        expect(requests.map(({ url }) => url.pathname)).toEqual(['/official-packs/catalog.json']);
+        expect(registry.state.error).toBeUndefined();
+    } finally {
+        if (originalOnline) Object.defineProperty(navigator, 'onLine', originalOnline);
+        else Reflect.deleteProperty(navigator, 'onLine');
+    }
+});
+
 test('manual refresh leaves versions alone, startup installs eligible updates and rollback pins the previous copy', async () => {
     const { open, serve, requests } = await fixture();
     const registry = await open();
