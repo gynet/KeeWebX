@@ -157,6 +157,25 @@ export async function activeSubscription(peer: NotificationPeer, key: string) {
     return (await activeWorker(peer, key))?.subscription;
 }
 
+/** A local scheduling hint, never evidence of a request or a permission.
+ * Match the actual sending worker to this admission, not just its script URL. */
+export async function notificationWake(event: MessageEvent, peer: NotificationPeer) {
+    const { data, source } = event;
+    if (!event.isTrusted || !source || event.ports.length || data?.kind !== 'keewebx-connect-wake-v1' ||
+        !Number.isSafeInteger(data.at) || Object.keys(data).length !== 2 ||
+        event.origin !== new URL(document.baseURI).origin) return;
+    const recent = () => Date.now() >= data.at && Date.now() - data.at < 15_000;
+    const hint = senderHint(peer);
+    if (!recent() || !hint?.enabled) return;
+    const worker = await activeWorker(peer, hint.key);
+    if (!worker || worker.registration.active !== source) return;
+    return () => {
+        const now = senderHint(peer);
+        return recent() && now?.enabled === true && now.generation === hint.generation && now.key === hint.key &&
+            Notification.permission === 'granted' && worker.registration.active === source;
+    };
+}
+
 // Call directly from a trusted user gesture. In particular iOS requires a Home Screen app.
 export async function enableNotifications(peer: NotificationPeer, verify: () => Promise<void>) {
     const hint = senderHint(peer);

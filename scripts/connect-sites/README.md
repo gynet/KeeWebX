@@ -59,8 +59,10 @@ manually and reload the sign-in page. A paired Sites browser keeps its identity 
 2. On the receiving device, open **Mesh → Devices**, select the gear beside that Connect browser
    and choose **Enable reminders on this device**. On iPhone, use the Home Screen app.
    **Test notification** only checks local display.
-3. Find logins again while online to share the subscription with this browser. When no provider
-   is online, choose **Remind** for one previously bound device. Keep the picker and form open.
+3. Find logins again while online to share the subscription with this browser. If the picker is
+   still looking for online devices after about a second, you can select **Remind** for a device
+   already in the verified directory. This stops the other probes and requests a single match
+   from that device. You can also wait for discovery to finish. Keep the picker and form open.
    Unlock KeeWebX. If the device finds one current match, it shows the approval directly.
    Check the site and account on that device. When several logins match or a version needs
    review, choose a result in the picker first. Declining never tries another copy.
@@ -72,6 +74,12 @@ accepted the request. The pending request stays in the picker. Discovery starts 
 with delivery, so opening KeeWebX yourself also works until the original search expires.
 The picker rechecks the form, pairing and live device before requesting a login. Offline changes
 to access take effect as they reach each peer. A queued reminder cannot authorize a fill.
+
+The receiving worker shows a notification immediately. It can also send a short-lived local
+hint to an existing app window. The app verifies the sending worker against the browser's
+active subscription. This can shorten a transport retry. Only a visible, unlocked app with
+an authorized lookup and **Relay only** enabled can use it to warm a relay pass. A suspended
+or closed app may still need a tap and unlock before any connection can start.
 
 The trusted picker stores a separate non-exportable signing key per receiver. It shares a short-lived
 authorization and a validated endpoint with the isolated script on the picker origin only. The

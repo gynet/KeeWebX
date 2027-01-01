@@ -402,21 +402,28 @@ self.addEventListener('message', (event) => {
 const wakeBase = new URL('./wake/', self.location.href).href;
 if (self.registration?.scope?.startsWith(wakeBase) &&
     /^[a-f0-9]{64}\/$/.test(self.registration.scope.slice(wakeBase.length))) {
+    const base = new URL('../', self.location.href).href;
+    const entries = new Set([base + 'app', base + 'app/', base + 'index.html', base + 'next.html']);
+    const findApp = async () => {
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        return clients.find(c => outerWindow(c) && entries.has(c.url));
+    };
     self.addEventListener('push', event => {
         // Ignore the payload. A notification cannot authorize or identify a fill.
-        event.waitUntil(self.registration.showNotification('KeeWebX', {
+        const shown = self.registration.showNotification('KeeWebX', {
             body: 'Open KeeWebX to review a request.', tag: 'kwx-review'
-        }));
+        });
+        // Never wait for the page, network or a reply before showing the notification.
+        const hint = { kind: 'keewebx-connect-wake-v1', at: Date.now() };
+        const prepare = findApp().then(app => app?.postMessage(hint)).catch(() => {});
+        event.waitUntil(Promise.all([shown, prepare]));
     });
     self.addEventListener('notificationclick', event => {
         event.notification.close();
         event.waitUntil((async () => {
             // Installed apps can start at either manifest entry. Match exact
             // URLs in this deployment, without query strings or fragments.
-            const base = new URL('../', self.location.href).href;
-            const entries = new Set([base + 'app', base + 'app/', base + 'index.html', base + 'next.html']);
-            const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-            const open = clients.find(c => outerWindow(c) && entries.has(c.url));
+            const open = await findApp().catch(() => undefined);
             if (open) {
                 try { await open.focus(); return; }
                 catch { /* The window may have closed since matchAll. */ }

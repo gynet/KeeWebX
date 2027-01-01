@@ -330,7 +330,22 @@ async function main() {
             await driver.executeScript('siteOwner.offline()');
             await status(/^Offline/);
             const popup = await openPicker(login);
-            await status(/^No device online/);
+            let pickerToRemind;
+            if (measure) {
+                pickerToRemind = await driver.executeAsyncScript(`
+                    const done = arguments[0];
+                    const observer = new MutationObserver(check);
+                    function check() {
+                        if (!document.querySelector('#reminders button')?.getClientRects().length) return;
+                        observer.disconnect();
+                        done(Math.round(performance.now()));
+                    }
+                    observer.observe(document.querySelector('#reminders'), { childList: true, attributes: true });
+                    check();
+                `);
+                assert.match(await (await find('#status')).getText(), /^Finding online devices/,
+                    'Offer a bound phone before the first silent scan finishes');
+            } else await status(/^No device online/);
             const targets = await driver.findElements(By.css('#reminders button'));
             assert.equal(targets.length, 1, 'Offer only the bound phone');
             assert.match(await targets[0].getText(), /^Remind Lab phone · [0-9a-f]{10}$/);
@@ -398,7 +413,7 @@ async function main() {
                 `);
                 assert(wake >= reminded && prompt >= wake && clicked >= prompt && filled >= clicked);
                 console.log('MEASURE simulated phone wake (ms)', JSON.stringify({
-                    simulatedWake: wake - reminded, reopenToApproval: prompt - wake,
+                    pickerToRemind, simulatedWake: wake - reminded, reopenToApproval: prompt - wake,
                     automation: clicked - prompt, approveToFill: filled - clicked, total: filled - reminded
                 }));
                 return;

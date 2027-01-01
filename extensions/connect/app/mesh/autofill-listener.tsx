@@ -14,6 +14,7 @@ import { LookupInactive } from './lookup';
 import { allowVaultSearch } from './lookup-budget';
 import { guardedChannel, serveDirectories } from './directory';
 import { remindersFor } from './reminders';
+import { LookupWake } from './wake';
 import { acceptsSite, betaDemo, betaOrigin, browserScope } from './beta';
 import { useAutofillHost, type Surface } from './autofill';
 
@@ -45,7 +46,7 @@ class AutofillService {
     private lookupStop?: AbortController;
     private pending?: Review;
 
-    constructor(private readonly model: AppModel, private readonly host: AutofillHost,
+    constructor(private readonly model: AppModel, private readonly host: AutofillHost, private readonly wake: LookupWake,
         private readonly display: (review?: Review) => void, private readonly notify: (reason: Notice) => void) {
         this.signal = AbortSignal.any([this.stop.signal, host.signal]);
         this.signal.addEventListener('abort', this.cancel, { once: true });
@@ -142,6 +143,8 @@ class AutofillService {
         while (!signal.aborted && this.current()) {
             try {
                 await serveKdbxLookup(this.host, link.admission, signal, {
+                    ready: link.origin === browserScope ? (active, current) =>
+                        this.wake.bind(link.admission, active, () => this.current() && current()) : undefined,
                     // The local display suffix can reveal other open, unshared vaults.
                     name: file => file.name,
                     reminders: link.origin === browserScope ? remindersFor(link) : undefined,
@@ -150,7 +153,7 @@ class AutofillService {
                 });
             } catch (error) {
                 if (signal.aborted || error instanceof LookupInactive) return;
-                await new Promise(resolve => setTimeout(resolve, 1200));
+                await this.wake.delay(link.admission, signal);
             }
         }
     }
@@ -191,6 +194,12 @@ export function AutofillListener(props: Surface) {
     }, [notice]);
     useEffect(() => {
         if (!host || !host.clients.length) return;
+        const wake = new LookupWake(host);
+        let workers: ServiceWorkerContainer | undefined;
+        try {
+            workers = globalThis.navigator?.serviceWorker;
+            workers?.addEventListener('message', wake.receive);
+        } catch { /* Disabled service workers do not disable foreground lookup. */ }
         let service: AutofillService | undefined;
         const stop = () => {
             service?.close();
@@ -207,7 +216,7 @@ export function AutofillListener(props: Surface) {
         const access = getSessionAccess(model);
         const visible = () => {
             if (document.hidden || access.state !== 'open') stop();
-            else if (!service && !host.signal.aborted) service = new AutofillService(model, host, prompt => {
+            else if (!service && !host.signal.aborted) service = new AutofillService(model, host, wake, prompt => {
                 setNotice(undefined);
                 display(prompt);
             }, notify);
@@ -225,6 +234,7 @@ export function AutofillListener(props: Surface) {
         host.signal.addEventListener('abort', stop, { once: true });
         visible();
         return () => {
+            workers?.removeEventListener('message', wake.receive);
             unsubscribe();
             events.forEach(name => Events.off(name, stop));
             Events.off('file-opened', visible);

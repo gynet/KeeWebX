@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import {
     activeSubscription, canNotify, disableNotifications, enableNotifications, observeSender, pruneNotificationPeers,
-    senderHint, testNotification, type NotificationPeer
+    notificationWake, senderHint, testNotification, type NotificationPeer
 } from '../src/extension-host/notifications';
 
 const peer = { networkId: 'mesh', ownerKey: 'owner', clientKey: 'client', admission: 'one' };
@@ -74,6 +74,26 @@ function setup() {
     }
     return { root, scopes, storage, serviceWorker, activation, permission, showNotification, subscribe, approve, enable };
 }
+
+test('wake hints require the active sender worker, a recent local timestamp and a surviving opt-in', async () => {
+    const { enable, scopes } = setup();
+    await enable(peer, await publicKey());
+    await enable(other, await publicKey());
+    const source = [...scopes.values()][0].active;
+    const data = { kind: 'keewebx-connect-wake-v1', at: Date.now() };
+    const event = { data, ports: [], origin: 'https://example.test', isTrusted: true, source } as unknown as MessageEvent;
+    expect(await notificationWake(event, other)).toBeUndefined();
+    for (const change of [{ source: {} }, { isTrusted: false }, { origin: 'https://other.example.test' },
+        { data: { ...data, account: 'unexpected' } }, { data: { ...data, at: data.at - 16_000 } },
+        { data: { ...data, at: data.at + 60_000 } }, { ports: [{}] }]) {
+        expect(await notificationWake({ ...event, ...change } as MessageEvent, peer)).toBeUndefined();
+    }
+    const valid = await notificationWake(event, peer);
+    expect(valid?.()).toBe(true);
+    await disableNotifications(peer);
+    expect(valid?.()).toBe(false);
+    expect(await notificationWake(event, peer)).toBeUndefined();
+});
 
 test('sender discovery cannot turn on notifications, substitute an identity key or bypass the user gesture', async () => {
     const { activation, permission, approve, serviceWorker } = setup();

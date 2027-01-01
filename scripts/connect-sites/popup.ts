@@ -91,6 +91,7 @@ class LoginSearch {
     private selected?: string;
     private acknowledged = false;
     private wakeTimer?: ReturnType<typeof setTimeout>;
+    private offerTimer?: ReturnType<typeof setTimeout>;
     private retry?: ReturnType<typeof setTimeout>;
     private target?: string;
     private requestSingle = false;
@@ -154,6 +155,7 @@ class LoginSearch {
             return;
         }
         this.stage = 'offline';
+        this.clearReminders();
         const options = await this.reminders.targets().catch(() => undefined);
         if (this.controller.signal.aborted) return;
         if (!options?.length) {
@@ -176,18 +178,43 @@ class LoginSearch {
                 : 'No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
         }
         this.discovery.close();
-        const container = element('reminders');
         status('No device online. Send a reminder and request approval for a single match. If several logins match, choose one here.');
+        this.showReminders(options, 'offline');
+    }
+
+    private async offerEarly() {
+        // A previous signed directory plus a live binding lets the user
+        // choose a sleeping device without waiting for the silence timeout.
+        if (!this.directory.confirmed) return;
+        const scan = this.discovery;
+        const options = await this.reminders.targets().catch(() => []);
+        if (this.controller.signal.aborted || this.stage !== 'connecting' || scan !== this.discovery ||
+            this.target || scan.snapshot.sources.some(s => s.online)) return;
+        const current = options.filter(o => this.directory.keys.includes(o.key));
+        if (current.length) this.showReminders(current, 'connecting');
+    }
+
+    private showReminders(options: { key: string; label: string }[], stage: 'connecting' | 'offline') {
+        const container = element('reminders');
+        if (stage === 'connecting') {
+            const hint = document.createElement('small');
+            hint.textContent = 'Remind a device now to request approval for a single match.';
+            container.append(hint);
+        }
         container.hidden = false;
         for (const { key, label } of options) {
             const invite = document.createElement('button');
             invite.textContent = 'Remind ' + label;
             invite.onclick = e => {
-                if (!trusted(e) || this.stage !== 'offline' || this.target) return;
+                if (!trusted(e) || this.stage !== stage || this.target || !invite.isConnected ||
+                    !this.directory.keys.includes(key) || this.discovery.snapshot.sources.some(s => s.online)) return;
                 settings.setBusy(true);
+                // close() notifies synchronously. Leave the scan before retiring it.
+                this.stage = 'offline';
                 this.target = key;
                 this.requestSingle = true;
                 this.clearReminders();
+                this.discovery.close();
                 void this.wake(key, true);
             };
             container.append(invite);
@@ -195,6 +222,7 @@ class LoginSearch {
     }
 
     private clearReminders() {
+        clearTimeout(this.offerTimer);
         const container = element('reminders');
         container.hidden = true;
         container.replaceChildren();
@@ -204,6 +232,7 @@ class LoginSearch {
         try {
             if (this.acknowledged || this.controller.signal.aborted) return;
             if (!await this.verifyRequest()) return;
+            if (!this.directory.keys.includes(key)) return this.finish('Device access changed. Find logins again.');
             const pending = this.reminders.wake(key);
             if (searchAgain) {
                 // Do not serialize discovery behind the push service. The
@@ -251,6 +280,7 @@ class LoginSearch {
             if (!await this.verifyRequest()) return;
             settings.setBusy(false);
             status('Finding online devices…');
+            this.offerTimer = setTimeout(() => void this.offerEarly(), 900);
             this.prepare();
         } catch { this.finish('Could not start device discovery. Check the connection and try again.'); }
     }
@@ -273,12 +303,23 @@ class LoginSearch {
             }
         }, this.budget.silentMs);
         const limit = setTimeout(() => scan.abort(), 20_000);
-        void this.directory.refresh(AbortSignal.any([signal, scan.signal])).then(() => {
-            if (!signal.aborted) this.discovery.directoryChanged();
+        const discovery = this.discovery;
+        const previousKeys = this.directory.keys;
+        void this.directory.refresh(AbortSignal.any([signal, scan.signal])).then(keys => {
+            if (signal.aborted) return;
+            // A late signed update may revoke the target, but it must never
+            // add devices to a reminder or restart the original scan.
+            if (this.target) {
+                if (!keys.includes(this.target)) this.finish('Device access changed. Find logins again.');
+                return;
+            }
+            if (previousKeys.some(key => !keys.includes(key))) this.clearReminders();
+            discovery.directoryChanged();
             outcome = 'verified';
         }).catch(() => {}).finally(() => {
             clearTimeout(silence);
             clearTimeout(limit);
+            if (signal.aborted || this.target || discovery !== this.discovery) return;
             this.directoryState = outcome;
             if (this.stage === 'connecting') this.changed(this.discovery.snapshot);
         });
@@ -286,15 +327,17 @@ class LoginSearch {
 
     private changed(view: DiscoverySnapshot) {
         if (this.stage === 'connecting') {
+            const ready = !!this.target || this.directoryState !== 'pending';
             if (view.sources.some(s => s.online)) {
+                this.clearReminders();
                 // Give other live channels a short chance to join the selection.
                 // Never wait for offline peers or for the directory refresh.
-                if (!view.checking && this.directoryState !== 'pending') this.list();
+                if (!view.checking && ready) this.list();
                 else this.collect ??= setTimeout(() => this.list(), 350);
             } else {
                 clearTimeout(this.collect);
                 this.collect = undefined;
-                if (!view.checking && this.directoryState !== 'pending' && !this.retry) void this.offline(view);
+                if (!view.checking && ready && !this.retry) void this.offline(view);
             }
             return;
         }

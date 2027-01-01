@@ -18,6 +18,7 @@ export interface LookupReview {
 }
 
 export interface LookupOptions<File extends Vault> {
+    ready?(signal: AbortSignal, current: () => boolean): void;
     readonly reminders?: ReminderProvider;
     name(file: File): string;
     confirm(review: LookupReview, signal: AbortSignal): Promise<boolean>;
@@ -125,5 +126,5 @@ export function serveKdbxLookup<File extends Vault>(host: LookupHost<File>, admi
     return serveAppLookup(host, admission, signal, async (file, request, active, context) => {
         const rows = findKdbxMatches(file, request, active, context, options);
         return Promise.all(rows.map(row => row.forSession(context)));
-    }, options.reminders);
+    }, options.reminders, options.ready);
 }

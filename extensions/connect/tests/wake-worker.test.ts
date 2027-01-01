@@ -60,7 +60,25 @@ test('empty and untrusted push payloads produce the same fixed reminder without 
     const template = ['KeeWebX', { body: 'Open KeeWebX to review a request.', tag: 'kwx-review' }];
     expect(showNotification.mock.calls).toEqual([template, template]);
     expect(openWindow).not.toHaveBeenCalled();
-    expect(matchAll).not.toHaveBeenCalled();
+    expect(matchAll).toHaveBeenCalledTimes(2);
+});
+
+test('push offers only a local hint to one existing outer app, without focus or navigation', async () => {
+    const { dispatch, windows, openWindow, showNotification, matchAll } = worker();
+    const other = [new WindowClient(origin + '/app?extra'), new WindowClient(origin + '/app', 'nested'),
+        new WindowClient('https://other.example.test/app'), new WindowClient(origin + '/connect/fill.html')];
+    const app = new WindowClient(origin + '/index.html');
+    windows.push(...other, app, new WindowClient(origin + '/app'));
+    await dispatch('push', { data: { url: 'https://private.invalid', action: 'fill' } });
+    expect(app.postMessage.mock.calls).toEqual([[{ kind: 'keewebx-connect-wake-v1', at: expect.any(Number) }]]);
+    for (const client of windows) {
+        expect(client.focus).not.toHaveBeenCalled();
+        if (client !== app) expect(client.postMessage).not.toHaveBeenCalled();
+    }
+    matchAll.mockRejectedValueOnce(Error('App suspended'));
+    await dispatch('push', { data: null });
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(openWindow).not.toHaveBeenCalled();
 });
 
 test('click focuses only an existing outer app window without forwarding action or payload', async () => {
