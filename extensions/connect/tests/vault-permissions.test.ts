@@ -5,6 +5,7 @@ import { XmlUtils } from 'kdbxweb';
 import type { AutofillHost, AutofillLink } from 'app/extension-host/sync-contribution';
 import type { AppModel } from 'models/app-model';
 import type { FileModel } from 'models/file-model';
+import { browserScope } from '../app/mesh/beta';
 
 mock.module('app/i18n', () => ({ t: (text: string, ...args: string[]) =>
     args.reduce((label, value) => label.replace('{}', value), text) }));
@@ -30,7 +31,7 @@ afterEach(async () => {
 
 test('a Connect row distinguishes verified client hints, pairing and live status without granting sync rights', async () => {
     const { props, client } = fixture();
-    const link = { ...client, origin: 'https://example.org' };
+    const link = { ...client, origin: browserScope };
     const toggle = mock(() => {});
     const show = async (open = false) => {
         await act(() => render(h(BrowserRow, { ...props, link, toggle, open }), root));
@@ -60,6 +61,18 @@ test('a Connect row distinguishes verified client hints, pairing and live status
     expect(root.textContent).toContain('Online');
     expect(root.textContent).toContain('Push support · None reported');
     expect(root.textContent).not.toMatch(/Remove device|Remove$|Transfer ownership|private-prefix/);
+});
+
+test('an exact-origin pairing does not expose browser-wide reminders even with push support', async () => {
+    const { props, client } = fixture();
+    const link = { ...client, origin: 'https://example.org' };
+    hints.set(link.admission, { name: 'Firefox', clientType: 'userscript', version: '1.2.3',
+        online: true, capabilities: ['push.send.v1'] });
+    await act(() => render(h(BrowserRow, { ...props, link, toggle: () => {}, open: true }), root));
+    await act(() => Bun.sleep(0));
+    expect(root.textContent).toContain('Only logins with this exact HTTPS origin');
+    expect(root.textContent).toContain('Push support · Send');
+    expect(root.textContent).not.toContain('Notifications for one');
 });
 
 function fixture() {

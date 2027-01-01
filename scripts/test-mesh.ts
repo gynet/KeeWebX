@@ -23,7 +23,7 @@ const modules = new Map([
             'owner-transfer', 'roster-delivery')
     ]],
     ['versions', [
-        ...suites(mesh, 'activity', 'activity-port', 'activity-sharing', 'vault-timeline', 'publication-plan', 'revision-resume'),
+        ...suites(mesh, 'activity', 'activity-port', 'activity-sharing', 'vault-timeline', 'publication-plan', 'revision-resume', 'lookup-ancestry'),
         ...suites(sync, 'revision', 'revision-codec', 'revision-fetch', 'revision-history',
             'revision-queue', 'revision-transfer', 'history-transfer')
     ]],

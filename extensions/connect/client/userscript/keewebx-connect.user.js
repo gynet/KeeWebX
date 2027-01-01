@@ -7843,14 +7843,14 @@ App page receiver (local only)
     }
     return pass;
   }
-  function setInputText(input, text) {
+  function setInputText(input, text, includeEventData = true) {
     const nativeValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (nativeValueSetter) {
       nativeValueSetter.call(input, text);
     } else {
       input.value = text;
     }
-    input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", data: text, bubbles: true }));
+    input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", data: includeEventData ? text : null, bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
   function getNextFormPasswordInput(input) {
@@ -7923,7 +7923,7 @@ App page receiver (local only)
       throw new Error("The login page or form changed. Select an account again.");
     }
   }
-  function fill(target, values, assertLive = () => {}) {
+  function fill(target, values, assertLive = () => {}, { includeEventData = true } = {}) {
     if (target.user && typeof values.user !== "string")
       throw new Error("KeeWebX did not return a username.");
     if (target.password && typeof values.password !== "string")
@@ -7931,11 +7931,11 @@ App page receiver (local only)
     assertLive();
     assertTargets(target);
     if (target.user && typeof values.user === "string")
-      setInputText(target.user, values.user);
+      setInputText(target.user, values.user, includeEventData);
     assertLive();
     assertTargets(target);
     if (target.password) {
-      setInputText(target.password, values.password);
+      setInputText(target.password, values.password, includeEventData);
     }
   }
   // extensions/connect/client/autofill/connect-preferences.ts
