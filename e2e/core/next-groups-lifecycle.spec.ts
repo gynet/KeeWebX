@@ -147,9 +147,15 @@ async function openManager(page: Page, touch = false) {
     const more = groups.getByRole('button', { name: 'Group actions', exact: true });
     if (await more.isVisible() && await more.getAttribute('aria-expanded') !== 'true') await activate(more, touch);
 }
+async function manageGroup(page: Page, group: string, touch = false) {
+    const nav = navigation(page);
+    // Desktop only exposes this control when the row is hovered or focused.
+    if (!touch) await nav.getByRole('button', { name: group, exact: true }).hover();
+    await activate(nav.getByRole('button', { name: `Manage ${group}`, exact: true }), touch);
+}
 async function actionBar(page: Page, group: string, touch = false) {
     await showNavigation(page, touch);
-    await activate(navigation(page).getByRole('button', { name: `Manage ${group}`, exact: true }), touch);
+    await manageGroup(page, group, touch);
     const bar = actions(page, group);
     await expect(bar).toBeVisible();
     return bar;
@@ -781,11 +787,10 @@ test('group navigation respects draft discard; canceled and closed move confirma
     const notes = page.getByRole('region', { name: 'Notes', exact: true });
     await notes.getByRole('button', { name: 'Edit notes', exact: true }).click();
     await notes.getByRole('textbox').fill('Unapplied group draft');
-    const manage = navigation(page).getByRole('button', { name: 'Manage Parent', exact: true });
-    page.once('dialog', prompt => prompt.dismiss()); await manage.click();
+    page.once('dialog', prompt => prompt.dismiss()); await manageGroup(page, 'Parent');
     await expect(page.getByRole('dialog', { name: 'Groups', exact: true })).toHaveCount(0);
     await expect(notes.getByRole('textbox')).toHaveValue('Unapplied group draft');
-    page.once('dialog', prompt => prompt.accept()); await manage.click();
+    page.once('dialog', prompt => prompt.accept()); await manageGroup(page, 'Parent');
     const trigger = page.getByRole('group', { name: 'Organize group: Parent', exact: true }).getByRole('button', { name: 'Move group', exact: true });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: 'Move group', exact: true });
