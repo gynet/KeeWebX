@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { openMesh } from './dependency';
 import { ConnectQueryService } from '../../companions/headless/src/connect-query';
+import { HeadlessPush } from '../../companions/headless/src/web-push';
 import { createConnectFixture } from '../../companions/headless/tests/connect-fixture';
 import { ProtectedValue } from '../../core/db';
 import { withdrawDelegation } from '../../extensions/connect/app/mesh/delegation';
@@ -20,7 +21,8 @@ import { editDemoVault, openDemoVault } from './vault';
 const origin = 'https://login.keewebx.test:8443';
 const login = { username: 'demo@example.test', password: 'demo-only-123' };
 
-async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['read', 'forward']) {
+async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['read', 'forward'],
+    onWake?: (init: RequestInit) => void) {
     const f = await createConnectFixture();
     const bus = wire();
     const channel = options ?? { transport: bus.transport, network: { relays: [], stun: [] } };
@@ -49,8 +51,18 @@ async function scenario(options?: ClientNetwork, rights: MemberCapability[] = ['
             devices: [f.node, f.browser]
         };
         const inbound: string[] = [];
+        let push: HeadlessPush | undefined;
+        if (onWake) {
+            push = await HeadlessPush.create({
+                localKey: f.node.key, receiverKey: f.browser.key, signal, current: f.current,
+                async fetch(_url, init) { onWake(init); return new Response(null, { status: 201 }); }
+            });
+            push.bind(f.roster, [f.owner, f.member], signal);
+            expect(push.subscribe(f.browser.key, { vapidPublicKey: push.publicKeyFor(f.browser.key),
+                endpoint: 'https://web.push.apple.com/fixture_0000000000' })).toBe(true);
+        }
         const service = await ConnectQueryService.start({
-            network, local: f.local, owner: f.owner, roster: f.roster, current: f.current,
+            push, network, local: f.local, owner: f.owner, roster: f.roster, current: f.current,
             transport: {
                 open(address, events, mode) {
                     return transport.open(address, {
@@ -176,6 +188,24 @@ test('native WebRTC through Headless reaches a second unlocked KDBX while the ow
         } finally { s.close(); }
     } finally { await channel.close(); }
 }, 90_000);
+
+test('a verified delegated query can wake the Member once without authorizing a fill', async () => {
+    const wakes: RequestInit[] = [];
+    const received = Promise.withResolvers<void>();
+    const s = await scenario(undefined, undefined, init => { wakes.push(init); received.resolve(); });
+    try {
+        expect(wakes).toHaveLength(0);
+        s.ownerOffline();
+        s.state.decide = async () => { await received.promise; return false; };
+        const [result] = await Promise.all([s.request(), s.serve()]);
+        expect(result).toBeNull();
+        expect(s.reads()).toBe(0);
+        expect(wakes).toHaveLength(1);
+        expect(wakes[0].body).toBeUndefined();
+        expect(wakes[0].redirect).toBe('error');
+        expect(s.prompts).toEqual([origin]);
+    } finally { s.close(); }
+}, 15_000);
 
 test('denial consumes the grant and owner reconnect cannot re-install the spent authorization', async () => {
     const s = await scenario();

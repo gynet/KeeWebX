@@ -1,6 +1,7 @@
 import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFromLegacy, finishNetworkExit,
-    joinDeviceNetwork, newerRoster, readDeviceNetwork, applyOwnerTransfer, verifyTransfer,
+    joinDeviceNetwork, newerClientProfile, newerRoster, readDeviceNetwork, applyOwnerTransfer, verifyTransfer,
     type ClientProfile, type DeviceNetwork, type OwnerTransfer, type MembershipCheckpoint, type SignedMembership } from '@keewebx/mesh';
+import { pruneNotificationPeers } from 'app/extension-host/notifications';
 import { membershipRecords } from './membership/records';
 import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
@@ -160,8 +161,9 @@ export interface Device extends Pair, DeviceNames {
     lastSeen?: number;
     /** Local UI and reconnect hint only. Never part of an invitation or roster. */
     lastConnection?: import('./connection-cache').PathHint;
-    /** Directly verified metadata. Never use it as a roster, permission or presence signal. */
+    /** Verified signed metadata, received directly or through a current member. Never use it as a roster, permission or presence signal. */
     reportedProfile?: ClientProfile;
+    profileRelay?: { roster: string; signature: string };
     reportedVersion?: string;
     reportedMeshVersion?: string;
     /** Display hint from this peer only. Never a device role or a local override. */
@@ -192,6 +194,42 @@ export function assertDeviceLinks(store: IDBObjectStore, read: Operation<void>['
                 (paired.kind === 'headless') === (device.kind === 'headless'), 'stale membership');
         }
     });
+}
+
+// Check the forwarding link, signed list and each original admission again in
+// one transaction. Gossip can update existing rows but cannot introduce peers.
+export async function commitPeerProfiles(peer: Device, signature: string, updates: readonly ClientProfile[],
+    current: () => boolean, proofs?: ReadonlyMap<string, string>) {
+    if (!current() || !updates.length) return false;
+    let changed = false;
+    await transaction<Device[]>(devicesKey, (devices = [], store, abort) => {
+        validateDeviceList(devices);
+        const membership = store.get(membershipKey);
+        const read = requestReader(() => check(current(), 'stale profile session'), abort);
+        read(store.get(publishedKey), (snapshot?: StoredRoster) => {
+            const network = readDeviceNetwork(membership.result);
+            if (network.phase !== 'joined' || network.networkId !== peer.networkId || network.ownerKey !== peer.ownerKey ||
+                snapshot?.roster.signature !== signature ||
+                (network.role === 'owner' && network.revision !== snapshot.roster.version) ||
+                !devices.some(row => isRosterMember(row) && sameLink(row, peer))) return;
+            for (const profile of updates) {
+                const device = devices.find(d => d.key === profile.clientKey);
+                if (!device || !isRosterMember(device) || device.networkId !== profile.networkId ||
+                    device.ownerKey !== profile.ownerKey || (device.admission ?? null) !== profile.admission ||
+                    (device.kind === 'headless') !== (profile.clientType === 'headless')) continue;
+                const proof = proofs?.get(profile.clientKey);
+                const newer = newerClientProfile(device.reportedProfile, profile);
+                if (!newer && !(proof && profile.revision === device.reportedProfile?.revision &&
+                    device.profileRelay?.roster !== signature)) continue;
+                device.reportedProfile = profile;
+                if (proof) device.profileRelay = { roster: signature, signature: proof };
+                else delete device.profileRelay;
+                changed = true;
+            }
+            if (changed) store.put(devices, devicesKey);
+        });
+    });
+    return changed;
 }
 
 const localProfileKey = ['device-sync-client-profile', 1];
@@ -590,6 +628,12 @@ function clearAutofillRecords(store: IDBObjectStore) {
     store.delete(IDBKeyRange.bound([autofillNamespace], [autofillNamespace, []], false, true));
 }
 
+function forgetNotificationsOnCommit(store: IDBObjectStore, networkId: string) {
+    store.transaction.addEventListener('complete', () => {
+        void pruneNotificationPeers(networkId, []).catch(() => {});
+    }, { once: true });
+}
+
 interface PendingExit {
     retiring: Device[];
     removedByOwner?: true;
@@ -601,6 +645,7 @@ interface PendingExit {
 function stageExit(store: IDBObjectStore, network: DeviceNetwork, retiring: Device[], removedByOwner = false) {
     check(network.phase === 'joined' && (!removedByOwner || network.role === 'member'), 'invalid exit');
     const leaving = beginNetworkExit(network);
+    forgetNotificationsOnCommit(store, network.networkId);
     store.delete(localProfileKey);
     clearAutofillRecords(store);
     store.delete(joinRequestsKey);
@@ -706,6 +751,7 @@ export async function commitOwnership(directory: DeviceDirectory, previous: Stor
                 if (old) {
                     const retained = { ...old, ownerKey: next.ownerKey };
                     delete retained.reportedProfile;
+                    delete retained.profileRelay;
                     if (peer.admission) retained.admission = peer.admission;
                     else delete retained.admission;
                     return retained;
@@ -727,6 +773,7 @@ export async function commitOwnership(directory: DeviceDirectory, previous: Stor
                 ...(takingOver && { inherited: next.members.map(member => member.admission) })
             };
             clearAutofillRecords(store);
+            forgetNotificationsOnCommit(store, network.networkId);
             store.delete(localProfileKey);
             store.put(readDeviceNetwork({ ...network, role: takingOver ? 'owner' : 'member', ownerKey: next.ownerKey,
                 revision: Math.max(network.revision + 1, next.version) }), membershipKey);

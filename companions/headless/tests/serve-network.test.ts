@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hash, nonce, type Identity } from '@keewebx/crypto';
+import { encode, hash, nonce, type Identity } from '@keewebx/crypto';
 import {
     acceptTransfer, authorizeTransfer, makeTransferOffer, publishRoster, rosterMessage, type DeviceRoster, type RosterPeer
 } from '@keewebx/mesh';
@@ -13,6 +13,7 @@ import { catalog, type OfflineEvents, type OfflineSend } from '@keewebx/sync/cat
 import { decodeOffline, encodeOffline, signMemberEdit, signOfflineGrant, verifyMemberTip } from '@keewebx/sync/offline';
 import { link, me, network } from '../../../shared/p2p/tests/link';
 import { initStore, openStore, StorageError, storeStatus } from '../src';
+import { HeadlessPush } from '../src/web-push';
 import { RemovedFromNetwork, serveNetwork } from '../src/serve-network';
 import { kdbx } from './volume-kdbx.mjs';
 
@@ -28,7 +29,7 @@ async function fixture() {
     const data = join(directory, 'store');
     initStore(data);
 
-    function start(pairing: Pair = peer, dropAck?: () => void) {
+    function start(pairing: Pair = peer, dropAck?: () => void, push?: HeadlessPush) {
         const store = openStore(data);
         const wire = link();
         const transport: PairTransport = {
@@ -50,7 +51,7 @@ async function fixture() {
         const catalogs = () => wire.endpoints.filter(endpoint => endpoint.events.liveCatalog);
         const clients: Awaited<ReturnType<typeof catalog>>[] = [];
         const result = serveNetwork({
-            directory, store, peer: pairing, local, signal: controller.signal, network, transport, connectivity,
+            directory, store, peer: pairing, local, signal: controller.signal, network, transport, connectivity, push,
             current() {}, log() {}
         }).catch((error: unknown) => error);
         async function pump(until: () => boolean) {
@@ -714,4 +715,63 @@ test('a failed removal write stops the node without sending an acknowledgement',
     }
     // The fixture rethrows a storage failure at disposal.
     await expect(run()).rejects.toBeInstanceOf(StorageError);
+});
+
+test('profile relay restarts without owner, rechecks admissions and never caches or forwards subscriptions', async () => {
+    const { authorizeProfileRelay, rosterClient, signClientProfile, verifyClientProfile } = await import('@keewebx/mesh');
+    using env = await fixture();
+    const { owner, phone, tablet, node, a, b, pin, directory } = env;
+    const initial = await publishRoster(owner, pin.networkId, 1, [node, a, b]);
+    const { roster } = initial;
+    const update = rosterMessage(initial, node);
+    const { introductions }: { introductions: RosterPeer[] } = JSON.parse(update);
+    const secret = (id: Identity) => introductions.find(peer => peer.key === id.publicKey)!.secret;
+    const profile = await signClientProfile(phone, rosterClient(roster, a.key), 3, {
+        clientType: 'pwa', name: 'Mobile', version: null, capabilities: ['push.receive.v1'], vapidPublicKey: null
+    });
+    const cursor = { ownership: 'sync', ownerKey: pin.ownerKey, version: 1, profileGossip: 1 };
+    const published = await authorizeProfileRelay(phone, roster, profile);
+    const delta = { roster: roster.signature, revisions: [0, 0, 0, 0], updates: [published] };
+    const cache = join(directory, 'client-profiles.json');
+    const endpoint = 'https://web.push.apple.com/test_fixture_00000000';
+    const push = await HeadlessPush.create({ localKey: node.key, receiverKey: a.key,
+        signal: new AbortController().signal, current() {}, fetch: async () => { throw Error('unexpected network'); } });
+    {
+        await using service = env.start(undefined, undefined, push);
+        const admin = await service.connect(owner, node.secret, sync(pin.ownerKey, 1, update), undefined, true);
+        const source = await service.connect(phone, secret(phone), JSON.stringify({ ...cursor, profileDelta: delta }),
+            undefined, true);
+        await service.pump(() => source.seen.some(text => JSON.parse(text).pushKey));
+        const vapidPublicKey = JSON.parse(source.seen.at(-1)!).pushKey;
+        expect(vapidPublicKey).toBe(push.publicKeyFor(a.key));
+        await source.send(JSON.stringify({ ...cursor, profileDelta: delta, pushSubscription: { vapidPublicKey, endpoint } }));
+        await service.pump(() => source.seen.some(text => JSON.parse(text).pushReceipt));
+        expect(JSON.parse(source.seen.at(-1)!).pushReceipt).toBe(
+            await hash(encode('kwx/push-subscription/1', vapidPublicKey, endpoint).buffer));
+        const persisted = readFileSync(cache, 'utf8');
+        expect(persisted).toContain(profile.signature);
+        expect(statSync(cache).mode & 0o777).toBe(0o600);
+        for (const privateValue of [node.secret, secret(phone), endpoint, vapidPublicKey]) {
+            expect(persisted).not.toContain(privateValue);
+            expect(admin.seen.join('')).not.toContain(privateValue);
+        }
+    }
+    await using service = env.start();
+    const restored = await service.connect(tablet, secret(tablet), JSON.stringify({
+        ...cursor, message: JSON.stringify({ roster }), profileDelta: { ...delta, updates: [] }
+    }), undefined, true);
+    await service.pump(() => restored.seen.some(text => text.includes(profile.signature)));
+    const result = JSON.parse(restored.seen.at(-1)!);
+    expect(result.profileDelta.updates).toContainEqual(published);
+    expect(result.pushReceipt).toBeUndefined();
+    expect(result.pushKey).toBeUndefined();
+    const self = result.profileDelta.updates.find((row: { profile: { clientKey: string } }) =>
+        row.profile.clientKey === node.key).profile;
+    expect((await verifyClientProfile(self, rosterClient(roster, node.key))).clientType).toBe('headless');
+    const next = await publishRoster(owner, pin.networkId, 2, [node, b], initial);
+    await restored.send(JSON.stringify({ ...cursor, version: 2, message: JSON.stringify({ roster: next.roster }) }));
+    await service.pump(() => !readFileSync(cache, 'utf8').includes(profile.signature));
+    await restored.send(JSON.stringify({ ...cursor, profileDelta: delta, message: JSON.stringify({ roster }) }));
+    expect(env.checkpoint().version).toBe(2);
+    expect(readFileSync(cache, 'utf8')).not.toContain(profile.signature);
 });

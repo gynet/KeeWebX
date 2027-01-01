@@ -91,6 +91,7 @@ class Runtime {
         (revoked, removed, displayOnly) => {
             if (displayOnly) {
                 this.directoryRevision++;
+                this.peerSessions.broadcastRoster();
                 this.notify();
                 return;
             }
@@ -615,6 +616,7 @@ class Runtime {
         // The saved name will also travel with the next handshake. A peer
         // leaving during this broadcast must not undo a local edit.
         this.peerSessions.rename(name);
+        this.peerSessions.broadcastRoster();
         for (const link of this.links.values()) void link.session?.rename?.(name).catch(() => {});
         return name;
     }

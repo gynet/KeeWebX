@@ -10,6 +10,7 @@ import { StorageError, storageError, storageErrorCodes } from './errors';
 import { requireSeparateDirectories } from './files';
 import { kdbxBackups, type KdbxBackup } from './kdbx-backups';
 import { nodeConfig } from './node-config';
+import { HeadlessPush } from './web-push';
 import { issueInvitation, pairingNetwork } from './pair-device';
 import { pairingHints, pairTerminal, PairTerminalError } from './pair-terminal';
 import { openProfile } from './profile';
@@ -48,6 +49,7 @@ function claimProfile(directory: string) {
 interface Listener {
     directory: string;
     connectQuery: boolean;
+    connectPushReceiver?: string;
     backup?: KdbxBackup;
     transport: PairTransport;
     network: Network;
@@ -67,10 +69,16 @@ async function listen(profile: Profile, devices: Devices, store: HeadlessStore, 
     }
     const connectivity = new EventTarget();
     const checkConnectivity = connectivityCheck(connectivity, listener.diagnostic);
-    const peers = devices.map(({ peer, current }) => serveNetwork({
-        ...listener, local: profile.local, peer, current, connectivity,
-        signal: group.signal, store, log: message => console.log(message)
-    }));
+    const peers = devices.map(async ({ peer, current }) => {
+        const receiverKey = listener.connectPushReceiver;
+        const push = peer.roster && listener.connectQuery && receiverKey ? await HeadlessPush.create({
+            localKey: profile.local.publicKey, receiverKey, current, signal: group.signal
+        }).catch(() => undefined) : undefined;
+        return serveNetwork({
+            ...listener, local: profile.local, peer, current, connectivity, push,
+            signal: group.signal, store, log: message => console.log(message)
+        });
+    });
     // Detect a local unpair even while the browser is idle.
     const watcher = setInterval(() => {
         try {
@@ -137,6 +145,7 @@ async function start(paths: Settings, profile: Profile, diagnostic: Diagnostic, 
         }
         await listen(profile, devices, store, signal, {
             directory: paths.profile, transport, network, diagnostic, deviceName: paths.name, connectQuery: paths.connectQuery,
+            connectPushReceiver: paths.connectPushReceiver,
             backup: paths.backups ? kdbxBackups(paths.backups, paths.profile, paths.store, diagnostic) : undefined
         });
         return 0;

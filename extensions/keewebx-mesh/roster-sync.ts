@@ -1,7 +1,8 @@
 import { check, isDigest, type Identity } from '@keewebx/crypto';
-import type { OwnerTransfer } from '@keewebx/mesh';
-import { localProfile, recordPeerProfile } from './client-profiles';
-import { networkDevices } from './device-groups';
+import { sameProfileCursor, withProfileDelta, type OwnerTransfer, type ProfileCursor } from '@keewebx/mesh';
+import { browserDelta, localProfile, receiveBrowserDelta, recordPeerProfile } from './client-profiles';
+import { headlessSubscriptions } from './headless-subscriptions';
+import { networkDevices, sameLink } from './device-groups';
 import { browserForm } from './device-name';
 import { joinForwarding } from './join-forwarding';
 import { publishRoster, receiveRoster, rosterMessage } from './roster-delivery';
@@ -17,7 +18,7 @@ function accessChannel() {
 }
 
 type Pinned = DeviceDirectory & { network: { ownerKey: string; networkId: string }; peer: Device };
-interface Cursor { ownerKey: string; version: number; profileProtocol?: 1 }
+interface Cursor { ownerKey: string; version: number; profileProtocol?: 1; profileGossip?: 1 }
 export type RosterChanged = (withdrawn: string[], removed: boolean, displayOnly?: boolean) => void;
 
 function boundedFrame(packet: object) {
@@ -137,6 +138,8 @@ class RosterChannel {
     private readonly joins: ReturnType<typeof joinForwarding>;
     private readonly delivery?: HeadlessDelivery;
     private remote?: Cursor;
+    private profileCursor?: ProfileCursor;
+    private pushKey?: string;
     private withdrawn?: string;
     private outgoing?: { signature: string; introductions: boolean };
     supplement?: string;
@@ -266,8 +269,28 @@ class RosterChannel {
             }
         }
         // Optional metadata must never crowd out introductions or withdrawals.
-        if (peer.kind === 'headless') return JSON.stringify(frame);
-        const supportedFrame = { ...frame, profileProtocol: 1 };
+        const supportedFrame = { ...frame, profileProtocol: 1, profileGossip: 1 };
+        if (remote?.profileGossip && remote.ownerKey === network.ownerKey && snapshot &&
+            remote.version === snapshot.roster.version) {
+            // This optional field is addressed directly to this node on the
+            // authenticated channel. Nothing from it enters the gossip cache.
+            const push = peer.kind === 'headless' && this.pushKey && this.profileCursor?.roster === snapshot.roster.signature ?
+                await headlessSubscriptions.send(peer).catch(() => undefined) : undefined;
+            const delta = await browserDelta(me, network, snapshot.roster, peer, directory.devices,
+                current, this.profileCursor).catch(() => undefined);
+            if (delta && current()) {
+                const fresh = await this.read();
+                if (sameLink(fresh.peer, peer) && fresh.network.revision === network.revision &&
+                    (await storedRoster())?.roster.signature === snapshot.roster.signature) {
+                    const output = push?.pushSubscription && push.pushSubscription.vapidPublicKey === this.pushKey ?
+                        { ...supportedFrame, pushSubscription: push.pushSubscription } : supportedFrame;
+                    const result = withProfileDelta(output, delta);
+                    if (result) return result;
+                }
+            }
+            return boundedFrame(supportedFrame) ?? JSON.stringify(frame);
+        }
+        if (peer.kind === 'headless') return boundedFrame(supportedFrame) ?? JSON.stringify(frame);
         if (remote?.profileProtocol && remote.ownerKey === network.ownerKey && remote.version && snapshot) {
             const profile = await localProfile(me, network, snapshot.roster, current).catch(() => undefined);
             const complete = profile && boundedFrame({ ...supportedFrame, profile });
@@ -283,10 +306,17 @@ class RosterChannel {
             packet.version >= 0, 'invalid membership cursor');
         reportForm(peer, packet.form, current, changed);
         const protocol = packet.profileProtocol === 1 ? 1 : undefined;
-        const moved = this.remote?.ownerKey !== packet.ownerKey || this.remote?.version !== packet.version ||
-            (!!protocol && !this.remote?.profileProtocol);
+        const gossip = packet.profileGossip === 1 ? 1 : undefined;
+        const changedRoster = this.remote?.ownerKey !== packet.ownerKey || this.remote?.version !== packet.version;
+        if (changedRoster) {
+            this.profileCursor = undefined;
+            this.pushKey = undefined;
+        }
+        const moved = changedRoster || (!!protocol && !this.remote?.profileProtocol) ||
+            (!!gossip && !this.remote?.profileGossip);
         const remote: Cursor = { ownerKey: packet.ownerKey, version: packet.version,
-            profileProtocol: protocol ?? this.remote?.profileProtocol };
+            profileProtocol: protocol ?? this.remote?.profileProtocol,
+            profileGossip: gossip ?? this.remote?.profileGossip };
         this.remote = remote;
         if (delivery && this.ownerLink(network, peer) && remote.ownerKey === network.ownerKey &&
             remote.version <= network.revision) {
@@ -358,7 +388,23 @@ class RosterChannel {
                     this.withdrawn = packet.resolving;
                 }
             }
-            if (packet.profileProtocol === 1 && packet.profile && previous && remote.ownerKey === network.ownerKey) {
+            if (packet.profileGossip === 1 && previous && remote.ownerKey === network.ownerKey &&
+                remote.version === previous.roster.version && packet.profileDelta) {
+                const result = await receiveBrowserDelta(me, network, previous.roster, peer,
+                    packet.profileDelta, current).catch(() => undefined);
+                if (result && current()) {
+                    const advanced = !sameProfileCursor(result.cursor, this.profileCursor);
+                    this.profileCursor = result.cursor;
+                    // A previously approved endpoint stays private until this
+                    // connection advertises its own matching sender key.
+                    this.pushKey = peer.kind === 'headless' && typeof packet.pushKey === 'string' &&
+                        /^04[0-9a-f]{128}$/.test(packet.pushKey) ? packet.pushKey : undefined;
+                    const pushChanged = peer.kind === 'headless' &&
+                        await headlessSubscriptions.receive(peer, packet, current).catch(() => false);
+                    if (result.changed) changed([], false, true);
+                    if (advanced || pushChanged) refresh?.();
+                }
+            } else if (packet.profileProtocol === 1 && packet.profile && previous && remote.ownerKey === network.ownerKey) {
                 // Keep an invalid or delayed optional update off the grant and sync paths.
                 void recordPeerProfile(peer, network, previous.roster, packet.profile, current).then(saved => {
                     if (saved && current()) changed([], false, true);

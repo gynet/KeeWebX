@@ -1,3 +1,4 @@
+import type { HeadlessPush } from './web-push';
 import { check, isDigest, type Identity } from '@keewebx/crypto';
 import { verifyDeviceRoster, type DeviceRoster, type RosterPeer } from '@keewebx/mesh';
 import type { Network, PairTransport } from '@keewebx/p2p/transport';
@@ -7,6 +8,7 @@ import {
 } from '@keewebx/connect-sdk/mesh/headless';
 
 interface Options {
+    push?: HeadlessPush;
     network: Network;
     transport: PairTransport;
     local: Identity;
@@ -130,10 +132,14 @@ export class ConnectQueryService {
                             claimed = true;
                             requestLive = validUntil(request.expires);
                             const expires = AbortSignal.timeout(Math.max(0, request.expires - Date.now()));
+                            const active = AbortSignal.any([signal, session, expires]);
+                            // A wake only prompts the approving member. It cannot answer the request.
+                            void this.options.push?.wake(grant.memberKey, grant.rosterSignature, request.id, active)
+                                .catch(() => {});
                             const reply = await forwardRequest({
                                 identity, transport, current, peerKey: grant.memberKey,
                                 route: await approvalRoute(network, grant, secret),
-                                signal: AbortSignal.any([signal, session, expires])
+                                signal: active
                             }, 'approve', request);
                             return verifyReply(grant, request, reply);
                         });

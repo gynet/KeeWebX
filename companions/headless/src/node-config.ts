@@ -19,6 +19,7 @@ interface Settings {
     identitySecretFile?: string;
     relay?: boolean;
     connectQuery?: boolean;
+    connectPushReceiver?: string;
     diagnostics?: boolean;
     kdbxBackups?: boolean;
     stun?: string[];
@@ -39,6 +40,9 @@ function readSettings(file?: string): Settings {
         } else if (key === 'connectQuery' || key === 'relay' || key === 'diagnostics' || key === 'kdbxBackups') {
             if (typeof value !== 'boolean') throw Error('Expected a boolean setting');
             settings[key] = value;
+        } else if (key === 'connectPushReceiver') {
+            if (typeof value !== 'string' || !/^04[0-9a-f]{128}$/.test(value)) throw Error('Invalid push receiver key');
+            settings.connectPushReceiver = value;
         } else if (key === 'stun') {
             if (!Array.isArray(value)) throw Error('Invalid STUN servers');
             settings.stun = validateNetwork({ ...pairingNetwork(), stun: value }).stun;
@@ -46,6 +50,7 @@ function readSettings(file?: string): Settings {
             settings[key] = settingPath(dirname(path), value);
         } else throw Error('Unknown setting');
     }
+    if (settings.connectPushReceiver && !settings.connectQuery) throw Error('Push requires Connect queries');
     return settings;
 }
 
@@ -72,7 +77,7 @@ export function nodeConfig(args: string[] = []) {
     return {
         dir, profile, store, invitationFile, identitySecretFile, name: paths.name ?? 'Headless', diagnostics: paths.diagnostics ?? true,
         backups: paths.kdbxBackups === false ? undefined : backups,
-        connectQuery: paths.connectQuery === true,
+        connectQuery: paths.connectQuery === true, connectPushReceiver: paths.connectPushReceiver,
         relay: paths.relay ?? true, stun: paths.stun ?? pairingNetwork().stun
     };
 }

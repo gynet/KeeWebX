@@ -93,7 +93,7 @@ export async function rosterCheckpoint(directory: string, owner: Pair, current: 
         return { handoff: { owner: { key, secret }, members } };
     }
     return {
-        previous,
+        previous, binding,
         save(value: SavedMembership) {
             current();
             const pending = file + '.' + crypto.randomUUID();

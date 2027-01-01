@@ -284,6 +284,7 @@ to reuse a profile created with a custom path in Beta 1, use
 | `kdbxBackups` | `true` | Set to `false` and restart to stop updating standalone files. SQLite history continues and existing files stay in place. |
 | `invitationFile` | Omitted | Also write the first invitation to a new file for import |
 | `connectQuery` | `false` | Experimental live Connect forwarding in prototype builds. Requires a verified roster and a separate signed grant. |
+| `connectPushReceiver` | Omitted | Optional wake for one approving Member. Requires `connectQuery` and the Member's full public identity key (130 lowercase hexadecimal characters starting with `04`). |
 | `relay` | `true` | Set to `false` to use direct connections only |
 | `stun` | Mesh default | Optional array of STUN URLs for direct connection discovery |
 | `diagnostics` | `true` | Set to `false` to stop writing local diagnostic logs |
@@ -294,6 +295,18 @@ memory and forwards a signed request to a single designated Member. That Member 
 online, have the vault unlocked and approve the login. The reply is encrypted for the client.
 Restarting the node or replacing the signed roster drops pending authorizations. Existing
 backup and restore operations work with this option off.
+
+With `connectPushReceiver` configured, Headless offers a separate Web Push key only to the
+selected Member over its authenticated Mesh channel. The Member must opt in and return a
+matching subscription. After verifying a single-use delegated request, Headless can send
+an empty wake to the subscription's push service. The service sees the sender's IP address,
+timing and subscription endpoint. No site, account, vault or login value is sent. The
+wake cannot unlock or approve anything. Direct Sites queries use a separate route.
+
+The sender limits attempts to one per 30 seconds and drops duplicate request IDs for five
+minutes. It does not retry. Keys and subscriptions live in memory. Restarting the node,
+changing the Member admission or revoking a subscription requires a new binding. Remove
+`connectPushReceiver` and restart to turn off sending. A queued wake may still arrive.
 
 Use separate directories for the profile and the store. The parent directories
 must already exist. Both commands accept `--config <file>`. Relative paths

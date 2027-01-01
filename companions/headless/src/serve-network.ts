@@ -1,5 +1,8 @@
-import { check } from '@keewebx/crypto';
-import { applyOwnerTransfer, receiveRoster, verifyTransfer, type DeviceRoster, type RosterPeer } from '@keewebx/mesh';
+import { check, encode, hash } from '@keewebx/crypto';
+import { applyOwnerTransfer, readProfileDelta, receiveRoster, sameProfileCursor, verifyTransfer, withProfileDelta,
+    type DeviceRoster, type ProfileCursor, type RosterPeer } from '@keewebx/mesh';
+import { openProfileRelay } from './profile-relay';
+import type { HeadlessPush } from './web-push';
 import { ConnectQueryService } from './connect-query';
 import { storageError } from './errors';
 import { offlineIndex } from './offline-index';
@@ -10,7 +13,7 @@ import { servePeer, type PeerOptions } from './serve';
 
 export class RemovedFromNetwork extends Error {}
 
-type NetworkOptions = PeerOptions & { directory: string; connectQuery?: boolean };
+type NetworkOptions = PeerOptions & { directory: string; connectQuery?: boolean; push?: HeadlessPush };
 type RosterCheckpoint = Awaited<ReturnType<typeof rosterCheckpoint>>;
 
 /** Follow committed rosters only. Headless never initiates or accepts ownership. */
@@ -39,6 +42,8 @@ class NetworkService {
     private readonly sessions = new Map<string, { peer: RosterPeer; controller: AbortController }>();
     private readonly tasks = new Set<Promise<void>>();
     private queries?: AbortController;
+    private pushLease?: AbortController;
+    private profiles?: Awaited<ReturnType<typeof openProfileRelay>>;
     private notices?: AbortController;
     private queue = Promise.resolve();
 
@@ -137,6 +142,12 @@ class NetworkService {
             this.roster = next.roster;
             this.devices = next.devices;
             this.owner = nextOwner;
+            if (this.profiles?.roster.signature !== signature) this.profiles = undefined;
+            if (this.options.push) {
+                this.pushLease?.abort();
+                this.pushLease = new AbortController();
+                this.options.push.bind(next.roster, this.devices, AbortSignal.any([this.lifetime, this.pushLease.signal]));
+            }
             if (refreshQueries && this.options.connectQuery === true) this.bindQueries(next.roster);
             void this.offline?.admitted(this.roster, this.devices)?.catch(error => {
                 this.options.diagnostic?.('storage.failed', { reason: storageError(error).code });
@@ -160,7 +171,8 @@ class NetworkService {
         const active = this.queries = new AbortController();
         const signal = AbortSignal.any([this.lifetime, active.signal]);
         void ConnectQueryService.start({
-            network, local, transport, current, roster, devices: this.devices, owner: this.owner, signal
+            network, local, transport, current, roster, devices: this.devices, owner: this.owner, signal,
+            push: this.options.push
         }).catch(() => {
             // Optional query setup must fail closed without stopping unrelated backups.
             active.abort();
@@ -169,23 +181,76 @@ class NetworkService {
     }
 
     private catalogFor(key: string, active: AbortSignal): NonNullable<PeerOptions['roster']> {
+        let supported: string | undefined, cursor: ProfileCursor | undefined, receipt: string | undefined;
+        const { push, local, current, directory, deviceName } = this.options;
+        const receiveProfiles = async (message: string) => {
+            const roster = this.roster;
+            if (active.aborted || !roster || !this.devices.some(peer => peer.key === key)) return;
+            const packet = JSON.parse(message);
+            if (packet?.ownership !== 'sync' || packet.ownerKey !== roster.ownerKey ||
+                packet.version !== roster.version || packet.profileGossip !== 1) return;
+            const guard = () => { active.throwIfAborted(); current(); };
+            guard();
+            // The cache belongs to this network, not the first transport that opened it.
+            this.profiles ??= await openProfileRelay(directory, this.checkpoint.binding, local, roster, () => {
+                this.lifetime.throwIfAborted();
+                current();
+            }, deviceName);
+            guard();
+            let refresh = supported !== roster.signature;
+            if (refresh) {
+                cursor = undefined;
+                receipt = undefined;
+                supported = roster.signature;
+            }
+            if (packet.profileDelta) {
+                const result = await readProfileDelta(roster, local.publicKey, key, packet.profileDelta);
+                guard();
+                if (this.profiles.install(result.updates) || !sameProfileCursor(cursor, result.cursor)) refresh = true;
+                cursor = result.cursor;
+                // Only this authenticated link may supply the private endpoint.
+                // Neither the endpoint nor its receipt enters the profile cache.
+                const subscription = packet.pushSubscription;
+                if (subscription && push?.subscribe(key, subscription)) {
+                    const next = await hash(encode('kwx/push-subscription/1',
+                        subscription.vapidPublicKey, subscription.endpoint).buffer);
+                    if (next !== receipt) refresh = true;
+                    receipt = next;
+                }
+            }
+            if (refresh && !active.aborted) this.changes.dispatchEvent(new Event('change'));
+        };
         return {
             changes: this.changes,
             ownerTransfer: true,
             admitted: () => !!this.roster && !active.aborted,
             send: async canTransferOwnership => {
                 if (active.aborted) return;
-                const { roster, owner, saved, installedRoster } = this;
+                const { roster, owner, saved, installedRoster, profiles } = this;
                 const message = roster && key !== owner.key ? JSON.stringify({ roster }) : undefined;
-                return canTransferOwnership ? JSON.stringify({
+                if (!canTransferOwnership) return message;
+                const packet = {
                     ownership: 'sync', ownerKey: owner.key, version: roster?.version ?? saved?.version ?? 0, message,
                     installedRoster: key === owner.key ? installedRoster : undefined
-                }) : message;
+                };
+                if (roster && profiles && supported === roster.signature) {
+                    const delta = await profiles.send(key, cursor).catch(() => undefined);
+                    if (active.aborted || this.roster !== roster) return;
+                    if (delta) {
+                        const frame = withProfileDelta({ ...packet, profileGossip: 1,
+                            pushKey: push?.publicKeyFor(key) ?? undefined, pushReceipt: receipt }, delta);
+                        if (frame) return frame;
+                    }
+                }
+                return JSON.stringify(packet);
             },
             receive: (message, canTransferOwnership) => {
-                // Resolve the peer inside the queue. A previous commit may have
-                // changed its role without interrupting an ongoing backup.
-                const work = this.queue.then(() => this.applyUpdate(key, active, message, canTransferOwnership));
+                // Install authority first. Invalid optional metadata cannot
+                // interrupt a backup or roll back a durable roster change.
+                const work = this.queue.then(async () => {
+                    await this.applyUpdate(key, active, message, canTransferOwnership);
+                    if (canTransferOwnership) await receiveProfiles(message).catch(() => {});
+                });
                 this.queue = work.catch(() => {});
                 return work;
             }

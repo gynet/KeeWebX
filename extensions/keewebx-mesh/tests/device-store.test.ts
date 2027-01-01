@@ -1778,3 +1778,82 @@ test('signed browser details are opt-in, durable and independent of the roster a
     expect(await recordPeerProfile(contact, roster, roster, update, current)).toBe(false);
     expect(db.vaults).toEqual(vaults);
 });
+
+test('two introduced browsers relay original signed updates with both owner and Headless offline', async () => {
+    const { authorizeProfileRelay, rosterClient, signClientProfile } = await import('@keewebx/mesh');
+    const { issuer, successor, observer, previous, directory, db, vaults, commit } = await ownershipChange('member');
+    const { roster } = previous;
+    const peer = directory.devices.find(row => row.key === successor.publicKey)!;
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    const connect = () => rosterSync(observer, peer, current, () => {}, exchange)!;
+    const link = connect();
+    const cursor = { ownership: 'sync', ownerKey: issuer.publicKey, version: roster.version, profileGossip: 1 };
+    const revisions = new Array(roster.members.length + 1).fill(0);
+    const packet = (...updates: unknown[]) => JSON.stringify({ ...cursor,
+        profileDelta: { roster: roster.signature, revisions, updates } });
+    const owner = rosterClient(roster, issuer.publicKey);
+    const create = async (revision: number, name: string) => authorizeProfileRelay(issuer, roster, await signClientProfile(issuer, owner, revision, {
+        clientType: 'web', name, version: null, capabilities: [], vapidPublicKey: null
+    }));
+    const update = await create(4, 'Signed while online');
+    await link.receive(packet(update), true);
+    expect((await findDevice(issuer.publicKey))?.reportedProfile).toEqual(update.profile);
+    const reconnect = connect();
+    await reconnect.receive(packet(), true);
+    const forwarded = JSON.parse((await reconnect.send(true))!).profileDelta;
+    expect(forwarded.updates).toContainEqual(update);
+    expect(forwarded.updates.some((row: { profile: { clientKey: string } }) => row.profile.clientKey === peer.key)).toBe(false);
+    revisions[0] = 4;
+    await reconnect.receive(packet(await create(3, 'Out of order')), true);
+    await reconnect.receive(packet(await create(4, 'Fork')), true);
+    await reconnect.receive(packet({ ...update, revision: 5 }), true);
+    expect((await findDevice(issuer.publicKey))?.reportedProfile).toEqual(update.profile);
+    expect(JSON.parse((await reconnect.send(true))!).profileDelta.updates).not.toContainEqual(update);
+    expect(await storedRoster()).toEqual(previous);
+    expect(db.vaults).toEqual(vaults);
+    expect(await commit()).toEqual({ removed: false, revoked: [] });
+    await reconnect.receive(packet(update), true);
+    expect((await findDevice(issuer.publicKey))?.reportedProfile).toBeUndefined();
+});
+
+test('private subscription fields travel only on the current, negotiated Headless link', async () => {
+    const { headlessSubscriptions } = await import('../headless-subscriptions');
+    const { observer, previous, directory, issuer, successor } = await ownershipChange('member');
+    const { roster } = previous;
+    const node = directory.devices.find(peer => peer.kind === 'headless')!;
+    const sibling = directory.devices.find(peer => peer.key === successor.publicKey)!;
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    const channel = (peer: Device) => rosterSync(observer, peer, current, () => {}, exchange)!;
+    const backup = channel(node), browser = channel(sibling);
+    const cursor = { ownership: 'sync', ownerKey: issuer.publicKey, version: roster.version, profileGossip: 1 };
+    const profileDelta = { roster: roster.signature, revisions: new Array(roster.members.length + 1).fill(0), updates: [] };
+    const pushSubscription = { vapidPublicKey: (await identity(await generateIdentity())).publicKey,
+        endpoint: 'https://web.push.apple.com/test_fixture_00000000' };
+    const packet = { ...cursor, profileDelta, pushKey: pushSubscription.vapidPublicKey, pushReceipt: nonce() };
+    const sent = mock(async (_peer: Device) => ({ pushSubscription }));
+    const received = mock(async (_peer: Device) => true);
+    const original = { ...headlessSubscriptions };
+    try {
+        Object.assign(headlessSubscriptions, { send: sent, receive: received });
+        expect(await backup.send(true)).not.toContain(pushSubscription.endpoint);
+        await browser.receive(JSON.stringify(packet), true);
+        await backup.receive(JSON.stringify({ ...packet, profileDelta: { ...profileDelta, roster: nonce() } }), true);
+        expect(received).not.toHaveBeenCalled();
+        expect(await backup.send(true)).not.toContain(pushSubscription.endpoint);
+        await backup.receive(JSON.stringify(packet), true);
+        expect(received).toHaveBeenCalledTimes(1);
+        expect(received.mock.calls[0][0].key).toBe(node.key);
+        const result = JSON.parse((await backup.send(true))!);
+        expect(result.pushSubscription).toEqual(pushSubscription);
+        expect(JSON.stringify(result.profileDelta)).not.toContain(pushSubscription.endpoint);
+        expect(await browser.send(true)).not.toContain(pushSubscription.endpoint);
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(sent.mock.calls[0][0].key).toBe(node.key);
+        await backup.receive(JSON.stringify({ ...packet, pushKey: issuer.publicKey }), true);
+        expect(await backup.send(true)).not.toContain(pushSubscription.endpoint);
+        expect(JSON.stringify(await devices())).not.toContain(pushSubscription.endpoint);
+        expect(JSON.stringify(await storedRoster())).not.toContain(pushSubscription.endpoint);
+    } finally {
+        Object.assign(headlessSubscriptions, original);
+    }
+});

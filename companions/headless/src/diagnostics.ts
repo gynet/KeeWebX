@@ -21,7 +21,7 @@ const events = [
 ] as const;
 const reasons = [
     ...storageErrorCodes, 'relay', 'peer', 'timeout', 'expired', 'handshake', 'interrupted',
-    'cancelled', 'save-failed', 'unconfirmed', 'different-network', 'terminal'
+    'cancelled', 'save-failed', 'unconfirmed', 'different-network', 'connect-disabled', 'terminal'
 ] as const;
 
 interface Details {
