@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { webArchiveName } from './release.mjs';
+import { checkWebPackageFiles } from './web-package-files.mjs';
 
 const [label, destination] = process.argv.slice(2);
 assert(label && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(label) && destination,
     'Usage: node scripts/package-web.mjs <version-label> <output-directory>');
 const output = path.resolve(destination);
 const dist = path.resolve('dist');
+checkWebPackageFiles(dist);
 assert(!output.startsWith(dist + path.sep) && output !== dist, 'Output must be outside dist');
 const required = ['index.html', 'next.html', 'classic.html', 'classic/index.html',
     'js/next.js', 'css/next.css', 'service-worker.js', 'manifest.json', 'manifest-new.json',
