@@ -396,3 +396,26 @@ self.addEventListener('message', (event) => {
     }
     event.waitUntil(attach(event));
 });
+
+// The same script can be registered under a dedicated per-sender scope.
+// The regular Connect bridge never receives or handles a wake.
+const wakeBase = new URL('./wake/', self.location.href).href;
+if (self.registration?.scope?.startsWith(wakeBase) &&
+    /^[a-f0-9]{64}\/$/.test(self.registration.scope.slice(wakeBase.length))) {
+    self.addEventListener('push', event => {
+        // Ignore the payload. A notification cannot authorize or identify a fill.
+        event.waitUntil(self.registration.showNotification('KeeWebX', {
+            body: 'Open KeeWebX to review a request.', tag: 'kwx-review'
+        }));
+    });
+    self.addEventListener('notificationclick', event => {
+        event.notification.close();
+        event.waitUntil((async () => {
+            const app = new URL('../app', self.location.href).href;
+            const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+            const open = clients.find(c => c.url === app && outerWindow(c));
+            if (open) await open.focus();
+            else await self.clients.openWindow(app);
+        })());
+    });
+}

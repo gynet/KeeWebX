@@ -77,6 +77,7 @@ const appHelpers = new Set([
     'app-preferences', 'compare-backups', 'confirm-database-password', 'database-details', 'database-file-accept',
     'extension-host/panel-contribution', 'extension-host/sync-contribution', 'extension-host/sync-history', 'extension-host/vault-sync',
     'extension-host/library-contribution', 'extension-host/storage-contribution', 'extension-host/dependency-contract',
+    'extension-host/notification-control', 'extension-host/notifications',
     'i18n', 'pending-drafts', 'pending-operations', 'prompt-dialog', 'provider-preferences',
     'vault-conflicts', 'vault-location', 'vault-sync-host', 'version-history'
 ]);

@@ -1,0 +1,94 @@
+import { expect, mock, test } from 'bun:test';
+import { runInNewContext } from 'node:vm';
+
+const source = await Bun.file(new URL('../bridge/worker.js', import.meta.url)).text();
+const origin = 'https://vault.example.test';
+const sender = 'a7'.repeat(32);
+const wake = 'connect-port/wake/' + sender + '/';
+
+class WindowClient {
+    readonly focus = mock(async () => {});
+    readonly postMessage = mock(() => {});
+    constructor(readonly url: string, readonly frameType = 'top-level') {}
+}
+
+function worker(scope = wake, base = origin + '/') {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const showNotification = mock(async (_title: string, _options: NotificationOptions) => {});
+    const windows: WindowClient[] = [];
+    const openWindow = mock(async (_url: string) => {});
+    const matchAll = mock(async (_options: { type: string; includeUncontrolled: boolean }) => windows);
+    const self = {
+        location: new URL('connect-port/worker.js', base),
+        registration: { scope: new URL(scope, base).href, showNotification },
+        clients: { matchAll, openWindow },
+        addEventListener(type: string, handle: (event: unknown) => void) { listeners.set(type, handle); }
+    };
+    runInNewContext(source, { self, WindowClient, URL, TextEncoder });
+    async function dispatch(type: string, event: object) {
+        const pending: Promise<unknown>[] = [];
+        const handler = listeners.get(type);
+        if (!handler) throw Error('No listener for ' + type);
+        handler(Object.assign(event, { waitUntil(task: Promise<unknown>) { pending.push(task); } }));
+        expect(pending).toHaveLength(1);
+        await Promise.all(pending);
+    }
+    const close = mock(() => {});
+    const click = () => dispatch('notificationclick', {
+        notification: { close, data: { url: 'https://other.example.test/', action: 'fill' } }
+    });
+    return { listeners, windows, showNotification, openWindow, matchAll, close, click, dispatch };
+}
+
+test('ordinary bridge and lookalike scopes never handle push or notification clicks', () => {
+    for (const scope of ['connect-port/', 'connect-port/wake/', wake + 'extra/', wake.slice(0, -1),
+        wake.replace(sender, sender.slice(1)), wake.replace(sender, sender.toUpperCase()), 'other/' + wake,
+        wake + '?unexpected', 'https://other.example.test/' + wake]) {
+        const { listeners } = worker(scope);
+        expect(listeners.has('message')).toBe(true);
+        expect(listeners.has('push')).toBe(false);
+        expect(listeners.has('notificationclick')).toBe(false);
+    }
+});
+
+test('empty and untrusted push payloads produce the same fixed reminder without reading payload data', async () => {
+    const { dispatch, showNotification, openWindow, matchAll } = worker();
+    await dispatch('push', { data: null });
+    const read = mock(() => ({ title: 'Account', body: 'Sensitive detail', url: 'https://other.example.test/' }));
+    await dispatch('push', { data: { json: read, text: read, arrayBuffer: read } });
+    expect(read).not.toHaveBeenCalled();
+    const template = ['KeeWebX', { body: 'Open KeeWebX to review a request.', tag: 'kwx-review' }];
+    expect(showNotification.mock.calls).toEqual([template, template]);
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(matchAll).not.toHaveBeenCalled();
+});
+
+test('click focuses only an existing outer app window without forwarding action or payload', async () => {
+    for (const frame of ['top-level', 'auxiliary']) {
+        const { windows, close, click, matchAll, openWindow } = worker();
+        const app = new WindowClient(origin + '/app', frame);
+        const rejected = [new WindowClient('https://other.example.test/app'),
+            new WindowClient(origin + '/app', 'nested'), new WindowClient(origin + '/app?site=unexpected')];
+        windows.push(...rejected, app);
+        await click();
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(matchAll).toHaveBeenCalledWith({ type: 'window', includeUncontrolled: true });
+        expect(app.focus).toHaveBeenCalledTimes(1);
+        expect(app.postMessage).not.toHaveBeenCalled();
+        for (const client of rejected) expect(client.focus).not.toHaveBeenCalled();
+        expect(openWindow).not.toHaveBeenCalled();
+    }
+});
+
+test('click opens only the app at the worker deployment root when no safe window exists', async () => {
+    for (const base of [origin + '/', origin + '/vaults/private/']) {
+        const { windows, close, click, openWindow } = worker(wake, base);
+        windows.push(new WindowClient(base + 'app#unexpected'), new WindowClient(base + 'connect-port/relay.html'),
+            new WindowClient('https://other.example.test/app'), new WindowClient(base + 'app', 'nested'));
+        if (base !== origin + '/') windows.push(new WindowClient(origin + '/app'));
+        await click();
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(openWindow.mock.calls).toEqual([[base + 'app']]);
+        for (const client of windows) expect(client.focus).not.toHaveBeenCalled();
+    }
+});

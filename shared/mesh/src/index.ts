@@ -47,6 +47,7 @@ export { memberSecret } from './network-discovery';
 
 export * from './device-network';
 export * from './client-profile';
+export * from './profile-gossip';
 export { issueDeviceRoster, newerRoster, verifyDeviceRoster, type DeviceRoster, type RosterDevice } from './device-roster';
 export * from './owner-transfer';
 export * from './roster-delivery';

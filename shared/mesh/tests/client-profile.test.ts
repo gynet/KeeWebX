@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { nonce } from '@keewebx/crypto';
-import { issueDeviceRoster, joinDeviceNetwork, newerClientProfile, readDeviceNetwork, rosterClient,
+import { authorizeProfileRelay, issueDeviceRoster, joinDeviceNetwork, newerClientProfile, readDeviceNetwork, rosterClient,
     signClientProfile, vaultMembership, verifyClientProfile, verifyDeviceRoster, type ClientDetails } from '../src';
 import { ConnectMembers, verifyConnectMember } from '../src/connect';
 import { signer } from './network-fixture';
@@ -161,4 +161,77 @@ test('validation snapshots inputs before awaiting signature verification', async
     expect(result).toEqual(signed);
     expect(Object.isFrozen(result.capabilities)).toBe(true);
     expect(Object.isFrozen(result)).toBe(true);
+});
+
+test('a partitioned roster converges via bounded original signatures and skips unavailable introductions', async () => {
+    const { profileDelta, readProfileDelta, maxProfileUpdates, withProfileDelta } = await import('../src');
+    const owner = await signer(), networkId = nonce();
+    const clients = await Promise.all(Array.from({ length: 15 }, () => signer()));
+    const roster = await issueDeviceRoster(owner, networkId, 2,
+        clients.map(c => ({ key: c.publicKey, name: '', admission: nonce() })));
+    const [a, b, unavailable] = clients.map(c => c.publicKey);
+    const signed = await Promise.all([owner, ...clients].map(async c =>
+        authorizeProfileRelay(c, roster, await signClientProfile(c, rosterClient(roster, c.publicKey), 5, browser))));
+    const source = new Map(signed.map(row => [row.profile.clientKey, row]));
+    const target = new Map<string, typeof signed[number] | undefined>(
+        signed.filter(p => p.profile.clientKey !== unavailable).map(p => [p.profile.clientKey, undefined]));
+    const first = await profileDelta(roster, b, a, target);
+    expect(first.updates).toEqual([]);
+    const batch = await profileDelta(roster, a, b, source, first);
+    expect(batch.updates).toHaveLength(maxProfileUpdates);
+    const short = withProfileDelta({ mandatory: 'x'.repeat(62 * 1024) }, batch)!;
+    expect(Buffer.byteLength(short)).toBeLessThanOrEqual(64 * 1024);
+    expect(JSON.parse(short).profileDelta.updates.length).toBeLessThan(maxProfileUpdates);
+    for (let round = 0; round < 3; round++) {
+        const want = await profileDelta(roster, b, a, target);
+        const page = await profileDelta(roster, a, b, source, want);
+        const accepted = await readProfileDelta(roster, b, a, page);
+        expect(accepted.updates.length).toBe(round === 0 ? 8 : round === 1 ? 6 : 0);
+        for (const row of accepted.updates) {
+            expect(row).toEqual(source.get(row.profile.clientKey)!);
+            target.set(row.profile.clientKey, row);
+        }
+    }
+    expect(target.get(b)).toBeUndefined();
+    expect(target.has(unavailable)).toBe(false);
+    expect(target.get(owner.publicKey)).toEqual(signed[0]);
+    const update = await authorizeProfileRelay(owner, roster,
+        await signClientProfile(owner, rosterClient(roster, owner.publicKey), 6, { ...browser, name: 'Changed' }));
+    source.set(owner.publicKey, update);
+    const one = await profileDelta(roster, a, b, source, await profileDelta(roster, b, a, target));
+    expect(one.updates).toEqual([update]);
+});
+
+test('a profile cursor cannot import a Connect identity, an old admission, a forged row or a private field', async () => {
+    const { readProfileDelta } = await import('../src');
+    const { script, web, owner, node, members, roster, connect, user } = await group();
+    const row = await authorizeProfileRelay(web, roster, await signClientProfile(web, user, 1, browser));
+    const restricted = await signClientProfile(script, connect, 1, { ...browser, clientType: 'userscript' });
+    const valid = { roster: roster.signature, revisions: [0, 0, 0], updates: [row] };
+    const read = (input: unknown) => readProfileDelta(roster, owner.publicKey, node.publicKey, input);
+    expect((await read(valid)).updates).toEqual([row]);
+    for (const input of [
+        { ...valid, updates: [restricted] }, { ...valid, updates: [row, row] },
+        { ...valid, revisions: [0, -1, 0] }, { ...valid, updates: [{ ...row, profile: { ...row.profile, name: 'Forged' } }] },
+        { ...valid, updates: [{ ...row, profile: { ...row.profile, endpoint: 'https://push.invalid/private' } }] },
+        { ...valid, roster: nonce() }, { ...valid, updates: new Array(9).fill(row) }
+    ]) await expect(read(input)).rejects.toThrow();
+    await expect(readProfileDelta(roster, owner.publicKey, script.publicKey, valid)).rejects.toThrow();
+    const rejoined = await issueDeviceRoster(owner, roster.networkId, 3,
+        [{ ...members[0], admission: nonce() }, members[1]]);
+    await expect(readProfileDelta(rejoined, owner.publicKey, node.publicKey,
+        { ...valid, roster: rejoined.signature })).rejects.toThrow();
+});
+
+test('an owner key returning after a handoff cannot revive an old forwarding proof', async () => {
+    const { readProfileDelta } = await import('../src');
+    const { owner, web, node, roster, members } = await group();
+    const profile = await signClientProfile(owner, rosterClient(roster, owner.publicKey), 50, browser);
+    const old = await authorizeProfileRelay(owner, roster, profile);
+    const returned = await issueDeviceRoster(owner, roster.networkId, roster.version + 2, members);
+    const read = (row: typeof old) => readProfileDelta(returned, node.publicKey, web.publicKey,
+        { roster: returned.signature, revisions: [0, 0, 0], updates: [row] });
+    await expect(read(old)).rejects.toThrow();
+    const current = await authorizeProfileRelay(owner, returned, profile);
+    expect((await read(current)).updates).toEqual([current]);
 });

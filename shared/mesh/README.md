@@ -49,12 +49,28 @@ authorizes no notifications.
 
 ## Compatibility
 
-The Web app advertises `profileProtocol: 1` on its existing ownership sync
-cursor. It sends the signed optional profile directly to a compatible browser
-peer after negotiation. Grants, withdrawals and introductions take priority
-within the frame limit. Missing or invalid optional data leaves ordinary
-sync intact. Local aliases are preserved. Headless and restricted Connect
-have SDK bindings but do not exchange these new profiles on that channel.
+The Web app advertises `profileProtocol: 1` for direct exchange with older
+browsers. Peers that support `profileGossip: 1` compare profile revisions for
+the same verified roster. The first slot represents the owner. The remaining
+slots follow the signed member order. A null slot declines delivery until the
+browser has a private introduction. Peers forward up to eight missing profiles
+per round with their original signatures. A second signature from the
+profile author binds forwarding to that exact roster. After a roster change,
+forwarding waits for the author to renew that proof. This prevents replay
+even if ownership returns to an earlier owner. Grants, withdrawals and
+introductions take priority within the 64 KiB frame limit.
+
+Already introduced browsers can exchange updates when the owner and Headless
+are offline. A Headless node can also retain signed profiles in a private
+`client-profiles.json` file. After restart it waits for a verified roster and
+rechecks each profile against the current admission before forwarding it.
+A profile cannot introduce a peer, prove presence or change a local alias.
+Older clients continue syncing without these fields.
+
+Restricted Connect clients do not participate in roster gossip. A configured
+Headless sender and its approved receiver exchange private subscription
+information on their authenticated, encrypted link. The profile cache and
+forwarded updates exclude that information.
 
 Run the contract tests locally from this directory with
 `bun test ./tests/client-profile.test.ts`.
