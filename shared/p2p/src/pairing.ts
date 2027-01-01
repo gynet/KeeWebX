@@ -106,8 +106,9 @@ export async function route(secret: string, network: Network, purpose: Purpose):
     // The room is also authenticated in the session transcript. Both endpoints
     // must choose the same TURN operator category and endpoint. Neither the URL
     // nor temporary credentials belong in the invitation or on discovery relays.
-    const { requestRelay, ...config } = network;
+    const { requestRelay, relayOnly, ...config } = network;
     const { turn } = config;
+    if (relayOnly) check(!!requestRelay && !turn, 'hosted relay access required');
     if (turn !== undefined) checkTurn(turn);
     const derive = (label: string) => hash((turn
         ? encode('kwx/turn/1', purpose, label, secret, turn.kind, turn.url)
@@ -116,6 +117,7 @@ export async function route(secret: string, network: Network, purpose: Purpose):
     if (turn) checkTurn(turn);
     const address: Route = { ...config, room, secret: password };
     if (requestRelay && !turn) {
+        if (relayOnly) address.relayOnly = true;
         address.relayRoute = async signal => {
             const grant = await requestRelay(signal);
             signal.throwIfAborted();

@@ -134,6 +134,15 @@ for up to five seconds. A reload always reconnects and authenticates each
 device. **Last connection** shows a recent Direct or Relay path for up to
 five seconds. It grants no relay access and never counts as online.
 
+Mesh defaults to **Direct only**. On a host that offers TURN, both devices
+must allow the relay. For a network where direct connections often fail,
+open **Mesh → Settings → Advanced settings** and select **Relay only** after
+allowing the relay. It applies to this device, including its Connect sessions.
+The other device may keep automatic fallback. Discovery still runs, but this
+device sends no direct ICE candidates and cannot use a direct data channel.
+If the relay is unavailable the connection fails. Clear **Relay only** to
+try direct first again, or select **Direct only** to withdraw relay consent.
+
 For a received vault, a matching backup remains visible when the original
 owner disconnects. If the owner listed a connected node but the node has
 yet to confirm the backup, the vault shows **Backup not confirmed**. This

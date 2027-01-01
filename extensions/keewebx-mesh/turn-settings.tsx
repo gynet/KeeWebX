@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { turnExpiry, type TurnGrant, type TurnInput, type TurnKind } from '@keewebx/p2p/transport';
+import { turnExpiry, type Network, type TurnGrant, type TurnInput, type TurnKind } from '@keewebx/p2p/transport';
 import type { SessionAccess } from 'comp/app/session-access';
 import { currentLocale, t } from 'app/i18n';
 import { suggestedTurnUrl } from './turn-suggestion';
@@ -158,4 +158,22 @@ export function TurnSettings({ grant, session, allow, stop }: TurnControls) {
         </> : grant && <button type="button" class="link" onClick={() => { if (grant.kind !== 'keewebx') setDraft(grant.kind); }}>{t('Change TURN settings')}</button>}
         <UnavailableRelay name={name} />
     </fieldset>;
+}
+
+export function RelayOnly({ network, disabled, select }: {
+    network: Network; disabled: boolean; select(value: boolean): void;
+}) {
+    const help = useId();
+    if (!network.requestRelay || network.turn) return null;
+    return <div class="device-sync__turn-fields">
+        <div class="device-sync__turn-options">
+            <label><input type="checkbox" autoComplete="off" checked={!!network.relayOnly}
+                disabled={disabled} aria-describedby={help} onChange={event => {
+                    const checked = event.currentTarget.checked;
+                    event.currentTarget.checked = !!network.relayOnly;
+                    select(checked);
+                }} />{t('Relay only')}</label>
+        </div>
+        <small id={help} class="muted">{t('Skip direct connections on this device. Both devices must allow KeeWebX Relay. If the relay is unavailable, the connection fails.')}</small>
+    </div>;
 }

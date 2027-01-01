@@ -11,7 +11,7 @@ export function readPreferences(read: () => string | null) {
     try {
         const raw = JSON.parse(read() || 'null');
         if (raw && raw.network?.turn === undefined) {
-            return { enabled: raw.enabled === true, network: savedNetwork(raw.network) };
+            return { enabled: raw.enabled === true && raw.relayOnly !== true, network: savedNetwork(raw.network) };
         }
     } catch { /* Missing or corrupt preferences never authorize a connection. */ }
     return { enabled: false, network: defaultNetwork() };
@@ -21,6 +21,13 @@ export function readPreferences(read: () => string | null) {
 export function savedNetwork({ relays, stun }: Network): Network {
     validateNetwork({ relays, stun });
     return { relays: [...relays], stun: [...stun] };
+}
+
+// Pin the local connection policy before asynchronous work. Unlike saved
+// discovery settings, a live session keeps the provider and its restrictions.
+export function sessionNetwork(network: Network): Network {
+    const { relays, stun, turn, requestRelay, relayOnly } = validateNetwork(network);
+    return { relays: [...relays], stun: [...stun], turn, requestRelay, relayOnly };
 }
 
 export function serviceFields(network: Network) {

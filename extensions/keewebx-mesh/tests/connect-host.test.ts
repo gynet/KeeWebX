@@ -114,6 +114,19 @@ async function scenario() {
     return { owner, member, memberKey, nodeKey, networkId, target, phone, headless, roster, a, b, close, memberNode, node, laptop };
 }
 
+test('both Connect hosts inherit the local Mesh network without requesting a relay during setup', async () => {
+    const s = await scenario();
+    const original = config.network;
+    const requestRelay = mock(async (): Promise<never> => { throw Error('unexpected request'); });
+    const local = { ...original, requestRelay, relayOnly: true };
+    try {
+        config.network = local;
+        expect((await s.a.direct()).network).toBe(local);
+        expect((await s.a.open()).network).toBe(local);
+        expect(requestRelay).not.toHaveBeenCalled();
+    } finally { config.network = original; s.close(); }
+});
+
 test('real profile signs a bilateral, session-only consent with exact site, device, KDBX and roster pins', async () => {
     const s = await scenario();
     const { a, b, target, memberKey, nodeKey } = s;

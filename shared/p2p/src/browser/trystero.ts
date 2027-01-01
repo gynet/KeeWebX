@@ -100,14 +100,16 @@ function roomOpener(monitor: ReturnType<typeof createRtcDiagnostics>, options: {
             stopDiscovery?.();
             stopDiscovery = undefined;
         }
-        const trickleIce = !mode && !route.turn;
-        const ice = createRoomIce(route, abort.signal, localAnswer => {
+        // A signalling-only room has no candidates to gather, even for
+        // passive Mesh peers. Publish the intent with the initial SDP.
+        const trickleIce = route.relayOnly === true || (!mode && !route.turn);
+        const ice = createRoomIce(route, abort.signal, (localAnswer, peerRequestsRelay) => {
             discovered();
             if (!events.negotiating) return;
             enqueue(async () => {
                 negotiating = true;
                 clearTimeout(relayCheck);
-                if (!target && !abort.signal.aborted) events.negotiating?.(localAnswer);
+                if (!target && !abort.signal.aborted) events.negotiating?.(localAnswer, peerRequestsRelay);
             });
         }, implementation, history, !trickleIce);
         const { turn, rtcPolyfill, rtcConfig } = ice;

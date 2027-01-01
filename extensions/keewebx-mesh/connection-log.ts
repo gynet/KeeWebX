@@ -10,7 +10,7 @@ const events = [
     'discovery.retry', 'discovery.unavailable', 'discovery.opened', 'discovery.closed',
     'discovery.accepted', 'discovery.rejected', 'discovery.rate_limited', 'discovery.refresh',
     'discovery.subscribed', 'discovery.silent', 'webrtc.direct', 'webrtc.relay',
-    'pair.scan_failed', 'pair.inviting', 'pair.joining', 'pair.direct_only', 'pair.fallback_allowed',
+    'pair.scan_failed', 'pair.inviting', 'pair.joining', 'pair.direct_only', 'pair.fallback_allowed', 'pair.relay_only',
     'pair.custom_turn', 'pair.negotiating', 'pair.retry', 'pair.turn_requested', 'pair.turn_ready',
     'pair.turn_failed', 'pair.turn_unanswered', 'pair.direct_connected', 'pair.turn_connected',
     'pair.custom_connected', 'pair.compare', 'pair.requested', 'pair.complete', 'pair.cancelled',

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { betaDemo } from '../../extensions/connect/client/userscript/mesh/demo-contract';
 import { relay } from './loopback-relay';
-import { observeTestPaths, startLoopbackTurn } from './loopback-turn';
+import { expectTestPath, observeTestPaths, startLoopbackTurn } from './loopback-turn';
 
 // KEEWEBX_CONNECT_TURN=1 bunx playwright test e2e/core/connect-turn.spec.ts --project=firefox
 test.skip(process.env.KEEWEBX_CONNECT_TURN !== '1', 'Opt in with local coturn on PATH.');
@@ -15,23 +15,49 @@ function fixtureBundle() {
         '--target=browser', '--format=iife', '--minify'], { encoding: 'utf8' });
 }
 
-test('Connect pairs, refreshes devices and fills one approved login when both ends require TURN', async ({ page, browser }) => {
+const cases = [
+    { name: 'Connect pairs, refreshes devices and fills one approved login when both ends require TURN', relayOnly: false, blocked: true },
+    { name: 'Connect Relay only on the requester keeps pairing, directory and fill off a usable direct path', relayOnly: true, blocked: false }
+];
+const measure = process.env.KEEWEBX_CONNECT_MEASURE === '1';
+if (measure) {
+    for (const relayOnly of [false, true]) for (const blocked of [false, true]) {
+        const name = `Measure Connect ${relayOnly ? 'relay only' : 'automatic'}, direct ${blocked ? 'blocked' : 'available'}`;
+        cases.push({ name, relayOnly, blocked });
+    }
+}
+for (const { name, relayOnly, blocked } of cases) test(name, async ({ page, browser, browserName }, info) => {
     test.setTimeout(150_000);
+    const expectedPath = relayOnly || blocked ? 'relay' : 'direct';
+    const paths: Record<string, string | undefined> = {};
     const bundle = fixtureBundle();
     const discovery = relay();
     const client = await browser.newPage({ serviceWorkers: 'block' });
     const turn = await startLoopbackTurn('tcp');
     async function prepare(tab: Page) {
         await discovery.install(tab.context());
-        await observeTestPaths(tab.context(), true);
+        await observeTestPaths(tab.context(), blocked);
         const url = 'https://example.test/';
         await tab.route('**/*', route => route.request().url() === url ?
             route.fulfill({ contentType: 'text/html', body: '<title>Connect</title>' }) : route.abort());
         await tab.goto(url);
         await tab.addScriptTag({ content: bundle });
         await tab.evaluate(opts => {
-            window.connectTurn = window.connectTurnFixture(opts.client, opts.grant);
-        }, { client: tab === client, grant: turn.grant() });
+            if (!opts.blocked) {
+                // The fixture substitutes self-hosted coturn for the hosted grant.
+                // Mirror its relay policy only in TURN rooms. Leave discovery and
+                // ordinary direct WebRTC completely unrestricted on both sides.
+                const Native = window.RTCPeerConnection;
+                window.RTCPeerConnection = class extends Native {
+                    constructor(config: RTCConfiguration = {}) {
+                        const localTurn = config.iceServers?.some(server => [server.urls].flat().includes(opts.grant.url));
+                        super(localTurn ? { ...config, iceTransportPolicy: 'relay' } : config);
+                    }
+                };
+            }
+            window.connectTurn = window.connectTurnFixture(opts.client, opts.grant, opts.expectedPath);
+            if (opts.relayOnly && opts.client) window.connectTurn.network.relayOnly = true;
+        }, { client: tab === client, grant: turn.grant(), relayOnly, blocked, expectedPath } as const);
     }
     try {
         await Promise.all([prepare(page), prepare(client)]);
@@ -53,6 +79,12 @@ test('Connect pairs, refreshes devices and fills one approved login when both en
             await expect(button).toBeVisible({ timeout: 32_000 });
             expect(await page.evaluate(() => window.connectTurn.reads)).toBe(0);
             expect(await client.evaluate(() => window.connectTurn.deliveries)).toBe(0);
+            if (relayOnly || measure) {
+                await Promise.all([expectTestPath(client, expectedPath), expectTestPath(page, expectedPath)]);
+                paths.client = await client.evaluate(() => window.selectedTestPath?.());
+                paths.provider = await page.evaluate(() => window.selectedTestPath?.());
+                expect(paths).toEqual({ client: expectedPath, provider: expectedPath });
+            }
             await button.click();
         };
         const [, outcome] = await Promise.all([
@@ -63,8 +95,20 @@ test('Connect pairs, refreshes devices and fills one approved login when both en
         expect(outcome).toBe('filled');
         expect(await page.evaluate(() => window.connectTurn.reads)).toBe(1);
         expect(await client.evaluate(() => window.connectTurn.deliveries)).toBe(1);
-        expect(await page.evaluate(() => window.connectTurn.receipts.done)).toBe(2);
-        expect(await client.evaluate(() => window.connectTurn.receipts.ack)).toBe(2);
+        expect(await page.evaluate(() => window.connectTurn.receipts)).toMatchObject({ ready: 1, done: 2 });
+        expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 1, select: 1, ack: 2 });
+        if (expectedPath === 'relay') {
+            for (const tab of [page, client]) expect(await tab.evaluate(() => window.connectTurn.directFrames)).toBe(0);
+        }
+        if (measure) {
+            const { find, filled } = await client.evaluate(() => window.connectTurn.timings);
+            const { visible, click } = await page.evaluate(() => window.connectTurn.timings);
+            expect(find > 0 && visible >= find && click >= visible && filled >= click).toBe(true);
+            const result = JSON.stringify({ browser: browserName, relayOnly, blocked, paths,
+                findToApprovalMs: Math.round(visible - find), clickToFillMs: Math.round(filled - click) });
+            console.log(result);
+            await info.attach('connect-latency', { body: result, contentType: 'application/json' });
+        }
     } finally {
         await client.close();
         await turn.close();

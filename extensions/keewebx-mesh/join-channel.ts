@@ -1,9 +1,10 @@
 import { check, encode, hash, isDigest, type Identity } from '@keewebx/crypto';
 import {
-    normalizeDeviceName, route, runExchange, validateNetwork,
+    normalizeDeviceName, route, runExchange,
     type ExchangeEndpoint, type ExchangeHandler, type Network, type PairTransport
 } from '@keewebx/p2p';
 import { validateJoinRequest, type JoinRequest } from './join-request';
+import { sessionNetwork } from './services';
 
 interface Decision {
     approve: boolean;
@@ -90,8 +91,7 @@ export async function runJoinChannel(options: JoinOptions): Promise<void> {
         check(Date.now() < expiresAt, 'join expired');
     };
     current();
-    const { relays, stun, turn, requestRelay } = validateNetwork(options.network);
-    const network = { relays: [...relays], stun: [...stun], turn, requestRelay };
+    const network = sessionNetwork(options.network);
     const scope = await hash(encode('kwx/member-join/1', networkId, ownerKey, inviterKey, applicantKey,
         applicantName, expiresAt, secret).buffer);
     const roomSecret = await hash(encode('member-join-room', scope).buffer);

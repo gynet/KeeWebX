@@ -29,6 +29,7 @@ interface Attempt {
 // passive pairing listener never requests a relay.
 export function openChannel(transport: PairTransport, route: Route, events: ChannelEvents,
     mode: DiscoveryMode | undefined, attempt: Attempt): Channel {
+    if (route.relayOnly && (!route.relayRoute || route.turn)) throw new ChannelInterrupted('relay required');
     if (!route.relayRoute || route.turn) return transport.open(route, events, mode);
     const { relayRoute, recentRelay, ...direct } = route;
     // Only the paired browser ↔ Headless backup catalog uses this flag
@@ -134,7 +135,7 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             ownerTransfer: events.ownerTransfer,
             offlineVaults: events.offlineVaults,
             offlineRole: events.offlineRole,
-            negotiating(localAnswer) {
+            negotiating(localAnswer, peerRequestsRelay) {
                 if (!current() || connected) return;
                 if (relayed) {
                     relayMatched = true;
@@ -146,8 +147,12 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
                 // Only consult the local hint after matching. Long discovery,
                 // a network change or manual refresh can invalidate it.
                 const expedited = !attempt.pairing && recentRelay?.() === true;
-                const fastDirect = attempt.pairing || attempt.fastFallback || backupCatalog || expedited;
-                const directWindow = expedited ? 1500 : fastDirect ? pairingDirectMs : directMs;
+                // A signalling-only endpoint cannot use direct ICE. A remote
+                // hint may shorten this timer only where TURN is already allowed.
+                const skipDirect = direct.relayOnly || peerRequestsRelay;
+                const fastDirect = skipDirect || attempt.pairing || attempt.fastFallback || backupCatalog || expedited;
+                const directWindow = skipDirect ? (localAnswer ? 500 : 0) :
+                    expedited ? 1500 : fastDirect ? pairingDirectMs : directMs;
                 if (fastDirect && localAnswer) {
                     // The offerer cannot start its direct window until we send the answer.
                     let waiting = true;
@@ -170,6 +175,10 @@ export function openChannel(transport: PairTransport, route: Route, events: Chan
             },
             async connected(local, remote) {
                 if (!current()) return;
+                if (!relayed && direct.relayOnly) {
+                    fail(new ChannelInterrupted('direct channel forbidden'));
+                    return;
+                }
                 connected = true;
                 clearTimeout(timer);
                 clearTimeout(relayDeadline);

@@ -38,8 +38,10 @@ export interface Network {
     stun: string[];
     /** Live capability. Never restore it from a serialized preference or a peer. */
     turn?: TurnGrant;
-    /** Optional per-session permission to request a relay after a failed direct negotiation. */
+    /** Local consent to request hosted relay access. Never supplied by a peer. */
     requestRelay?(signal: AbortSignal): Promise<TurnGrant>;
+    /** Use the initial room only for signalling. Never expose a direct data channel. */
+    relayOnly?: boolean;
 }
 /** The effective local policy, independent of any previous connection's path. */
 export function pairingMode(network: Network) {
@@ -79,7 +81,7 @@ export interface ChannelEvents {
     offlineVaults?: boolean;
     offlineRole?: 'browser' | 'headless';
     /** A remote description arrived. Answerers can signal when their reply is ready to send. */
-    negotiating?(localAnswer?: Promise<void>): void;
+    negotiating?(localAnswer?: Promise<void>, peerRequestsRelay?: boolean): void;
     unreachable?(reason: 'relay' | 'peer'): void;
     connected(localBinding: string, remoteBinding: string): Promise<void>;
     message(frame: unknown, payload?: Uint8Array): Promise<void>;

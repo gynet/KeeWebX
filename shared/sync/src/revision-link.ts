@@ -31,12 +31,12 @@ export function pinLink({ transport, identity, peer, vaultId, network, signal, g
     check(membership === undefined || (policy && isDigest(policy.digest)), 'membership digest');
     const grantId = grant(vaultId, key);
     check(!signal.aborted && isDigest(grantId), 'access denied');
-    const { relays, stun, turn } = validateNetwork(network);
+    const { relays, stun, turn, requestRelay, relayOnly } = validateNetwork(network);
     return {
         transport, vaultId, signal, grant, grantId, membership: policy,
         identity: { publicKey, sign: identity.sign.bind(identity) },
         peer: { key, secret },
-        network: { relays: [...relays], stun: [...stun], turn }
+        network: { relays: [...relays], stun: [...stun], turn, requestRelay, relayOnly }
     };
 }
 

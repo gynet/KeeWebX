@@ -1,5 +1,6 @@
 import { check, encode, hash, isDigest, type Identity } from '@keewebx/crypto';
-import { route, validateNetwork, type Network, type Pair, type PairTransport } from '@keewebx/p2p';
+import { route, type Network, type Pair, type PairTransport } from '@keewebx/p2p';
+import { sessionNetwork } from '../services';
 
 export interface MemberLink {
     readonly transport: PairTransport;
@@ -29,7 +30,6 @@ export function pin(options: MemberLink, purpose: keyof typeof names) {
     const { publicKey } = identity;
     check(!signal.aborted && isDigest(secret) && /^04[0-9a-f]{128}$/.test(publicKey) &&
         /^04[0-9a-f]{128}$/.test(key) && key !== publicKey, name + ' target');
-    const { relays, stun, turn } = validateNetwork(network);
     return {
         transport, signal, peer: key, secret, name, purpose,
         check() {
@@ -37,7 +37,7 @@ export function pin(options: MemberLink, purpose: keyof typeof names) {
             options.current();
         },
         identity: { publicKey, sign: identity.sign.bind(identity) },
-        network: { relays: [...relays], stun: [...stun], turn }
+        network: sessionNetwork(network)
     };
 }
 

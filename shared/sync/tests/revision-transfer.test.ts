@@ -7,6 +7,21 @@ import { revisionPublisher } from '../src/revision-publisher';
 import { receiveRevisions, serveRevisionBatches, uploadRevisions } from '../src/revision-transfer';
 import { setup, wire } from './revision-transfer-fixture';
 
+test('revision links pin the original local relay policy before asynchronous queue reads', async () => {
+    const f = await setup();
+    const requestRelay = async (): Promise<never> => { throw Error('unavailable'); };
+    const network = { ...f.from.network, requestRelay, relayOnly: true };
+    const { transport } = wire();
+    const publisher = pinLink({ ...f.from, network, transport });
+    const receiver = pinLink({ ...f.to, transport });
+    network.relayOnly = false;
+    const address = await route(publisher.peer.secret, publisher.network, 'revision');
+    expect(address.relayOnly).toBe(true);
+    await expect(address.relayRoute!(publisher.signal)).rejects.toThrow('unavailable');
+    expect(receiver.network.requestRelay).toBeUndefined();
+    expect(receiver.network.relayOnly).toBeUndefined();
+});
+
 test('one isolated, authenticated session flushes several revisions, preserving order', async () => {
     const f = await setup();
     const id = await f.enqueue(), child = await f.enqueue();

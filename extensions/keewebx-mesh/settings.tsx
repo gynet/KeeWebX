@@ -9,7 +9,7 @@ import { useWithdrawnCopies } from './withdrawn-copies';
 import { WithdrawnVaults } from './withdrawn-vaults';
 import { LeaveNetwork } from './leave-network';
 import { HistoryCatalog } from './history-catalog';
-import { ConnectionStatus, TurnSettings } from './turn-settings';
+import { ConnectionStatus, RelayOnly, TurnSettings } from './turn-settings';
 import { useLinkedFileName } from 'app/database-details';
 import { linkedFilePermission, linkedFileStorage } from '@keewebx/linked-local-file/contract';
 import { getSessionAccess } from 'comp/app/session-access';
@@ -478,6 +478,11 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
             {enabled && <ConnectionStatus grant={grant} stop={stopTurn} />}
             <details key="network" class="device-sync__network" onToggle={e => setNetworkOpen(e.currentTarget.open)}>
                 <summary><Icon name="wifi" size={20} />{t('Advanced settings')}<Icon name="chevron" /></summary>
+                {networkOpen && enabled && canManageDevices && <RelayOnly network={network}
+                    disabled={!!draft || setupBusy || sync.deviceSetupActive} select={only => {
+                        try { sync.setRelayOnly(only); setError(false); }
+                        catch { setError(true); }
+                    }} />}
                 {networkOpen && enabled && canManageDevices && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}
                 <p><strong>{t('Discovery relays and STUN servers never receive your vault or master password.')}</strong></p>
                 <small class="muted">{t('Nostr relays exchange encrypted connection details. STUN helps devices connect directly. Both can see your IP address and connection times. A directly connected device may also see your IP address.')}</small>

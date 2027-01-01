@@ -7,6 +7,9 @@ import type { RoomOffers } from './rtc-offers';
 // asynchronously and discards it if the peer is closed first. Without it,
 // the offerer never sees a remote description and cannot enter TURN.
 const answerPublishMs = 500;
+// Private to the encrypted discovery exchange. This optional SDP attribute
+// conveys a timing hint, never permission, identity, credentials or a URL.
+const relayIntent = 'a=x-keewebx-relay-only:1\r\n';
 
 // Trystero can wait for receipt permission or a writable buffer between
 // chunks. Timers may stall in a suspended tab. Check each actual write on
@@ -23,14 +26,17 @@ function guardWrites(channel: RTCDataChannel, grant: TurnGrant) {
 
 // Trystero merges multiple ICE options and may have outstanding offers that
 // aren't visible in room.getPeers(). Own the constructor and peers per room.
-export function createRoomIce(network: Network, signal: AbortSignal, notify?: (localAnswer?: Promise<void>) => void,
+export function createRoomIce(network: Network, signal: AbortSignal, notify?: (localAnswer?: Promise<void>, relay?: boolean) => void,
     RTCPeerConnection = globalThis.RTCPeerConnection, offers?: RoomOffers, bundled = false) {
     check(typeof RTCPeerConnection === 'function', 'WebRTC unavailable');
     const { turn } = network;
-    const relayOnly = turn?.kind === 'keewebx';
+    const signallingOnly = network.relayOnly === true;
+    const relayOnly = signallingOnly || turn?.kind === 'keewebx';
+    check(!signallingOnly || !turn, 'unexpected relay configuration');
     const peers = new Set<RTCPeerConnection>();
-    const stun = new Set(network.stun.map(url => url.toLowerCase()));
-    const iceServers: RTCIceServer[] = network.stun.map(urls => ({ urls }));
+    const urls = signallingOnly ? [] : network.stun;
+    const stun = new Set(urls.map(url => url.toLowerCase()));
+    const iceServers: RTCIceServer[] = urls.map(urls => ({ urls }));
     if (turn) iceServers.push(turnServer(turn));
 
     function verify(config: RTCConfiguration) {
@@ -55,6 +61,7 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
 
     let reported = false;
     class RoomPeer extends RTCPeerConnection {
+        private relayRequested = false;
         private answerReady?: () => void;
         private publishUntil = 0;
         private pendingFailure?: ReturnType<typeof setTimeout>;
@@ -102,7 +109,7 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
                 if (!reported && this.remoteDescription) {
                     reported = true;
                     notify(this.remoteDescription.type === 'offer'
-                        ? new Promise<void>(resolve => { this.answerReady = resolve; }) : undefined);
+                        ? new Promise<void>(resolve => { this.answerReady = resolve; }) : undefined, this.relayRequested);
                 }
             }, { signal });
         }
@@ -121,6 +128,8 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
         }
         override async setRemoteDescription(description: RTCSessionDescriptionInit) {
             if (offers?.retired(description)) throw Error('retired room offer');
+            this.relayRequested = !turn && description.sdp?.endsWith(relayIntent) === true;
+            if (this.relayRequested) description = { type: description.type, sdp: description.sdp!.slice(0, -relayIntent.length) };
             await super.setRemoteDescription(description);
         }
         override async setLocalDescription(description?: RTCLocalSessionDescriptionInit) {
@@ -161,12 +170,21 @@ export function createRoomIce(network: Network, signal: AbortSignal, notify?: (l
             if (peers.delete(this)) super.close();
         }
     }
+    // Trystero exchanges localDescription. Keep its existing room discovery
+    // and identity checks, using zero ICE servers and a relay-only policy
+    // until the two peers rendezvous in the separately bound TURN room.
+    class SignallingPeer extends RoomPeer {
+        override get localDescription() {
+            const local = super.localDescription;
+            return local && new RTCSessionDescription({ type: local.type, sdp: local.sdp + relayIntent });
+        }
+    }
     const rtcConfig: RTCConfiguration = { iceServers };
     if (relayOnly) rtcConfig.iceTransportPolicy = 'relay';
     return {
         turn,
         rtcConfig,
-        rtcPolyfill: RoomPeer,
+        rtcPolyfill: signallingOnly ? SignallingPeer : RoomPeer,
         get pendingLocalOffer() {
             if (signal.aborted || reported) return false;
             // Werift may still be gathering ICE inside setLocalDescription.

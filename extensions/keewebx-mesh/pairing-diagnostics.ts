@@ -31,7 +31,8 @@ export function pairingDiagnostics(source: Network, log = connectionLog) {
         network, record,
         begin(issuing: boolean) {
             record(issuing ? 'pair.inviting' : 'pair.joining');
-            record(mode === 'custom' ? 'pair.custom_turn' : mode === 'fallback' ? 'pair.fallback_allowed' : 'pair.direct_only');
+            if (mode === 'fallback') record(network.relayOnly ? 'pair.relay_only' : 'pair.fallback_allowed');
+            else record(mode === 'custom' ? 'pair.custom_turn' : 'pair.direct_only');
         },
         end(event: PairLogEvent) {
             record(event);

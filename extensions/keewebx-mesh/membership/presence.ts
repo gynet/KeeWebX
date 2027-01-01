@@ -1,5 +1,6 @@
 import { check, encode, hash } from '@keewebx/crypto';
-import { route, runExchange, validateNetwork, type ExchangeEndpoint } from '@keewebx/p2p';
+import { route, runExchange, type ExchangeEndpoint } from '@keewebx/p2p';
+import { sessionNetwork } from '../services';
 import { browserIntroductions } from './introductions';
 import type { MemberLink } from './link';
 import { browserMembership } from './registry';
@@ -34,8 +35,7 @@ function presence(endpoint: ExchangeEndpoint, initiator: boolean) {
 export async function checkPresence(db: IDBDatabase, fileId: string, vaultId: string, options: ReaderLink) {
     const { ownerKey, peer, signal, transport, identity: device } = options;
     const identity = { publicKey: device.publicKey, sign: device.sign.bind(device) };
-    const { relays, stun, turn } = validateNetwork(options.network);
-    const network = { relays: [...relays], stun: [...stun], turn };
+    const network = sessionNetwork(options.network);
     const current = () => {
         check(!signal.aborted, 'presence aborted');
         options.current();

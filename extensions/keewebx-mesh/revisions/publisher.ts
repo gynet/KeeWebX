@@ -4,6 +4,7 @@ import { revisionPublisher } from '@keewebx/sync/revision-publisher';
 import { revisionQueue } from '@keewebx/sync/revision-queue';
 import { receiveRevisions, type RevisionLink } from '@keewebx/sync/revision-transfer';
 import { browserMembership } from '../membership/registry';
+import { sessionNetwork } from '../services';
 import { browserRevisionQueue } from './queue';
 import { scheduleDestinationQueue } from './schedule';
 import { browserSnapshots } from './snapshots';
@@ -17,7 +18,7 @@ function capture({ vaultId, peer: { key, secret }, identity, signal, network, tr
     return {
         vaultId, peer: { key, secret }, signal, transport,
         identity: { publicKey: identity.publicKey, sign: identity.sign.bind(identity) },
-        network: { relays: [...network.relays], stun: [...network.stun], turn: network.turn }
+        network: sessionNetwork(network)
     };
 }
 

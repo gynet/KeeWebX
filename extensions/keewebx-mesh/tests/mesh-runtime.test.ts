@@ -299,7 +299,8 @@ test('dependency readiness follows the local profile, independently of peer pres
     } finally { stop(); detach(); }
 });
 
-test('focus retries an unavailable membership once and preserves a healthy lease', async () => {
+test.each(['focus', 'pageshow', 'visibilitychange', 'resume', 'online'])(
+    '%s retries an unavailable membership once and preserves a healthy lease', async event => {
     installed = [];
     hasMeshMembership.mockRejectedValueOnce(Error('storage unavailable'));
     const sync = profile();
@@ -308,13 +309,18 @@ test('focus retries an unavailable membership once and preserves a healthy lease
     try {
         await settleDependency();
         expect(sync.dependency.read()).toEqual({ enabled: true, joined: false, unavailable: true });
-        browser.dispatchEvent(new Event('focus'));
-        browser.dispatchEvent(new Event('focus'));
+        const target = event === 'visibilitychange' || event === 'resume' ? document : browser;
+        Object.assign(document, { hidden: true });
+        target.dispatchEvent(new Event(event));
+        expect(sync.dependency.read().unavailable).toBe(true);
+        Object.assign(document, { hidden: false });
+        target.dispatchEvent(new Event(event));
+        target.dispatchEvent(new Event(event));
         expect(sync.dependency.read().checking).toBe(true);
         await settleDependency();
         const restored = sync.dependency.read().signal!;
         expect(restored.aborted).toBe(false);
-        browser.dispatchEvent(new Event('focus'));
+        target.dispatchEvent(new Event(event));
         await settleDependency();
         expect(sync.dependency.read().signal).toBe(restored);
         expect(hasMeshMembership).toHaveBeenCalledTimes(2);
@@ -1666,6 +1672,25 @@ test('pausing from a conflict revokes the channel before device lookup and rejec
         expect(peer.paused).toBe(true);
         expect(pending).toHaveLength(1);
     } finally { detach(); }
+});
+
+test('Relay only changes use the existing provider and preserve the discovery preset', () => {
+    const sync = profile();
+    const configure = spyOn(sync, 'configure').mockImplementation(() => {});
+    const requestRelay = mock(async (): Promise<never> => { throw Error('unexpected request'); });
+    try {
+        expect(() => sync.setRelayOnly(true)).toThrow('Hosted relay access required');
+        sync.config.network.requestRelay = requestRelay;
+        sync.config.discoverySource = 'custom';
+        sync.setRelayOnly(false);
+        expect(configure).not.toHaveBeenCalled();
+        sync.setRelayOnly(true);
+        expect(configure).toHaveBeenCalledWith(true, { ...network, requestRelay, relayOnly: true }, 'custom');
+        sync.config.network.relayOnly = true;
+        sync.setRelayOnly(false);
+        expect(configure).toHaveBeenLastCalledWith(true, { ...network, requestRelay, relayOnly: false }, 'custom');
+        expect(requestRelay).not.toHaveBeenCalled();
+    } finally { configure.mockRestore(); }
 });
 
 test('custom TURN settings cannot select a hosted grant or replace a working custom relay', () => {

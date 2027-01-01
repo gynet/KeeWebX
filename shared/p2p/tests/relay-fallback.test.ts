@@ -54,6 +54,53 @@ async function editors(requestRelay: Network['requestRelay'], purpose: 'sync' | 
     return { wire, sessions, messages, failures, closed };
 }
 
+test('relay-only waits for a peer, skips the direct timer on both sides and binds to the hosted room', async () => {
+    const grant = temporaryRelay();
+    const requestRelay = mock(async () => grant);
+    const secret = nonce();
+    const wire = observedLink();
+    const keys = await Promise.all([me(), me()]);
+    const rooms = await Promise.all([true, false].map(relayOnly => route(secret, { ...network, requestRelay, relayOnly }, 'sync')));
+    const sessions = keys.map((key, i) => connect(wire.transport, rooms[i], key, 'sync', keys[1 - i].publicKey, {
+        check() {}, async ready() {}, async message() {}, closed() {}
+    }));
+    try {
+        const [client, app] = wire.endpoints;
+        jest.advanceTimersByTime(10_000);
+        expect(requestRelay).not.toHaveBeenCalled();
+        expect(client.address.relayOnly).toBe(true);
+        expect(app.address.relayOnly).toBeUndefined();
+        client.events.negotiating!();
+        app.events.negotiating!(Promise.resolve(), true);
+        await Promise.resolve();
+        jest.advanceTimersByTime(500);
+        expect(requestRelay).toHaveBeenCalledTimes(2);
+        await wire.bothRelayed;
+        expect(wire.endpoints[2].address.room).not.toBe(client.address.room);
+        expect(wire.endpoints[2].address.relayOnly).toBeUndefined();
+        expect(wire.endpoints[3].address.room).toBe(wire.endpoints[2].address.room);
+        await wire.handshake();
+    } finally { await Promise.all(sessions.map(s => s.close())); }
+});
+
+test('relay-only fails closed without permission or on an unexpected direct binding', async () => {
+    await expect(route(nonce(), { ...network, relayOnly: true }, 'sync')).rejects.toThrow();
+    const wire = link();
+    const requestRelay = mock(async () => temporaryRelay());
+    const room = await route(nonce(), { ...network, requestRelay, relayOnly: true }, 'sync');
+    const failed = mock(() => {});
+    const session = connect(wire.transport, room, await me(), 'sync', (await me()).publicKey, {
+        check() {}, async ready() {}, async message() {}, closed: failed
+    });
+    try {
+        await wire.endpoints[0].events.connected(nonce(), nonce());
+        expect(failed).toHaveBeenCalledTimes(1);
+        expect(wire.endpoints[0].closed).toBe(true);
+        expect(wire.queue).toHaveLength(0);
+        expect(requestRelay).not.toHaveBeenCalled();
+    } finally { await session.close(); }
+});
+
 test('absent peers, discovery failures and successful direct sessions never request a relay', async () => {
     const request = mock(async () => temporaryRelay());
     const { wire, sessions, messages } = await editors(request);

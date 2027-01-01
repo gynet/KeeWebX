@@ -268,6 +268,14 @@ class Runtime {
         this.replaceConfig(preferences());
         this.refresh();
     }
+    setRelayOnly(relayOnly: boolean) {
+        const { enabled, network, discoverySource } = this.config;
+        check(enabled && !this.stopped && !document.hidden && canAccessDevices(this.model) &&
+            network.requestRelay && !network.turn, 'Hosted relay access required');
+        if (!!network.relayOnly === relayOnly) return;
+        // Reconfigure all sessions together. This choice cannot grant relay access.
+        this.configure(true, { ...network, relayOnly }, discoverySource);
+    }
     allowTurn(input: TurnInput) {
         check(this.config.enabled && !this.stopped && canAccessDevices(this.model), 'disabled by policy');
         const network = savedNetwork(this.config.network);
@@ -1293,7 +1301,7 @@ class Runtime {
                 this.notify();
                 return;
             }
-            if (event.type === 'focus') this.dependency.retryUnavailable();
+            this.dependency.retryUnavailable();
             if (this.switching) {
                 // Background timers can be deferred until after visibilitychange.
                 const elapsed = Date.now() - this.switching.since;

@@ -89,6 +89,17 @@ test('only an authenticated applicant triggers the approved write, then both sid
     expect(wire.endpoints.every(endpoint => endpoint.closed)).toBe(true);
 });
 
+test('an applicant requiring a relay never opens a direct room without a local provider', async () => {
+    const { recipient, receive, controller } = await fixture();
+    const open = mock((): never => { throw Error('unexpected discovery'); });
+    try {
+        await expect(runJoinChannel({ ...recipient, transport: { open }, network: { ...network, relayOnly: true } }))
+            .rejects.toThrow();
+        expect(open).not.toHaveBeenCalled();
+        expect(receive).not.toHaveBeenCalled();
+    } finally { controller.abort(); }
+});
+
 test('a declined request delivers only the decision and never creates a device', async () => {
     const { exchange, frames, commit, receive } = await fixture(false);
     await exchange();

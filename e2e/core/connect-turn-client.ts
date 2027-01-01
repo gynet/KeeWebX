@@ -9,11 +9,15 @@ import { temporaryBrowserTransport as browserTransport, trystero } from '../../s
 import { createTurnGrant, type Network, type PairTransport, type TurnInput } from '../../shared/p2p/src/transport';
 import { serveDirectories } from '../../extensions/connect/app/mesh/directory';
 
-function fixture(client: boolean, grant: TurnInput) {
+function fixture(client: boolean, grant: TurnInput, expectedPath: 'relay' | 'direct' = 'relay') {
     const signal = new AbortController().signal;
     const real = client ? browserTransport() : trystero;
     const receipts = { saved: 0, directory: 0, ok: 0, ack: 0, done: 0, ready: 0, query: 0, select: 0 };
-    let opened = 0;
+    // Share a time base across the two isolated local contexts. Keep Playwright
+    // polling and the time spent waiting for a human out of both measurements.
+    const now = () => performance.timeOrigin + performance.now();
+    const timings = { find: 0, visible: 0, click: 0, filled: 0 };
+    let opened = 0, directFrames = 0;
     const network: Network = {
         relays: ['wss://relay.example.test'], stun: [],
         async requestRelay(active) {
@@ -34,8 +38,9 @@ function fixture(client: boolean, grant: TurnInput) {
             channel.send = async (frame, ...rest) => {
                 const path = channel.connectionPath;
                 await send(frame, ...rest);
-                // Count only signed application frames sent over a verified relay.
-                if (frame[0] !== 'data' || path !== 'relay') return;
+                if (!route.turn || path === 'direct') directFrames++;
+                // Count only signed application frames sent over the verified path.
+                if (frame[0] !== 'data' || path !== expectedPath) return;
                 const op = frame[3] === queryProtocol ? frame[4] : frame[3];
                 if (Object.hasOwn(receipts, op)) receipts[op as keyof typeof receipts]++;
             };
@@ -60,8 +65,9 @@ function fixture(client: boolean, grant: TurnInput) {
             verify: async () => {}, updateProviders: async () => providers }, signal, () => true);
     }
     return {
-        receipts, read, transport, network,
+        receipts, read, transport, network, timings,
         get opened() { return opened; },
+        get directFrames() { return directFrames; },
         get reads() { return reads; },
         get deliveries() { return deliveries; },
         get invitation() { return invitation; },
@@ -105,8 +111,12 @@ function fixture(client: boolean, grant: TurnInput) {
                             const button = document.createElement('button');
                             button.textContent = 'Approve one fill';
                             document.body.append(button);
+                            if (button.getClientRects().length) timings.visible = now();
                             const approved = await new Promise<boolean>(resolve => {
-                                button.onclick = event => resolve(event.isTrusted);
+                                button.onclick = event => {
+                                    timings.click = now();
+                                    resolve(event.isTrusted);
+                                };
                                 active.addEventListener('abort', () => resolve(false), { once: true });
                             });
                             button.remove();
@@ -117,18 +127,20 @@ function fixture(client: boolean, grant: TurnInput) {
             } });
         },
         async findAndSelect() {
+            timings.find = now();
             const discovery = new ConnectDiscovery({ ...common, profile, providers: keys, current,
                 lifetimeMs: fillDeadline, onChange() {},
                 async deliver(fields, active) {
                     active.throwIfAborted();
                     if (fields.username !== sample.username || fields.password !== sample.password) throw Error('Wrong login');
                     deliveries++;
+                    timings.filled = now();
                 }
             });
             try {
                 await discovery.refresh();
                 const { accounts, sources } = discovery.snapshot;
-                if (accounts.length !== 1 || sources[0]?.path !== 'relay') throw Error('Missing relayed account');
+                if (accounts.length !== 1 || sources[0]?.path !== expectedPath) throw Error('Missing account on expected path');
                 return await discovery.requestAccount(accounts[0], accounts[0].sources[0]);
             } finally { discovery.close(); }
         }
