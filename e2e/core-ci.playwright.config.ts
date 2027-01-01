@@ -13,7 +13,9 @@ export default defineConfig({
     globalSetup: './core-ci.global-setup.ts',
     forbidOnly: !!process.env.CI,
     fullyParallel: false,
-    workers: 1,
+    // Run independent Firefox files concurrently on hosted runners. Tests in
+    // each file stay ordered, and local runs keep their single-worker budget.
+    workers: process.env.GITHUB_ACTIONS === 'true' ? 2 : 1,
     retries: 0,
     timeout: 60_000,
     reporter: [
@@ -32,6 +34,8 @@ export default defineConfig({
     projects: [
         {
             name: 'new-chromium',
+            // Chromium cases share the system clipboard.
+            workers: 1,
             testMatch: '**/next-*.spec.ts',
             use: { ...devices['Desktop Chrome'], channel: 'chromium', permissions: ['clipboard-read', 'clipboard-write'] }
         },
