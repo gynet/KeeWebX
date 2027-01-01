@@ -340,6 +340,7 @@ jobs:
           bun run build-chrome-vault
       - name: Build and typecheck Userscripts Connect
         run: |
+          bun test scripts/connect-sites scripts/connect-beta
           bun extensions/connect/client/userscript/build-connect.ts
           bun test extensions/connect/client/userscript/tests/site-return-path.test.ts extensions/connect/client/userscript/tests/retired-support.test.ts
           bun test extensions/connect/client/userscript/tests/runtime-owner.test.ts extensions/connect/client/userscript/tests/receiver-ownership.test.ts extensions/connect/client/userscript/tests/route-preparation.test.ts extensions/connect/client/userscript/tests/foreground-route-failure.test.ts
