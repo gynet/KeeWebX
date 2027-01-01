@@ -1,5 +1,6 @@
 import { check, isDigest, type Identity } from '@keewebx/crypto';
 import type { OwnerTransfer } from '@keewebx/mesh';
+import { localProfile, recordPeerProfile } from './client-profiles';
 import { networkDevices } from './device-groups';
 import { browserForm } from './device-name';
 import { joinForwarding } from './join-forwarding';
@@ -16,8 +17,13 @@ function accessChannel() {
 }
 
 type Pinned = DeviceDirectory & { network: { ownerKey: string; networkId: string }; peer: Device };
-interface Cursor { ownerKey: string; version: number }
+interface Cursor { ownerKey: string; version: number; profileProtocol?: 1 }
 export type RosterChanged = (withdrawn: string[], removed: boolean, displayOnly?: boolean) => void;
+
+function boundedFrame(packet: object) {
+    const frame = JSON.stringify(packet);
+    return new TextEncoder().encode(frame).length <= 64 * 1024 ? frame : undefined;
+}
 
 // Keep local display metadata out of the shared roster and off the critical
 // delivery path. A delayed write must never label a replacement pairing.
@@ -249,15 +255,25 @@ class RosterChannel {
             retryIntroductions: retry ? delivery?.retry(retry) : undefined,
             resolving: query?.id, afterDeadline: query && Date.now() >= query.expiresAt, ...forwarding };
         const access = await accessChannel()?.sendAccess(me.publicKey, peer).catch(() => undefined);
+        let frame: object = packet;
         if (access) {
-            const joined = JSON.stringify({ ...packet, access });
-            if (new TextEncoder().encode(joined).length <= 64 * 1024) return joined;
-            // A large set of introductions must never crowd out a withdrawal.
-            // Do not repeat join requests, transfer receipts or private tickets.
-            this.supplement = JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey,
-                version: packet.version, access });
+            const joined = { ...packet, access };
+            if (boundedFrame(joined)) frame = joined;
+            else {
+                // Do not repeat join requests, transfer receipts or private tickets.
+                this.supplement = JSON.stringify({ ownership: 'sync', ownerKey: network.ownerKey,
+                    version: packet.version, access });
+            }
         }
-        return JSON.stringify(packet);
+        // Optional metadata must never crowd out introductions or withdrawals.
+        if (peer.kind === 'headless') return JSON.stringify(frame);
+        const supportedFrame = { ...frame, profileProtocol: 1 };
+        if (remote?.profileProtocol && remote.ownerKey === network.ownerKey && remote.version && snapshot) {
+            const profile = await localProfile(me, network, snapshot.roster, current).catch(() => undefined);
+            const complete = profile && boundedFrame({ ...supportedFrame, profile });
+            if (complete) return complete;
+        }
+        return boundedFrame(supportedFrame) ?? JSON.stringify(frame);
     }
 
     private receiveCursor({ network, peer }: Pinned, previous: StoredRoster | undefined,
@@ -266,8 +282,11 @@ class RosterChannel {
         check(typeof packet.ownerKey === 'string' && Number.isSafeInteger(packet.version) &&
             packet.version >= 0, 'invalid membership cursor');
         reportForm(peer, packet.form, current, changed);
-        const moved = this.remote?.ownerKey !== packet.ownerKey || this.remote?.version !== packet.version;
-        const remote = { ownerKey: packet.ownerKey, version: packet.version };
+        const protocol = packet.profileProtocol === 1 ? 1 : undefined;
+        const moved = this.remote?.ownerKey !== packet.ownerKey || this.remote?.version !== packet.version ||
+            (!!protocol && !this.remote?.profileProtocol);
+        const remote: Cursor = { ownerKey: packet.ownerKey, version: packet.version,
+            profileProtocol: protocol ?? this.remote?.profileProtocol };
         this.remote = remote;
         if (delivery && this.ownerLink(network, peer) && remote.ownerKey === network.ownerKey &&
             remote.version <= network.revision) {
@@ -338,6 +357,12 @@ class RosterChannel {
                     ownership.withdrawn(peer.key, packet.resolving);
                     this.withdrawn = packet.resolving;
                 }
+            }
+            if (packet.profileProtocol === 1 && packet.profile && previous && remote.ownerKey === network.ownerKey) {
+                // Keep an invalid or delayed optional update off the grant and sync paths.
+                void recordPeerProfile(peer, network, previous.roster, packet.profile, current).then(saved => {
+                    if (saved && current()) changed([], false, true);
+                }).catch(() => {});
             }
             if (packet.access && remote.ownerKey === network.ownerKey && peer.kind !== 'headless') {
                 // A rejected optional frame must never interrupt ordinary sync.

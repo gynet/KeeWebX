@@ -1,6 +1,6 @@
 import { assertNetworkCurrent, beginNetworkExit, changeMembers, createNetworkFromLegacy, finishNetworkExit,
     joinDeviceNetwork, newerRoster, readDeviceNetwork, applyOwnerTransfer, verifyTransfer,
-    type DeviceNetwork, type OwnerTransfer, type MembershipCheckpoint, type SignedMembership } from '@keewebx/mesh';
+    type ClientProfile, type DeviceNetwork, type OwnerTransfer, type MembershipCheckpoint, type SignedMembership } from '@keewebx/mesh';
 import { membershipRecords } from './membership/records';
 import type { Replacement } from './pairing-record';
 import type { PublishedRoster } from './roster-delivery';
@@ -160,6 +160,8 @@ export interface Device extends Pair, DeviceNames {
     lastSeen?: number;
     /** Local UI and reconnect hint only. Never part of an invitation or roster. */
     lastConnection?: import('./connection-cache').PathHint;
+    /** Directly verified metadata. Never use it as a roster, permission or presence signal. */
+    reportedProfile?: ClientProfile;
     reportedVersion?: string;
     reportedMeshVersion?: string;
     /** Display hint from this peer only. Never a device role or a local override. */
@@ -190,6 +192,32 @@ export function assertDeviceLinks(store: IDBObjectStore, read: Operation<void>['
                 (paired.kind === 'headless') === (device.kind === 'headless'), 'stale membership');
         }
     });
+}
+
+const localProfileKey = ['device-sync-client-profile', 1];
+
+export function readLocalProfile() {
+    return transaction<ClientProfile | undefined>(localProfileKey);
+}
+
+// Signing happens outside IndexedDB. Two tabs must never publish different
+// profiles at the same revision or finish a write after leaving the network.
+export async function commitLocalProfile(before: ClientProfile | undefined, next: ClientProfile,
+    rosterSignature: string, current: () => boolean) {
+    let committed = false;
+    await transaction<ClientProfile | undefined>(localProfileKey, (previous, store, abort) => {
+        if (previous?.signature !== before?.signature) return;
+        const read = requestReader(() => check(current(), 'stale client session'), abort);
+        const membership = store.get(membershipKey);
+        read(store.get(publishedKey), (snapshot?: StoredRoster) => {
+            const network = readDeviceNetwork(membership.result);
+            if (network.phase !== 'joined' || network.ownerKey !== next.ownerKey ||
+                network.networkId !== next.networkId || snapshot?.roster.signature !== rosterSignature) return;
+            store.put(next, localProfileKey);
+            committed = true;
+        });
+    });
+    return committed;
 }
 
 const membershipKey = ['device-sync-membership', 1];
@@ -573,6 +601,7 @@ interface PendingExit {
 function stageExit(store: IDBObjectStore, network: DeviceNetwork, retiring: Device[], removedByOwner = false) {
     check(network.phase === 'joined' && (!removedByOwner || network.role === 'member'), 'invalid exit');
     const leaving = beginNetworkExit(network);
+    store.delete(localProfileKey);
     clearAutofillRecords(store);
     store.delete(joinRequestsKey);
     store.put({ ...leaving, retiring, ...(removedByOwner && { removedByOwner: true }) }, membershipKey);
@@ -676,6 +705,7 @@ export async function commitOwnership(directory: DeviceDirectory, previous: Stor
                 // arrived during verification. Read them from the write snapshot.
                 if (old) {
                     const retained = { ...old, ownerKey: next.ownerKey };
+                    delete retained.reportedProfile;
                     if (peer.admission) retained.admission = peer.admission;
                     else delete retained.admission;
                     return retained;
@@ -697,6 +727,7 @@ export async function commitOwnership(directory: DeviceDirectory, previous: Stor
                 ...(takingOver && { inherited: next.members.map(member => member.admission) })
             };
             clearAutofillRecords(store);
+            store.delete(localProfileKey);
             store.put(readDeviceNetwork({ ...network, role: takingOver ? 'owner' : 'member', ownerKey: next.ownerKey,
                 revision: Math.max(network.revision + 1, next.version) }), membershipKey);
             store.put(updated, devicesKey);

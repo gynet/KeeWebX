@@ -18,6 +18,10 @@ export interface DeviceRoster {
     signature: string;
 }
 
+// A structured clone (including an IndexedDB read) requires fresh verification.
+const verifiedRosters = new WeakSet<DeviceRoster>();
+export const isVerifiedRoster = (value: DeviceRoster) => verifiedRosters.has(value);
+
 type Body = Omit<DeviceRoster, 'signature'>;
 
 export function copyDevice(member: RosterDevice): RosterDevice {
@@ -58,7 +62,9 @@ function message({ networkId, ownerKey, version, members }: Body) {
 async function verified(list: Body, data: Uint8Array<ArrayBuffer>, signature: string): Promise<DeviceRoster> {
     check(validSignature(signature), 'device roster signature');
     await verify(list.ownerKey, data, signature);
-    return Object.freeze({ ...list, signature });
+    const roster = Object.freeze({ ...list, signature });
+    verifiedRosters.add(roster);
+    return roster;
 }
 
 export async function issueDeviceRoster(identity: Identity, networkId: string, version: number,

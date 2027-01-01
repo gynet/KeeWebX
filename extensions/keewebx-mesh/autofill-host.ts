@@ -1,6 +1,6 @@
 import { check, isDigest, nonce, type Identity } from '@keewebx/crypto';
 import { ConnectMembers, verifyConnectMember } from '@keewebx/mesh/connect';
-import { assertNetworkCurrent, vaultMembership, verifyDeviceRoster } from '@keewebx/mesh';
+import { assertNetworkCurrent, rosterClient, vaultMembership, verifyDeviceRoster } from '@keewebx/mesh';
 import type { AutofillHost, AutofillLink } from 'app/extension-host/sync-contribution';
 import { vaultRoot } from 'app/vault-sync-host';
 import type { AppModel } from 'models/app-model';
@@ -61,8 +61,8 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         owner === (me.publicKey === ownerKey), 'Active network required');
     const roster = directory.roster && await verifyDeviceRoster(directory.roster, { networkId, ownerKey });
     const members = new Map(roster?.members.map(member => [member.key, member]));
-    const self = members.get(me.publicKey);
-    check(owner ? !roster || roster.version === network.revision : self && self.kind !== 'headless',
+    const self = roster && rosterClient(roster, me.publicKey);
+    check(owner ? !roster || roster.version === network.revision : self?.role === 'member',
         'Invalid Connect roster');
     const peers = devices.filter(d => {
         if (!isRosterMember(d) || d.key === me.publicKey || d.kind === 'headless' ||
@@ -78,8 +78,8 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
     const remote = issuer && await remoteState(me.publicKey, issuer);
     const clients: AutofillLink[] = [];
     for (const { member, secret } of owner ? local.clients : remote?.clients ?? []) {
-        await verifyConnectMember(member, { ...member, ownerKey, networkId });
-        const { clientKey, admission, origin } = member;
+        const { clientKey, admission, origin } = await verifyConnectMember(member,
+            { ...member, ownerKey, networkId });
         check(!devices.some(d => d.key === clientKey) && !members.has(clientKey) && clientKey !== me.publicKey &&
             !clients.some(c => c.clientKey === clientKey || c.admission === admission) &&
             isDigest(secret) && allowedSite(origin), 'Invalid restricted client');

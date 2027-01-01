@@ -1,5 +1,6 @@
 import { check, encode, isDigest, verify, type Identity } from '@keewebx/crypto';
 import { assertNetworkCurrent, readDeviceNetwork, type DeviceNetwork } from './device-network';
+import type { ClientInstance } from './client-profile';
 import { fields, maxMembers, validKey, validSignature } from './validation';
 
 /** A restricted member never appears in a device roster, catalog, introduction or vault ACL.
@@ -46,6 +47,7 @@ export async function verifyConnectMember(value: ConnectMember, expected: Connec
         networkId === expected.networkId && ownerKey === expected.ownerKey && clientKey === expected.clientKey &&
         admission === expected.admission && origin === expected.origin, 'unexpected Connect member');
     await verify(ownerKey, transcript(value), signature);
+    return Object.freeze({ networkId, ownerKey, clientKey, admission, origin, role } satisfies ClientInstance);
 }
 
 export interface ConnectLease {

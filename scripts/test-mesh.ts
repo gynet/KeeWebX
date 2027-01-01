@@ -19,7 +19,7 @@ const modules = new Map([
         ...suites(mesh, 'editor-policy', 'editor-authorization', 'editor-links'),
         ...suites(mesh, 'member-state', 'members', 'mesh-tabs', 'device-name', 'device-versions', 'device-directory-cache', 'last-seen', 'leave-vaults', 'withdrawal-state', 'withdrawn-vaults', 'roster-delivery', 'device-store', 'mesh-management', 'mesh-enrollment', 'mesh-removals', 'mesh-removal-delivery', 'mesh-selection'),
         ...suites(mesh, 'ownership', 'leave-network', 'shared-vaults', 'offline-vault-import', 'offline-vaults', 'join-channel', 'join-coordinator', 'join-forwarding', 'join-requests'),
-        ...suites('shared/mesh', 'catalog-index', 'device-network', 'device-roster', 'membership', 'network-catalog',
+        ...suites('shared/mesh', 'catalog-index', 'client-profile', 'device-network', 'device-roster', 'membership', 'network-catalog',
             'owner-transfer', 'roster-delivery')
     ]],
     ['versions', [

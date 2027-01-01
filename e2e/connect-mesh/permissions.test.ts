@@ -6,6 +6,7 @@ import { pairConnect, connectRoute } from '../../shared/connect/src/mesh/pair';
 import { encodeBody, fillScope, protocol } from '../../shared/connect/src/mesh/protocol';
 import { wire } from '../../shared/connect/tests/pair-wire';
 import { generateIdentity, identity, nonce } from '../../shared/crypto/src';
+import { signClientProfile, verifyClientProfile } from '../../shared/mesh/src/client-profile';
 import { verifyConnectMember } from '../../shared/mesh/src/connect';
 import { joinDeviceNetwork, readDeviceNetwork } from '../../shared/mesh/src/device-network';
 import { connect } from '../../shared/p2p/src/session';
@@ -53,7 +54,7 @@ async function enrolled() {
         const [member, link] = await Promise.all([admission, scanner]);
         expect(codes).toHaveLength(2);
         expect(codes[0]).toBe(codes[1]);
-        await verifyConnectMember(member, link);
+        const binding = await verifyConnectMember(member, link);
         expect(member.role).toBe('connect');
         expect(member.permission).toBe('fill');
         expect('secret' in member).toBe(false);
@@ -62,7 +63,7 @@ async function enrolled() {
         const endpoint = { route, identity: client, peerKey: keys.publicKey, signal, current: () => !signal.aborted,
             transport, timeoutMs: 3000 };
         return {
-            member, endpoint,
+            member, endpoint, binding,
             serve: () => owner.serve(member, signal),
             // Keep the original signed channel and route even when the request
             // targets another site. The provider must enforce its own policy.
@@ -144,6 +145,26 @@ test('authenticated Connect operations cannot enumerate, obtain a vault or backu
         expect(f.sent).not.toContain('fill');
         expect(f.prompts).toEqual([]);
         expect(f.reads()).toBe(0);
+    } finally { f.close(); }
+});
+
+test('a signed Userscript profile cannot restore a revoked KDBX fill or follow a replacement pairing', async () => {
+    const f = await enrolled();
+    try {
+        const profile = await signClientProfile(f.endpoint.identity, f.binding, 1, {
+            name: 'Firefox', clientType: 'userscript', version: null, capabilities: [], vapidPublicKey: null
+        });
+        expect(await verifyClientProfile(profile, f.binding)).toEqual(profile);
+        expect(f.owner.revoke(f.member)).toBe(true);
+        await expect(f.serve()).rejects.toThrow();
+        const next = await f.join();
+        expect(next.binding.clientKey).toBe(f.binding.clientKey);
+        await expect(verifyClientProfile(profile, next.binding)).rejects.toThrow();
+        await expect(f.serve()).rejects.toThrow();
+        expect(f.prompts).toEqual([]);
+        expect(f.reads()).toBe(0);
+        expect(await next.fill()).toEqual(['sent', { username: 'demo@example.test', password: 'demo-only-123' }]);
+        expect(f.reads()).toBe(1);
     } finally { f.close(); }
 });
 

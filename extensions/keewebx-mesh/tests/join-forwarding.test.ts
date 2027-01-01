@@ -16,7 +16,7 @@ mock.module('../join-store', () => ({
 }));
 mock.module('../store', () => ({
     deviceDirectory: async () => directory, storedRoster: async () => roster,
-    recordDeviceActivity: async () => {},
+    recordDeviceActivity: async () => {}, readLocalProfile: async () => undefined, commitLocalProfile: async () => false,
     acknowledgeOwnership: mock(), commitOwnership: mock(), storeRoster: mock(), updatePendingOffer: mock()
 }));
 const { rosterSync } = await import('../roster-sync');

@@ -1726,3 +1726,55 @@ test('a failed commit rolls back the link, revision and queue together without a
         expect(changed).toHaveBeenCalledTimes(1);
     } finally { stop(); }
 });
+
+test('signed browser details are opt-in, durable and independent of the roster and grants', async () => {
+    const { rosterClient, signClientProfile, verifyClientProfile } = await import('@keewebx/mesh');
+    const { recordPeerProfile } = await import('../client-profiles');
+    const { readLocalProfile, commitLocalProfile } = await import('../store');
+    const { issuer, successor, observer, contact, previous, directory, db, vaults, commit } = await ownershipChange('owner');
+    const { roster } = previous;
+    const exchange = new OwnershipExchange(current, () => {}, () => {});
+    const channel = () => rosterSync(issuer, contact, current, () => {}, exchange)!;
+    const link = channel();
+    const legacy = JSON.parse((await link.send(false))!);
+    expect(legacy.profileProtocol).toBeUndefined();
+    const first = JSON.parse((await link.send(true))!);
+    expect(first.profileProtocol).toBe(1);
+    expect(first.profile).toBeUndefined();
+    const cursor = { ownership: 'sync', ownerKey: issuer.publicKey, version: roster.version, profileProtocol: 1 };
+    await link.receive(JSON.stringify(cursor), true);
+    const sent = JSON.parse((await link.send(true))!);
+    const owner = rosterClient(roster, issuer.publicKey);
+    const signed = await verifyClientProfile(sent.profile, owner);
+    expect(signed.revision).toBe(1);
+    expect(signed.clientType).toBe('web');
+    expect(await readLocalProfile()).toEqual(signed);
+    expect(await commitLocalProfile(undefined, signed, roster.signature, current)).toBe(false);
+    const reconnect = channel();
+    await reconnect.receive(JSON.stringify(cursor), true);
+    expect(JSON.parse((await reconnect.send(true))!).profile).toEqual(signed);
+    const details = { clientType: 'pwa', name: 'New label', version: null, capabilities: [], vapidPublicKey: null } as const;
+    const client = rosterClient(roster, contact.key);
+    const update = await signClientProfile(successor, client, 2, details);
+    const another = await signClientProfile(observer, rosterClient(roster, observer.publicKey), 3, details);
+    const older = await signClientProfile(successor, client, 1, details);
+    await expect(recordPeerProfile(contact, roster, roster, another, current)).rejects.toThrow();
+    expect(await recordPeerProfile(contact, roster, roster, update, () => false)).toBe(false);
+    expect(await recordPeerProfile({ ...contact, secret: nonce() }, roster, roster, update, current)).toBe(false);
+    await link.receive(JSON.stringify({ ...cursor, profile: update }), true);
+    for (let n = 0; n < 50 && !(await findDevice(contact.key))?.reportedProfile; n++) await Bun.sleep(5);
+    expect(await recordPeerProfile(contact, roster, roster, older, current)).toBe(false);
+    expect(await recordPeerProfile(contact, roster, roster, update, current)).toBe(false);
+    await link.receive(JSON.stringify({ ...cursor, profile: { ...update, role: 'owner' } }), true);
+    expect(await findDevice(contact.key)).toEqual({ ...contact, reportedProfile: update });
+    expect((await deviceDirectory()).network).toEqual(directory.network);
+    expect(await storedRoster()).toEqual(previous);
+    expect(db.vaults).toEqual(vaults);
+
+    expect(await commit()).toEqual({ removed: false, revoked: [] });
+    expect(await readLocalProfile()).toBeUndefined();
+    expect((await findDevice(contact.key))?.reportedProfile).toBeUndefined();
+    expect(await commitLocalProfile(undefined, signed, roster.signature, current)).toBe(false);
+    expect(await recordPeerProfile(contact, roster, roster, update, current)).toBe(false);
+    expect(db.vaults).toEqual(vaults);
+});

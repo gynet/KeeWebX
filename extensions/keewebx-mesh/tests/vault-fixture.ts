@@ -42,6 +42,7 @@ export function installVaultFixtures(lookup: (id: string) => Volume,
     const devices = mock<typeof import('../store').devices>();
     const deviceIdentity = mock<typeof import('../store').deviceIdentity>();
     mock.module('../store', () => ({
+        readLocalProfile: mock(), commitLocalProfile: mock(),
         cacheDb: mock(), joinTransaction: mock(async () => []), storeRoster: mock(), storedRoster: mock(), commitOwnership: mock(), acknowledgeOwnership: mock(), updatePendingOffer: mock(), deviceDirectory: mock(),
         offlinePermissions: mock(), devices, recordDeviceActivity: mock(async () => {}), grantSecret: mock(), removalId: mock(), deviceIdentity,
         withdrawals: mock(), withdrawalKey: mock(),
