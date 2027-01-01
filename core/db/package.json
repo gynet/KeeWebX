@@ -50,7 +50,7 @@
     ],
     "devDependencies": {
         "@eslint/js": "^9.39.4",
-        "@noble/hashes": "2.4.0",
+        "@noble/hashes": "2.5.1",
         "@types/node": "18",
         "eslint": "^9.39.4",
         "eslint-config-prettier": "^9.1.0",
