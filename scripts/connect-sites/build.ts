@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { defaultNetwork } from '../../extensions/keewebx-mesh/services';
 import { validateNetwork, type Network } from '../../shared/p2p/src/transport';
 import { connectSources } from '../connect-beta/build';
+import { sitesVersion } from './version';
 import { relayProvider } from '../connect-beta/relay-provider';
 
 type Lab = { companion: string; login: string; otherLogin?: string; network: Network };
@@ -26,7 +27,7 @@ export async function buildSites(lab?: Lab) {
     async function bundle(entry: string, trusted: boolean) {
         const result = await Bun.build({
             entrypoints: [join(root, entry)], format: 'iife', target: 'browser', minify: trusted,
-            define: { __FILL_HOST__: JSON.stringify(host),
+            define: { __FILL_HOST__: JSON.stringify(host), __SITES_RELAY__: String(!lab && !!relayProvider),
                 __LOGIN_ORIGINS__: JSON.stringify(lab ? [lab.login, lab.otherLogin].filter(Boolean) : []),
                 __CONNECT_NETWORK__: JSON.stringify({
                 relays: network.relays, stun: network.stun
@@ -47,7 +48,7 @@ export async function buildSites(lab?: Lab) {
         'https://client.keewebx.test/connect/fill.html'] : ['https://*/*'];
     const script = [
         '// ==UserScript==', '// @name         KeeWebX Connect for Sites (Beta)',
-        '// @namespace    https://beta.keewebx.app/connect/sites/', '// @version      0.1.0-beta.3',
+        '// @namespace    https://beta.keewebx.app/connect/sites/', '// @version      ' + sitesVersion,
         '// @description  Choose one approved login on an HTTPS sign-in page. Firefox and Violentmonkey preview.',
         ...scope.map(url => '// @match        ' + url), '// @noframes', '// @run-at       document-idle',
         '// @inject-into  content', '// @grant        GM_info', '// @grant        GM.getValue',

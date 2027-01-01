@@ -9,7 +9,8 @@ the form adapter on top-level HTTPS pages. Inspect that access before installing
 1. On the network owner, open an unlocked test vault. Turn on **Connect → Autofill via Mesh**.
    Install **KeeWebX Connect for Sites** from the matching Beta build in Firefox with Violentmonkey.
    Reload the test website. Keep the default content injection mode.
-2. Click the blue KeeWebX key at the bottom right. Check the browser address bar for the trusted
+2. Click the floating blue key. Drag it to move it, or focus it and press **Home** to reset its position.
+   The default position is the bottom right. Check the browser address bar for the trusted
    KeeWebX window and verify the displayed site. Choose **Pair this browser**. On the network owner,
    open **Mesh → Devices → Add device**, scan the QR, check the HTTPS sites scope and autofill-only role,
    then confirm the same comparison code on both devices.
@@ -20,8 +21,19 @@ the form adapter on top-level HTTPS pages. Inspect that access before installing
    search without pairing again. Select a login and check the site and account on the named,
    unlocked device. Approve that single request. Check the filled fields and
    sign in yourself. KeeWebX never submits the form. **The website can read filled values.**
-5. To cancel, click the × or close the picker. **Pairing settings → Forget this browser on all sites**
-   removes the local browser key. Remove the browser in **Mesh → Devices** to revoke network access.
+5. The picker closes after the form confirms both fields were filled. To cancel, click the × or
+   close the picker. Only one request can use the picker at a time in a browser storage partition.
+   Finish or cancel the original request before starting one from another tab.
+
+If all devices and the directory stay silent for five seconds and there is no reminder target,
+Connect checks the form and pairing again and retries discovery once. The second check allows
+eight seconds of silence. Both checks share the same 60-second request deadline. A retry never
+sends a reminder, selects an account or approves a fill.
+
+The gear opens **Settings**. Opening it ends a search and clears its results. Use **Back** and
+**Find logins** to start a fresh search. Connection details and relay consent live here. Under
+**Pairing**, choose **Forget pairing…** and confirm to remove the local key. Remove the browser
+in **Mesh → Devices** to revoke network access.
 
 One Firefox profile uses one of the eight Connect slots across HTTPS sites, provided the picker
 has the same browser storage. Private windows, separate Firefox containers and cleared storage
@@ -36,7 +48,7 @@ domains, blocked popups, isolated openers and many multi-step or federated login
 
 ## Optional reminders
 
-Use the matching Beta app and Sites 0.1.0-beta.3 in Firefox with Violentmonkey. Install the update
+Use the matching Beta app and Sites 0.1.0-beta.4 in Firefox with Violentmonkey. Install the update
 manually and reload the sign-in page. A paired Sites browser keeps its identity in the same profile.
 
 1. Allow autofill for a test vault. Open the vault and choose **Find logins** once while both clients are connected.
@@ -66,6 +78,14 @@ limited to one per receiver every 30 seconds, even across tabs.
 - Loading the launcher does not query a vault. A user click opens the trusted picker. The adapter
   checks the popup origin and source, and the isolated userscript verifies a short-lived ticket
   before transferring a private message port. GM storage holds a random ID, digest and expiry.
+  A short-lived timestamp discourages duplicate popups. A Web Lock on the verified picker origin
+  arbitrates simultaneous requests. Dragging stores only two relative coordinates under a hash
+  of the origin. This keeps positions separate between sites. Home removes that preference.
+- With relay enabled, a paired hosted picker may cache one encrypted TURN pass in its own IndexedDB.
+  It binds the pass to this pairing and provider. The browser key is non-exportable, but scripts
+  running on the trusted origin can use it. The original expiry never extends. Passes with 165
+  seconds or less remaining cannot start a new connection. Turning off relay or forgetting
+  the pairing clears the cache. The form adapter never receives a pass.
 - The picker holds a non-exportable browser signing key and the paired directory in the Beta
   origin's IndexedDB. Keep that origin, Firefox and the userscript manager trusted. Scripts on the
   trusted origin may be able to use the key. The destination can imitate an icon or display fake
@@ -84,7 +104,7 @@ limited to one per receiver every 30 seconds, even across tabs.
 Run from the repository root with workspace dependencies installed.
 
 ```sh
-bun test scripts/connect-sites/build.test.ts scripts/connect-beta/build.test.ts
+bun test scripts/connect-sites/ scripts/connect-beta/build.test.ts extensions/connect/tests/launcher-position.test.ts
 bun test shared/connect/tests/sites-scope.test.ts shared/mesh/tests/connect.test.ts
 bun test extensions/connect/tests/lookup-concurrency.test.ts
 KX_VM_XPI=/path/to/violentmonkey.xpi \
@@ -96,7 +116,13 @@ node e2e/connect-mesh/sites-firefox.cjs
 The Firefox test uses local HTTPS fixtures, synthetic KDBX data and a disposable profile.
 It pairs once, verifies the same non-exportable key on two login origins and checks approval,
 refusal, revocation, a forged opener and an unsafe form. It does not certify public websites
-or a hosted TURN service.
+or a hosted TURN service. Use the same environment with `sites-firefox.cjs --reminders`
+for offline recovery, with `sites-firefox.cjs --retry` for a 6.1-second interruption,
+and with `inline-isolation.cjs` for the inert in-page UI experiment.
+In that experiment, a destination can read labels in ordinary page content. A closed shadow
+root hides labels from the tested page APIs but cannot prevent a page from covering a button
+and misleading the user about what they clicked. Keep account selection and sending reminders
+inside the trusted window.
 
 The opt-in Web build uses `KEEWEBX_NEW_EXTENSION=1 KEEWEBX_CONNECT_MESH_BETA=1`.
 It emits `/connect/keewebx-connect-sites.user.js` and `/connect/fill.html` together.

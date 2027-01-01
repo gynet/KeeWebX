@@ -1,4 +1,5 @@
 import { targets, type Targets } from '../../autofill';
+import { LauncherPosition } from './launcher-position';
 import { siteForm, writeLogin } from './safe-form';
 import { host, popupUrl, lifetime, attach, accepted, ready, validDeadline } from './site-contract';
 
@@ -62,6 +63,16 @@ function receive(reminderPort?: (until: number) => MessagePort) {
     else window.addEventListener('load', announce, { once: true, signal });
 }
 
+// Short manager-private hint for rapid clicks across login tabs. It carries no
+// site or ticket and grants no access. The picker origin arbitrates races.
+const openHint = 'kwx-picker-open';
+const hintMs = 8000;
+async function anotherPicker() {
+    const until = await GM.getValue(openHint);
+    const now = Date.now();
+    return typeof until === 'number' && until > now && until <= now + hintMs;
+}
+
 class Attempt {
     private readonly page = location.href;
     private readonly id = crypto.randomUUID();
@@ -72,6 +83,13 @@ class Attempt {
     private readonly channel = new MessageChannel();
     private popup?: Window | null;
     private sent = false;
+    private hint = 0;
+
+    private markOpen() {
+        if (this.hint > Date.now() + hintMs / 2) return;
+        this.hint = Date.now() + hintMs;
+        void GM.setValue(openHint, this.hint).catch(() => {});
+    }
 
     constructor(private target: Targets | undefined, private button: HTMLButtonElement, private done: (text: string) => void) {}
 
@@ -83,6 +101,10 @@ class Attempt {
     };
 
     readonly cancel = () => this.finish('Fill with KeeWebX');
+    dismiss() {
+        this.cancel();
+        this.popup?.close();
+    }
     private finish(text: string, filled = false) {
         if (this.controller.signal.aborted) return;
         this.controller.abort();
@@ -90,15 +112,20 @@ class Attempt {
         this.channel.port1.close();
         this.channel.port2.close();
         void Promise.resolve().then(() => GM.deleteValue(key(this.id))).catch(() => {});
+        if (this.hint) void GM.getValue(openHint).then(until => {
+            if (until === this.hint) return GM.deleteValue(openHint);
+        }).catch(() => {});
         this.done(text);
     }
 
     async start() {
         const { signal } = this.controller;
         try {
+            if (await anotherPicker()) return this.finish('Finish the other KeeWebX request first');
+            if (signal.aborted || location.href !== this.page || document.hidden || !this.button.isConnected) return this.cancel();
             if (this.target) siteForm(this.target, this.page);
             const timer = setInterval(() => {
-                try { this.check(); } catch { this.cancel(); }
+                try { this.check(); this.markOpen(); } catch { this.cancel(); }
             }, 500);
             signal.addEventListener('abort', () => clearInterval(timer));
             for (const name of ['pagehide', 'hashchange', 'popstate']) window.addEventListener(name, this.cancel, { signal });
@@ -118,6 +145,7 @@ class Attempt {
                 try {
                     this.check();
                     if (!this.sent || event.data === 'cancel') return this.cancel();
+                    if (event.data === 'busy') return this.finish('Finish the other KeeWebX request first');
                     if (!this.target) return this.channel.port1.postMessage('no-form');
                     if (event.data === 'check') return this.channel.port1.postMessage('ready');
                     writeLogin(this.target, event.data, this.check);
@@ -133,6 +161,7 @@ class Attempt {
             await GM.setValue(key(this.id), { digest, until: this.deadline });
             if (signal.aborted) return void await GM.deleteValue(key(this.id));
             this.check();
+            this.markOpen();
             this.popup.location.replace(popupUrl);
         } catch { this.cancel(); }
     }
@@ -171,13 +200,14 @@ export function install(reminderPort?: (until: number) => MessagePort) {
     const button = document.createElement('button');
     button.id = 'kwx-connect';
     button.type = 'button';
-    const css = 'all:initial;position:fixed;bottom:20px;right:20px;z-index:2147483646;display:grid;place-items:center;' +
-        'width:44px;height:44px;color:white;background:#1453cf;border-radius:50%;cursor:pointer;' +
+    const css = 'all:initial;position:fixed;touch-action:none;user-select:none;z-index:2147483646;display:grid;place-items:center;' +
+        'color:white;background:#1453cf;border-radius:50%;cursor:pointer;' +
         'box-shadow:0 3px 12px #14264240;font:700 19px system-ui;outline-offset:3px;';
     button.style.cssText = css;
+    const position = new LauncherPosition(button, GM);
     const label = (text: string) => {
         button.setAttribute('aria-label', text);
-        button.title = text;
+        button.title = text + ' · Drag to move · Home to reset position';
     };
     button.append(icon());
     label('KeeWebX · Pair or fill');
@@ -187,7 +217,8 @@ export function install(reminderPort?: (until: number) => MessagePort) {
     button.addEventListener('click', event => {
         if (!event.isTrusted || event.target !== button || !button.isConnected || document.hidden) return;
         event.preventDefault();
-        if (pending) return pending.cancel();
+        if (position.suppressClick(event)) return;
+        if (pending) return pending.dismiss();
         let target: Targets | undefined;
         try {
             target = targets();

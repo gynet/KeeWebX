@@ -8,6 +8,8 @@ export interface RelayAccess {
 
 export interface RelayProvider {
     readonly path: string;
+    /** Fixed server URL supplied by the hosted provider for reusable grants. */
+    readonly endpoint?: string;
     create(available: () => boolean, changed: () => void): RelayAccess;
 }
 

@@ -9,36 +9,79 @@
 <!--styles-->
 </head>
 <body>
-<header>KeeWebX Connect <span>Mesh</span></header>
-<h1 dir="ltr" id="site">Checking this tab…</h1>
-<p role="status" id="status" aria-live="polite"></p>
-<button id="pair" hidden>Pair this browser</button>
-<img id="qr" alt="Private pairing code" hidden>
-<section id="compare" hidden>
-    <bdi id="owner"></bdi>
-    <code></code>
-    <button id="yes">Codes match · Pair browser</button>
-</section>
-<div id="choices"></div>
-<div id="reminders" hidden></div>
-<div class="actions">
-    <button id="search" hidden>Find logins</button>
-    <button id="cancel" class="secondary" hidden>Cancel</button>
-</div>
-<p id="disclosure" hidden>Choose one login and approve it on your device. This site can read the filled fields.</p>
-<details id="manage" hidden>
-    <summary>Pairing settings</summary>
-    <bdi id="client"></bdi>
-    <bdi id="scope"></bdi>
-    <p>To revoke access, remove this browser in Mesh → Devices.</p>
-    <button id="forget" class="secondary">Forget this browser on all sites</button>
-</details>
-<details id="connection" hidden>
-    <summary id="route">Direct only</summary>
-    <label><input type="checkbox" id="allow-relay"> Allow KeeWebX Relay (TURN)</label>
-    <small>Try direct first. If needed, a relay can forward encrypted traffic and see your IP address.
-        Both devices must allow it. This setting applies to Connect in this browser.</small>
-</details>
+<header>
+    <div class="toolbar">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#145acb"/>
+            <g stroke="white" stroke-width="2.8" stroke-linecap="round">
+                <circle cx="21" cy="10" r="3.5"/>
+                <path d="M18.5 12.5 8 23m3-3 3 3M8 8l5 5m5 5 6 6"/>
+            </g>
+        </svg>
+        KeeWebX Connect
+        <button id="settings-open" title="Settings" aria-label="Settings" aria-controls="settings" hidden disabled>
+            <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 2h4l.5 2.5 1.1.5 2.1-1.4 2.7 2.7L19 8.4l.5 1.1L22 10v4l-2.5.5-.5 1.1 1.4 2.1-2.7 2.7-2.1-1.4-1.1.5L14 22h-4l-.5-2.5-1.1-.5-2.1 1.4-2.7-2.7L5 15.6l-.5-1.1L2 14v-4l2.5-.5L5 8.4 3.6 6.3l2.7-2.7L8.4 5l1.1-.5Z"/>
+                <circle cx="12" cy="12" r="3.4"/>
+            </svg>
+        </button>
+        <button id="settings-back" aria-label="Back to fill" aria-controls="fill" hidden>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+            Back
+        </button>
+    </div>
+    <h1 dir="ltr" id="site">Checking this tab…</h1>
+</header>
+<main>
+    <div id="fill">
+        <p role="status" id="status" aria-live="polite"></p>
+        <button id="pair" hidden>Pair this browser</button>
+        <img id="qr" alt="Private pairing code" draggable="false" hidden>
+        <div id="compare" hidden>
+            <bdi id="owner"></bdi>
+            <code></code>
+            <button id="yes">Codes match · Pair browser</button>
+        </div>
+        <div id="choices"></div>
+        <div id="reminders" hidden></div>
+        <div class="actions">
+            <button id="search" hidden>Find logins</button>
+            <button id="cancel" class="secondary" hidden>Cancel</button>
+        </div>
+        <p id="disclosure" hidden>Approve one login on your device. This site can read the filled fields.</p>
+    </div>
+    <div id="settings" role="region" aria-labelledby="settings-title" hidden>
+        <h2 id="settings-title">Settings</h2>
+        <section>
+            <h3>Connection</h3>
+            <p id="route" role="status">Direct only</p>
+            <div id="connection" hidden>
+                <label class="option">
+                    <input type="checkbox" id="allow-relay" autocomplete="off" aria-describedby="relay-help">
+                    Allow KeeWebX Relay (TURN)
+                </label>
+                <small id="relay-help">Connect tries a direct connection first. If both devices allow it, a relay can forward
+                    encrypted traffic and see your IP address. This choice applies to Connect in this browser.</small>
+            </div>
+        </section>
+        <section>
+            <h3>Pairing</h3>
+            <div id="manage" hidden>
+                <bdi id="client"></bdi>
+                <bdi id="scope"></bdi>
+                <button id="forget-start" aria-controls="forget-confirm">Forget pairing…</button>
+                <div id="forget-confirm" role="group" aria-labelledby="forget-question" hidden>
+                    <strong id="forget-question">Forget this pairing?</strong>
+                    <p id="forget-help">This removes the saved key from this browser. You’ll need to pair again.
+                        To revoke access, remove the browser in Mesh → Devices.</p>
+                    <button id="forget-cancel" class="secondary">Keep pairing</button>
+                    <button id="forget" aria-describedby="forget-help" disabled>Forget this browser on all sites</button>
+                </div>
+            </div>
+            <p>This browser isn’t paired yet.</p>
+        </section>
+    </div>
+</main>
 <!--client-->
 </body>
 </html>

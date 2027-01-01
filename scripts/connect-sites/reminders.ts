@@ -2,6 +2,7 @@ import { browserScope, type ConnectProfile } from '../../shared/connect/src/mesh
 import type { ReminderClient, ReminderReply } from '../../shared/connect/src/mesh/lookup-client';
 import { createWebPushSender, generateWebPushIdentity, webPushAudience,
     type WebPushResult } from '../../shared/mesh/src/web-push';
+import { sitesVersion } from './version';
 import { editReminder, readReminders, type ReminderRecord } from '../../extensions/connect/client/mesh/profile-store';
 
 const maxAge = 7 * 86400_000;
@@ -42,7 +43,7 @@ export class SiteReminders implements ReminderClient {
             if (!this.eligible(key) || (!prior && existing)) throw Error('Retired');
             return prior ?? created;
         });
-        return { type: 'userscript' as const, name: 'Firefox', version: '0.1.0-beta.3', vapidPublicKey };
+        return { type: 'userscript' as const, name: 'Firefox', version: sitesVersion, vapidPublicKey };
     }
 
     async remember(key: string, reply: ReminderReply) {

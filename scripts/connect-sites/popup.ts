@@ -1,11 +1,17 @@
 import { browserScope, joinConnect, type ClientNetwork, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { ConnectDiscovery, PairedDirectory, type DiscoverySnapshot } from '../../shared/connect/src/mesh/discovery';
+import { setupSettings } from './settings';
+import { claimPicker } from './picker-lock';
 import { SiteReminders } from './reminders';
+import { SearchBudget } from './search-budget';
 import { LoginPicker } from '../../extensions/connect/client/mesh/picker';
 import { checkPairing, forgetPairing, rememberSite, siteProfile } from '../../extensions/connect/client/mesh/profile-store';
 import { currentSite, FormSession, verifySite } from './target';
 
-interface Channel extends ClientNetwork { invitationImage(text: string): string }
+interface Channel extends ClientNetwork {
+    invitationImage(text: string): string;
+    forgetRelay?(): Promise<void>;
+}
 
 const picker = new LoginPicker();
 const element = (id: string) => document.getElementById(id)!;
@@ -46,6 +52,7 @@ function confirm(code: string, signal: AbortSignal, owner?: ConnectOwnerReview) 
 }
 
 async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
+    settings.setBusy(true);
     relay.disabled = true;
     pair.hidden = true;
     cancel.hidden = false;
@@ -70,12 +77,13 @@ async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
         qr.removeAttribute('src');
         pair.hidden = false;
         status('Pairing ended. Check Autofill via Mesh and the connection on both devices.');
-    } finally { relay.disabled = false; }
+    } finally { if (!signal.aborted) { relay.disabled = false; settings.setBusy(false); } }
 }
 
 class LoginSearch {
     private discovery: ConnectDiscovery;
     private readonly controller = new AbortController();
+    private readonly budget = new SearchBudget(this.controller.signal);
     private readonly form: FormSession;
     private readonly reminders: SiteReminders;
     private selected?: string;
@@ -88,6 +96,7 @@ class LoginSearch {
     private timer?: ReturnType<typeof setTimeout>;
     private collect?: ReturnType<typeof setTimeout>;
     private directoryPending = true;
+    private directorySilent = false;
 
     constructor(private readonly site: Site, private readonly profile: Profile, lifetime: AbortSignal, private readonly channel: Channel,
         private readonly directory: PairedDirectory) {
@@ -108,8 +117,9 @@ class LoginSearch {
         const { site, channel, profile, target, reminders } = this;
         const { signal } = this.controller;
         return new ConnectDiscovery({ ...channel, profile, providers: target ? [target] : this.directory,
-            reminders, origin: site.origin, signal, silentMs: 5000,
-            current: () => !signal.aborted && !document.hidden && site.current() && (!target || this.directory.keys.includes(target)),
+            reminders, origin: site.origin, signal, lifetimeMs: this.budget.remaining,
+            silentMs: target ? 5000 : this.budget.silentMs, presence: this.budget.presence,
+            current: () => this.budget.remaining > 0 && !document.hidden && site.current() && (!target || this.directory.keys.includes(target)),
             deliver: async (fields, active) => {
                 await checkPairing(profile);
                 await this.form.deliver(fields, active);
@@ -118,7 +128,7 @@ class LoginSearch {
         });
     }
 
-    private async offline() {
+    private async offline(view: DiscoverySnapshot) {
         if (this.target) {
             if (++this.attempts >= 4) return this.finish('Device still unavailable. Open KeeWebX and find logins again.');
             this.retry ??= setTimeout(() => {
@@ -128,9 +138,24 @@ class LoginSearch {
             return;
         }
         this.stage = 'offline';
-        const options = await this.reminders.targets().catch(() => []);
+        const options = await this.reminders.targets().catch(() => undefined);
         if (this.controller.signal.aborted) return;
-        if (!options.length) return this.finish('No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
+        if (!options?.length) {
+            if (options && this.budget.takeRetry(view, this.directorySilent)) {
+                // No query or reminder has been sent. Retire the old channels
+                // before checking the same form and pairing for a fresh scan.
+                this.discovery.close();
+                try {
+                    await this.form.check();
+                    await checkPairing(this.profile);
+                    this.controller.signal.throwIfAborted();
+                    this.discovery = this.createDiscovery();
+                    this.prepare();
+                } catch { this.controller.abort(); }
+                return;
+            }
+            return this.finish('No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
+        }
         this.discovery.close();
         const container = element('reminders');
         status('No device online. Remind one device to open KeeWebX, then unlock it to search again.');
@@ -140,6 +165,7 @@ class LoginSearch {
             invite.textContent = 'Remind ' + label;
             invite.onclick = e => {
                 if (!trusted(e) || this.stage !== 'offline' || this.target) return;
+                settings.setBusy(true);
                 this.target = key;
                 this.clearReminders();
                 void this.wake(key, true);
@@ -167,6 +193,7 @@ class LoginSearch {
                 'Could not confirm the reminder. Open KeeWebX and unlock the vault.');
             if (!searchAgain) return;
             this.discovery = this.createDiscovery();
+            settings.setBusy(false);
             this.stage = 'connecting';
             this.discovery.prepare();
         } catch { this.controller.abort(); }
@@ -176,40 +203,59 @@ class LoginSearch {
         try {
             await this.form.check();
             await checkPairing(this.profile);
-            if (this.stage === 'listing' && this.directory.keys.includes(this.target!)) this.discovery.searchOnline();
+            if (this.stage === 'listing' && this.directory.keys.includes(this.target!)) {
+                settings.setBusy(false);
+                this.discovery.searchOnline();
+            }
             else this.controller.abort();
         } catch { this.controller.abort(); }
     }
 
+    leaveForSettings() {
+        this.finish('Find logins to search again.');
+    }
+
     async run() {
+        settings.setBusy(true);
         relay.disabled = true;
         const { signal } = this.controller;
         cancel.hidden = false;
         search.hidden = true;
         status('Checking this sign-in form…');
-        this.timer = setTimeout(() => this.finish('Request expired. Find logins again.'), 60_000);
+        this.timer = setTimeout(() => this.finish('Request expired. Find logins again.'), this.budget.remaining);
         try {
             await this.form.connect();
             await checkPairing(this.profile);
             signal.throwIfAborted();
+            settings.setBusy(false);
             status('Finding online devices…');
-            this.discovery.prepare();
-            // An absent owner must not consume the entire 60s form lifetime.
-            // Keep the longer TURN window only for a responding directory.
-            const scan = new AbortController();
-            const silence = setTimeout(() => {
-                if (!this.directory.responding) scan.abort();
-            }, 5000);
-            const limit = setTimeout(() => scan.abort(), 20_000);
-            void this.directory.refresh(AbortSignal.any([signal, scan.signal])).then(() => {
-                if (!signal.aborted) this.discovery.directoryChanged();
-            }).catch(() => {}).finally(() => {
-                clearTimeout(silence);
-                clearTimeout(limit);
-                this.directoryPending = false;
-                if (this.stage === 'connecting') this.changed(this.discovery.snapshot);
-            });
+            this.prepare();
         } catch { this.controller.abort(); }
+    }
+
+    private prepare() {
+        const { signal } = this.controller;
+        this.stage = 'connecting';
+        this.directoryPending = true;
+        this.directorySilent = false;
+        this.discovery.prepare();
+        // Keep the longer TURN window only for a responding directory.
+        const scan = new AbortController();
+        const silence = setTimeout(() => {
+            if (!this.directory.responding) {
+                this.directorySilent = true;
+                scan.abort();
+            }
+        }, this.budget.silentMs);
+        const limit = setTimeout(() => scan.abort(), 20_000);
+        void this.directory.refresh(AbortSignal.any([signal, scan.signal])).then(() => {
+            if (!signal.aborted) this.discovery.directoryChanged();
+        }).catch(() => {}).finally(() => {
+            clearTimeout(silence);
+            clearTimeout(limit);
+            this.directoryPending = false;
+            if (this.stage === 'connecting') this.changed(this.discovery.snapshot);
+        });
     }
 
     private changed(view: DiscoverySnapshot) {
@@ -222,7 +268,7 @@ class LoginSearch {
             } else {
                 clearTimeout(this.collect);
                 this.collect = undefined;
-                if (!view.checking && !this.directoryPending && !this.retry) void this.offline();
+                if (!view.checking && !this.directoryPending && !this.retry) void this.offline(view);
             }
             return;
         }
@@ -240,7 +286,10 @@ class LoginSearch {
     private list() {
         if (this.stage !== 'connecting') return;
         this.stage = 'listing';
-        if (this.target) return void this.retrySearch();
+        if (this.target) {
+            settings.setBusy(true);
+            return void this.retrySearch();
+        }
         try { this.discovery.searchOnline(); }
         catch { this.finish('Device disconnected. Find logins again.'); }
     }
@@ -249,6 +298,7 @@ class LoginSearch {
         picker.render(view, async (account, row) => {
             if (this.stage !== 'listing') return;
             this.stage = 'approval';
+            settings.setBusy(true);
             picker.clear();
             status('Approve on ' + row.provider.name + '.');
             try {
@@ -259,8 +309,12 @@ class LoginSearch {
                     this.wakeTimer = setTimeout(() => { void this.wake(row.provider.id, false); }, 2500);
                 }
                 const result = await this.discovery.requestAccount(account, row);
-                this.finish(result === 'filled' ? 'Filled. Review the form before signing in.' : 'Request declined or no longer authorized.',
-                    result === 'filled');
+                if (result === 'filled') {
+                    // The isolated form adapter has acknowledged both writes.
+                    this.finish('Filled. Review the form before signing in.', true);
+                    stop.abort();
+                    window.close();
+                } else this.finish('Request declined or no longer authorized.');
             } catch {
                 clearTimeout(this.wakeTimer);
                 if (this.selected && this.reminders.canRemindSelection(this.selected) && !this.target) {
@@ -284,6 +338,7 @@ class LoginSearch {
     private finish(message: string, closeOnly = false) {
         if (this.stage === 'done') return;
         this.stage = 'done';
+        activeSearch = undefined;
         clearTimeout(this.timer);
         clearTimeout(this.retry);
         clearTimeout(this.wakeTimer);
@@ -293,6 +348,7 @@ class LoginSearch {
         picker.clear();
         if (stop.signal.aborted) return;
         relay.disabled = false;
+        settings.setBusy(false);
         status(message);
         cancel.hidden = !closeOnly;
         if (closeOnly) {
@@ -322,21 +378,30 @@ function start(site: Site, profile: Profile, signal: AbortSignal, channel: Chann
     element('manage').hidden = element('disclosure').hidden = false;
     cancel.hidden = true;
     button('forget').onclick = async event => {
-        if (!trusted(event)) return;
+        if (!trusted(event) || signal.aborted || !settings.active || button('forget').disabled) return;
         stop.abort();
-        try { await forgetPairing(profile); window.close(); }
-        catch { status('Could not forget the pairing. Check browser storage.'); }
+        try {
+            await forgetPairing(profile);
+        } catch { return status('Could not forget the pairing. Check browser storage.'); }
+        try {
+            await channel.forgetRelay?.();
+            window.close();
+        } catch { status('Pairing forgotten. Could not clear the saved relay pass.'); }
     };
     search.hidden = false;
     status(profile.providers ? 'Ready to search online devices.' : 'Allow autofill for this browser in Mesh → Vaults.');
-    search.onclick = event => {
-        if (!trusted(event) || signal.aborted) return;
-        void new LoginSearch(site, profile, signal, channel, directory).run();
-    };
-    if (find) void new LoginSearch(site, profile, signal, channel, directory).run();
+    function run() {
+        if (signal.aborted || settings.active || activeSearch || search.hidden) return;
+        activeSearch = new LoginSearch(site, profile, signal, channel, directory);
+        void activeSearch.run();
+    }
+    search.onclick = event => { if (trusted(event)) run(); };
+    if (find) run();
 }
 
 const stop = new AbortController();
+let activeSearch: LoginSearch | undefined;
+const settings = setupSettings(stop.signal, () => activeSearch?.leaveForSettings());
 stop.signal.addEventListener('abort', () => {
     relay.disabled = true;
     element('manage').hidden = element('disclosure').hidden = true;
@@ -353,23 +418,31 @@ window.addEventListener('pagehide', () => stop.abort(), { once: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop.abort(); });
 cancel.onclick = event => { if (trusted(event)) { stop.abort(); window.close(); } };
 
-type CreateChannel = (site: Site, signal: AbortSignal) => Channel;
+type CreateChannel = (site: Site, signal: AbortSignal, scope?: string) => Channel;
 
 async function open(create: CreateChannel) {
     if (window !== top || !isSecureContext) return;
     const site = await currentSite(stop);
     await verifySite(site, stop.signal);
-    const channel = create(site, stop.signal);
+    if (!await claimPicker(stop.signal)) {
+        site.busy();
+        window.close();
+        return;
+    }
     element('site').textContent = site.origin;
     const profile = await siteProfile(site.origin);
     await verifySite(site, stop.signal);
+    const channel = create(site, stop.signal, profile?.link.clientKey);
+    settings.setBusy(false);
     if (profile) {
         start(site, profile, stop.signal, channel, true);
         return;
     }
     pair.hidden = false;
     status('Pair this browser once for HTTPS sites. Only matching accounts from allowed vaults will appear. Each fill needs approval.');
-    pair.onclick = event => { if (trusted(event)) void enroll(site, stop.signal, channel); };
+    pair.onclick = event => {
+        if (trusted(event) && !pair.hidden && !settings.active && !stop.signal.aborted) void enroll(site, stop.signal, channel);
+    };
 }
 
 export function mountPopup(create: CreateChannel) {

@@ -8,6 +8,7 @@ import { onConnectRelayPage, onDemoPage } from '../../extensions/connect/client/
 import { ConnectConnection } from '../connect-beta/connection';
 import { relayProvider } from '../connect-beta/relay-provider';
 import { buildSites } from './build';
+import { sitesVersion } from './version';
 
 const lab = {
     companion: 'https://client.keewebx.test:8443',
@@ -75,6 +76,8 @@ function checkAdapter(script: string, host: string, matches: string[]) {
         'grant GM_info', 'grant GM.getValue', 'grant GM.setValue', 'grant GM.deleteValue',
         'downloadURL none', 'updateURL none'
     ].sort());
+    expect(directives).toContain('version ' + sitesVersion);
+    expect(content).not.toMatch(/keewebx\.connect\.sites\.relay|turns:[a-z0-9.-]+:443|\/api\/turn/);
     expect(content).toContain(host);
     expect(content).toContain('/connect/fill.html');
     expect(content).toContain('MessageChannel');
@@ -108,6 +111,7 @@ test('Sites keeps Mesh and pairing storage in the trusted popup with exact inlin
     expect(script + html).not.toMatch(/\.keewebx\.test|__FILL_HOST__|__LOGIN_ORIGINS__|__CONNECT_NETWORK__/);
     const sources = defaultDiscoveryRelays();
     if (relayProvider) sources.push('https://beta.keewebx.app' + relayProvider.path);
+    else expect(html).not.toMatch(/turns:[a-z0-9.-]+:443|\/api\/turn/);
     checkPopup(html, sources);
 });
 

@@ -1,13 +1,56 @@
 :root { font-size: 14px; background: white; }
-body { width: min(100%, 420px); margin: 0 auto; padding: 18px; border: 0; border-radius: 0; box-shadow: none; }
-h1, #status { overflow-wrap: anywhere; }
-h1 { font-size: 1.15rem; }
-#qr { width: 222px; margin: auto; display: block; }
-code { display: block; margin: .7rem 0; font-size: 1.4rem; letter-spacing: .09em; }
-#manage { border-top: 1px solid #e2e8f1; margin-top: .9rem; padding-top: .8rem; }
-#manage, #disclosure { color: #42516b; font-size: .92rem; }
-#manage summary { cursor: pointer; }
-#choices { max-height: 285px; overflow: auto; }
+body { width: min(100%, 420px); margin: 0 auto; padding: 0 18px 18px; border: 0; border-radius: 0; box-shadow: none; }
+header { position: sticky; top: 0; z-index: 1; display: block; background: white; padding: .55rem 0 .8rem; margin: 0; }
+.toolbar { display: flex; align-items: center; gap: .6rem; min-height: 44px; font-size: 1.08rem; }
+.toolbar button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .3rem;
+    margin-left: auto;
+    min-width: 44px;
+    padding: .45rem;
+    color: #325077;
+    background: transparent;
+    font-size: .95rem;
+}
+.toolbar button:hover:enabled { color: #124fba; background: #eaf2ff; }
+.toolbar button svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#site {
+    margin-top: .5rem;
+    background: #eef4fd;
+    padding: .7rem .85rem;
+    border-radius: .7rem;
+    font-size: 1.1rem;
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+}
+#status { margin: 0 0 .8rem; overflow-wrap: anywhere; }
+#pair, #yes, #reminders button { width: 100%; }
+#qr { display: block; width: min(100%, 222px); margin: 0 auto .6rem; image-rendering: pixelated; }
+#compare { text-align: center; margin-bottom: .7rem; }
+code { margin: .7rem 0; font-size: 1.4rem; letter-spacing: .09em; }
+#choices { max-height: min(285px, 48vh); overflow: auto; margin: 0; }
+/* The popup's stylesheet is also used inside the picker shadow root. */
+.account button small.path { display: none; }
+#reminders button { display: block; margin-bottom: .5rem; overflow-wrap: anywhere; }
 .actions button { flex: 1; }
-.actions #cancel:only-child, .actions #search[hidden] + #cancel { flex: none; width: auto; margin-left: auto; }
-#reminders button { display: block; width: 100%; margin: .5rem 0; overflow-wrap: anywhere; }
+.actions #search[hidden] + #cancel { flex: none; margin-left: auto; }
+#disclosure { font-size: .92rem; margin: .8rem 0 0; }
+
+#settings h2 { font-size: 1.25rem; }
+#settings section { margin-top: .85rem; padding-top: .85rem; }
+#settings h3 { margin: 0; font-size: 1rem; }
+#settings p, #manage bdi { font-size: .93rem; margin: .25rem 0 0; }
+#route { color: #174798; }
+#connection { font-size: 1rem; }
+#allow-relay { accent-color: #145acb; flex: none; }
+#connection small { font-size: .9rem; }
+#manage:not([hidden]) + p { display: none; }
+#forget-start { background: transparent; color: #ac2336; padding-inline: .4rem; margin: .6rem 0 0 -.4rem; }
+#forget-start:hover { background: #fff0f1; }
+#forget-confirm { margin-top: .85rem; padding: .85rem; background: #fff4f4; border-radius: .75rem; }
+#forget-question { color: #8e1930; }
+#forget-confirm button { width: 100%; margin-top: .6rem; }
+#forget { background: #ac2336; }
+#forget:hover { background: #8e1930; }

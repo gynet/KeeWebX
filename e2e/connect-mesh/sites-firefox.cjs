@@ -11,9 +11,11 @@ const firefox = require('selenium-webdriver/firefox');
 
 async function main() {
     const reminders = process.argv.includes('--reminders');
+    const retry = process.argv.includes('--retry');
+    assert(!(retry && reminders));
     const { KX_VM_XPI, KX_FIREFOX, KX_GECKODRIVER, KX_SITES_SCREENSHOTS } = process.env;
     assert(KX_VM_XPI && KX_FIREFOX && KX_GECKODRIVER, 'Set KX_VM_XPI, KX_FIREFOX and KX_GECKODRIVER');
-    const lab = spawn('bun', [resolve(__dirname, 'sites-lab.ts')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const lab = spawn('bun', [resolve(__dirname, 'sites-lab.ts')], { stdio: [retry ? 'pipe' : 'ignore', 'pipe', 'inherit'] });
     let driver;
     try {
         const lines = createInterface({ input: lab.stdout });
@@ -86,6 +88,7 @@ async function main() {
                 && !window.submitted && !window.writes;
         `);
 
+        let defaultPosition, movedPosition;
         async function openPicker(origin, first = false) {
             await switchTo(form);
             await driver.get(origin + '/signin');
@@ -115,6 +118,21 @@ async function main() {
             `, action, client);
             assert.deepEqual(await driver.getAllWindowHandles(), before, 'Ignore untrusted clicks');
             assert(await empty());
+            if (first) {
+                defaultPosition = await action.getRect();
+                await driver.actions().dragAndDrop(action, { x: -120, y: -80 }).perform();
+                movedPosition = await action.getRect();
+                assert(movedPosition.x < defaultPosition.x - 80 && movedPosition.y < defaultPosition.y - 50,
+                    'Dragging must move the launcher');
+                assert.deepEqual(await driver.getAllWindowHandles(), before, 'Dragging must not open the picker');
+                assert(await empty());
+            } else {
+                const expected = origin === login ? movedPosition : defaultPosition;
+                await driver.wait(async () => {
+                    const { x, y } = await action.getRect();
+                    return Math.hypot(x - expected.x, y - expected.y) < 3;
+                }, 2000, 'Restore the launcher position only on the original site');
+            }
             const popup = await openWindow(() => action.click(), client + '/connect/fill.html');
             await driver.wait(until.elementTextIs(await find('#site'), origin), 8000, 'Wrong requesting origin');
             return popup;
@@ -185,6 +203,43 @@ async function main() {
         }
 
         const first = await openPicker(login, true);
+        await click('#settings-open');
+        assert(!await (await find('#pair')).isDisplayed());
+        assert(await (await find('#route')).isDisplayed());
+        assert(!await (await find('#manage')).isDisplayed());
+        await click('#settings-back');
+        assert(!await (await find('#route')).isDisplayed());
+        await switchTo(form);
+        const cancelKey = await visible('#kwx-connect');
+        assert.equal(await cancelKey.getText(), '×');
+        await driver.actions().dragAndDrop(cancelKey, { x: -40, y: -32 }).perform();
+        const after = await cancelKey.getRect();
+        assert(after.x < movedPosition.x - 25 && after.y < movedPosition.y - 20);
+        movedPosition = after;
+        assert.equal(await cancelKey.getText(), '×', 'Dragging the pending launcher must not cancel');
+        assert(await empty());
+        // A second origin cannot replace this verified picker or begin another pairing.
+        await driver.switchTo().newWindow('window');
+        const competing = await driver.getWindowHandle();
+        await driver.get(otherLogin + '/signin');
+        const existing = await driver.getAllWindowHandles();
+        await driver.executeScript(`window.markers = 0; window.addEventListener('message', event => {
+            if (event.data === 'keewebx/site/1/ready') window.markers++;
+        });`);
+        await click('#kwx-connect');
+        await driver.wait(async () => {
+            const handles = await driver.getAllWindowHandles();
+            const label = await (await find('#kwx-connect')).getAttribute('aria-label');
+            return label !== 'Cancel KeeWebX request' && label !== 'KeeWebX · Pair or fill' &&
+                handles.length === existing.length && existing.every(id => handles.includes(id));
+        }, 8000, 'Only one picker may stay open');
+        assert(await empty());
+        assert.equal(await driver.getWindowHandle(), competing);
+        assert.equal(await driver.executeScript('return window.markers'), 0, 'Avoid opening a duplicate picker');
+        await driver.close();
+        await switchTo(first);
+        assert.equal(await (await find('#site')).getText(), login);
+        console.log('PASS Firefox: one verified picker, other origin cannot replace its target');
         await click('#pair');
         const image = await visible('#qr');
         await driver.wait(() => driver.executeScript('return arguments[0].complete && arguments[0].naturalWidth > 0', image), 6000);
@@ -205,8 +260,28 @@ async function main() {
         await switchTo(owner);
         await driver.wait(until.elementTextIs(await find('output'), 'Ready'), 12000, 'Provider unavailable');
         await switchTo(first);
+        await click('#settings-open');
+        assert(await (await find('#manage')).isDisplayed());
+        await capture('keewebx-sites-settings');
+        await click('#forget-start');
+        assert(await (await find('#forget')).isDisplayed());
+        await click('#forget-cancel');
+        assert(!await (await find('#forget')).isDisplayed());
+        await driver.actions().sendKeys(Key.ESCAPE).perform();
+        if (retry) {
+            const armed = once(lines, 'line', { signal: AbortSignal.timeout(5000) });
+            lab.stdin.write('interrupt\n');
+            assert.equal((await armed)[0], 'armed');
+        }
         await click('#search');
-        console.log('PASS Firefox: trusted site action and two-sided QR pairing');
+        if (retry) {
+            // No second click. The form stays empty until a selection and approval.
+            const [result] = await once(lines, 'line', { signal: AbortSignal.timeout(15000) });
+            assert.match(result, /^dropped [1-9][0-9]*$/);
+            await status(/^Choose one login/);
+            console.log('PASS Firefox: one search recovered after 6.1 seconds of silent discovery');
+        }
+        console.log('PASS Firefox: trusted pairing, separate settings and cancelled forget');
 
         const identity = await browserIdentity();
         if (reminders) {
@@ -243,6 +318,7 @@ async function main() {
             await switchTo(popup);
             await driver.actions().sendKeys(Key.ENTER).perform();
             await status(/^Your device received the request/);
+            assert(!await (await find('#settings-open')).isEnabled(), 'No navigation during approval');
             await switchTo(owner);
             await visible('#deny');
             assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
@@ -261,7 +337,16 @@ async function main() {
             const firstRequest = approved === 0;
             const popup = firstRequest ? first : await openPicker(origin);
             await status(/^Choose one login\./);
-            if (firstRequest) await capture('keewebx-sites-picker');
+            if (firstRequest) {
+                await capture('keewebx-sites-picker');
+                await click('#settings-open');
+                assert(!await (await find('#fill')).isDisplayed());
+                const stale = await (await find('#choices')).getShadowRoot();
+                assert.equal((await stale.findElements(By.css('article.account'))).length, 0);
+                await click('#settings-back');
+                await click('#search');
+                await status(/^Choose one login\./);
+            }
             assert.deepEqual(await browserIdentity(), identity, 'Switching sites must preserve the browser identity');
             assert(!(await (await find('#pair')).isDisplayed()), 'The second site must not require pairing');
             assert(await driver.executeScript(`
@@ -278,6 +363,7 @@ async function main() {
             assert.equal(await cards[0].findElement(By.css('.account-info span bdi')).getText(), title);
             await driver.actions().sendKeys(Key.ENTER).perform();
             await status(/^Your device received the request/);
+            assert(!await (await find('#settings-open')).isEnabled(), 'No navigation during approval');
             await switchTo(owner);
             await visible('#approve');
             assert.equal(await (await find('#site')).getText(), origin);
@@ -296,8 +382,13 @@ async function main() {
                 await driver.wait(until.elementIsNotVisible(await find('#approval')), 6000);
                 assert.equal(await (await find('output')).getText(), 'Revoked');
             }
-            await switchTo(popup);
-            await status(decision === 'approve' ? /^Filled\./ : /^Request (declined|ended)/);
+            if (decision === 'approve') {
+                await driver.wait(async () => !(await driver.getAllWindowHandles()).includes(popup),
+                    8000, 'Close the picker after a confirmed fill');
+            } else {
+                await switchTo(popup);
+                await status(/^Request (declined|ended)/);
+            }
             await switchTo(owner);
             if (decision === 'approve') approved++;
             assert.equal(await reads(), approved, 'Read a password once per approval, never on denial or revocation');
@@ -315,8 +406,15 @@ async function main() {
                         && window.writes === 2 && !window.submitted;
                 `, username, origin === login), 'Fill only this site’s login once and never submit');
             } else assert(await empty(), 'Denied or revoked requests must not fill');
-            await switchTo(popup);
-            await driver.close();
+            if (decision === 'revoke') {
+                await click('#kwx-connect');
+                await driver.wait(async () => !(await driver.getAllWindowHandles()).includes(popup), 4000,
+                    'A deliberate click on × must close the pending picker');
+                assert(await empty());
+            } else if (decision === 'deny') {
+                await switchTo(popup);
+                await driver.close();
+            }
             console.log('PASS Firefox + Violentmonkey: ' + new URL(origin).hostname + ' ' + decision);
             if (firstRequest) {
                 // The launcher still opens when a site cannot be filled. A paired client must stop before lookup.

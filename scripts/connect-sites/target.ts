@@ -29,6 +29,11 @@ export class Site {
             location.href === popupUrl && validDeadline(this.until) && performance.now() < this.deadline;
     }
 
+    busy() {
+        this.port.postMessage('busy');
+        this.stop.abort();
+    }
+
     get transport() {
         const port = this.wake;
         if (!port) return;

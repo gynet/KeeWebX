@@ -44,6 +44,8 @@ const listeners = new Set<Bun.ServerWebSocket<Map<string, Filter>>>();
 let built: { html: string; script: string } | undefined;
 let ownerScript = '';
 const stun = await startLoopbackStun();
+let interrupt = false;
+let dropped = 0;
 const server = Bun.serve<Map<string, Filter>>({
     hostname: '127.0.0.1', port: 0, tls: certificate(), idleTimeout: 90, maxRequestBodySize: 8192,
     fetch(request, server) {
@@ -88,6 +90,13 @@ const server = Bun.serve<Map<string, Filter>>({
                 } else if (type === 'CLOSE') ws.data.delete(item);
                 else if (type === 'EVENT') {
                     ws.send(JSON.stringify(['OK', item.id, true, '']));
+                    if (interrupt) {
+                        if (++dropped === 1) setTimeout(() => {
+                            interrupt = false;
+                            console.log('dropped ' + dropped);
+                        }, 6100);
+                        return;
+                    }
                     for (const peer of listeners) for (const [id, query] of peer.data) {
                         if (query.kinds.includes(item.kind) && query['#x'].includes(item.tags[0][1])) {
                             peer.send(JSON.stringify(['EVENT', id, item]));
@@ -113,3 +122,10 @@ if (/demo-only-123|other-only-456|provider-only-demo-field|unrelated-demo-passwo
     throw Error('Unexpected provider material outside the owner');
 }
 console.log(JSON.stringify({ ...sites, client: url(client), provider: url(provider), hosts }));
+
+// Only the parent test process can interrupt this loopback relay.
+for await (const command of console) {
+    if (command !== 'interrupt' || dropped) throw Error('Invalid lab command');
+    interrupt = true;
+    console.log('armed');
+}
