@@ -40,7 +40,7 @@ class GroupModel extends MenuItemModel {
     declare isJustCreated: boolean;
 
     group!: kdbxweb.KdbxGroup;
-    file!: FileModel;
+    declare file: FileModel;
 
 
     setGroup(group: kdbxweb.KdbxGroup, file: FileModel, parentGroup?: GroupModel): void {
