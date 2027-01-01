@@ -357,6 +357,111 @@ test('a silent peer gets a cooldown, while an already connected slow provider ke
     } finally { d.close(); }
 });
 
+test('negotiation updates the picker once but cannot authorize a query or survive a disconnect', async () => {
+    const { options, endpoints, serve, state } = await fixture();
+    const opened = Promise.withResolvers<void>(), lost = Promise.withResolvers<void>(), ready = Promise.withResolvers<void>();
+    const views: DiscoverySnapshot[] = [];
+    const d = new ConnectDiscovery({ ...options, timeoutMs: 1500,
+        transport: { open(route, events) {
+            opened.resolve();
+            return options.transport.open(route, events);
+        } },
+        onChange(view) {
+            views.push(view);
+            if (view.sources[0]?.status === 'unavailable') lost.resolve();
+            if (view.sources[0]?.online) ready.resolve();
+        } });
+    try {
+        d.prepare();
+        await opened.promise;
+        const initial = d.snapshot;
+        const { events } = endpoints[0];
+        events.negotiating!();
+        const responding = d.snapshot;
+        expect(initial.sources[0].responding).toBeUndefined();
+        expect(views.at(-1)).toBe(responding);
+        expect(responding.sources[0].responding).toBe(true);
+        expect(responding.sources[0].online).toBeUndefined();
+        expect(responding.checking).toBe(true);
+        expect(() => d.searchOnline()).toThrow('unavailable');
+        events.negotiating!();
+        expect(views.filter(v => v.sources[0]?.responding)).toHaveLength(1);
+        events.closed();
+        await lost.promise;
+        expect(d.snapshot.sources[0].responding).toBeUndefined();
+        await serve('Fresh');
+        d.prepare();
+        const retry = d.snapshot;
+        events.negotiating!();
+        expect(d.snapshot).toBe(retry);
+        await ready.promise;
+        expect(d.snapshot.sources[0].responding).toBeUndefined();
+        expect(state.queries + state.prompts + state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('focusing a reminder reuses the pending channel and withdraws the other signed provider', async () => {
+    const { options, endpoints, serve, state, id, owner } = await fixture();
+    const opened = Promise.withResolvers<void>(), ownerReady = Promise.withResolvers<void>();
+    const memberReady = Promise.withResolvers<void>(), found = Promise.withResolvers<void>();
+    const d = new ConnectDiscovery({ ...options, providers: [owner.publicKey, id], timeoutMs: 1500,
+        transport: { open(route, events) {
+            const channel = options.transport.open(route, events);
+            if (endpoints.length === 3) opened.resolve();
+            return channel;
+        } },
+        onChange(view) {
+            for (const s of view.sources) if (s.online) (s.provider.id === id ? memberReady : ownerReady).resolve();
+            if (view.accounts.length) found.resolve();
+        } });
+    try {
+        await serve('Other', undefined, owner);
+        d.prepare();
+        await Promise.all([opened.promise, ownerReady.promise]);
+        expect(() => d.focusOn(options.profile.link.clientKey)).toThrow('forbidden');
+        d.focusOn(id);
+        expect(d.snapshot.sources.map(s => s.provider.id)).toEqual([id]);
+        expect(() => d.focusOn(owner.publicKey)).toThrow('forbidden');
+        await expect(d.refresh()).rejects.toThrow('stale');
+        d.prepare();
+        d.directoryChanged();
+        await serve('Chosen');
+        await memberReady.promise;
+        expect(endpoints).toHaveLength(4);
+        expect(endpoints.filter(e => !e.closed)).toHaveLength(2);
+        expect(state.queries).toBe(0);
+        d.searchOnline();
+        await found.promise;
+        expect(d.snapshot.accounts[0].sources[0].title).toBe('Chosen');
+        expect(state.queries).toBe(1);
+        expect(state.prompts + state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
+test('focused retries stay scoped to the target and a signed removal cancels its live channel', async () => {
+    const { options, serve, state, id, owner, directory } = await fixture();
+    const list = new PairedDirectory(options, options.profile, [id, owner.publicKey], () => d.directoryChanged());
+    let skip = true;
+    const ready = Promise.withResolvers<void>();
+    const d = new ConnectDiscovery({ ...options, providers: list,
+        presence: { connection: () => skip ? 'cooldown' : 'unknown' },
+        onChange(view) { if (view.sources[0]?.online) ready.resolve(); } });
+    try {
+        d.prepare();
+        d.focusOn(id);
+        skip = false;
+        await serve('Revoked');
+        d.prepare();
+        await ready.promise;
+        expect(d.snapshot.sources.map(s => s.provider.id)).toEqual([id]);
+        await Promise.all([directory([owner.publicKey]), list.refresh(options.signal)]);
+        expect(d.snapshot.sources).toHaveLength(0);
+        expect(() => d.searchOnline()).toThrow('stale');
+        expect(() => d.prepare()).toThrow('cancelled');
+        expect(state.queries + state.prompts + state.deliveries).toBe(0);
+    } finally { d.close(); }
+});
+
 test('one live peer and four silent devices: check readiness without querying, reuse only the signed session', async () => {
     const { options, serve, id, state, endpoints } = await fixture();
     const providers = [...(await Promise.all(Array.from({ length: 4 }, device))).map(d => d.publicKey), id];

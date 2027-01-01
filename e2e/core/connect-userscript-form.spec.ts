@@ -163,6 +163,85 @@ test('plain POST with labels, a field badge and an inactive form stays pinned to
     await expect(page.locator('form[hidden] input[type=password]')).toHaveValue('');
 });
 
+// A JavaScript login panel can share the document with an unrelated search box.
+const panel = `<input type="text" id="search" placeholder="搜索">
+    <div id="panel">
+        <div><label for="username">用户名</label><input type="text" id="username" placeholder="用户名"></div>
+        <div><label for="password">密码</label><input type="password" id="password" placeholder="密码"></div>
+        <div><button>登录</button></div>
+        <div><button type="button" role="checkbox" aria-checked="true"></button>
+            <input type="checkbox" tabindex="-1" aria-hidden="true" checked><label>我已阅读且同意</label></div>
+    </div>`;
+
+async function attemptPanel(page: Page, change: string) {
+    await page.setContent(panel);
+    return page.evaluate(async change => {
+        const helperPath = '/helpers.js', fieldsPath = '/fields.js';
+        const { siteForm, writeLogin } = await import(helperPath) as typeof import('../../extensions/connect/client/userscript/mesh/safe-form');
+        const { targets } = await import(fieldsPath) as typeof import('../../extensions/connect/client/autofill/form-targets');
+        const panel = document.querySelector<HTMLElement>('#panel')!;
+        const button = panel.querySelector('button')!;
+        const user = panel.querySelector<HTMLInputElement>('#username')!;
+        const password = panel.querySelector<HTMLInputElement>('#password')!;
+        const search = document.querySelector<HTMLInputElement>('#search')!;
+        let clicks = 0, inputs = 0, filled = false;
+        button.onclick = () => { clicks++; };
+        for (const field of [search, user, password]) field.oninput = () => { inputs++; };
+
+        switch (change) {
+            case 'ambiguous': panel.insertAdjacentHTML('afterbegin', '<input autocomplete="username">'); break;
+            case 'extra password': panel.insertAdjacentHTML('beforeend', '<input type="password">'); break;
+            case 'OTP': panel.insertAdjacentHTML('beforeend', '<input autocomplete="one-time-code">'); break;
+            case 'hidden username': user.hidden = true; break;
+            case 'hidden action': button.hidden = true; break;
+            case 'no action': button.remove(); break;
+            case 'second submit': panel.insertAdjacentHTML('beforeend', '<button type="submit">注册</button>'); break;
+            case 'form override': button.setAttribute('formaction', 'https://other.example.test/login'); break;
+            case 'unresolved form': password.setAttribute('form', 'missing'); break;
+            case 'GET': {
+                const form = document.createElement('form');
+                form.method = 'get';
+                panel.replaceWith(form);
+                form.append(panel);
+                break;
+            }
+        }
+        try {
+            const target = targets();
+            const url = location.href;
+            const check = (name = '', value = '') => siteForm(target, url, name, value);
+            check();
+            switch (change) {
+                case 'replace action': button.replaceWith(button.cloneNode(true)); break;
+                case 'register': button.textContent = '注册'; break;
+                case 'replace password': password.replaceWith(password.cloneNode()); break;
+                case 'input mutation': user.addEventListener('input', () => button.remove()); break;
+            }
+            writeLogin(target, { username: 'demo', password: 'synthetic' }, check);
+            filled = user.value === 'demo' && password.value === 'synthetic';
+        } catch { /* Do not return field contents to the test runner. */ }
+        return { filled, clicks, inputs, searchEmpty: !search.value,
+            consentUnchanged: panel.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked,
+            empty: !user.value && !password.value &&
+                [...document.querySelectorAll<HTMLInputElement>('input:not([type=checkbox])')].every(field => !field.value) };
+    }, change);
+}
+
+test('userscript fills only the labeled JavaScript login without clicking its button', async ({ page }) => {
+    expect(await attemptPanel(page, 'valid')).toEqual({
+        filled: true, clicks: 0, inputs: 2, searchEmpty: true, consentUnchanged: true, empty: false
+    });
+});
+
+test('userscript refuses ambiguous, redirected and changed JavaScript logins', async ({ page }) => {
+    const rejected = { filled: false, clicks: 0, inputs: 0, searchEmpty: true, consentUnchanged: true, empty: true };
+    for (const change of ['ambiguous', 'extra password', 'OTP', 'hidden username', 'hidden action', 'no action',
+        'form override', 'unresolved form', 'GET', 'replace action', 'register', 'replace password', 'second submit']) {
+        expect(await attemptPanel(page, change), change).toEqual(rejected);
+    }
+    expect(await attemptPanel(page, 'input mutation')).toEqual({ ...rejected, inputs: 1 });
+});
+
 test('userscript rejects altered targets and destinations before writing', async ({ page }) => {
     for (const change of ['GET', 'missing method', 'target', 'base target', 'base URL', 'cross-origin',
         'same-site new path', 'downgrade', 'embedded credentials', 'form action override', 'external image',

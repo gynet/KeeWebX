@@ -25,7 +25,7 @@ the form adapter on top-level HTTPS pages. Inspect that access before installing
    close the picker. Only one request can use the picker at a time in a browser storage partition.
    Finish or cancel the original request before starting one from another tab.
 
-If all lookup channels stay silent for five seconds and there is no reminder target, Connect
+If all lookup channels stay silent for five seconds, even with reminders enabled, Connect
 rechecks the form and pairing before one retry. It reuses a device list verified during this
 search, or refreshes the list if the directory was silent too. A failed verification or an
 empty device list stops the search. The retry allows eight seconds of silence within the
@@ -46,13 +46,16 @@ The picker closes when the sign-in page changes, the picker is hidden or the req
 If a form check fails, close the picker, address the indicated problem and click the key again.
 A small badge or a separate unrendered form can coexist with the login. Additional password
 fields in the same form, visible competing forms and large obstructions block filling.
-Reopen from the original site if the form changes. Only a visible, unambiguous empty username
-and password form posting to its own HTTPS origin is supported. Frames, IP addresses, KeeWebX
+Reopen from the original site if the form changes. Both fields must be visible and empty.
+Native forms must POST to their own HTTPS origin. A JavaScript sign-in panel without a form
+must contain one clearly identified username and password pair and one visible sign-in button.
+KeeWebX cannot verify where the site's JavaScript sends values. Approve only a trusted origin.
+KeeWebX never clicks the sign-in button or changes consent checkboxes. Frames, IP addresses, KeeWebX
 domains, blocked popups, isolated openers and many multi-step or federated logins are unsupported.
 
 ## Optional reminders
 
-Use the matching Beta app and Sites 0.1.0-beta.5 in Firefox with Violentmonkey. Install the update
+Use the matching Beta app and Sites 0.1.0-beta.6 in Firefox with Violentmonkey. Install the update
 manually and reload the sign-in page. A paired Sites browser keeps its identity in the same profile.
 
 1. Allow autofill for a test vault. Open the vault and choose **Find logins** once while both clients are connected.
@@ -60,9 +63,10 @@ manually and reload the sign-in page. A paired Sites browser keeps its identity 
    and choose **Enable reminders on this device**. On iPhone, use the Home Screen app.
    **Test notification** only checks local display.
 3. Find logins again while online to share the subscription with this browser. If the picker is
-   still looking for online devices after about a second, you can select **Remind** for a device
-   already in the verified directory. This stops the other probes and requests a single match
-   from that device. You can also wait for discovery to finish. Keep the picker and form open.
+   retrying after a silent scan, you can wait or select **Remind** for a device already in
+   the verified directory. The button hides during negotiation. Selecting a device keeps its
+   pending connection and stops the other probes. If both scans finish without reaching a device,
+   **Find logins again** starts a fresh search without sending a notification. Keep the picker and form open.
    Unlock KeeWebX. If the device finds one current match, it shows the approval directly.
    Check the site and account on that device. When several logins match or a version needs
    review, choose a result in the picker first. Declining never tries another copy.

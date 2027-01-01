@@ -90,7 +90,6 @@ class LoginSearch {
     private selected?: string;
     private acknowledged = false;
     private wakeTimer?: ReturnType<typeof setTimeout>;
-    private offerTimer?: ReturnType<typeof setTimeout>;
     private retry?: ReturnType<typeof setTimeout>;
     private target?: string;
     private requestSingle = false;
@@ -155,94 +154,100 @@ class LoginSearch {
         }
         this.stage = 'offline';
         this.clearReminders();
-        const options = await this.reminders.targets().catch(() => undefined);
+        // A push subscription says nothing about reachability. Retry a silent
+        // scan even when reminders are available, without sending a push.
+        if (this.budget.takeRetry(view, this.directoryState)) {
+            this.discovery.close();
+            try {
+                settings.setBusy(true);
+                if (!await this.verifyRequest()) return;
+                settings.setBusy(false);
+                status('Rechecking online devices…');
+                this.discovery = this.createDiscovery();
+                this.prepare();
+                void this.offerDuringRetry();
+            } catch { this.finish('Could not restart device discovery. Check the connection and try again.'); }
+            return;
+        }
+        const options = await this.reminders.targets().catch(() => []);
         if (this.controller.signal.aborted) return;
-        if (!options?.length) {
-            if (options && this.budget.takeRetry(view, this.directoryState)) {
-                // No query or reminder has been sent. Retire the old channels
-                // before checking the same form and pairing for a fresh scan.
-                this.discovery.close();
-                try {
-                    settings.setBusy(true);
-                    if (!await this.verifyRequest()) return;
-                    settings.setBusy(false);
-                    status('Rechecking online devices…');
-                    this.discovery = this.createDiscovery();
-                    this.prepare();
-                } catch { this.finish('Could not restart device discovery. Check the connection and try again.'); }
-                return;
-            }
+        if (!options.length) {
             return this.finish(this.site.reminderAttempted
                 ? 'No device ready. Open KeeWebX and unlock the vault. Reopen the picker to send another reminder.'
                 : 'No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
         }
         this.discovery.close();
-        status('No device online. Send a reminder and request approval for a single match. If several logins match, choose one here.');
+        status('Could not reach a device. Check that KeeWebX is open and unlocked, or send a reminder.');
+        search.textContent = 'Find logins again';
+        search.hidden = false;
         this.showReminders(options, 'offline');
     }
 
-    private async offerEarly() {
-        // A previous signed directory plus a live binding lets the user
-        // choose a sleeping device without waiting for the silence timeout.
+    private async offerDuringRetry() {
         if (!this.directory.confirmed) return;
         const scan = this.discovery;
         const options = await this.reminders.targets().catch(() => []);
         if (this.controller.signal.aborted || this.stage !== 'connecting' || scan !== this.discovery ||
-            this.target || scan.snapshot.sources.some(s => s.online)) return;
+            this.target || scan.snapshot.sources.some(s => s.responding || s.online)) return;
         const current = options.filter(o => this.directory.keys.includes(o.key));
         if (current.length) this.showReminders(current, 'connecting');
     }
 
     private showReminders(options: { key: string; label: string }[], stage: 'connecting' | 'offline') {
         const container = element('reminders');
-        if (stage === 'connecting') {
-            const hint = document.createElement('small');
-            hint.textContent = 'Remind a device now to request approval for a single match.';
-            container.append(hint);
-        }
+        const hint = document.createElement('small');
+        hint.textContent = 'Optional. A reminder asks this device to approve a single match.';
+        container.append(hint);
         container.hidden = false;
         for (const { key, label } of options) {
             const invite = document.createElement('button');
+            invite.className = 'secondary';
             invite.textContent = 'Remind ' + label;
             invite.onclick = e => {
                 if (!trusted(e) || this.stage !== stage || this.target || !invite.isConnected ||
-                    !this.directory.keys.includes(key) || this.discovery.snapshot.sources.some(s => s.online)) return;
+                    !this.directory.keys.includes(key) || this.discovery.snapshot.sources.some(s => s.responding || s.online)) return;
                 settings.setBusy(true);
-                // close() notifies synchronously. Leave the scan before retiring it.
+                search.hidden = true;
+                // Narrowing notifies synchronously. Pause UI transitions until
+                // the original form and pairing have been checked again.
                 this.stage = 'offline';
                 this.target = key;
                 this.requestSingle = true;
                 this.clearReminders();
-                this.discovery.close();
-                void this.wake(key, true);
+                if (stage === 'connecting') {
+                    try { this.discovery.focusOn(key); }
+                    catch { return this.finish('Device access changed. Find logins again.'); }
+                }
+                void this.wake(key, true, stage === 'connecting');
             };
             container.append(invite);
         }
     }
 
     private clearReminders() {
-        clearTimeout(this.offerTimer);
         const container = element('reminders');
         container.hidden = true;
         container.replaceChildren();
     }
 
-    private async wake(key: string, searchAgain: boolean) {
+    private async wake(key: string, searchAgain: boolean, keepScan = false) {
         try {
             if (this.acknowledged || this.controller.signal.aborted) return;
             if (!await this.verifyRequest()) return;
             if (!this.directory.keys.includes(key)) return this.finish('Device access changed. Find logins again.');
-            const pending = this.reminders.wake(key);
+            const responding = keepScan && this.discovery.snapshot.sources.some(s => s.online || s.responding);
+            const pending = responding ? undefined : this.reminders.wake(key);
             if (searchAgain) {
                 // Do not serialize discovery behind the push service. The
                 // only wire action before a signed ready is device discovery.
-                status('Waiting for KeeWebX to open and unlock…');
-                void warmRelay(this.channel.network, this.controller.signal);
-                this.discovery = this.createDiscovery();
+                status('Connecting to your device…');
+                if (!responding) void warmRelay(this.channel.network, this.controller.signal);
+                if (!keepScan) this.discovery = this.createDiscovery();
                 settings.setBusy(false);
                 this.stage = 'connecting';
                 this.discovery.prepare();
             }
+            if (!pending) return;
             const result = await pending;
             if (this.controller.signal.aborted || this.acknowledged ||
                 this.stage !== (searchAgain ? 'connecting' : 'approval')) return;
@@ -268,6 +273,10 @@ class LoginSearch {
         this.finish('Find logins to search again.');
     }
 
+    retryWithoutReminder() {
+        if (this.stage === 'offline' && !this.target && !search.hidden) this.finish('Finding online devices…');
+    }
+
     async run() {
         settings.setBusy(true);
         connection.disabled = true;
@@ -279,7 +288,6 @@ class LoginSearch {
             if (!await this.verifyRequest()) return;
             settings.setBusy(false);
             status('Finding online devices…');
-            this.offerTimer = setTimeout(() => void this.offerEarly(), 900);
             this.prepare();
         } catch { this.finish('Could not start device discovery. Check the connection and try again.'); }
     }
@@ -336,6 +344,10 @@ class LoginSearch {
             } else {
                 clearTimeout(this.collect);
                 this.collect = undefined;
+                if (view.sources.some(s => s.responding)) {
+                    this.clearReminders();
+                    status('Connecting to your device…');
+                }
                 if (!view.checking && ready && !this.retry) void this.offline(view);
             }
             return;
@@ -472,7 +484,11 @@ function start(site: Site, profile: Profile, signal: AbortSignal, channel: Chann
         activeSearch = new LoginSearch(site, profile, signal, channel, directory);
         void activeSearch.run();
     }
-    search.onclick = event => { if (trusted(event)) run(); };
+    search.onclick = event => {
+        if (!trusted(event)) return;
+        activeSearch?.retryWithoutReminder();
+        run();
+    };
     if (find) run();
 }
 

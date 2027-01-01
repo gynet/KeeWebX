@@ -21,7 +21,7 @@ function checkSubmitters(form: HTMLFormElement) {
     }
 }
 
-function exposed(input: HTMLInputElement) {
+function exposed(input: HTMLElement) {
     const rect = input.getBoundingClientRect();
     const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
     const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
@@ -48,6 +48,44 @@ export class SiteFormError extends Error {
 
 const destinations = new WeakMap<Targets, string>();
 
+// A script-driven login has no native destination to inspect. Accept only
+// one recognizable sign-in panel, and never click its button. The approved
+// HTTPS origin will be able to read the filled fields, as with a native form.
+const panels = new WeakMap<Targets, { root: HTMLElement; button: HTMLButtonElement }>();
+
+function checkPanel(target: Targets, account: HTMLInputElement, secret: HTMLInputElement) {
+    const identity = (field: HTMLInputElement, token: string, names: RegExp) =>
+        field.autocomplete.toLowerCase().split(/\s+/).includes(token) || names.test(field.id) || names.test(field.name);
+    if (!identity(account, 'username', /^(?:username|user[-_]name|email|login)$/i) ||
+        !identity(secret, 'current-password', /^(?:password|passwd|current[-_]password)$/i) ||
+        account.closest('form') || secret.closest('form') || document.querySelector('base[target]') ||
+        new URL(document.baseURI).origin !== location.origin) throw new SiteFormError('no-form');
+
+    let root = secret.parentElement;
+    while (root && root !== document.body && (!root.contains(account) || !root.querySelector('button'))) {
+        root = root.parentElement;
+    }
+    if (!root || root === document.body || root === document.documentElement) throw new SiteFormError('no-form');
+    if (root.querySelector('form,[form],[formaction],[formmethod],[formtarget],[formenctype]')) {
+        throw new SiteFormError('form-destination');
+    }
+    // No ambiguous account, recovery, registration or second submit control.
+    const fields = root.querySelectorAll('input:not([type=checkbox i]):not([type=hidden i]),textarea,select,[contenteditable]');
+    // Some sites render a consent checkbox as a button paired with a hidden
+    // checkbox input. Neither is an action for Connect to touch.
+    const buttons = root.querySelectorAll<HTMLButtonElement>('button:not([type="button" i][role="checkbox"])');
+    const button = buttons[0];
+    if (fields.length !== 2 || fields[0] !== account || fields[1] !== secret || buttons.length !== 1 ||
+        button.form || button.matches(':disabled') || button.closest('[inert],[aria-hidden="true"]') ||
+        !(secret.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+        !/^(?:sign\s*in|log\s*in|登\s*[录錄入])$/iu.test(button.innerText.trim()) || !exposed(button)) {
+        throw new SiteFormError('no-form');
+    }
+    const previous = panels.get(target);
+    if (previous && (previous.root !== root || previous.button !== button)) throw new SiteFormError('no-form');
+    if (!previous) panels.set(target, { root, button });
+}
+
 /** Pin one top-level login form through approval and both writes. The
  * pairing popup can own focus while the original form remains in place. */
 export function siteForm(target: Targets, page: string, user = '', password = '') {
@@ -57,7 +95,7 @@ export function siteForm(target: Targets, page: string, user = '', password = ''
     if (window !== window.top || !window.isSecureContext || location.href !== page || document.URL !== page ||
         url.protocol !== 'https:' || url.username || url.password || url.origin !== window.origin ||
         !account || !secret || account === secret || account.type === 'password' || secret.type !== 'password' ||
-        !form || form !== target.passwordForm || !form.contains(account) || !form.contains(secret) ||
+        form !== target.passwordForm || (form && (!form.contains(account) || !form.contains(secret))) ||
         !(account.compareDocumentPosition(secret) & Node.DOCUMENT_POSITION_FOLLOWING)) throw new SiteFormError('no-form');
     if (account.value !== user || secret.value !== password) throw new SiteFormError('form-filled');
     if (!exposed(account) || !exposed(secret)) throw new SiteFormError('form-covered');
@@ -69,6 +107,8 @@ export function siteForm(target: Targets, page: string, user = '', password = ''
             !input.form.getClientRects().length) continue;
         throw new SiteFormError('form-multiple');
     }
+
+    if (!form) return checkPanel(target, account, secret);
 
     // Named controls can shadow form.action, form.method and form.elements.
     if (form.getAttribute('method')?.toLowerCase() !== 'post') throw new SiteFormError('form-method');

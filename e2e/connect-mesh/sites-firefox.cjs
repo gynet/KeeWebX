@@ -91,9 +91,9 @@ async function main() {
         `);
 
         let defaultPosition, movedPosition;
-        async function openPicker(origin, first = false) {
+        async function openPicker(origin, first = false, path = '/signin') {
             await switchTo(form);
-            await driver.get(origin + '/signin');
+            await driver.get(origin + path);
             const action = await visible('#kwx-connect');
             if (first) await capture('keewebx-sites-login');
             const before = await driver.getAllWindowHandles();
@@ -108,11 +108,13 @@ async function main() {
                     window.clean &&= event.data === 'keewebx/site/1/ready' && !event.ports.length;
                 });
                 window.writes = 0;
-                document.querySelector('#login').addEventListener('input', event => {
+                document.addEventListener('input', event => {
                     window.writes++;
                     window.clean &&= event.data === null;
+                    if (event.target.id === 'search') window.searchEdited = true;
                 });
-                document.querySelector('#login').addEventListener('submit', event => {
+                document.querySelector('#panel button')?.addEventListener('click', () => { window.submitted = true; });
+                document.addEventListener('submit', event => {
                     event.preventDefault();
                     window.submitted = true;
                 });
@@ -140,10 +142,10 @@ async function main() {
             return popup;
         }
 
-        async function browserIdentity() {
+        async function browserIdentity(expectUnusedReminder = false) {
             // Only a fingerprint of the public client identity leaves the companion.
             const fingerprint = await driver.executeAsyncScript(`
-                const done = arguments[0], scope = 'urn:keewebx:connect:sites:1';
+                const [expectUnusedReminder, done] = arguments, scope = 'urn:keewebx:connect:sites:1';
                 const open = indexedDB.open('keewebx-connect-companion');
                 open.onsuccess = () => {
                     const db = open.result;
@@ -157,12 +159,18 @@ async function main() {
                             /demo@example|other@example|demo-only-123|other-only-456|provider-only-demo-field/.test(JSON.stringify(profile))) {
                             return done(null);
                         }
+                        if (expectUnusedReminder) {
+                            const phone = profile.reminders?.[profile.link.ownerKey];
+                            if (phone?.target?.name !== 'Lab phone' || phone.target.expires <= Date.now() ||
+                                !phone.target.endpoint || phone.sent !== undefined) return done(null);
+                        }
                         const key = new TextEncoder().encode(profile.link.clientKey);
                         done(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', key))));
                     };
                 };
-            `);
-            assert(fingerprint?.length === 32, 'One browser pairing, a non-exportable private key and no saved login');
+            `, expectUnusedReminder);
+            assert(fingerprint?.length === 32, expectUnusedReminder ? 'Expected a valid, unused phone reminder' :
+                'One browser pairing, a non-exportable private key and no saved login');
             return fingerprint;
         }
 
@@ -319,6 +327,16 @@ async function main() {
 
         const identity = await browserIdentity();
         if (reminders) {
+            const observeFirstReminder = () => driver.executeScript(`
+                const observer = new MutationObserver(check);
+                function check() {
+                    if (!document.querySelector('#reminders button')?.getClientRects().length) return;
+                    observer.disconnect();
+                    window.pickerToRemind = Math.round(performance.now());
+                }
+                observer.observe(document.querySelector('#reminders'), { childList: true, attributes: true });
+                check();
+            `);
             const titles = async () => {
                 const picker = await (await find('#choices')).getShadowRoot();
                 const cards = await picker.findElements(By.css('article.account .account-info span bdi'));
@@ -326,27 +344,55 @@ async function main() {
             };
             await status(/^Choose one login/);
             assert.deepEqual(await titles(), ['Demo login']);
+            assert.deepEqual(await browserIdentity(true), identity);
             await driver.close();
             await switchTo(owner);
+            if (!measure) {
+                // The directory is live, but the phone's lookup listener misses the first scan.
+                // Its saved subscription must not force a push or a second user gesture.
+                const queries = await driver.executeScript('siteOwner.pauseLookup(); return siteOwner.queries()');
+                const slowPicker = await openPicker(login);
+                await observeFirstReminder();
+                await status(/^Finding online devices/);
+                await switchTo(owner);
+                await driver.executeScript('setTimeout(() => siteOwner.resumeLookup(), 6100)');
+                await switchTo(slowPicker);
+                await status(/^Rechecking online devices/);
+                await status(/^Choose one login/);
+                const offered = await driver.executeScript('return window.pickerToRemind');
+                assert(offered == null || offered >= 5000, 'Do not prompt for a reminder during the initial scan');
+                assert.deepEqual(await titles(), ['Demo login']);
+                assert.deepEqual(await browserIdentity(true), identity);
+                assert.equal((await driver.findElements(By.css('#reminders button'))).length, 0);
+                await driver.close();
+                await switchTo(form);
+                assert(await empty());
+                await switchTo(owner);
+                assert.equal(await driver.executeScript('return siteOwner.queries()'), queries + 1);
+                assert.equal(await driver.executeScript('return siteOwner.approvals()'), 0);
+                assert.equal(await reads(), 0);
+                console.log('PASS Firefox: bound phone recovered after 6.1s with one query, no push, approval or fill');
+            }
             await driver.executeScript('siteOwner.offline()');
             await status(/^Offline/);
             const popup = await openPicker(login);
             let pickerToRemind;
             if (measure) {
-                pickerToRemind = await driver.executeAsyncScript(`
-                    const done = arguments[0];
-                    const observer = new MutationObserver(check);
-                    function check() {
-                        if (!document.querySelector('#reminders button')?.getClientRects().length) return;
-                        observer.disconnect();
-                        done(Math.round(performance.now()));
-                    }
-                    observer.observe(document.querySelector('#reminders'), { childList: true, attributes: true });
-                    check();
-                `);
-                assert.match(await (await find('#status')).getText(), /^Finding online devices/,
-                    'Offer a bound phone before the first silent scan finishes');
-            } else await status(/^No device online/);
+                await observeFirstReminder();
+                pickerToRemind = await driver.wait(() => driver.executeScript('return window.pickerToRemind'),
+                    18000, 'Missing reminder during the retry');
+                assert(pickerToRemind >= 5000, 'Wait for the silent scan before offering a reminder');
+                assert.match(await (await find('#status')).getText(), /^Rechecking online devices/,
+                    'A manual reminder remains available during the automatic retry');
+            } else {
+                await status(/^Could not reach a device/);
+                assert(await (await visible('#search')).isEnabled(), 'Allow a new search without a push');
+                await click('#search');
+                await status(/^Finding online devices/);
+                assert.equal((await driver.findElements(By.css('#reminders button'))).length, 0);
+                await status(/^Could not reach a device/);
+                assert.deepEqual(await browserIdentity(true), identity, 'A manual retry keeps the original subscription unused');
+            }
             const targets = await driver.findElements(By.css('#reminders button'));
             assert.equal(targets.length, 1, 'Offer only the bound phone');
             assert.match(await targets[0].getText(), /^Remind Lab phone · [0-9a-f]{10}$/);
@@ -441,7 +487,10 @@ async function main() {
             return;
         }
         let approved = 0;
-        for (const [origin, decision] of [[login, 'approve'], [otherLogin, 'approve'], [login, 'deny'], [otherLogin, 'revoke']]) {
+        const cases = [[login, 'approve'], [otherLogin, 'approve'], [login, 'deny']];
+        if (retry) cases.push([login, 'approve', '/panel'], [login, 'deny', '/panel']);
+        cases.push([otherLogin, 'revoke']);
+        for (const [origin, decision, path = '/signin'] of cases) {
             const firstRequest = approved === 0;
             const lookupGap = retry && origin === otherLogin && decision === 'approve';
             let queries;
@@ -450,7 +499,7 @@ async function main() {
                 await switchTo(owner);
                 queries = await driver.executeScript('siteOwner.pauseLookup(); return siteOwner.queries()');
             }
-            const popup = firstRequest ? first : await openPicker(origin);
+            const popup = firstRequest ? first : await openPicker(origin, false, path);
             if (lookupGap) {
                 await status(/^Finding online devices/);
                 await switchTo(owner);
@@ -523,7 +572,14 @@ async function main() {
             if (decision === 'approve') approved++;
             assert.equal(await reads(), approved, 'Read a password once per approval, never on denial or revocation');
             await switchTo(form);
-            assert.equal(await driver.getCurrentUrl(), origin + '/signin');
+            assert.equal(await driver.getCurrentUrl(), origin + path);
+            if (path === '/panel') {
+                assert(await driver.executeScript(`
+                    return !document.forms.length && !document.querySelector('#search').value &&
+                        document.querySelector('#panel input[type=checkbox]').checked &&
+                        !window.searchEdited && !window.submitted;
+                `), 'Leave the separate search field untouched and never click the login button');
+            }
             assert(await driver.executeAsyncScript(`
                 const done = arguments[0];
                 indexedDB.databases().then(dbs => done(window.clean && window.markers === 1 &&
@@ -546,7 +602,7 @@ async function main() {
                 await switchTo(popup);
                 await driver.close();
             }
-            console.log('PASS Firefox + Violentmonkey: ' + new URL(origin).hostname + ' ' + decision);
+            console.log('PASS Firefox + Violentmonkey: ' + new URL(origin).hostname + path + ' ' + decision);
             if (firstRequest) {
                 // The launcher still opens when a site cannot be filled. A paired client must stop before lookup.
                 await switchTo(form);

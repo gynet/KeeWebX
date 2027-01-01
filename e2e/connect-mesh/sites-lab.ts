@@ -34,6 +34,15 @@ const plainSignIn = `<form hidden><input name="account"><input type="password"><
         <div><label for="password">Password</label><input type="password" name="password" id="password"></div>
         <button type="submit">Login</button>
     </form>`;
+// A separate search box precedes a script-driven sign-in panel without a form.
+const signInPanel = `<input id="search" type="text" placeholder="搜索">
+    <div id="panel">
+        <div><label for="username">用户名</label><input type="text" id="username" placeholder="用户名"></div>
+        <div><label for="password">密码</label><input type="password" id="password" placeholder="密码"></div>
+        <div><button>登录</button></div>
+        <div><button type="button" role="checkbox" aria-checked="true"></button>
+            <input type="checkbox" checked aria-hidden="true" tabindex="-1"></div>
+    </div>`;
 const owner = `<output id="status">Waiting for QR</output>
     <section id="pairing" hidden><code id="compare"></code>
         <button id="accept">Codes match</button><button id="reject">Reject</button></section>
@@ -70,6 +79,7 @@ const server = Bun.serve<Map<string, Filter>>({
                     host + ':' + server.port : '')
         } });
         if (host === login) {
+            if (path === '/panel') return response(page('Sign in', signInPanel));
             if (path === '/install') return response(page('Install Connect', '<a id="install" href="/demo.user.js">Install lab</a>'));
             if (path === '/demo.user.js') return response(built.script, 'application/javascript');
         }

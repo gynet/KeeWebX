@@ -17,6 +17,8 @@ type Connection = 'online' | 'offline' | 'unknown' | 'cooldown';
 
 export interface DiscoverySource {
     readonly provider: Provider;
+    /** Negotiation has started. This hint cannot authorize a query or establish identity. */
+    readonly responding?: true;
     /** Signed lookup-ready on this exact channel, never a directory or ICE hint. */
     readonly online?: true;
     /** Observed on this lookup channel. Scheduling hints never populate this field. */
@@ -91,8 +93,10 @@ class Source {
         this.stop.abort();
     }
 
-    view(): DiscoverySource {
+    view(preparing: boolean): DiscoverySource {
         return Object.freeze({ provider: this.provider, status: this.status, matches: this.matches,
+            ...(preparing && this.responding && this.status === 'pending' && !this.authenticated ?
+                { responding: true as const } : {}),
             ...(this.authenticated || this.status === 'ready' ? { online: true as const } : {}),
             ...(this.path && { path: this.path }) });
     }
@@ -148,6 +152,7 @@ export class ConnectDiscovery {
     private readonly timeout: number;
     private readonly lifetime: number;
     readonly #directory: PairedDirectory;
+    #focus?: string;
     #round?: Round;
     private closed = false;
 
@@ -178,7 +183,7 @@ export class ConnectDiscovery {
         const round = this.#round;
         if (!round || !this.active(round) || round.selected) return empty;
         if (round.view) return round.view;
-        const sources = Object.freeze(Array.from(round.sources.values(), s => s.view()));
+        const sources = Object.freeze(Array.from(round.sources.values(), s => s.view(round.preparing)));
         const checking = round.checking;
         const eligible = round.versions.resolve(aggregateMatches(sources), checking);
         const accounts = rankAccounts(eligible, round.paths);
@@ -187,7 +192,10 @@ export class ConnectDiscovery {
     }
 
     private current() {
-        try { return !this.closed && !this.#host.signal.aborted && this.#host.current(); }
+        try {
+            return !this.closed && !this.#host.signal.aborted &&
+                (!this.#focus || this.#directory.keys.includes(this.#focus)) && this.#host.current();
+        }
         catch { return false; }
     }
 
@@ -238,6 +246,16 @@ export class ConnectDiscovery {
         this.scan(true);
     }
 
+    /** Narrow a reminder to an existing candidate, keeping its active handshake.
+     * Only a fresh picker search may broaden the set of providers again. */
+    focusOn(key: string) {
+        const round = this.#round;
+        requireQuery(round && round.preparing && this.active(round), 'stale');
+        requireQuery(!this.#focus && round.sources.has(key) && this.#directory.keys.includes(key), 'forbidden');
+        this.#focus = key;
+        this.reconcile(round);
+    }
+
     directoryChanged() {
         const round = this.#round;
         if (!round || !this.active(round)) return;
@@ -279,6 +297,7 @@ export class ConnectDiscovery {
             throw new QueryError('cancelled');
         }
         requireQuery(!this.#round?.selected, 'busy');
+        requireQuery(!this.#focus, 'stale');
         const width = preparing ? readinessParallelism : parallelism;
         const scan = Math.min(this.lifetime, 30_000, this.timeout * Math.max(2, 1 + Math.ceil(this.#directory.keys.length / width)));
         const previous = this.#round;
@@ -313,7 +332,7 @@ export class ConnectDiscovery {
     }
 
     private reconcile(round: Round) {
-        const keys = this.#directory.keys;
+        const keys = this.#focus ? [this.#focus] : this.#directory.keys;
         for (const [id, source] of round.sources) {
             if (!keys.includes(id)) {
                 round.sources.delete(id);
@@ -385,9 +404,14 @@ export class ConnectDiscovery {
         if (host.silentMs && host.silentMs < timeout) s.silence = setTimeout(timeoutSource, host.silentMs);
         s.job = withLookupClient<Outcome | undefined>({
             ...host, provider: s.provider, current, signal: s.stop.signal, timeoutMs: this.lifetime,
-            responding() {
+            responding: () => {
+                if (s.responding || s.status !== 'pending' || s.authenticated || !current()) return;
                 s.responding = true;
                 clearTimeout(s.silence);
+                if (round.preparing) {
+                    round.view = undefined;
+                    this.notify(this.snapshot);
+                }
             }
         }, async (client, signal, path) => {
             // The SDK invokes this only after the pinned provider signs its lookup capability.

@@ -2,7 +2,7 @@ import { isConnectLoginSite, type MeshFillValues } from '../../shared/connect/sr
 import { accepted, host, lifetime, popupUrl, validDeadline, type FormIssue } from '../../extensions/connect/client/userscript/mesh/site-contract';
 
 const guidance = {
-    'no-form': 'No supported sign-in form found. Close this window and click the key on a page with one empty username and password form.',
+    'no-form': 'KeeWebX could not identify a single sign-in panel. Show the username, password and sign-in button together, then click the key again.',
     'form-filled': 'KeeWebX won’t overwrite existing text. Close this window, clear both fields and click the key again.',
     'form-covered': 'A field is covered or out of view. Close this window, bring both fields into view and click the key again.',
     'form-multiple': 'More than one password field found. Open a page with just one sign-in form.',
