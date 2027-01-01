@@ -89,16 +89,22 @@ for (const width of [320, 390]) {
         await edit.getByRole('button', exact('Create group')).tap();
         await page.setViewportSize({ width, height: 740 });
         await expect(sheet.locator('h3')).toHaveText('Phone subgroup');
+        // Group edits are rejected during autosave. Let each change persist before starting the next.
+        const syncState = page.locator('#sync-state');
+        await expect(syncState).toHaveText('Up to date');
         await sheet.getByRole('button', exact('Group actions')).tap();
         await sheet.getByRole('button', exact('Rename group')).tap();
         edit = page.getByRole('dialog', exact('Rename group'));
         await edit.getByRole('textbox').fill('Renamed from phone');
         await edit.getByRole('button', exact('Save name')).tap();
         await expect(sheet.locator('h3')).toHaveText('Renamed from phone');
+        await expect(syncState).toHaveText('Up to date');
         await sheet.getByRole('button', exact('Group icon…')).tap();
         const icon = page.getByRole('dialog', exact('Group icon'));
         await icon.getByRole('radio', exact('Icon: Star')).tap();
         await icon.getByRole('button', exact('Apply group icon')).tap();
+        await expect(icon).toHaveCount(0);
+        await expect(syncState).toHaveText('Up to date');
         await sheet.getByRole('button', exact('Move group')).tap();
         const move = page.getByRole('dialog', exact('Move group'));
         const destination = move.getByRole('combobox', exact('Destination group'));
@@ -108,7 +114,7 @@ for (const width of [320, 390]) {
         await expect(sheet.locator('.phone-groups__path')).toContainText('Access and recovery / Renamed from phone');
         await page.screenshot({ path: test.info().outputPath(`moved-${width}.png`) });
         await sheet.getByRole('button', exact('Show entries')).tap();
-        await expect(page.locator('#sync-state')).toHaveText('Up to date');
+        await expect(syncState).toHaveText('Up to date');
         await activateVaultUtility(page, 'Settings', { touch: true });
         await page.getByRole('tab', exact('Database')).tap();
         const pending = page.waitForEvent('download'); await page.getByRole('button', exact('Download KDBX')).tap();
