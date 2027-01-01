@@ -569,8 +569,20 @@ const cases = {
         await usable(page);
         await expect(page.getByRole('complementary', { name: 'App update', exact: true })).toHaveCount(0);
         // Complete the earlier request after the user has opened a vault.
-        await page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/')).waiting.postMessage({ fixture: 'activate' }));
-        await expect.poll(async () => (await controllerVersion(page)).version).toBe(2);
+        const update = await page.evaluateHandle(async () => {
+            const { waiting } = await navigator.serviceWorker.getRegistration('/');
+            waiting.postMessage({ fixture: 'activate' });
+            return waiting;
+        });
+        // Both versions use the same script URL. A probe sent to the retiring
+        // worker can lose its reply, so wait for this exact worker to control the page.
+        try {
+            await page.waitForFunction(worker =>
+                navigator.serviceWorker.controller === worker && worker.state === 'activated', update);
+        } finally {
+            await update.dispose();
+        }
+        expect(await controllerVersion(page)).toEqual({ version: 2, scope: local.origin + '/' });
         await stable(page, 1);
         await expect(page.locator('.entry-row').first()).toBeVisible();
         await capture(page, result, dir, 'manual-activation-after-unlock');
