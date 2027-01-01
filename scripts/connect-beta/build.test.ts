@@ -451,7 +451,10 @@ test('the hosted relay can add one exact same-origin endpoint to the discovery p
         expect(() => connectSources(path)).toThrow();
     }
     expect(html).toContain('<details id="connection" hidden>');
-    expect(html).toContain('id="allow-relay"');
+    expect(html.match(/type="radio" name="connection-mode"/g)).toHaveLength(3);
+    expect(html).toContain('id="direct-only" autocomplete="off" checked>Direct only');
+    expect(html).toContain('id="allow-relay" autocomplete="off">Use relay if direct connection fails');
+    expect(html).toContain('id="relay-only" autocomplete="off">Relay only');
 });
 
 test('relay permission is lazy, scoped to this tab and unavailable to a stale channel', async () => {

@@ -171,7 +171,14 @@ test('a paired owner can approve a relayed login while the device list is unavai
         await client.bringToFront();
         const choices = client.locator('#choices');
         await client.locator('#connection summary').click();
+        await expect(client.getByRole('radio', { name: 'Direct only' })).toBeChecked();
+        await client.locator('#relay-only').evaluate((radio: HTMLInputElement) => radio.click());
+        await expect(client.locator('#direct-only')).toBeChecked();
+        await client.getByRole('radio', { name: 'Relay only' }).check();
+        await expect(client.locator('#connection-status')).toHaveText('Relay only');
         await client.locator('#allow-relay').check();
+        await expect(client.getByRole('radio', { name: 'Use relay if direct connection fails' })).toBeChecked();
+        await expect(client.locator('#relay-only')).not.toBeChecked();
         await client.locator('#remember').check();
         await client.locator('#manual summary').click();
         await client.locator('#invitation').fill(await page.evaluate(() => window.connectTurn.invitation));
@@ -247,7 +254,7 @@ test('a paired owner can approve a relayed login while the device list is unavai
         await expect(live).toHaveText(['Online · Relay'], { timeout: 22_000 });
         const allow = client.locator('#allow-relay');
         if (!await allow.isVisible()) await client.locator('#connection summary').click();
-        await allow.uncheck();
+        await client.locator('#direct-only').check();
         await expect(live).toHaveCount(0);
         await idle;
         expect(await client.evaluate(() => window.connectTurn.receipts)).toMatchObject({ query: 2, select: 0 });

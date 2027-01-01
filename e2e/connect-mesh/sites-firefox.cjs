@@ -39,7 +39,8 @@ async function main() {
             assert(await driver.executeScript(`
                 return !document.querySelector('img[src], code:not(:empty)') &&
                     [...document.querySelectorAll('input')].every(input =>
-                        !input.value || (input.type === 'checkbox' && ['allow-relay', 'relay-only'].includes(input.id) && input.value === 'on'));
+                        !input.value || (input.type === 'radio' && input.name === 'connection-mode' &&
+                            ['direct-only', 'allow-relay', 'relay-only'].includes(input.id) && input.value === 'on'));
             `), 'Do not capture pairing or filled fields');
             await mkdir(KX_SITES_SCREENSHOTS, { recursive: true });
             await writeFile(resolve(KX_SITES_SCREENSHOTS, name + '.png'), await driver.takeScreenshot(), 'base64');

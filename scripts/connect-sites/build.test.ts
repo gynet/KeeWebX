@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { defaultDiscoveryRelays } from '../../shared/p2p/src/transport';
 import type { Network } from '../../shared/p2p/src/transport';
 import { onConnectRelayPage, onDemoPage } from '../../extensions/connect/client/userscript/mesh/demo-contract';
-import { ConnectConnection, preference, sitesOnlyPreference, sitesRelaySettings } from '../connect-beta/connection';
+import { ConnectConnection, preference, sitesOnlyPreference, relaySettings } from '../connect-beta/connection';
 import { relayProvider } from '../connect-beta/relay-provider';
 import { buildSites } from './build';
 import { sitesVersion } from './version';
@@ -23,13 +23,13 @@ test('a saved Sites routing choice cannot grant access on its own', () => {
         Object.defineProperty(globalThis, 'localStorage', { configurable: true,
             value: { getItem: (key: string) => values.get(key) ?? null } });
         values.set(sitesOnlyPreference, 'true');
-        expect(sitesRelaySettings()).toEqual({ allow: false, only: false });
+        expect(relaySettings()).toEqual({ allow: false, only: false });
         values.set(preference, 'true');
-        expect(sitesRelaySettings()).toEqual({ allow: true, only: true });
+        expect(relaySettings()).toEqual({ allow: true, only: true });
         values.delete(sitesOnlyPreference);
-        expect(sitesRelaySettings()).toEqual({ allow: true, only: false });
+        expect(relaySettings()).toEqual({ allow: true, only: false });
         Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw Error('Storage blocked'); } });
-        expect(sitesRelaySettings()).toEqual({ allow: false, only: false });
+        expect(relaySettings()).toEqual({ allow: false, only: false });
     } finally {
         if (before) Object.defineProperty(globalThis, 'localStorage', before);
         else Reflect.deleteProperty(globalThis, 'localStorage');
@@ -124,8 +124,10 @@ function checkAdapter(script: string, host: string, matches: string[]) {
 }
 
 function checkPopup(html: string, sources: string[]) {
-    expect(html).toContain('<div id="relay-options" hidden>');
-    expect(html).toContain('type="checkbox" id="relay-only" autocomplete="off"');
+    expect(html.match(/type="radio" name="connection-mode"/g)).toHaveLength(3);
+    expect(html).toContain('id="direct-only" autocomplete="off" checked>Direct only');
+    expect(html).toContain('id="allow-relay" autocomplete="off">Use relay if direct connection fails');
+    expect(html).toContain('id="relay-only" autocomplete="off">Relay only');
     const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)![1];
     expect(html.match(/<script\b/gi)).toHaveLength(1);
     expect(html.match(/<style\b/gi)).toHaveLength(1);

@@ -104,12 +104,13 @@ devices or changes modes.
 
 Desktop Firefox and the approving App each control their own TURN permission.
 Before showing a QR code on the hosted Beta, open **Connection** on the demo
-and check **Allow KeeWebX Relay (TURN)**. In the App, allow the relay under
+and choose **Use relay if direct connection fails** or **Relay only**. In the App, allow the relay under
 **Mesh → Settings** on the network owner and each responding device. Start a
 fresh pairing if you changed the setting during a scan. Keep both pages visible.
 
 Discovery still needs to reach a signaling service. After the peers find each
-other, Mesh tries direct WebRTC first. If the direct negotiation stalls, the
+other, **Direct only** (the default) uses direct WebRTC. **Relay only** skips direct
+connections and stops if TURN is unavailable. With fallback enabled, if direct negotiation stalls, the
 devices can switch to TURN after about four seconds. Initial discovery and
 gathering the answer can take longer. A relay can see network addresses and
 traffic timing. Signed identity checks, vault grants and approval still apply.

@@ -44,7 +44,6 @@ code { margin: .7rem 0; font-size: 1.4rem; letter-spacing: .09em; }
 #settings p, #manage bdi { font-size: .93rem; margin: .25rem 0 0; }
 #route { color: #174798; }
 #connection { font-size: 1rem; }
-#allow-relay { accent-color: #145acb; flex: none; }
 #connection small { font-size: .9rem; }
 #manage:not([hidden]) + p { display: none; }
 #forget-start { background: transparent; color: #ac2336; padding-inline: .4rem; margin: .6rem 0 0 -.4rem; }

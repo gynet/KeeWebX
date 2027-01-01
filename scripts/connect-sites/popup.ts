@@ -22,8 +22,7 @@ const qr = element('qr') as HTMLImageElement;
 const search = button('search');
 const pair = button('pair');
 const cancel = button('cancel');
-const relay = element('allow-relay') as HTMLInputElement;
-const relayOnly = element('relay-only') as HTMLInputElement;
+const connection = element('connection-mode') as HTMLFieldSetElement;
 const trusted = (e: Event) => e.isTrusted && document.hasFocus() && !document.hidden;
 
 type Site = Awaited<ReturnType<typeof currentSite>>;
@@ -55,7 +54,7 @@ function confirm(code: string, signal: AbortSignal, owner?: ConnectOwnerReview) 
 
 async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
     settings.setBusy(true);
-    relayOnly.disabled = relay.disabled = true;
+    connection.disabled = true;
     pair.hidden = true;
     cancel.hidden = false;
     status('Waiting for your device…');
@@ -79,7 +78,7 @@ async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
         qr.removeAttribute('src');
         pair.hidden = false;
         status('Pairing ended. Check Autofill via Mesh and the connection on both devices.');
-    } finally { if (!signal.aborted) { relayOnly.disabled = relay.disabled = false; settings.setBusy(false); } }
+    } finally { if (!signal.aborted) { connection.disabled = false; settings.setBusy(false); } }
 }
 
 class LoginSearch {
@@ -271,7 +270,7 @@ class LoginSearch {
 
     async run() {
         settings.setBusy(true);
-        relayOnly.disabled = relay.disabled = true;
+        connection.disabled = true;
         cancel.hidden = false;
         search.hidden = true;
         status('Checking this sign-in form…');
@@ -423,7 +422,7 @@ class LoginSearch {
         this.controller.abort();
         picker.clear();
         if (stop.signal.aborted) return;
-        relayOnly.disabled = relay.disabled = false;
+        connection.disabled = false;
         settings.setBusy(false);
         status(message);
         cancel.hidden = !closeOnly;
@@ -485,7 +484,7 @@ let forgetting = false;
 let activeSearch: LoginSearch | undefined;
 const settings = setupSettings(stop.signal, () => activeSearch?.leaveForSettings());
 stop.signal.addEventListener('abort', () => {
-    relayOnly.disabled = relay.disabled = true;
+    connection.disabled = true;
     element('manage').hidden = element('disclosure').hidden = true;
     pair.hidden = search.hidden = qr.hidden = true;
     qr.removeAttribute('src');

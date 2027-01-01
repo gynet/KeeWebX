@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { defaultNetwork } from '../../extensions/keewebx-mesh/services';
 import { validateNetwork, type Network } from '../../shared/p2p/src/transport';
 import { connectSources } from '../connect-beta/build';
+import { connectionControls } from '../connect-beta/pages';
 import { sitesVersion } from './version';
 import { relayProvider } from '../connect-beta/relay-provider';
 
@@ -61,6 +62,7 @@ export async function buildSites(lab?: Lab) {
         'connect-src ' + (lab ? network.relays.join(' ') : connectSources(relayProvider?.path))].join('; ');
     const html = template.replace('<!--policy-->', () => '<meta http-equiv="Content-Security-Policy" content="' + csp + '">')
         .replace('<!--styles-->', () => '<style>' + css + '</style>')
+        .replace('<!--connection-->', () => connectionControls)
         .replace('<!--client-->', () => '<script>' + page + '</script>');
     return { html, script };
 }

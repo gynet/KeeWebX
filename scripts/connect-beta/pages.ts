@@ -1,5 +1,13 @@
 import { betaDemo, betaOrigin } from '../../extensions/connect/client/userscript/mesh/build';
 
+export const connectionControls = `<fieldset id="connection-mode" aria-label="Connection mode" aria-describedby="relay-help">
+    <label class="option"><input type="radio" name="connection-mode" id="direct-only" autocomplete="off" checked>Direct only</label>
+    <label class="option"><input type="radio" name="connection-mode" id="allow-relay" autocomplete="off">Use relay if direct connection fails</label>
+    <label class="option"><input type="radio" name="connection-mode" id="relay-only" autocomplete="off">Relay only</label>
+    <small id="relay-help">Both devices must allow KeeWebX Relay (TURN). It forwards encrypted traffic and sees your IP address. Relay only never tries a direct connection.</small>
+    <small id="relay-save-error" role="status" hidden>Setting not saved. This choice applies here only.</small>
+</fieldset>`;
+
 export function page(policy: string, script: string, styles: string, icon: string) {
     return `<!doctype html>
 <html lang="en">
@@ -26,8 +34,7 @@ export function page(policy: string, script: string, styles: string, icon: strin
         </div>
         <details id="connection" hidden>
             <summary>Connection · <span id="connection-status" aria-live="polite">Direct only</span></summary>
-            <label class="option"><input type="checkbox" autocomplete="off" id="allow-relay"> Allow KeeWebX Relay (TURN)</label>
-            <small id="relay-help">Try direct first. If it fails, a relay can forward encrypted traffic and see your IP address. Enable it on both devices before pairing. This browser remembers your choice.</small>
+            ${connectionControls}
         </details>
         <div id="setup" hidden>
             <div id="missing">

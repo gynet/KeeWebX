@@ -11,7 +11,7 @@ import { canRemember, forgetPairing, loadPairing, savePairing } from './pairing-
 import { FillControl, pairedStatus } from './fill';
 import { PairedDirectory } from '../../shared/connect/src/mesh/discovery';
 import { ProviderSelection } from './provider-selection';
-import { ConnectConnection, preference, relayAllowed } from './connection';
+import { bindConnectionModes, ConnectConnection, relaySettings } from './connection';
 import { relayProvider } from './relay-provider';
 
 declare const __CONNECT_STUN__: string[];
@@ -138,33 +138,21 @@ class Demo {
 
     constructor() {
         const network = { relays: defaultDiscoveryRelays(), stun: __CONNECT_STUN__ };
+        const initial = relaySettings();
         if (relayProvider) {
             const settings = element('connection') as HTMLDetailsElement;
-            const toggle = element('allow-relay') as HTMLInputElement;
             const connection = this.connection = new ConnectConnection(network, relayProvider, this.signal,
                 text => { element('connection-status').textContent = text; });
-            connection.configure(relayAllowed());
-            toggle.checked = connection.enabled;
-            toggle.addEventListener('change', event => {
-                if (!event.isTrusted || !onDemoPage() || document.hidden || !document.hasFocus()) {
-                    toggle.checked = connection.enabled;
-                    return;
-                }
-                connection.configure(toggle.checked);
-                this.routeChanged?.();
-                try { localStorage.setItem(preference, String(connection.enabled)); }
-                catch { element('relay-help').textContent = 'Change applies only to this tab. Allow the relay on both devices.'; }
-            }, { signal: this.signal });
-            window.addEventListener('storage', event => {
-                if ((event.key === preference || event.key === null) && connection.enabled && !relayAllowed()) {
-                    connection.configure(false);
-                    toggle.checked = false;
-                    this.routeChanged?.();
-                }
-            }, { signal: this.signal });
+            connection.configure(initial.allow, initial.only);
+            bindConnectionModes(connection, this.signal, () => this.routeChanged?.(),
+                () => this.end('Connection settings changed in another window. Reload to reconnect.'));
             settings.hidden = false;
         }
         this.client = { network, transport: temporaryBrowserTransport(this.connection?.observed) };
+        if (initial.only && !this.connection?.only) {
+            this.end('Relay only is unavailable on this page.');
+            return;
+        }
         // Keep clearing fields on navigation even after a successful fill ends the session.
         for (const name of ['pagehide', 'popstate', 'hashchange']) {
             window.addEventListener(name, () => this.clear(), { once: true });
@@ -322,6 +310,8 @@ class Demo {
         element('pair').hidden = true;
         const signal = this.signal;
         this.declined = false;
+        const modes = element('connection-mode') as HTMLFieldSetElement;
+        modes.disabled = true;
         let paired = false;
         try {
             const save = remember.checked && !remember.disabled;
@@ -369,6 +359,8 @@ class Demo {
             }
             element('pair').hidden = false;
             output.scrollIntoView({ block: 'nearest' });
+        } finally {
+            modes.disabled = signal.aborted;
         }
     }
 

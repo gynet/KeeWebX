@@ -152,9 +152,10 @@ Standalone assets can be inspected with `bun scripts/connect-sites/build.ts <emp
 Keep the exact HTML hashes, no-store policy, frame denial and popup opener relationship.
 Static builds support direct connections. A hosted build can inject the existing relay provider
 using the dedicated `onConnectRelayPage` guard. Relay requires consent on both devices.
-Direct only is the default. With **Allow KeeWebX Relay (TURN)** enabled, the picker tries
-direct first. For networks where direct connections regularly fail, select **Relay only**.
+**Direct only** is the default. Choose **Use relay if direct connection fails** for fallback.
+For networks where direct connections regularly fail, select **Relay only**.
 The picker can prepare a relay pass when you send a reminder in this mode. The initial
 discovery exchange still runs, but no direct connection is used. Relay failure ends the
-attempt. Each browser keeps its own choice, independent of the Mesh app settings.
+attempt. The picker and demo share this preference in the same browser storage,
+independent of the Mesh app settings.
 Keep the demo message bridge restricted to `onDemoPage`. Install updates manually.
