@@ -75,7 +75,9 @@ script can send one empty POST to an approved Apple, Mozilla or Google endpoint.
 and rejects redirects. The login page receives no notification port. A signed receipt suppresses
 fallback. Without a receipt, a selected device with a confirmed subscription may be reminded once
 after 2.5 seconds. Bindings expire after at most seven days without renewal. Send attempts are
-limited to one per receiver every 30 seconds, even across tabs.
+limited to one per receiver every 30 seconds, even across tabs. Each picker can send one
+reminder, including a failed delivery attempt. You can search again in the same picker.
+To send another reminder, reopen the picker from the sign-in page.
 
 ## Trust boundaries
 

@@ -284,6 +284,20 @@ async function main() {
         assert(!await (await find('#forget')).isDisplayed());
         await driver.actions().sendKeys(Key.ESCAPE).perform();
         if (retry) {
+            // Both form checks can finish between WebDriver polls. Observe the
+            // Settings button when each check leaves the local picker.
+            await driver.executeScript(`
+                const port = window.MessagePort.prototype;
+                const send = port.postMessage;
+                const checks = window.settingsDisabledAtCheck = [];
+                port.postMessage = function (message) {
+                    if (message === 'check') {
+                        checks.push(document.querySelector('#settings-open').disabled);
+                        if (checks.length === 2) port.postMessage = send;
+                    }
+                    return send.apply(this, arguments);
+                };
+            `);
             const armed = once(lines, 'line', { signal: AbortSignal.timeout(5000) });
             lab.stdin.write('interrupt\n');
             assert.equal((await armed)[0], 'armed');
@@ -294,6 +308,9 @@ async function main() {
             const [result] = await once(lines, 'line', { signal: AbortSignal.timeout(15000) });
             assert.match(result, /^dropped [1-9][0-9]*$/);
             await status(/^Choose one login/);
+            assert.deepEqual(await driver.executeScript('return window.settingsDisabledAtCheck'), [true, true],
+                'Settings must stay disabled during both the initial form check and the retry');
+            assert(await (await find('#settings-open')).isEnabled(), 'Restore Settings after the retry');
             console.log('PASS Firefox: one search recovered after 6.1 seconds of silent discovery');
         }
         console.log('PASS Firefox: trusted pairing, separate settings and cancelled forget');
@@ -342,9 +359,20 @@ async function main() {
             await status(/^Request declined/);
             await switchTo(owner);
             assert.equal(await reads(), 0);
+            // A new search shares the picker's one-use notification port.
+            await driver.executeScript('siteOwner.offline()');
+            await status(/^Offline/);
+            await switchTo(popup);
+            await click('#search');
+            await status(/^No device (online|ready)/);
+            assert.equal((await driver.findElements(By.css('#reminders button'))).length, 0, 'Do not offer a spent reminder');
+            assert.match(await (await find('#status')).getText(), /reopen.*reminder/i);
+            await switchTo(owner);
+            assert.equal(await reads(), 0);
+            assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
             await switchTo(form);
             assert(await empty());
-            console.log('PASS Firefox + Violentmonkey: offline, one blocked reminder, fresh query, denial, no fill');
+            console.log('PASS Firefox + Violentmonkey: offline, one blocked reminder, denial and another search without a second reminder or fill');
             return;
         }
         let approved = 0;

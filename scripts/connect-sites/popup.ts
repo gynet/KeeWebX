@@ -159,14 +159,18 @@ class LoginSearch {
                 // before checking the same form and pairing for a fresh scan.
                 this.discovery.close();
                 try {
+                    settings.setBusy(true);
                     if (!await this.verifyRequest()) return;
+                    settings.setBusy(false);
                     status('Rechecking online devices…');
                     this.discovery = this.createDiscovery();
                     this.prepare();
                 } catch { this.finish('Could not restart device discovery. Check the connection and try again.'); }
                 return;
             }
-            return this.finish('No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
+            return this.finish(this.site.reminderAttempted
+                ? 'No device ready. Open KeeWebX and unlock the vault. Reopen the picker to send another reminder.'
+                : 'No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
         }
         this.discovery.close();
         const container = element('reminders');

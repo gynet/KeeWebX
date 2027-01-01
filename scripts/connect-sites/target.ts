@@ -23,6 +23,7 @@ export class Site {
     private readonly deadline: number;
     private pending?: (answer?: unknown) => void;
     private sent = false;
+    private wakeUsed = false;
     private readonly opener = window.opener;
 
     constructor(readonly origin: string, private until: number, private port: MessagePort, readonly stop: AbortController, private readonly wake?: MessagePort) {
@@ -52,11 +53,15 @@ export class Site {
         this.stop.abort();
     }
 
+    get reminderAttempted() { return this.wakeUsed; }
+
     get transport() {
         const port = this.wake;
-        if (!port) return;
+        if (!port || this.wakeUsed) return;
         return (url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+            if (this.wakeUsed) return reject(Error('Unavailable'));
             if (!this.current() || document.hidden || !init.signal || init.signal.aborted) return reject(Error('Expired'));
+            const authorization = new Headers(init.headers).get('authorization');
             const cancel = () => {
                 port.postMessage(null);
                 reject(Error('Cancelled'));
@@ -67,7 +72,9 @@ export class Site {
                 if (!this.current() || document.hidden || ![201, 202, 404, 410].includes(event.data)) reject(Error('Unavailable'));
                 else resolve(new Response(null, { status: event.data }));
             };
-            port.postMessage({ url, authorization: new Headers(init.headers).get('authorization') });
+            // The adapter closes the port after one attempt, even if delivery fails.
+            this.wakeUsed = true;
+            port.postMessage({ url, authorization });
         });
     }
 
