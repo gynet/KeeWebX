@@ -203,6 +203,10 @@ export const iconAssets = {
     'magic-wand': phosphor(glyphMagicWand),
     'magnifying-glass': outline('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6'),
     'map-pin': phosphor(glyphMapPin),
+    // End the five links at the node outlines to keep their centers transparent.
+    mesh: outline('M7 4a2 2 0 1 0 4 0a2 2 0 1 0-4 0ZM18 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0Z' +
+        'M13 20a2 2 0 1 0 4 0a2 2 0 1 0-4 0ZM2 14a2 2 0 1 0 4 0a2 2 0 1 0-4 0Z' +
+        'M10.88 4.68 18.12 7.32M19.23 9.85 15.77 18.15M13.24 19.04 5.76 14.96M4.89 12.21 8.11 5.79M5.87 13.3 18.13 8.7'),
     minus: phosphor(glyphMinus),
     'minus-circle': phosphor(glyphMinusCircle),
     moon: phosphor(glyphMoon),

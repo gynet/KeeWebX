@@ -8,6 +8,7 @@ const provider = host.vaultSync!;
 test('the app binds the bundled provider through one stable set of hooks and UI slots', () => {
     expect(provider.extension.id).toBe('core.mesh');
     expect(provider.extension.name).toBe('Mesh');
+    expect(provider.icon).toBe('mesh');
     expect(provider.listingTitle).toBe('Mesh (Beta)');
     expect(provider.apiVersion).toBe(1);
     expect(Object.isFrozen(provider)).toBe(true);

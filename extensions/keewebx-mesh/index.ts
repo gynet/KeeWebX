@@ -19,7 +19,7 @@ declare function require(module: './settings'): typeof import('./settings');
 export const createContribution = (bindSelection: BindSyncSelection) => ({
     apiVersion: 1,
     extension: meshExtension,
-    icon: 'sync-alt',
+    icon: 'mesh',
     listingTitle: 'Mesh (Beta)',
     presentation: 'page',
     describe: () => t('Your vaults stay on your devices. Create or join a private Mesh to sync encrypted vaults without third-party storage.'),

@@ -464,7 +464,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                         {providers.map(provider => <StartAction key={provider.name} icon="cloud" label={providerTitle(provider.name)}
                             disabled={busy} onClick={() => selectPane({ kind: 'provider', provider: provider.name })} />)}
                         {!additional && onMesh && !extensionRequest &&
-                            <StartAction icon="mobile" label={t('Set up Mesh')} disabled={busy}
+                            <StartAction icon="mesh" label={t('Set up Mesh')} disabled={busy}
                                 onClick={event => launch(onMesh)?.(event.currentTarget)} />}
                         {(model.settings.canImportXml || model.settings.canImportCsv) &&
                             <StartAction id="import-vault" icon="file" label={t('Import XML or CSV')}

@@ -50,7 +50,7 @@ export function StartTools({ model, beforeOpen, disabled, onSettings, onExtensio
     return <div ref={root} class="start__utilities kx-card">
         {onMesh && <button type="button" id="open-mesh" disabled={disabled} onClick={event => onMesh(event.currentTarget)}
             aria-label={t('Mesh')} title={t('Mesh')}>
-            <Icon name="sync-alt" size={20} /><span>{t('Mesh')}</span>
+            <Icon name="mesh" size={20} /><span>{t('Mesh')}</span>
         </button>}
         {model.settings.canOpenGenerator &&
             <button type="button" disabled={disabled} onClick={generate} aria-label={t('Password generator')} title={t('Password generator')}>

@@ -36,6 +36,10 @@ for (const width of [320, 1280]) {
         const tile = await surface(icon);
         await fits(page);
 
+        const meshPath = await page.locator('#open-mesh svg path').getAttribute('d');
+        expect(meshPath).toBeTruthy();
+        await expect(page.getByRole('button', { name: 'Set up Mesh', exact: true }).locator('.kx-icon-tile svg path'))
+            .toHaveAttribute('d', meshPath!);
         await page.getByRole('button', { name: 'Extensions', exact: true }).click();
         const installed = page.getByRole('region', { name: 'Built-in extensions' });
         const row = installed.getByRole('button').first();
@@ -46,6 +50,7 @@ for (const width of [320, 1280]) {
         expect((await surface(card)).slice(0, 3)).toEqual(dark.slice(0, 3));
         await fits(page);
         const listing = installed.getByRole('button', { name: 'Mesh', exact: true });
+        await expect(listing.locator('.kx-icon-tile svg path')).toHaveAttribute('d', meshPath!);
         await listing.click();
         const switchControl = page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
         await expect(switchControl).toBeVisible();

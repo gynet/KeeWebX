@@ -188,6 +188,7 @@ export const UI_ICON_MAP = {
     paperclip: 'paperclip',
     sort: 'arrows-down-up',
     chevron: 'caret-down',
+    mesh: 'mesh',
     sun: 'sun',
     moon: 'moon'
 } as const;

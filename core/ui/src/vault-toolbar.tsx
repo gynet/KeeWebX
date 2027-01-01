@@ -50,7 +50,7 @@ export function VaultToolbar({ toolbar, mobile, narrow, navigationOpen, toggleNa
                     aria-label={t('Password generator')} title={t('Password generator')}
                     onClick={() => { closeNavigation(); onGenerator(); }}><Icon name="key" size={17} /></button>}
                 {onMesh ? <button type="button" class="round" id="open-mesh" aria-label={t('Mesh')} title={t('Mesh')}
-                    onClick={event => { closeNavigation(); onMesh(event.currentTarget); }}><Icon name="sync-alt" size={17} /></button>
+                    onClick={event => { closeNavigation(); onMesh(event.currentTarget); }}><Icon name="mesh" size={17} /></button>
                     : onSettings && <button type="button" class="round" id="open-settings" aria-label={t('Settings')} title={t('Settings')}
                         onClick={event => { closeNavigation(); onSettings(event.currentTarget); }}><Icon name="gear" size={17} /></button>}
                 <button type="button" class="round" id="lock" aria-label={t('Lock')}
