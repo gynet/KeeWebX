@@ -20,7 +20,8 @@ const nodeLabel = 'Back up Work only';
 const allowCopies = mock(async (_file: FileModel, _devices: Device[], _enabled: boolean, _revoke?: Device[]) => {});
 const shareHistory = mock(async (_file: FileModel, _enabled: boolean) => {});
 mock.module('../runtime', () => ({ runtime: () => ({ allowCopies, shareHistory }) }));
-mock.module('../host', () => ({ canAccessDevices: () => true, clean: () => true, eligible: () => true, ownsVault: () => true }));
+mock.module('../host', () => ({ canAccessDevices: () => true, clean: () => true, eligible: () => true,
+    ownsVault: (_model: AppModel, file: FileModel) => file.id !== 'received' }));
 mock.module('../discovery', () => ({ matchOpenVaults: mock() }));
 mock.module('../enrollment', () => ({ prepareImport: mock() }));
 mock.module('app/vault-sync-host', () => ({ vaultRoot: (file: FileModel) => file.id }));
@@ -32,7 +33,7 @@ mock.module('../member-presence', () => ({ deviceName: (device: Device) => devic
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text)
 }));
-const { ReviewSharing, sharingReviews, VaultSharing } = await import('../shared-vaults');
+const { DeviceVaults, ReviewSharing, sharingReviews, VaultSharing } = await import('../shared-vaults');
 
 let root: Element;
 beforeEach(() => {
@@ -97,6 +98,29 @@ const home = { id: 'home', name: 'Home.kdbx' } as FileModel;
 function grants(...devices: Device[]): VaultAccess {
     return { names: [], shared: new Set(devices.map(d => d.key)), linked: new Set(), backups: new Map(), targets: new Map() };
 }
+
+test('device details show only current local grants and leave sharing changes to the vault manager', async () => {
+    const received = { id: 'received', name: 'Confidential' } as FileModel;
+    const manage = mock(() => {});
+    const access = new Map([[file, grants(phone)], [travel, grants(node)], [received, grants(phone)]]);
+    access.get(file)!.linked.add(phone.key);
+    access.get(travel)!.backups.set(node.key, node.name);
+    const show = (device: Device, files = [file, travel, home, received]) =>
+        act(() => render(h(DeviceVaults, { model, files, device, access, manage }), root));
+    await show(phone);
+    expect(root.textContent).toContain('Work · Sync');
+    expect(root.textContent).not.toMatch(/Travel|Confidential/);
+    expect(root.textContent).toContain('Some permissions are unavailable.');
+    await act(() => root.getElementsByTagName('button')[0].click());
+    expect(manage).toHaveBeenCalledTimes(1);
+    expect(allowCopies).not.toHaveBeenCalled();
+    await show(node);
+    expect(root.textContent).toContain('Travel · Backup');
+    expect(root.textContent).not.toContain('Work');
+    await show(phone, [received]);
+    expect(root.textContent).not.toContain('Confidential');
+    expect(root.getElementsByTagName('button')).toHaveLength(0);
+});
 
 test('sharing review requires a browser member grant and skips private, backup-only and already shared vaults', () => {
     const linked = { key: 'linked', name: 'Laptop', secret: 'local' };

@@ -5,6 +5,8 @@ import { Icon } from 'ui-kit/mark';
 import type { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName } from './member-presence';
+import { clientName } from './device-name';
+import { isStandalone } from 'comp/browser/standalone';
 
 declare const __KW_CONNECT_MESH_BETA__: boolean;
 
@@ -33,6 +35,12 @@ export function NetworkOwner({ owner, device, enabled }: { owner: boolean; devic
                 ? t('Before replacing this device or clearing site data, choose an online member in Mesh → Settings → Network management. Headless devices can’t own a Mesh.')
                 : t('To make this device the owner, keep both devices online. On the current owner’s device, open Mesh → Settings → Network management and choose “Transfer ownership” next to this device.')}</p>
         </details>
+        <div class="mesh-local-client">
+            {!owner && <span>{t('This device')} · </span>}
+            <bdi>{clientName()}</bdi>
+            <span> · {isStandalone() ? t('KeeWebX PWA') : t('KeeWebX Web')}</span>
+            <span class="mesh-client-role" data-owner={owner}>{owner ? t('Owner') : t('Member')}</span>
+        </div>
         {!enabled && <small>{t('Enable device sync to invite another device.')}</small>}
     </div>;
 }

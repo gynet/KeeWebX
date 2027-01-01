@@ -10,14 +10,56 @@ mock.module('app/i18n', () => ({ t: (text: string, ...args: string[]) =>
     args.reduce((label, value) => label.replace('{}', value), text) }));
 mock.module('app/vault-location', () => ({ vaultDisplayName: (_: AppModel, file: FileModel) => file.name }));
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
+const hints = new Map<string, { name: string; clientType: 'userscript' | 'extension'; version: string;
+    online: boolean; capabilities: string[] }>();
+mock.module('../app/mesh/notification-settings', () => ({
+    useClientHint: (link: AutofillLink) => hints.get(link.admission),
+    NotificationSettings: ({ link }: { link: AutofillLink }) => 'Notifications for ' + link.admission
+}));
 const { Permissions, VaultSummary } = await import('../app/mesh/vault-permissions');
+const { BrowserRow } = await import('../app/mesh/browser-row');
 
 const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
 let root: Element;
 afterEach(async () => {
     await act(() => render(null, root));
+    hints.clear();
     if (original) Object.defineProperty(globalThis, 'document', original);
     else Reflect.deleteProperty(globalThis, 'document');
+});
+
+test('a Connect row distinguishes verified client hints, pairing and live status without granting sync rights', async () => {
+    const { props, client } = fixture();
+    const link = { ...client, origin: 'https://example.org' };
+    const toggle = mock(() => {});
+    const show = async (open = false) => {
+        await act(() => render(h(BrowserRow, { ...props, link, toggle, open }), root));
+        await act(() => Bun.sleep(0));
+    };
+    await show();
+    expect(root.textContent).toContain('Connect browser · 0123456789');
+    expect(root.textContent).toContain('Paired');
+    expect(root.textContent).not.toMatch(/Online|Userscript|Extension|Notifications for/);
+    const control = root.getElementsByTagName('button')[0];
+    expect(control.getAttribute('aria-label')).toBe('Manage autofill access');
+    await show(true);
+    expect(control.getAttribute('aria-expanded')).toBe('true');
+    expect(root.textContent).toContain('live status are unavailable');
+    hints.set(link.admission, { name: 'Firefox', clientType: 'userscript', version: '1.2.3',
+        online: false, capabilities: ['push.send.v1'] });
+    await show(true);
+    expect(root.textContent).toContain('Firefox · Connect Userscript');
+    expect(root.textContent).toContain('Not connected');
+    expect(root.textContent).toContain('Push support · Send');
+    expect(root.textContent).toContain('v1.2.3');
+    expect(root.textContent).toContain('Notifications for one');
+    hints.set(link.admission, { name: 'Chrome', clientType: 'extension', version: '2.0',
+        online: true, capabilities: [] });
+    await show(true);
+    expect(root.textContent).toContain('Chrome · Connect Extension');
+    expect(root.textContent).toContain('Online');
+    expect(root.textContent).toContain('Push support · None reported');
+    expect(root.textContent).not.toMatch(/Remove device|Remove$|Transfer ownership|private-prefix/);
 });
 
 function fixture() {
@@ -55,7 +97,7 @@ function fixture() {
     const permission = mock<AutofillHost['permission']>(async () => 'fill');
     const allows = mock(async () => true);
     const grant = mock(async () => {});
-    const host = { clients: [client], signal: stop.signal, permission, allows, grant } as unknown as AutofillHost;
+    const host = { identity: { publicKey: 'local-client' }, clients: [client], signal: stop.signal, permission, allows, grant } as unknown as AutofillHost;
     const props = { client, host, model, vaults: [{ file, owned: true }] };
     const click = (trusted: boolean) => act(async () => {
         const renew = Array.from(root.getElementsByTagName('button')).find(button =>

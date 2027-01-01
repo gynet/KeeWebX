@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from 'bun:test';
-import { browserForm, browserKind, saveSelfName, selfName, storedName } from '../device-name';
+import { browserForm, browserKind, clientName, saveSelfName, selfName, storedName } from '../device-name';
 
 const key = 'deviceSync.localName.v1';
 const original = ['navigator', 'localStorage'].map(name =>
@@ -55,6 +55,23 @@ test('automatic names are generic and localized placeholders never become stored
     install('navigator', { userAgent: 'Android', platform: 'Linux', maxTouchPoints: 0 });
     expect(selfName()).toBe('Mobile browser');
     expect(values.size).toBe(0);
+});
+
+test('client labels keep the chosen name and disclose no UA details or versions', () => {
+    const { values } = profile();
+    for (const [userAgent, label] of [
+        ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari', 'iPhone'],
+        ['Mozilla/5.0 (iPad) Safari', 'iPad'],
+        ['Mozilla/5.0 (X11; Linux x86_64) Firefox/144.0', 'Firefox'],
+        ['Some unrelated browser/1.0', 'Desktop browser']
+    ]) {
+        install('navigator', { userAgent });
+        expect(clientName()).toBe(label);
+        expect(values.size).toBe(0);
+    }
+    saveSelfName('Studio');
+    install('navigator', { userAgent: 'Firefox/144.0' });
+    expect(clientName()).toBe('Studio');
 });
 
 test('an existing local name survives reloads and can be changed and cleared without redundant writes', () => {

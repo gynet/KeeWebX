@@ -59,12 +59,12 @@
 }
 .device-sync .cardlist__row small { display: block; }
 .device-sync .mesh-browsers { display: grid; min-width: 0; padding: var(--mesh-inset); gap: var(--kx-space-3); }
-.device-sync__peer + .mesh-browsers, .mesh-browsers .device-sync__actions + .device-sync__actions {
+.device-sync__peer + .mesh-browsers, .mesh-browsers > .device-sync__actions + .device-sync__actions {
     padding-block-start: var(--kx-space-2);
     border-top: 1px solid var(--kx-line);
 }
-.mesh-browsers .device-sync__member { grid-template-columns: auto minmax(0, 1fr); flex: 1 0 100%; margin: 0; }
-.mesh-browsers .device-sync__member-name strong { white-space: normal; overflow-wrap: anywhere; }
+.mesh-browsers .device-sync__member { flex: 1 0 100%; min-width: 0; }
+.mesh-browsers > .device-sync__actions { min-width: 0; row-gap: var(--kx-space-2); }
 .mesh-browsers .connect-vault-summary {
     flex: 1 0 100%;
     display: grid;
@@ -88,7 +88,14 @@
 .autofill-permissions legend { font-weight: var(--kx-weight-title); color: var(--kx-acc); }
 .autofill-permissions .pill { margin-block: var(--kx-space-2); }
 .autofill-permissions p { padding-block: var(--kx-space-2); }
-.autofill-permissions .cardlist__row { min-height: var(--kx-hit); cursor: pointer; }
+.autofill-permissions .cardlist__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kx-space-2);
+    min-height: var(--kx-hit);
+    cursor: pointer;
+}
 .autofill-permissions .cardlist__row span { overflow-wrap: anywhere; min-width: 0; }
 .autofill-permissions input { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--kx-acc); }
 .device-sync__copy {
@@ -190,7 +197,6 @@
     grid-template-columns: auto minmax(0, 1fr) auto var(--kx-hit);
     align-items: center;
     gap: 2px var(--kx-space-2);
-    margin-inline-end: calc(-1 * var(--kx-space-3));
 }
 .device-sync__member > .kx-icon-tile {
     grid-row: 1 / 3;
@@ -198,13 +204,53 @@
     margin-block-start: var(--kx-space-1);
 }
 .device-sync__member-name { display: contents; }
-.device-sync__member-name strong {
+.mesh-client-heading {
     grid-area: 1 / 2;
     min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    line-height: var(--kx-leading);
 }
+.mesh-client-heading > span:not(.mesh-client-role), .mesh-client-id, .mesh-local-client {
+    color: var(--kx-muted);
+    font-size: var(--kx-font-sm);
+}
+.mesh-client-heading > .mesh-client-id { margin-inline-start: var(--kx-space-1); }
+.mesh-client-role {
+    display: inline-block;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin-inline-start: var(--kx-space-2);
+    padding-inline: var(--kx-space-2);
+    border-radius: var(--kx-radius-sm);
+    background: var(--kx-side);
+    color: var(--kx-text);
+    font-weight: var(--kx-weight-label);
+    font-size: var(--kx-font-xs);
+}
+.mesh-client-role[data-owner=true] { color: var(--kx-acc); background: var(--kx-soft); }
+.mesh-client-details:not([hidden]) {
+    flex-basis: 100%;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--kx-space-2);
+    padding-top: var(--kx-space-2);
+    margin-top: var(--kx-space-2);
+    border-top: 1px solid var(--kx-divider);
+}
+.mesh-client-vaults {
+    display: grid;
+    gap: var(--kx-space-1);
+    font-size: var(--kx-font-sm);
+}
+.mesh-client-vaults ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    color: var(--kx-muted);
+}
+.mesh-client-vaults bdi { color: var(--kx-text); }
+.mesh-client-vaults button.link { min-height: var(--kx-hit); }
 .device-sync__member :is(.mesh-reported-name, .mesh-member-meta, .mesh-last-seen) { grid-column: 2 / -1; }
 .mesh-member-meta, .mesh-last-seen, .mesh-reported-name { color: var(--kx-muted); font-size: var(--kx-font-sm); }
 .mesh-member-meta {
@@ -213,7 +259,6 @@
     gap: 0 var(--kx-space-3);
     min-width: 0;
 }
-.mesh-member-owner { color: var(--kx-acc); font-weight: var(--kx-weight-label); }
 .mesh-member-path { color: var(--kx-text); font-weight: var(--kx-weight-label); }
 .mesh-reported-name { overflow-wrap: anywhere; }
 .mesh-member-meta > span { overflow-wrap: anywhere; }
@@ -255,13 +300,12 @@
     border-radius: var(--kx-radius-control);
 }
 .device-sync__member button.mesh-more:is(:hover, [aria-expanded=true]) { color: var(--kx-acc); background: var(--kx-soft); }
-.device-sync__peer > .device-sync__actions {
+.device-sync__peer .mesh-client-details > .device-sync__actions {
     justify-content: flex-end;
-    margin-block: var(--kx-space-3) calc(-1 * var(--kx-space-2));
-    border-top: 1px solid var(--kx-divider);
+    margin-block-end: calc(-1 * var(--kx-space-2));
     gap: 0 var(--kx-space-5);
 }
-.device-sync__peer > .device-sync__actions > small {
+.device-sync__peer .mesh-client-details > .device-sync__actions > small {
     flex-basis: 100%;
     padding-block: var(--kx-space-2);
 }
@@ -278,12 +322,24 @@
     border: 1px solid var(--kx-line);
     border-radius: var(--kx-radius-sm);
 }
-.device-sync__peer > .device-sync__actions > button {
+.device-sync__peer .mesh-client-details > .device-sync__actions > button {
     display: inline-flex;
     align-items: center;
     gap: var(--kx-space-1);
     font-size: var(--kx-font-ui);
     min-height: var(--kx-hit);
+}
+@container (max-width: 440px) {
+    .device-sync__member { grid-template-columns: auto minmax(0, 1fr) var(--kx-hit); }
+    .device-sync__member button.mesh-more { grid-area: 1 / 3; margin-block: 0; align-self: start; }
+    .device-sync__member small { grid-area: 2 / 2 / 3 / -1; justify-self: start; max-width: 100%; }
+}
+@container (max-width: 320px) {
+    .device-sync__member { grid-template-columns: minmax(0, 1fr) var(--kx-hit); }
+    .device-sync__member > .kx-icon-tile { display: none; }
+    .device-sync__member .mesh-client-heading { grid-column: 1; }
+    .device-sync__member button.mesh-more { grid-column: 2; }
+    .device-sync__member :is(small, .mesh-reported-name, .mesh-member-meta, .mesh-last-seen) { grid-column: 1 / -1; }
 }
 
 .device-sync .mesh-join-requests { gap: 0; }

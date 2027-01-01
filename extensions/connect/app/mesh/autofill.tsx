@@ -3,12 +3,12 @@ import { Events } from 'framework/events';
 import type { AppModel } from 'models/app-model';
 import type { AutofillHost, AutofillLink, AutofillPanelProps, SyncContribution } from 'app/extension-host/sync-contribution';
 import { t } from 'app/i18n';
-import { browser, Permissions, VaultSummary } from './vault-permissions';
+import { browser, Permissions } from './vault-permissions';
 import { isConnectBrowserRequest, pairConnect, temporaryConnectLink } from '@keewebx/connect-sdk/mesh/provider';
 import type { ConnectMeshAccess } from '../mesh-dependency';
-import { acceptsSite, betaDemo, betaOrigin, browserScope } from './beta';
+import { acceptsSite, betaOrigin } from './beta';
 import { directoryRoutes } from './directory';
-import { IconTile } from 'ui-kit/components';
+import { BrowserRow } from './browser-row';
 import { BrowserInvitation } from './scan';
 
 export interface Surface {
@@ -65,11 +65,6 @@ export function useAutofillHost({ model, mesh, open }: Surface) {
 }
 
 const live = (event: Event) => event.isTrusted && !document.hidden && document.hasFocus();
-function TestUrl() {
-    return <small class="connect-test-url">{t('For this Beta, set each test entry’s URL to this exact address, including the path.')}
-        <span dir="ltr">{betaDemo}</span>
-    </small>;
-}
 
 type Step = 'pair' | 'saving' | 'done';
 interface Decision { code: string; answer(yes: boolean): void }
@@ -83,7 +78,6 @@ function BrowserPair({ surface, busy, suspended, registerPairing, vaults, direct
     const [attempt, begin] = useState<AbortController>();
     const [paired, setPaired] = useState<string>();
     const [editing, edit] = useState<string>();
-    const [remove, select] = useState<string>();
     const { host, unavailable } = useAutofillHost(surface);
     const pairedCount = host?.clients.length ?? 0;
     useLayoutEffect(() => {
@@ -222,34 +216,13 @@ function BrowserPair({ surface, busy, suspended, registerPairing, vaults, direct
     if (!host.clients.length && !status) return directory ? null :
         <p class="muted">{t('No Connect browsers paired yet.')}</p>;
     return <div class="mesh-browsers">
-        {host.clients.map(link => <div class="device-sync__actions" key={link.admission}>
-            <div class="device-sync__member">
-                <IconTile name="key" size={20} />
-                <span class="device-sync__member-name">
-                    <strong><bdi>{browser(link)}</bdi></strong>
-                    <span class="mesh-member-meta"><span>{t('Autofill only')}</span><span>{t('Paired')}</span></span>
-                </span>
-            </div>
-            <VaultSummary model={model} host={host} client={link} vaults={vaults} />
-            <button type="button" class="pill pill--tinted" aria-expanded={editing === link.admission}
-                onClick={() => edit(editing === link.admission ? undefined : link.admission)}>
-                {t('Manage autofill access')}
-            </button>
-            {directory && host.owner && (remove === link.admission ? <>
-                <button type="button" class="pill" onClick={event => {
-                    if (live(event)) void host.remove(link.admission).then(() => select(undefined))
-                        .catch(() => report(t('Removal failed. Try again.')));
-                }}>{t('Confirm removal')}</button>
-                <button type="button" class="link" onClick={() => select(undefined)}>{t('Cancel')}</button>
-            </> : <button type="button" class="link" onClick={() => select(link.admission)}>{t('Remove')}</button>)}
-            {editing === link.admission && <>
-                <Permissions model={model} host={host} client={link} vaults={vaults} />
-                {link.origin === betaOrigin ? <TestUrl /> : link.origin === browserScope ?
-                    <small>{t('Only matching accounts for the current HTTPS site are shown. Each fill requires approval.')}</small> :
-                    <small>{t('Only logins with this exact HTTPS origin can be requested.')} <bdi>{link.origin}</bdi></small>}
-                <small>{t('This device · {}', host.identity.publicKey.slice(-10))}</small>
-            </>}
-        </div>)}
+        {host.clients.map(link => <BrowserRow key={link.admission}
+            model={model} host={host} link={link} vaults={vaults} open={editing === link.admission}
+            toggle={() => edit(editing === link.admission ? undefined : link.admission)}
+            remove={directory && host.owner ? event => {
+                if (live(event)) void host.remove(link.admission).then(() => edit(undefined))
+                    .catch(() => report(t('Removal failed. Try again.')));
+            } : undefined} />)}
         {status && <p role="status">{status}</p>}
     </div>;
 }

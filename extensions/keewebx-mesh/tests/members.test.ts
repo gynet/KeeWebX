@@ -39,6 +39,7 @@ const sync = { config: { enabled: true }, revoke, retryDevice: mock((_key: strin
     ownership
 } };
 mock.module('../runtime', () => ({ runtime: () => sync }));
+mock.module('../headless-notification-settings', () => ({ HeadlessNotificationSettings: () => 'Backup notification settings' }));
 mock.module('ui-kit/mark', () => ({ Icon: () => null }));
 mock.module('app/i18n', () => ({
     t: (text: string, ...args: string[]) => args.reduce((value, part) => value.replace('{}', part), text),
@@ -101,6 +102,80 @@ function meta() {
     return Array.from(memberList().getElementsByTagName('span'))
         .filter(el => el.getAttribute('class') === 'mesh-member-meta').map(el => el.textContent);
 }
+
+function profiled(device: Device, name: string, clientType: NonNullable<Device['reportedProfile']>['clientType']): Device {
+    return { ...device, name, proposedName: name, reportedProfile: {
+        name, clientType, protocol: 1, revision: 2, clientKey: device.key, admission: device.admission ?? null,
+        networkId: device.networkId!, ownerKey: device.ownerKey!, signature: 'verified', version: '1.2.3',
+        capabilities: clientType === 'pwa' ? ['push.receive.v1'] : [], vapidPublicKey: null
+    } };
+}
+
+test('roles come from membership and notification support does not imply presence', async () => {
+    const phone = profiled({ ...membership, key: 'owner', secret: 'phone', name: '', kind: 'mobile' }, 'iPhone', 'pwa');
+    const web = profiled(laptop, 'Firefox', 'web');
+    const server = profiled(node, 'Mac mini', 'headless');
+    const list = [phone, web, server];
+    const options = { list, ownerKey: phone.key };
+    online.add(web.key);
+    paths.set(web, 'direct');
+    await show(options);
+    const headings = () => Array.from(memberList().getElementsByTagName('span'))
+        .filter(el => el.getAttribute('class') === 'mesh-client-heading').map(el => el.textContent);
+    const roles = () => Array.from(memberList().getElementsByTagName('span'))
+        .filter(el => el.getAttribute('class') === 'mesh-client-role').map(el => el.textContent);
+    expect(headings()[0]).toContain('iPhone · KeeWebX PWA');
+    expect(headings()[1]).toContain('Firefox · KeeWebX Web');
+    expect(headings()[2]).toContain('Mac mini · Headless');
+    expect(roles()).toEqual(['Owner', 'Member', 'Headless']);
+    expect(toggle().textContent).toContain('1 of 3 online');
+    await click('Device options for iPhone');
+    expect(root.textContent).toContain('Push support · Receive');
+    expect(root.textContent).toContain('Connection · Not connected');
+    expect(root.textContent).toContain('v1.2.3');
+    expect(root.textContent).not.toContain('Backup notification settings');
+    expect(button('Remove device')).toBeUndefined();
+    await click('Device options for Mac mini');
+    expect(root.textContent).toContain('Backup notification settings');
+    await click('Device options for Firefox');
+    expect(root.textContent).toContain('Push support · None reported');
+    expect(root.textContent).toContain('Direct');
+    expect(root.textContent).not.toContain('Push support · Receive');
+    await show({ ...options, list: [phone, { ...web, name: 'Owner', alias: 'Owner' }, server] });
+    expect(headings()[1]).toContain('Owner · KeeWebX Web');
+    expect(roles()).toEqual(['Owner', 'Member', 'Headless']);
+    expect(root.textContent).toContain('Reported name · Firefox');
+    expect(toggle().textContent).toContain('1 of 3 online');
+});
+
+test('same-name clients have separate controls and a new admission cannot inherit a stale profile or menu', async () => {
+    const first = profiled(laptop, 'Firefox', 'web');
+    const other = profiled({ ...laptop, key: 'other', admission: 'z', secret: 'other' }, 'Firefox', 'web');
+    const list = [first, other];
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+    const confirm = mock(() => true);
+    Object.defineProperty(globalThis, 'confirm', { configurable: true, value: confirm });
+    try {
+        await show({ list, owner: true });
+        const label = 'Device options for Firefox · KeeWebX Web · other';
+        const control = toggle(label);
+        await click(label);
+        expect(control.getAttribute('aria-expanded')).toBe('true');
+        expect(toggle('Device options for Firefox · KeeWebX Web · two').getAttribute('aria-expanded')).toBe('false');
+        expect(Array.from(root.getElementsByTagName('div')).some(el => el.getAttribute('id') ===
+            control.getAttribute('aria-controls') && !el.hasAttribute('hidden'))).toBe(true);
+        await click('Remove device');
+        expect(revoke.mock.calls).toEqual([[other]]);
+        expect(confirm).toHaveBeenCalledWith('Remove Firefox · KeeWebX Web · other from this network? Sharing and sync with this device will stop.');
+        await show({ list: [first, { ...other, admission: 'new' }], owner: true });
+        expect(button('Remove device')).toBeUndefined();
+        await click('Device options for Firefox · Unknown client · other');
+        expect(root.textContent).toContain('Push support · Not reported');
+    } finally {
+        if (original) Object.defineProperty(globalThis, 'confirm', original);
+        else Reflect.deleteProperty(globalThis, 'confirm');
+    }
+});
 
 test('each online member displays its own live route, never an earlier path', async () => {
     online.add(node.key);
@@ -475,9 +550,9 @@ test('network management allows only an owner to make an explicit offer to an el
     await show({ ...options, owner: false, ownerKey: laptop.key });
     expect(button('Transfer ownership to Laptop')).toBeUndefined();
     const labels = Array.from(memberList().getElementsByTagName('span'))
-        .filter(el => el.getAttribute('class') === 'mesh-member-owner');
+        .filter(el => el.getAttribute('data-owner') === 'true');
     expect(labels).toHaveLength(1);
-    expect(labels[0].textContent).toBe('Network owner');
+    expect(labels[0].textContent).toBe('Owner');
     expect(labels[0].parentNode?.parentNode?.textContent).toContain('Laptop');
 });
 

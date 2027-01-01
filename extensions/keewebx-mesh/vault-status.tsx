@@ -260,12 +260,14 @@ export function useVaultReport(model: AppModel, file: FileModel, register?: Retu
     }, [sync, file, fileId, database, editSeq, syncDate, created, linked, ready, revision, directoryVersion, received, root, reportVersion, register]);
     const record = report?.file === file && report.fileId === fileId && report.database === database ? report : undefined;
     const sharing = record?.sharing;
-    useLayoutEffect(() => {
-        if (sharing?.targets) return register?.(file, sharing);
-    }, [file, sharing, register]);
     const latest = record?.ready === ready && record.linked === linked && record.editSeq === editSeq &&
         record.syncDate === syncDate && record.revision === revision && record.reportVersion === reportVersion;
     const valid = latest && !record.error;
+    // Never reuse the previous admission's grants while refreshing the directory.
+    const currentDirectory = valid && record.directoryVersion === directoryVersion;
+    useLayoutEffect(() => {
+        if (currentDirectory && sharing?.targets) return register?.(file, sharing);
+    }, [file, sharing, register, currentDirectory]);
     const current = ready && valid;
     const hasStorage = latest && record.hasStorage;
     const queued = (ready || linked) && valid ? record.queued : undefined;

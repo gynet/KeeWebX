@@ -35,6 +35,33 @@ interface DeviceListing {
 type Publish = (key: string, listing?: DeviceListing) => void;
 export type Listings = readonly DeviceListing[];
 
+// Describe only this vault owner's open, local grants. A received copy is
+// not evidence of another recipient's access, even for the network owner.
+export function DeviceVaults({ model, files, device, access, manage }: {
+    model: AppModel; files: FileModel[]; device: Device; access: ReadonlyMap<FileModel, VaultAccess>; manage(): void;
+}) {
+    const local = files.filter(file => !file.storage && eligible(model, file) && ownsVault(model, file));
+    const grants = local.flatMap(file => {
+        const sharing = access.get(file);
+        if (!sharing) return [];
+        const modes: string[] = [];
+        if (sharing.shared.has(device.key)) {
+            modes.push(sharing.backups.has(device.key) ? t('Backup') :
+                sharing.linked.has(device.key) ? t('Sync') : t('Copy'));
+        }
+        if (sharing.targets?.get(device.key)?.selected) modes.push(t('Storage'));
+        return modes.length ? [<li key={file.id}><bdi>{vaultDisplayName(model, file)}</bdi> · {modes.join(' · ')}</li>] : [];
+    });
+    return <div class="mesh-client-vaults">
+        <span>{t('Authorized vaults open here')}</span>
+        {grants.length > 0 && <ul>{grants}</ul>}
+        {!local.length ? <small class="muted">{t('Open a vault you own to check access.')}</small> :
+            local.some(file => !access.has(file)) ? <small class="muted">{t('Some permissions are unavailable.')}</small> :
+                !grants.length && <small class="muted">{t('None')}</small>}
+        {local.length > 0 && <button type="button" class="link" onClick={manage}>{t('Manage vault sharing')}</button>}
+    </div>;
+}
+
 // The original owner's offer ID is valid for either route. A local copy
 // may have appeared while waiting for the bytes or matching open roots.
 async function deliverCopy(model: AppModel, owner: Device, copy: ReceivedVault, current: () => boolean,

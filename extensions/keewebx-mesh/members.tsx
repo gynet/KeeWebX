@@ -6,12 +6,13 @@ import { currentLocale, t } from 'app/i18n';
 import { Icon } from 'ui-kit/mark';
 import { Card, IconTile } from 'ui-kit/components';
 import { connectionCacheMs, type ConnectionPath, type PathHint } from './connection-cache';
-import { groupDevices } from './device-groups';
+import { groupDevices, isRosterMember, sameLink } from './device-groups';
 import { browserForm, browserKind, selfName, storedName } from './device-name';
 import { browserKinds, memberAlias, memberIcon, memberKind, memberNameLimit, type MemberKind } from './member-state';
 import { runtime } from './runtime';
 import type { Device } from './store';
 import { deviceName, nodePresence, sessionPresence, statusLabel } from './member-presence';
+import { HeadlessNotificationSettings } from './headless-notification-settings';
 
 function kindLabel(kind?: MemberKind) {
     switch (kind) {
@@ -92,6 +93,7 @@ interface MembersProps {
     version?(device: Device): string | undefined;
     meshVersion?(device: Device): string | undefined;
     selectedVaults(key: string): number;
+    vaultDetails?(device: Device): ComponentChildren;
     removed(device: Device): void;
     failed(): void;
 }
@@ -104,6 +106,35 @@ function LastSeen({ at }: { at: number }) {
 
 function pathLabel(path: ConnectionPath) {
     return path === 'direct' ? t('Direct') : t('Relay');
+}
+
+// A saved profile can outlive a re-pairing. Only show it on its own
+// admission. The roster and pairing determine the role even with no profile.
+function clientInfo(device: Device, ownerKey?: string) {
+    const report = device.reportedProfile;
+    const member = isRosterMember(device);
+    const backup = device.kind === 'headless';
+    const profile = member && report && report.networkId === device.networkId && report.ownerKey === device.ownerKey &&
+        report.clientKey === device.key && report.admission === (device.admission ?? null) &&
+        (backup ? report.clientType === 'headless' : report.clientType === 'web' || report.clientType === 'pwa') ?
+        report : undefined;
+    const reported = profile?.name || device.proposedName;
+    const name = memberAlias(device) || reported || deviceName(device);
+    const client = backup ? t('Headless') : profile?.clientType === 'web' ? t('KeeWebX Web') :
+        profile?.clientType === 'pwa' ? t('KeeWebX PWA') : t('Unknown client');
+    const owner = member && (ownerKey ?? device.ownerKey) === device.key;
+    const role = !member ? undefined : owner ? t('Owner') : backup ? t('Headless') : t('Member');
+    return { profile, reported, name, client, owner, role };
+}
+
+function notificationLabel(profile: Device['reportedProfile']) {
+    if (!Array.isArray(profile?.capabilities)) return t('Not reported');
+    const receive = profile.capabilities.includes('push.receive.v1');
+    const send = profile.capabilities.includes('push.send.v1');
+    if (receive && send) return t('Send and receive');
+    if (receive) return t('Receive');
+    if (send) return t('Send');
+    return t('None reported');
 }
 
 function LastConnection({ path, at }: PathHint) {
@@ -119,21 +150,23 @@ function LastConnection({ path, at }: PathHint) {
 
 type MemberOptionsProps = Pick<MembersProps, 'model' | 'owner' | 'removed' | 'failed'> & {
     device: Device;
+    name: string;
+    reported?: string;
+    instance: string;
     destinations: number;
     localBackup: boolean;
 };
 
-function MemberOptions({ model, device, owner, destinations, localBackup, removed, failed }: MemberOptionsProps) {
+function MemberOptions({ model, device, name, reported, instance, owner, destinations, localBackup, removed, failed }: MemberOptionsProps) {
     const sync = runtime(model);
     const [editing, edit] = useState(false);
     const [retrying, setRetrying] = useState<boolean>();
-    const name = deviceName(device);
     const kind = memberKind(device.kind);
     const presence = sessionPresence(model, device.key);
     const retry = presence === 'disconnected' || presence === 'failed' || presence === 'discovering';
     useLayoutEffect(() => { if (!retry) setRetrying(undefined); }, [retry]);
     if (editing) return <NameEditor name={memberAlias(device)} label={t('Device name')}
-        placeholder={device.proposedName || deviceName({ key: device.key, name: '' })}
+        placeholder={reported || deviceName({ key: device.key, name: '' })}
         hint={t('This label stays in this browser.')}
         save={name => sync.labelDevice(device, { name })} close={() => edit(false)} />;
     return <div class="device-sync__actions">
@@ -161,8 +194,8 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
             <Icon name="edit" size={18} />{t('Rename')}
         </button>
         {(owner || localBackup) && <button type="button" class="link device-sync__remove" onClick={() => {
-            const prompt = localBackup ? t('Disconnect {} from this device only? Existing backups will be kept.', name) :
-                t('Remove {} from this network? Sharing and sync with this device will stop.', name);
+            const prompt = localBackup ? t('Disconnect {} from this device only? Existing backups will be kept.', instance) :
+                t('Remove {} from this network? Sharing and sync with this device will stop.', instance);
             if (confirm(prompt)) void sync.revoke(device).then(() => removed(device)).catch(failed);
         }}>
             <Icon name="times-circle" size={18} />{localBackup ? t('Disconnect backup') : t('Remove device')}
@@ -172,7 +205,7 @@ function MemberOptions({ model, device, owner, destinations, localBackup, remove
 
 export function Members({ list, children, browsers, ...props }: MembersProps & { children?: ComponentChildren }) {
     const sync = runtime(props.model);
-    const [expanded, expand] = useState<string>();
+    const [expanded, expand] = useState<Device>();
     const [, refresh] = useState(0);
     useLayoutEffect(() => {
         // One subscription covers all groups, including local backups.
@@ -199,14 +232,15 @@ type DeviceGroupProps = MembersProps & {
     children?: ComponentChildren;
     title: string;
     localBackup: boolean;
-    expanded?: string;
-    expand(key?: string): void;
+    expanded?: Device;
+    expand(device?: Device): void;
 };
 
 function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, ownerKey, justAdded, rosterVersion, version, meshVersion,
-    selectedVaults, removed, failed, expanded, expand, browsers, children }: DeviceGroupProps) {
+    selectedVaults, vaultDetails, removed, failed, expanded, expand, browsers, children }: DeviceGroupProps) {
     const sync = runtime(model);
-    const members = list.map(device => ({ device, status: nodePresence(model, device.key) }));
+    const groupId = useId();
+    const members = list.map(device => ({ device, status: nodePresence(model, device.key), info: clientInfo(device, ownerKey) }));
     const count = members.filter(({ status }) => status === 'online').length;
     const total = members.length + (browsers?.paired ?? 0);
     return <DeviceSection title={title} justAdded={justAdded} hidden={!total && !browsers?.pairing && !browsers?.unavailable}
@@ -215,15 +249,18 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
         footer={rosterVersion !== undefined && <small class="muted device-sync__roster-version">
             <Icon name="list-alt" />{t('Member list version · {}', String(rosterVersion))}
         </small>}>
-        {members.map(({ device, status }) => {
+        {members.map(({ device, status, info }, index) => {
             const kind = memberKind(device.kind);
             const displayKind = kind ?? (device.reportedForm === 'tablet' ? 'mobile' : device.reportedForm);
-            const name = deviceName(device);
-            const alias = memberAlias(device);
-            const release = version?.(device);
+            const { name, client, profile, reported, role } = info;
+            const duplicate = members.some(other => other.device !== device && other.info.name === name);
+            const suffix = device.key.slice(-10);
+            const instance = duplicate ? `${name} · ${client} · ${suffix}` : name;
+            const detailsId = `${groupId}-${index}`;
+            const release = profile?.version ?? version?.(device);
             const extension = kind !== 'headless' ? meshVersion?.(device) : undefined;
             const versionLabel = release ? `v${release}` : t('Version unknown');
-            const open = expanded === device.key;
+            const open = !!expanded && sameLink(expanded, device);
             const lastSeen = (open || status !== 'online') && sync.peerSessions.lastSeen(device);
             const label = statusLabel(status);
             const path = status === 'online' && sync.peerSessions.connectionPath(device);
@@ -233,12 +270,16 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                 <div class="device-sync__member">
                     <IconTile name={memberIcon(kind, device.reportedForm)} size={20} />
                     <span class="device-sync__member-name">
-                        <strong title={name}>{name}</strong>
-                        {open && alias && device.proposedName && device.proposedName !== alias &&
-                            <span class="mesh-reported-name">{t('Reported name · {}', device.proposedName)}</span>}
+                        <span class="mesh-client-heading" id={detailsId + '-heading'}>
+                            <strong title={name}><bdi>{name}</bdi></strong>
+                            <span> · {client}</span>
+                            {duplicate && <bdi class="mesh-client-id">{suffix}</bdi>}
+                            {role && <span class="mesh-client-role" data-owner={info.owner}>{role}</span>}
+                        </span>
+                        {open && reported && name !== reported &&
+                            <span class="mesh-reported-name">{t('Reported name · {}', reported)}</span>}
                         <span class="mesh-member-meta">
-                            {ownerKey === device.key && <span class="mesh-member-owner">{t('Network owner')}</span>}
-                            {displayKind && <span class="device-sync__member-kind">{kindLabel(displayKind)}</span>}
+                            {displayKind && (!profile || open) && <span class="device-sync__member-kind">{kindLabel(displayKind)}</span>}
                             {path && <span class="mesh-member-path">{pathLabel(path)}</span>}
                             {recent && <LastConnection {...recent} />}
                             {localBackup && <span>{t('Backs up this device only · Not a Mesh member')}</span>}
@@ -250,9 +291,10 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                         {lastSeen ? <LastSeen at={lastSeen} /> : null}
                     </span>
                     <small data-presence={status} title={label}>{label}</small>
-                    <button type="button" class="link mesh-more" aria-label={t('Device options for {}', name)}
-                        aria-expanded={open} onClick={() => expand(open ? undefined : device.key)}>
-                        <Icon name={open ? 'times' : 'ellipsis-h'} size={22} />
+                    <button type="button" class="link mesh-more" aria-label={t('Device options for {}', instance)}
+                        aria-describedby={detailsId + '-heading'}
+                        aria-expanded={open} aria-controls={detailsId} onClick={() => expand(open ? undefined : device)}>
+                        <Icon name={open ? 'times' : 'gear'} size={20} />
                     </button>
                 </div>
                 {owner && device.roster && kind === 'headless' && sync.peerSessions.pendingConnections(device) &&
@@ -264,8 +306,21 @@ function DeviceGroup({ model, list, title, localBackup, owner, canAdmitBackup, o
                     <p>{t('Check that this is its only connection. On the Headless device, stop the process and run unpair, then start with the same configuration. This removes its connections but keeps its backups.')}</p>
                     <p>{t('Keep this entry. Choose Add device → Scan QR code to scan the new code, confirm on both devices, then choose your vaults again.')}</p>
                 </details>}
-                {open && <MemberOptions model={model} device={device} owner={owner} localBackup={localBackup}
-                    destinations={selectedVaults(device.key)} removed={removed} failed={failed} />}
+                <div class="mesh-client-details" hidden={!open} id={detailsId}>
+                    {open && <>
+                        <div class="mesh-member-meta">
+                            <span>{t('Client ID · {}', suffix)}</span>
+                            {!path && <span>{t('Connection · {}', status === 'online' ? t('Unknown') : label)}</span>}
+                            <span>{t('Push support · {}', notificationLabel(profile))}</span>
+                        </div>
+                        {vaultDetails?.(device)}
+                        {isRosterMember(device) && kind === 'headless' &&
+                            <HeadlessNotificationSettings model={model} device={device} />}
+                        <MemberOptions model={model} device={device} name={name} instance={instance} reported={reported}
+                            owner={owner} localBackup={localBackup} destinations={selectedVaults(device.key)}
+                            removed={removed} failed={failed} />
+                    </>}
+                </div>
             </div>;
         })}
         {children}

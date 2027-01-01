@@ -29,6 +29,18 @@ function defaultName() {
     return browserKind() === 'mobile' ? 'Mobile browser' : 'Desktop browser';
 }
 
+// A coarse display hint for the signed profile only. Never copy the UA,
+// browser version, or hardware identifiers into the directory.
+export function clientName(): string {
+    const name = storedName();
+    if (name) return name;
+    const agent = globalThis.navigator?.userAgent ?? '';
+    if (/iPhone/i.test(agent)) return 'iPhone';
+    if (/iPad/i.test(agent)) return 'iPad';
+    if (/Firefox\//i.test(agent)) return 'Firefox';
+    return defaultName();
+}
+
 export function selfName(fallback?: string): string {
     return storedName() || fallback || defaultName();
 }

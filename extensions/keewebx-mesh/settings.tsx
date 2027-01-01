@@ -31,7 +31,7 @@ import { HeadlessInfo } from './headless-info';
 import { NetworkOwner, NetworkManagement, OwnerChoice, OwnershipNotice } from './ownership-ui';
 import { JoinRequests, joinRequestView } from './join-requests';
 import { MeshTabs, type MeshTab } from './mesh-tabs';
-import { DeviceCatalog, ReviewSharing, sharingReviews, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
+import { DeviceCatalog, DeviceVaults, ReviewSharing, sharingReviews, useListings, VaultOffers, VaultSharing, type Listings } from './shared-vaults';
 import { selfName } from './device-name';
 import { deviceName } from './member-presence';
 import { DeviceReceipt, VaultDeviceRows, useStorageTargets, useVaultReport } from './vault-status';
@@ -433,6 +433,8 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
             owner={owner || legacy} ownerKey={networkOwner?.key} justAdded={!!(latestDevice && showSuccess)}
             version={device => sync.peerSessions.version(device)} meshVersion={device => sync.peerSessions.meshVersion(device)}
             rosterVersion={rosterVersion}
+            vaultDetails={enabled && !draft && !setupBusy && !failed && !awaitingOwner ? device =>
+                <DeviceVaults model={model} files={files} device={device} access={access} manage={viewVaults} /> : undefined}
             selectedVaults={selectedVaults} failed={() => setError(true)} removed={removed}>
             {networkAutofill?.({ directory: setBrowsers, busy: setConnectBusy, registerPairing, suspended: deviceBusy,
                 vaults: files.filter(file => !file.storage).map(file => ({ file, owned: ownsVault(model, file) })) })}
