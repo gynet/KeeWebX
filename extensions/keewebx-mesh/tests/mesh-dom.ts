@@ -21,6 +21,8 @@ export function container(scrollIntoView = (_options?: ScrollIntoViewOptions) =>
         if (tag === 'input') Object.assign(node, { checked: false });
         const events = new Map<string, EventListener>();
         return Object.assign(node, {
+            // XML elements lack the mutable style object Preact uses for inline styles.
+            style: {},
             scrollIntoView,
             remove() { node.parentNode?.removeChild(node); },
             addEventListener: (key: string, handler: EventListener) => events.set(key, handler),
