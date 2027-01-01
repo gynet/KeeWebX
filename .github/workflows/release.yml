@@ -30,11 +30,11 @@ jobs:
       beta: ${{ steps.plan.outputs.beta }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - id: plan
@@ -60,12 +60,12 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       BASE: ${{ needs.plan.outputs.web }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2.2.0
@@ -162,7 +162,7 @@ jobs:
       SOURCE_SHA: ${{ needs.plan.outputs.source }}
       TITLE: ${{ needs.plan.outputs.title }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
