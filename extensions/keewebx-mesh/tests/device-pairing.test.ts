@@ -235,7 +235,7 @@ test.each([
         expect(peer).toEqual({ key: membership.ownerKey, secret: expect.stringMatching(/^[a-f0-9]{64}$/) });
         expect(provider.verify).toHaveBeenCalledWith(membership.networkId, membership.ownerKey, client.publicKey);
         expect(provider.register).toHaveBeenCalledWith(peer.secret, membership.networkId, membership.ownerKey,
-            client.publicKey, expect.any(Function));
+            client.publicKey, expect.any(Function), provider.origin);
         expect(deliver).toHaveBeenCalledTimes(1);
     } else {
         expect(hosting.paired).toHaveBeenCalledWith(expect.objectContaining({
