@@ -13,10 +13,16 @@ async function main() {
     const measure = process.argv.includes('--measure-reminder');
     const reminders = measure || process.argv.includes('--reminders');
     const retry = process.argv.includes('--retry');
-    assert(!(retry && reminders));
+    const migrate = process.argv.includes('--migrate');
+    const unified = migrate || process.argv.includes('--unified');
+    let useUnified = unified && !migrate;
+    const marker = name => 'keewebx/site/1/' + name + (useUnified ? '/unified' : '');
+    assert([retry, reminders, unified].filter(Boolean).length <= 1);
     const { KX_VM_XPI, KX_FIREFOX, KX_GECKODRIVER, KX_SITES_SCREENSHOTS } = process.env;
     assert(KX_VM_XPI && KX_FIREFOX && KX_GECKODRIVER, 'Set KX_VM_XPI, KX_FIREFOX and KX_GECKODRIVER');
-    const lab = spawn('bun', [resolve(__dirname, 'sites-lab.ts')], { stdio: [retry ? 'pipe' : 'ignore', 'pipe', 'inherit'] });
+    const args = [resolve(__dirname, 'sites-lab.ts')];
+    if (unified) args.push('--unified');
+    const lab = spawn('bun', args, { stdio: [retry ? 'pipe' : 'ignore', 'pipe', 'inherit'] });
     let driver;
     try {
         const lines = createInterface({ input: lab.stdout });
@@ -70,12 +76,18 @@ async function main() {
         await driver.installAddon(KX_VM_XPI, false);
         await driver.sleep(1400);
         const form = await driver.getWindowHandle();
-        await driver.get(login + '/install');
-        await openWindow(() => click('#install'), 'moz-extension://');
-        const install = await driver.wait(until.elementLocated(By.xpath("//button[normalize-space(.)='Install']")), 12000);
-        await driver.wait(until.elementIsEnabled(install), 10000);
-        await install.click();
-        await driver.wait(until.elementTextContains(await find('body'), 'Script installed'), 6000);
+        async function installScript() {
+            await switchTo(form);
+            await driver.get(login + '/install');
+            await openWindow(() => click(migrate && !useUnified ? '#preview' : '#install'), 'moz-extension://');
+            const dashboard = new URL('/options/index.html', await driver.getCurrentUrl()).href;
+            const install = await driver.wait(until.elementLocated(By.xpath("//button[normalize-space(.)='Install']")), 12000);
+            await driver.wait(until.elementIsEnabled(install), 10000);
+            await install.click();
+            await driver.wait(until.elementTextContains(await find('body'), 'Script installed'), 6000);
+            return dashboard;
+        }
+        const dashboard = await installScript();
         console.log('PASS Firefox: temporary profile and real Violentmonkey userscript install');
 
         // Use a separate window so switching to the owner does not hide the login page.
@@ -99,13 +111,13 @@ async function main() {
             const before = await driver.getAllWindowHandles();
             await driver.executeScript(`
                 // Count the public readiness marker. Never copy message contents out of the page.
-                const origin = arguments[1];
+                const [, origin, ready] = arguments;
                 window.markers = 0;
                 window.clean = true;
                 window.addEventListener('message', event => {
                     if (event.origin !== origin) return;
                     window.markers++;
-                    window.clean &&= event.data === 'keewebx/site/1/ready' && !event.ports.length;
+                    window.clean &&= event.data === ready && !event.ports.length;
                 });
                 window.writes = 0;
                 document.addEventListener('input', event => {
@@ -119,7 +131,7 @@ async function main() {
                     window.submitted = true;
                 });
                 arguments[0].click();
-            `, action, client);
+            `, action, client, marker('ready'));
             assert.deepEqual(await driver.getAllWindowHandles(), before, 'Ignore untrusted clicks');
             assert(await empty());
             if (first) {
@@ -180,23 +192,23 @@ async function main() {
             await switchTo(form);
             await driver.get(login + '/signin');
             await driver.executeScript(`
-                const [companion, claimed] = arguments;
+                const [companion, claimed, ready, attach] = arguments;
                 const button = document.createElement('button');
                 button.id = 'site-button';
                 button.textContent = 'Open companion';
                 button.onclick = () => {
                     const popup = window.open(companion + '/connect/fill.html', '_blank', 'popup,width=420,height=640');
                     window.addEventListener('message', event => {
-                        if (event.source !== popup || event.origin !== companion || event.data !== 'keewebx/site/1/ready') return;
+                        if (event.source !== popup || event.origin !== companion || event.data !== ready) return;
                         const channel = new MessageChannel();
                         channel.port1.onmessage = () => { window.unexpectedReply = true; };
-                        popup.postMessage({ kind: 'keewebx/site/1/attach', id: crypto.randomUUID(),
+                        popup.postMessage({ kind: attach, id: crypto.randomUUID(),
                             proof: crypto.randomUUID(), origin: claimed }, companion, [channel.port2]);
                         window.testSent = true;
                     });
                 };
                 document.body.append(button);
-            `, client, otherLogin);
+            `, client, otherLogin, marker('ready'), marker('attach'));
             await openWindow(() => click('#site-button'), client + '/connect/fill.html');
             await driver.wait(until.elementTextIs(await find('#site'), 'Site unavailable'), 20000);
             assert(await driver.executeScript(`
@@ -212,6 +224,8 @@ async function main() {
             console.log('PASS Firefox + Violentmonkey: unverified site opener rejected');
         }
 
+        const exerciseModes = () => require('./unified-modes.cjs')({ driver, form, client, login, empty });
+        let modes = useUnified ? await exerciseModes() : undefined;
         let first = await openPicker(login, true);
         if (!retry && !reminders) {
             // An SPA can change its URL without firing pagehide. The old
@@ -248,9 +262,9 @@ async function main() {
         const existing = await driver.getAllWindowHandles();
         // The first picker must survive longer than the manager's 8s hint.
         if (!reminders && !retry) await driver.sleep(8200);
-        await driver.executeScript(`window.markers = 0; window.addEventListener('message', event => {
-            if (event.data === 'keewebx/site/1/ready') window.markers++;
-        });`);
+        await driver.executeScript(`const ready = arguments[0]; window.markers = 0; window.addEventListener('message', event => {
+            if (event.data === ready) window.markers++;
+        });`, marker('ready'));
         await click('#kwx-connect');
         await driver.wait(async () => {
             const handles = await driver.getAllWindowHandles();
@@ -326,6 +340,21 @@ async function main() {
         console.log('PASS Firefox: trusted pairing, separate settings and cancelled forget');
 
         const identity = await browserIdentity();
+        if (migrate) {
+            await status(/^Choose one login/);
+            await driver.close();
+            await switchTo(form);
+            await driver.get(dashboard);
+            await click('.script:not(.disabled) .script-buttons-left a[data-hotkey]:not([href])');
+            await find('.script.disabled');
+            useUnified = true;
+            await installScript();
+            modes = await exerciseModes();
+            first = await openPicker(login, true);
+            await status(/^Choose one login/);
+            assert.deepEqual(await browserIdentity(), identity, 'Disabling Sites must preserve its identity in unified Mesh');
+            console.log('PASS Firefox: existing Sites pairing and grant retained without pairing again');
+        }
         if (reminders) {
             const observeFirstReminder = () => driver.executeScript(`
                 const observer = new MutationObserver(check);
@@ -488,6 +517,7 @@ async function main() {
         }
         let approved = 0;
         const cases = [[login, 'approve'], [otherLogin, 'approve'], [login, 'deny']];
+        if (unified) cases.splice(1, 0, [otherLogin, 'switch']);
         if (retry) cases.push([login, 'approve', '/panel'], [login, 'deny', '/panel']);
         cases.push([otherLogin, 'revoke']);
         for (const [origin, decision, path = '/signin'] of cases) {
@@ -556,6 +586,16 @@ async function main() {
                     && typeof window.GM === 'undefined';
             `), 'No account metadata on the destination before approval');
             await switchTo(owner);
+            if (decision === 'switch') {
+                await modes.switchDuringApproval(popup);
+                await switchTo(owner);
+                await driver.wait(until.elementIsNotVisible(await find('#approval')), 12000,
+                    'Withdrawing the old mode must cancel pending approval');
+                assert.equal(await reads(), approved, 'Changing mode must not release the password');
+                await switchTo(form);
+                assert(await empty());
+                continue;
+            }
             await click('#' + decision);
             if (decision === 'revoke') {
                 await driver.wait(until.elementIsNotVisible(await find('#approval')), 6000);

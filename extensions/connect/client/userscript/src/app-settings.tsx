@@ -1,4 +1,5 @@
 /** @jsxImportSource preact */
+import { MethodSettings } from './method-settings';
 import type { ComponentChildren } from 'preact';
 import { CONNECT_SETTINGS_ID } from '../../../../../core/ui-kit/src/connect/app-server';
 import type { ConnectViewState } from 'ui-kit/connect';
@@ -57,6 +58,8 @@ const styles = `
     details { margin-top:12px; font-size:13px; }
     summary { cursor:pointer; padding:8px 0; }
     label { display:flex; gap:6px; align-items:center; }
+    .connection-method { margin:8px 0; }
+    select { font:inherit; color:inherit; background:var(--kx-sub); border:1px solid var(--kx-muted); border-radius:6px; padding:6px; }
     textarea { box-sizing:border-box; width:100%; margin-top:8px; background:var(--kx-sub); color:var(--kx-text); }
 `;
 
@@ -67,6 +70,8 @@ export function AppSettings({ state, onAction, children }: Props) {
     </button>;
     return <>
         <style>{styles}</style>
+        {(location.origin === 'https://keewebx.app' || location.origin === 'https://beta.keewebx.app') &&
+            <MethodSettings />}
         <small>App server · {state.version}</small>
         <strong dir="ltr">{state.address}</strong>
         <p role={state.status === 'Error' ? 'alert' : 'status'}>{state.message}</p>

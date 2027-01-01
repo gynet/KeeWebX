@@ -10,7 +10,7 @@ process.chdir(path.resolve(import.meta.dir, '../../../..'));
 const result = await Bun.build({
     entrypoints: [path.join(import.meta.dir, 'src/simple-connect.ts')],
     target: 'browser', format: 'iife', minify: compact, sourcemap: 'none',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', __FILL_HOST__: '"https://beta.keewebx.app"', __LOGIN_ORIGINS__: '[]' },
     plugins: [{ name: 'browser-crypto-only', setup(build) {
         // Match the extension webpack browser build: TweetNaCl uses the secure
         // browser CSPRNG, never a large Node crypto/browserify fallback.
@@ -26,12 +26,13 @@ const metadata = `// ==UserScript==
 // @name         KeeWebX Connect (experimental)
 // @namespace    https://keewebx.app/
 // @version      ${CONNECT_VERSION}
-// @description  Authorize KeeWebX once and fill accounts on all websites using the existing encrypted Connect protocol. Experimental iOS Safari support.
+// @description  Fill from an authorized KeeWebX Web Tab or opt in to Mesh (Beta) in Firefox with Violentmonkey.
 // @icon         data:image/png;base64,${icon.toString('base64')}
 // @match        https://*/*
 // @noframes
 // @run-at       document-idle
 // @inject-into  content
+// @grant        GM_info
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.deleteValue

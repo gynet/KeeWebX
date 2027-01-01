@@ -1,6 +1,6 @@
 # KeeWebX Connect userscript
 
-Authorize the unlocked KeeWebX App once, then choose matching accounts beside
+**Web Tab** is the default. Authorize the unlocked KeeWebX App once, then choose matching accounts beside
 login fields on other websites. A fresh lookup opens a temporary page to
 connect to the authorized App. It closes after the App confirms the signed
 handoff. If discovery fails and the App supports the local mailbox, Connect
@@ -16,12 +16,16 @@ Forms are never submitted automatically.
 
 ## Install or upgrade
 
-- [Install beta 0.6.39](https://beta.keewebx.app/connect-port/keewebx-connect.user.js?v=0.6.39)
-- [Install production 0.6.32](https://keewebx.app/connect-port/keewebx-connect.user.js?v=0.6.32)
-  · [Pinned 0.6.32 source](https://raw.githubusercontent.com/gynet/keewebx/userscript-v0.6.32/modules/extension/userscript/keewebx-connect.user.js)
-  · [0.6.32 release notes](docs/release-0.6.32.md)
+- [Install or update Connect 0.7.0](https://keewebx.app/connect-port/keewebx-connect.user.js?v=0.7.0)
+  · [Beta mirror](https://beta.keewebx.app/connect-port/keewebx-connect.user.js?v=0.7.0)
 
-Connect 0.6.39 automatically recognizes both official App addresses,
+Update the existing script in the same profile to retain Web Tab authorization.
+If you installed **Connect for Sites** separately, disable that copy in the
+script manager. Keep storage for `beta.keewebx.app` to preserve your Mesh pairing.
+
+### Web Tab
+
+Connect automatically recognizes both official App addresses,
 `https://beta.keewebx.app/app` and `https://keewebx.app/app`. Opening either
 address leaves your selected server unchanged. To switch, authorize Connect
 in the tab you want all login websites to use.
@@ -43,7 +47,21 @@ Saved authorization resumes after a reload with the same vault permissions.
 If you disconnect, authorize again. If a lookup fails, retry or choose
 **Reconnect to existing tab** in **Connection**.
 
-## Everyday use
+### Mesh (Beta)
+
+In desktop Firefox with Violentmonkey, open **Extensions → KeeWebX Connect**
+in the official App, enable **Allow browser extension connections** and
+choose **Mesh (Beta)** under **Connection method**. Use synthetic logins only.
+Connect opens the trusted picker on `beta.keewebx.app`. Keep the authorized
+KeeWebX **Beta** app unlocked on the approving device, with Mesh autofill enabled.
+If needed, pair the browser once and ask the vault owner to allow autofill.
+Choose a login, check the website on the approving device and approve one fill.
+
+Changing the method applies to login tabs using this script profile. It cancels
+pending requests without clearing either grant. Connect never switches methods
+on failure. To go back, select **Web Tab** in the same settings.
+
+## Everyday use with Web Tab
 
 In KeeWebX, open **Extensions → KeeWebX Connect** to authorize or disconnect
 this tab and view the optional local connection log. Older App builds without

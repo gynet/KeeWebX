@@ -3,6 +3,7 @@ import { LauncherLease } from './launcher-lease';
 import { LauncherPosition } from './launcher-position';
 import { SiteFormError, siteForm, writeLogin } from './safe-form';
 import { host, popupUrl, lifetime, attach, accepted, ready, validDeadline, type FormIssue } from './site-contract';
+import { stillSelected, type SiteGate } from './site-gate';
 
 declare const GM_info: { injectInto?: string };
 declare const GM: {
@@ -23,14 +24,20 @@ async function binding(id: string, proof: string, site: string, until: number) {
 const uuid = (id: unknown): id is string => typeof id === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 
+type ReminderPort = (until: number, gate?: SiteGate) => MessagePort;
+// A still-installed preview has its own GM storage. Its readiness announcement
+// must not consume the unified script's private channel (or vice versa).
+const marker = (name: string, gate?: SiteGate) => gate ? name + '/unified' : name;
+
 // An opener's own scripts can also send postMessage. Only a matching ticket
 // issued by the isolated userscript for this site may transfer the private port.
-function receive(reminderPort?: (until: number) => MessagePort) {
+function receive(reminderPort?: ReminderPort, gate?: SiteGate) {
     const opener = window.opener;
     if (!opener || opener.closed) return;
     const stop = new AbortController();
     const { signal } = stop;
     const close = () => stop.abort();
+    gate?.signal.addEventListener('abort', close, { signal });
     const timeout = setTimeout(close, 15_000);
     signal.addEventListener('abort', () => clearTimeout(timeout));
     for (const name of ['pagehide', 'popstate', 'hashchange']) window.addEventListener(name, close, { signal });
@@ -38,7 +45,7 @@ function receive(reminderPort?: (until: number) => MessagePort) {
     let used = false;
     async function accept(event: MessageEvent) {
         if (used || !current() || !event.isTrusted || event.source !== opener || event.origin === host ||
-            event.data?.kind !== attach || event.ports.length !== 1) return;
+            event.data?.kind !== marker(attach, gate) || event.ports.length !== 1) return;
         const { id, proof } = event.data;
         if (!uuid(id) || !uuid(proof)) return;
         const ticket = await GM.getValue(key(id)) as { digest: string; until: number; owner?: string } | undefined;
@@ -46,15 +53,21 @@ function receive(reminderPort?: (until: number) => MessagePort) {
             ticket.digest !== await binding(id, proof, event.origin, ticket.until) || used || !current()) return;
         used = true;
         await GM.deleteValue(key(id));
-        if (current() && validDeadline(ticket.until)) {
-            if (uuid(ticket.owner)) {
-                const release = LauncherLease.follow(GM, ticket.owner, ticket.until);
-                window.addEventListener('pagehide', release, { once: true });
-            }
+        if (await stillSelected(gate) && current() && validDeadline(ticket.until)) {
+            const release = uuid(ticket.owner) ? LauncherLease.follow(GM, ticket.owner, ticket.until) : undefined;
+            const dismiss = () => {
+                release?.();
+                if (location.href === popupUrl && window.opener === opener) window.close();
+            };
+            gate?.signal.addEventListener('abort', dismiss, { once: true });
+            window.addEventListener('pagehide', () => {
+                gate?.signal.removeEventListener('abort', dismiss);
+                release?.();
+            }, { once: true });
             const ports = [event.ports[0]];
             // The optional second port stays on the trusted popup origin.
             // It is created here, never transferred from or back to the site.
-            if (reminderPort && document.documentElement.dataset.kwxWake === '1') ports.push(reminderPort(ticket.until));
+            if (reminderPort && document.documentElement.dataset.kwxWake === '1') ports.push(reminderPort(ticket.until, gate));
             window.postMessage({ kind: accepted, origin: event.origin, until: ticket.until }, host, ports);
         }
         close();
@@ -62,7 +75,7 @@ function receive(reminderPort?: (until: number) => MessagePort) {
     const announce = () => {
         window.addEventListener('message', event => { void accept(event).catch(close); }, { signal });
         // Readiness is public. No ticket, port, site, or private information is sent here.
-        if (current()) opener.postMessage(ready, '*');
+        if (current()) opener.postMessage(marker(ready, gate), '*');
     };
     if (document.readyState === 'complete') announce();
     else window.addEventListener('load', announce, { once: true, signal });
@@ -81,10 +94,10 @@ class Attempt {
     get closed() { return this.popup?.closed === true; }
 
     constructor(private readonly target: Targets | undefined, private readonly issue: FormIssue,
-        private button: HTMLButtonElement, private done: (text: string) => void) {}
+        private button: HTMLButtonElement, private done: (text: string) => void, private readonly gate?: SiteGate) {}
 
     private check = (user = '', password = '') => {
-        if (!this.button.isConnected || this.controller.signal.aborted || !validDeadline(this.deadline) ||
+        if (!this.button.isConnected || this.controller.signal.aborted || this.gate?.signal.aborted || !validDeadline(this.deadline) ||
             performance.now() >= this.limit || !this.popup || this.popup.closed) throw Error('Request ended');
         if (location.href !== this.page) throw Error('Page changed');
         if (this.target) siteForm(this.target, this.page, user, password);
@@ -119,26 +132,30 @@ class Attempt {
             }, { signal, capture: true });
             const lease = await LauncherLease.claim(GM, signal, this.deadline);
             if (!lease) return this.finish('Finish the other KeeWebX request first');
-            if (signal.aborted || location.href !== this.page || document.hidden || !this.button.isConnected) return this.cancel();
+            if (!await stillSelected(this.gate) || signal.aborted || location.href !== this.page || document.hidden ||
+                !this.button.isConnected) return this.cancel();
             if (this.target) siteForm(this.target, this.page);
             const timer = setInterval(() => {
                 try { this.check(); } catch { this.cancel(); }
             }, 500);
             signal.addEventListener('abort', () => clearInterval(timer));
-            window.addEventListener('message', event => {
+            window.addEventListener('message', async event => {
                 if (this.sent || !event.isTrusted || event.source !== this.popup || event.origin !== host ||
-                    event.data !== ready || event.ports.length) return;
+                    event.data !== marker(ready, this.gate) || event.ports.length) return;
                 try {
+                    if (!await stillSelected(this.gate)) return this.dismiss();
+                    if (this.sent) return;
                     this.check();
-                    this.popup!.postMessage({ kind: attach, id: this.id, proof: this.proof }, host, [this.channel.port2]);
+                    this.popup!.postMessage({ kind: marker(attach, this.gate), id: this.id, proof: this.proof }, host, [this.channel.port2]);
                     this.sent = true;
                 } catch { this.dismiss(); }
             }, { signal });
-            this.channel.port1.onmessage = event => {
+            this.channel.port1.onmessage = async event => {
                 try {
-                    this.check();
                     if (!this.sent || event.data === 'cancel') return this.cancel();
                     if (event.data === 'busy') return this.finish('Finish the other KeeWebX request first');
+                    if (!await stillSelected(this.gate)) return this.dismiss();
+                    this.check();
                     if (!this.target) return this.channel.port1.postMessage(this.issue);
                     if (event.data === 'check') return this.channel.port1.postMessage('ready');
                     writeLogin(this.target, event.data, this.check);
@@ -155,7 +172,7 @@ class Attempt {
             this.check();
             await GM.setValue(key(this.id), { digest, until: this.deadline, owner: lease.owner });
             if (signal.aborted) return void await GM.deleteValue(key(this.id));
-            if (!await lease.current()) return this.dismiss();
+            if (!await lease.current() || !await stillSelected(this.gate)) return this.dismiss();
             this.check();
             this.popup.location.replace(popupUrl);
         } catch { this.dismiss(); }
@@ -179,12 +196,13 @@ function icon() {
     return svg;
 }
 
-export function install(reminderPort?: (until: number) => MessagePort) {
-    if (window !== top || !isSecureContext || location.protocol !== 'https:' ||
+export function install(reminderPort?: ReminderPort, gate?: SiteGate) {
+    const signal = gate?.signal;
+    if (signal?.aborted || window !== top || !isSecureContext || location.protocol !== 'https:' ||
         new URL(location.href).username || new URL(location.href).password || typeof GM_info === 'undefined' || GM_info.injectInto !== 'content' ||
         typeof GM === 'undefined' || typeof GM.getValue !== 'function' || typeof GM.setValue !== 'function' ||
         typeof GM.deleteValue !== 'function') return;
-    if (location.href === popupUrl) return receive(reminderPort);
+    if (location.href === popupUrl) return receive(reminderPort, gate);
     if (__LOGIN_ORIGINS__.length && !__LOGIN_ORIGINS__.includes(location.origin)) return;
     const labels = location.hostname.split('.');
     if (location.origin !== window.origin || location.origin.length > 160 || labels.length < 2 ||
@@ -199,18 +217,18 @@ export function install(reminderPort?: (until: number) => MessagePort) {
         'color:white;background:#1453cf;border-radius:50%;cursor:pointer;' +
         'box-shadow:0 3px 12px #14264240;font:700 19px system-ui;outline-offset:3px;';
     button.style.cssText = css;
-    const position = new LauncherPosition(button, GM);
+    const position = new LauncherPosition(button, GM, signal);
     const label = (text: string) => {
         button.setAttribute('aria-label', text);
         button.title = text + ' · Drag to move · Home to reset position';
     };
     button.append(icon());
     label('KeeWebX · Pair or fill');
-    button.addEventListener('focus', () => { button.style.outline = '3px solid #5495ff'; });
-    button.addEventListener('blur', () => { button.style.outline = ''; });
+    button.addEventListener('focus', () => { button.style.outline = '3px solid #5495ff'; }, { signal });
+    button.addEventListener('blur', () => { button.style.outline = ''; }, { signal });
     let pending: Attempt | undefined;
     button.addEventListener('click', event => {
-        if (!event.isTrusted || event.target !== button || !button.isConnected || document.hidden) return;
+        if (signal?.aborted || !event.isTrusted || event.target !== button || !button.isConnected || document.hidden) return;
         event.preventDefault();
         if (position.suppressClick(event)) return;
         if (pending?.closed) pending.cancel();
@@ -231,8 +249,21 @@ export function install(reminderPort?: (until: number) => MessagePort) {
             pending = undefined;
             label(text);
             button.replaceChildren(icon());
-        });
+        }, gate);
         void pending.start();
-    });
+    }, { signal });
+    if (signal) {
+        // This only hides the legacy preview button. Never route a request
+        // through another button or rely on page markup for authorization.
+        button.dataset.kwxUnified = '1';
+        const style = document.createElement('style');
+        style.textContent = 'button#kwx-connect[title$=" · Drag to move · Home to reset position"]:not([data-kwx-unified]){display:none!important}';
+        document.head?.append(style);
+        signal.addEventListener('abort', () => {
+            pending?.dismiss();
+            button.remove();
+            style.remove();
+        }, { once: true });
+    }
     document.body.append(button);
 }

@@ -9,6 +9,9 @@ import { DEFAULT_ENDPOINT, loadEndpoint, resolveAppEndpoint, saveEndpoint, watch
 import { targets, assertTargets, fill, type Targets } from '../../autofill';
 import { isLoginField, watchLoginFields } from './login-fields';
 import { userscriptPreferences } from './preferences';
+import { followMethod, supportsMesh, type Gate } from './connection-method';
+import { install as installMesh } from '../mesh/sites';
+import { reminderPort } from '../mesh/reminder-port';
 import { claimRuntime } from './runtime-owner';
 
 const VERSION = CONNECT_VERSION;
@@ -32,12 +35,25 @@ async function start(): Promise<void> {
         return;
     }
     const app = resolveAppEndpoint(new URL(location.href), endpoint);
-    const ui = new ConnectUI(app ? 'app' : 'website', (app ?? endpoint).href);
     if (app) {
-        startAppAuthorization(ui, app, app.href === endpoint.href, runtime);
+        startAppAuthorization(new ConnectUI('app', app.href), app, app.href === endpoint.href, runtime);
         return;
     }
 
+    followMethod((method, gate) => {
+        if (method === 'mesh') {
+            if (supportsMesh()) installMesh(reminderPort, gate);
+            return;
+        }
+        // Never attach a Web Tab client to the trusted Mesh picker.
+        if (location.origin === 'https://beta.keewebx.app' && location.pathname.startsWith('/connect/')) return;
+        startWebTab(endpoint, gate);
+    });
+}
+
+function startWebTab(endpoint: URL, gate: Gate) {
+    const { signal } = gate;
+    const ui = new ConnectUI('website', endpoint.href, signal);
     let autoFillSingle = false;
     let connectionRevision = 0, pageAlive = true;
     let refreshing: Promise<void> | undefined;
@@ -86,13 +102,16 @@ async function start(): Promise<void> {
     void Promise.all([refreshConnection(), preferencesReady]).then(() => {
         ui.state(State.ReadyToConnect, 'Ready. Find matching accounts or test the connection.');
     }, error => ui.state(State.Error, message(error))).finally(() => { ui.busy(false); ui.action('open', { disabled: false }); });
-    addEventListener('focus', refreshForeground);
+    addEventListener('focus', refreshForeground, { signal });
     let selected: HTMLInputElement | undefined;
     let detected: HTMLInputElement | undefined;
     let connector: Window | undefined;
     let clientId: string | undefined;
+    let unregister = () => {};
     const register = () => {
-        if (clientId) registerConnector(endpoint, clientId, peer => {
+        if (signal.aborted) return;
+        unregister();
+        if (clientId) unregister = registerConnector(endpoint, clientId, peer => {
             if (!connector || connector.closed) {
                 connector = peer;
                 ui.state(State.ReadyToConnect, 'Connection page linked to this browser tab. Find accounts to continue.');
@@ -110,7 +129,12 @@ async function start(): Promise<void> {
         selecting = false; ui.clear(); ui.busy(false);
         ui.state(State.ReadyToConnect, 'Connection test or lookup stopped. You can retry.');
     };
-    const guard = (epoch: number) => { if (epoch !== generation) throw new Error('The operation was canceled. Find accounts again.'); };
+    const guard = (epoch: number) => { if (signal.aborted || epoch !== generation) throw new Error('The operation was canceled. Find accounts again.'); };
+    const checkMethod = async (epoch: number) => {
+        guard(epoch);
+        if (!await gate.current()) throw Error('Connection method changed. Find accounts again.');
+        guard(epoch);
+    };
     const beginOperation = (stage: string, epoch: number) => {
         const active = new Operation(stage, LOOKUP_BUDGET_MS, stage => {
             if (epoch === generation) ui.state(State.Connecting, stage + '…');
@@ -158,6 +182,7 @@ async function start(): Promise<void> {
         selecting = true; ui.busy(true);
         const task = existingTask ?? beginOperation('Checking account access', epoch);
         try {
+            await checkMethod(epoch);
             active.rpc.assertCurrent(); assertTargets(active.target);
             await task.run('Checking account access', () => active.rpc.assertSelected()); guard(epoch);
             if (location.origin !== active.origin) throw new Error('The website changed. Filling stopped.');
@@ -165,6 +190,7 @@ async function start(): Promise<void> {
             assertWebsiteScope(before, active.origin);
             if (before.locked || !before.canList || !before.paired) throw new Error('The database is locked or access was revoked. Unlock the existing KeeWebX tab.');
             const fields = [...(active.target.user ? ['user'] : []), ...(active.target.password ? ['password'] : [])];
+            await checkMethod(epoch);
             const values = await task.run('Reading account details', () => active.protocol.getEntryFields(entry.handle, fields)); guard(epoch);
             active.rpc.assertCurrent(); assertTargets(active.target);
             const features = await task.run('Checking access before filling', () => active.protocol.features()); guard(epoch);
@@ -172,6 +198,7 @@ async function start(): Promise<void> {
             if (current !== active || features.locked || !features.canList || !features.paired) throw new Error('The database or authorization changed. Filling stopped.');
             active.rpc.assertCurrent(); assertTargets(active.target);
             await task.run('Checking access before filling', () => active.rpc.assertSelected()); guard(epoch);
+            await checkMethod(epoch);
             task.assert();
             fill(active.target, values, () => { guard(epoch); active.rpc.assertCurrent(); if (current !== active) throw new Error('The account selection is no longer valid.'); });
             ui.hide(); ui.state(State.Connected, 'Filled the account details. The form was not submitted.');
@@ -194,6 +221,7 @@ async function start(): Promise<void> {
             rpc = new NativeRpc(endpoint, () => connector, stage => {
                 if (epoch === generation) ui.state(State.Connecting, stage + '…');
             }); pending = rpc;
+            await checkMethod(epoch);
             if (!direct && !await approvedRoute(endpoint)) { guard(epoch); setup(); return; }
             const keys = directCredentials(endpoint) || await managerCall(() => identity()); guard(epoch);
             let waitingForApp = false;
@@ -202,7 +230,10 @@ async function start(): Promise<void> {
                 return task.resetBudget(budgetMs);
             }, { waitForWebsite: isIOSUserscripts() })); guard(epoch);
             if (waitingForApp) task.resetBudget(LOOKUP_BUDGET_MS);
-            const protocol = new ProtocolImpl({ request: request => rpc!.call('wire', request, wireTimeout()) }, runtime);
+            const protocol = new ProtocolImpl({ request: async request => {
+                await checkMethod(epoch);
+                return rpc!.call('wire', request, wireTimeout());
+            } }, runtime);
             await task.run('Connecting to KeeWebX', () => protocol.ping());
             await task.run('Connecting to KeeWebX', () => protocol.changePublicKeys());
             if (!await task.run('Checking account access', () => protocol.pair(keys))) throw new Error('Authorize Connect once in your KeeWebX tab.');
@@ -212,6 +243,7 @@ async function start(): Promise<void> {
             if (features.locked) throw new Error('The database is locked. Unlock the existing KeeWebX tab.');
             if (!features.canList || !features.paired) throw new Error('Connect access was revoked. Authorize it again in KeeWebX.');
             const list = await task.run('Finding matching accounts', () => protocol.getEntries(undefined, undefined)); guard(epoch);
+            await checkMethod(epoch);
             rpc.assertCurrent(); assertTargets(target);
             if (list.locked) throw new Error('The database is locked.');
             const entries = list.suggested.slice(0, 10);
@@ -267,6 +299,7 @@ async function start(): Promise<void> {
             }); guard(epoch);
             if (waitingForApp) deadline = Date.now() + 5000;
             stage = 'Checking the KeeWebX reply'; progress(); guard(epoch);
+            await checkMethod(epoch);
             const result = await rpc.call('probe', undefined, 5000); guard(epoch);
             ui.state(State.Connected, `Connected to the authorized KeeWebX tab (${Math.round(performance.now() - started)} ms; ${result.visibility}).`);
         } catch (error) { if (epoch === generation) ui.state(State.Error, message(error)); }
@@ -283,27 +316,25 @@ async function start(): Promise<void> {
         if (!event.isTrusted) return;
         const field = event.composedPath()[0];
         if (isLoginField(field)) { selected = field; ui.anchor(field); }
-    }, true);
+    }, { capture: true, signal });
     const observeFields = (field?: HTMLInputElement) => {
         detected = field;
         if (!isLoginField(selected)) selected = undefined;
         ui.anchor(field);
     };
-    let stopWatching = watchLoginFields(observeFields);
+    const stopWatching = watchLoginFields(observeFields);
     const invalidated = () => { if (current?.rpc.href !== undefined && current.rpc.href !== location.href || pending && pending.href !== location.href) clean(); };
-    addEventListener('popstate', invalidated); addEventListener('hashchange', invalidated);
-    addEventListener('pagehide', event => {
+    addEventListener('popstate', invalidated, { signal });
+    addEventListener('hashchange', invalidated, { signal });
+    signal.addEventListener('abort', () => {
         pageAlive = false; ++connectionRevision; refreshing = undefined;
-        clean(); stopWatching();
-        if (!event.persisted) { stopRouteWatching(); stopServerWatching(); }
-    });
+        clean(); stopWatching(); stopRouteWatching(); stopServerWatching();
+        unregister(); forgetDirect(endpoint);
+    }, { once: true });
     addEventListener('visibilitychange', () => {
         if (document.hidden && (!pending || selecting)) { clean(); ui.state(State.ReadyToConnect, 'Find accounts again when you return.'); }
         if (!document.hidden) refreshForeground();
-    });
-    addEventListener('pageshow', event => {
-        if (event.persisted) { pageAlive = true; clean(); stopWatching = watchLoginFields(observeFields); refreshForeground(); }
-    });
+    }, { signal });
 }
 
 void start().catch(error => console.warn('KeeWebX Connect initialization failed.', error instanceof Error ? error.name : 'InitializationError'));

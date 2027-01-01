@@ -455,8 +455,9 @@ export async function connectorTabId(): Promise<string> {
         return id;
     });
 }
-export function registerConnector(endpoint: URL, id: string, recovered: (peer: Window) => void): void {
-    client = { endpoint, id, recovered };
+export function registerConnector(endpoint: URL, id: string, recovered: (peer: Window) => void) {
+    const binding = client = { endpoint, id, recovered };
+    return () => { if (client === binding) client = undefined; };
 }
 const connectorName = (endpoint: URL, id: string) => `${MARK}:${endpoint.href}:${id}`;
 let cancelWebsiteReturn: (() => void) | undefined;

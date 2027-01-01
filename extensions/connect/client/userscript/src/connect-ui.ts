@@ -45,7 +45,7 @@ export class ConnectUI {
     onAutoFillSingleChange = (_enabled: boolean) => {};
     connectionSnapshot: () => DiagnosticData = () => ({});
 
-    constructor(readonly mode: ConnectMode, endpoint: string) {
+    constructor(readonly mode: ConnectMode, endpoint: string, signal?: AbortSignal) {
         this.host.id = 'keewebx-userscript-connect';
         this.host.style.cssText = mode === 'relay'
             ? 'position:fixed;inset:0;display:grid;place-items:center;padding:16px;z-index:2147483647;'
@@ -84,9 +84,19 @@ export class ConnectUI {
         if (mode === 'app' && this.panel) new ResizeObserver(() => this.place()).observe(this.panel);
         if (mode === 'website') {
             const reposition = () => { if (this.field?.isConnected) this.place(); };
-            addEventListener('scroll', reposition, true); addEventListener('resize', reposition);
-            visualViewport?.addEventListener('resize', reposition); visualViewport?.addEventListener('scroll', reposition);
-            if (this.panel) new ResizeObserver(reposition).observe(this.panel);
+            addEventListener('scroll', reposition, { capture: true, signal }); addEventListener('resize', reposition, { signal });
+            visualViewport?.addEventListener('resize', reposition, { signal });
+            visualViewport?.addEventListener('scroll', reposition, { signal });
+            const observer = new ResizeObserver(reposition);
+            if (this.panel) observer.observe(this.panel);
+            signal?.addEventListener('abort', () => {
+                observer.disconnect();
+                this.actions.clear();
+                this.selections.clear();
+                this.host.remove();
+                this.disposed = true;
+                render(null, this.shadow!);
+            }, { once: true });
         }
     }
 
@@ -144,7 +154,9 @@ export class ConnectUI {
         this.actions.get(action)?.(event);
     };
 
+    private disposed = false;
     private paint(): void {
+        if (this.disposed) return;
         if (this.settings) {
             render(h(AppSettings, { state: this.view, onAction: this.dispatch },
                 !this.shadow && h(LocalConnectLog, { mode: 'app', snapshot: this.readLogSnapshot })

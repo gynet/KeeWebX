@@ -18,6 +18,10 @@ entry point. A client cannot import App models, vault code or the provider. Clie
 share the SDK and autofill helpers rather than importing each other's internals. The repository's
 `bun run check:boundaries` checks these constraints.
 
+[One userscript](client/userscript) provides Web Tab by default and an opt-in
+Mesh (Beta) picker in Firefox with Violentmonkey. Only one requester runs per
+login tab. Each method checks its own grants, even after a switch.
+
 ## Builds and releases
 
 * App settings, approval UI and server changes ship with the Web App.

@@ -3,7 +3,7 @@
 Pair a restricted Connect client, approve one login from an encrypted KDBX 4 vault and fill a
 test form. The lab runs on four separate loopback HTTPS origins in a disposable Firefox profile.
 All accounts are synthetic. Keep real credentials, browser profiles and Mesh invitations out of
-this lab. The regular Connect installers and default Web build exclude this experiment.
+this lab. The disposable owner, login fixtures and test certificates stay out of release builds.
 
 ## Which flow to test
 
@@ -12,6 +12,13 @@ For the separate [Sites userscript](../../scripts/connect-sites), run
 and Violentmonkey variables described below. It opens two synthetic login sites, a protected
 chooser and a local Mesh owner on four HTTPS origins. It checks both sites with one pairing.
 It runs independently of the demo flow.
+
+Run `node e2e/connect-mesh/sites-firefox.cjs --unified` for the checked-in Connect installer.
+The fixture points it at local origins and supplies the App's inline settings slot. It checks
+the default Web Tab mode, switching to Mesh, changing modes during an approval, resuming
+with the same pairing, site isolation, denial and revocation. Use `--migrate` instead to pair
+with the separate Sites adapter first, disable it in Violentmonkey and repeat the checks
+with the same identity and permissions in the unified script.
 
 Run `node e2e/connect-mesh/sites-firefox.cjs --reminders` to stop both the directory and the
 lookup provider after an authorized query. The lab blocks the synthetic push before dispatch,

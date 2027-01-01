@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { buildSites } from '../../scripts/connect-sites/build';
 import { startLoopbackStun } from '../core/loopback-stun';
 
+const unified = Bun.argv.includes('--unified');
 const hosts = ['login.keewebx.test', 'other.keewebx.test', 'client.keewebx.test', 'provider.keewebx.test'];
 const [login, otherLogin, client, provider] = hosts;
 
@@ -59,6 +60,7 @@ function page(title: string, content: string) {
 type Filter = { kinds: number[]; '#x': string[] };
 const listeners = new Set<Bun.ServerWebSocket<Map<string, Filter>>>();
 let built: { html: string; script: string } | undefined;
+let preview = '';
 let ownerScript = '';
 const stun = await startLoopbackStun();
 let interrupt = false;
@@ -80,13 +82,21 @@ const server = Bun.serve<Map<string, Filter>>({
         } });
         if (host === login) {
             if (path === '/panel') return response(page('Sign in', signInPanel));
-            if (path === '/install') return response(page('Install Connect', '<a id="install" href="/demo.user.js">Install lab</a>'));
+            if (path === '/install') return response(page('Install Connect',
+                '<a id="install" href="/demo.user.js">Install lab</a>' +
+                (preview ? '<a id="preview" href="/preview.user.js">Install Sites</a>' : '')));
+            if (preview && path === '/preview.user.js') return response(preview, 'application/javascript');
             if (path === '/demo.user.js') return response(built.script, 'application/javascript');
         }
         if ((host === login || host === otherLogin) && (path === '/' || path === '/signin')) {
             return response(host === login ? page('Demo login', signIn) : page('Other site', plainSignIn));
         }
         if (path === '/lab.css' && host !== client) return response(styles, 'text/css');
+        if (unified && host === client && path === '/app') {
+            return response(page('Connect settings', `
+                <meta name="keewebx-connect-settings" content="inline-v1">
+                <div id="keewebx-connect-userscript-settings"></div>`));
+        }
         if (host === client && path === '/connect/fill.html') return response(built.html);
         if (host === provider && path === '/') {
             return response(page('Lab owner', '<p id="site"></p>' + owner));
@@ -136,7 +146,18 @@ if (!bundle.success) throw new AggregateError(bundle.logs, 'Failed to build the 
 ownerScript = await bundle.outputs[0].text();
 const sites = { login: url(login), otherLogin: url(otherLogin) };
 built = await buildSites({ companion: url(client), network, ...sites });
-if (/demo-only-123|other-only-456|provider-only-demo-field|unrelated-demo-password|openDemoSnapshot/.test(built.script + built.html)) {
+if (unified) {
+    // Exercise the distributed installer. Only its Beta origin and the manager's
+    // injection scope change. No test hooks in the picker or the userscript.
+    const installer = readFileSync(join(import.meta.dir, '../../extensions/connect/client/userscript/keewebx-connect.user.js'), 'utf8');
+    const scope = [login, otherLogin, client].map(host => '// @match        https://' + host + '/*').join('\n');
+    const adapted = installer.replace('// @match        https://*/*', scope)
+        .replaceAll('https://beta.keewebx.app', url(client));
+    if (!adapted.includes(scope) || !adapted.includes(url(client))) throw Error('Expected a local unified installer');
+    preview = built.script;
+    built.script = adapted;
+}
+if (/demo-only-123|other-only-456|provider-only-demo-field|unrelated-demo-password|openDemoSnapshot/.test(built.script + built.html + preview)) {
     throw Error('Unexpected provider material outside the owner');
 }
 console.log(JSON.stringify({ ...sites, client: url(client), provider: url(provider), hosts }));

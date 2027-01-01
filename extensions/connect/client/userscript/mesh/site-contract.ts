@@ -1,5 +1,5 @@
 declare const __FILL_HOST__: string;
-export const host = __FILL_HOST__;
+export const host = typeof __FILL_HOST__ === 'string' ? __FILL_HOST__ : 'https://beta.keewebx.app';
 export const popupUrl = host + '/connect/fill.html';
 export const lifetime = 150_000;
 export const ready = 'keewebx/site/1/ready';

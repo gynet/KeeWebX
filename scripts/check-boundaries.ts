@@ -231,6 +231,9 @@ function boundaryError(source: Workspace, from: string, target: Workspace, to: s
             const surface = clientSources.find(dir => from.startsWith(dir));
             // The lab script shares the message names, never a trusted client session.
             if (surface === meshScript && to === handoff) return;
+            // One userscript entry selects an adapter, never a provider or a vault.
+            if (from === client + 'userscript/src/simple-connect.ts' &&
+                (to === meshScript + 'sites.ts' || to === meshScript + 'reminder-port.ts')) return;
             if (!to.startsWith(autofill) && !(surface && to.startsWith(surface))) {
                 return 'Share code between Connect clients through autofill or the SDK';
             }
@@ -367,6 +370,8 @@ export function checkBoundaries(directory: string) {
                 }
                 const to = resolve(file, request);
                 const target = owner(to);
+                // Only the import-free, allowlisted Web Push URL validator is shared.
+                if (from === meshScript + 'reminder-port.ts' && to === 'shared/mesh/src/push-endpoint.ts') return;
                 if (isolatedClient && source !== target) return fail('Keep the Mesh userscript and autofill helpers self-contained');
                 if (request.startsWith('@keewebx/') && request.split('/')[1] !== target?.name) {
                     return fail('Unresolved or mismatched workspace import');

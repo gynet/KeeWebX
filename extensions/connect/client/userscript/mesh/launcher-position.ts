@@ -45,24 +45,24 @@ export class LauncherPosition {
     private changed = false;
     private readonly key = preferenceKey();
 
-    constructor(private button: HTMLButtonElement, private preferences: Preferences) {
+    constructor(private button: HTMLButtonElement, private preferences: Preferences, signal?: AbortSignal) {
         button.style.width = button.style.height = size + 'px';
-        button.addEventListener('pointerdown', this.start);
-        button.addEventListener('pointermove', this.move);
-        button.addEventListener('pointerup', this.end);
-        button.addEventListener('pointercancel', this.end);
-        button.addEventListener('lostpointercapture', this.end);
+        button.addEventListener('pointerdown', this.start, { signal });
+        button.addEventListener('pointermove', this.move, { signal });
+        button.addEventListener('pointerup', this.end, { signal });
+        button.addEventListener('pointercancel', this.end, { signal });
+        button.addEventListener('lostpointercapture', this.end, { signal });
         button.addEventListener('keydown', event => {
             if (!event.isTrusted || event.key !== 'Home' || this.drag) return;
             event.preventDefault();
             this.save(undefined);
-        });
-        window.addEventListener('resize', this.layout);
-        window.visualViewport?.addEventListener('resize', this.layout);
-        window.visualViewport?.addEventListener('scroll', this.layout);
+        }, { signal });
+        window.addEventListener('resize', this.layout, { signal });
+        window.visualViewport?.addEventListener('resize', this.layout, { signal });
+        window.visualViewport?.addEventListener('scroll', this.layout, { signal });
         this.layout();
         void this.key.then(key => preferences.getValue(key)).then(value => {
-            if (!this.changed && valid(value)) {
+            if (!signal?.aborted && !this.changed && valid(value)) {
                 this.saved = value;
                 if (!this.drag) this.layout();
             }

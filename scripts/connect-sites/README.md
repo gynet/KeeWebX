@@ -1,5 +1,9 @@
 # KeeWebX Connect for Sites · Firefox preview
 
+For regular installation use the [unified Connect userscript](../../extensions/connect/client/userscript)
+and select Mesh (Beta). Disable the standalone Sites script when upgrading. This
+directory also supports testing the original adapter and upgrade path.
+
 Use a separate Mesh, a test browser profile and synthetic credentials. This is a development build.
 The demo installer keeps its existing permissions. Installing Sites separately lets Violentmonkey run
 the form adapter on top-level HTTPS pages. Inspect that access before installing.

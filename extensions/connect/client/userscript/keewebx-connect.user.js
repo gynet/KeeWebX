@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         KeeWebX Connect (experimental)
 // @namespace    https://keewebx.app/
-// @version      0.6.39
-// @description  Authorize KeeWebX once and fill accounts on all websites using the existing encrypted Connect protocol. Experimental iOS Safari support.
+// @version      0.7.0
+// @description  Fill from an authorized KeeWebX Web Tab or opt in to Mesh (Beta) in Firefox with Violentmonkey.
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEMklEQVR4nMxXXWwUVRT+7uxsd2bZLtst25Y25UeLgH+0JBAhrTHGGGPiT1blQQ2iZEFjpSovhEAlEtL4oAWbGBcMioka/2qMCWogRKU2aQi1GhF8AJH+rRS7ZVl2Zrszcz0zg822wnS3soXvZebeuXPOd8/9zrn3ipiIbVyU47FnGWd11JrDGa8GZ1WMwYc8wDmSYLyf7PRS8wz1dKeCFVFsY1r2OJbdkF4428AEfQ8DW4gCgIP/zg1XRG0rOzyewDru9kqxrRxsM83UhQKCIqMzxnekBipexadMF8xOSRp6HIxtLbRzE7YP1izNjq222niJy1491k9fSjCt4MMphVeLknH2kel3boIFJVkI0xLwelwluMjabZUiKvxCjn/welEAXzYhGaaEkE/AwaYgakK2jNp7VGz4JIF4il/xH8axhKiyKifDnGTr/jUKb/vdYMm+y44RiP8X60vGnJsI10r4pjEIn+fKkyNBzhfIQQAOcA0fh+fYOxAyFyAdfhnQlP+MWXOHjLpqEQmVo+GNvxH54LzVfystx8NLJDhMLiAwxjxwgFF6M0ZvesImk/gDns5NVlSyUTfHbT07T42i+4yGD4+oOPGXbvXN8jlFgHlyUku6dgO02bZW3YOdFJE9477/0p+xnvcs8mDVUglrV8pYVO6CQTwPHB91tJ0TAcYEKCtboM+ssdpFRMA18OPYd8MAlAwHKRrvrp6JN1f5rf7mr5I4Nqj9fwIWCVGC0rATuqfUaku0FFCHce/iIux6zA/ZzdDTp6E3buC3mIYn3xtB66GLk9oVkQ9mlCN9Vxukg2uRuSWChXND2PdUwFQzRmnJn/voPC2HlpfJ/AgQjMACpB79AQGZoX1dCfySLbI174/k7XxKBEyYef8ZOZ9Xauf99v1JfPlzGlNBzhrIhimyFfPt1Pv4qIqWb5MQYl2YCvImEKmX8fQK2XrvOp1BZF+MCtSL8H7fCNfpr5Ev8iLQUOPG62E7xf4c1hGOxqFrOoQLdomWjmyHMNSDfJAzgRtovfc/H7R2vLTG8cBbcYwoVGmKfFAoMwy3H8zIUDQ2AhcHcjWbG4EZRaR42myES1XVIzJsud9Hz38HVEK5s5XOriLtGQnI3zVSXiZzMQ1zM5pUvjseLMaCMlvxJ8/ZNd4suS0PFY+N4bNuh7r8FevdleyF1LER3NAd7Zq+zc1oBJMgVGwHauehFJa/dg4HTtj1PZYwxo3T592H9OJn7JklToEpQ452Td/M2zR4lF6XOg00Q71srhsdJzOXfgRqq0T81Kddbla0V+yGdmMYXA7BGbybSU2xt2l+63ENQPGLmieiDlwzsA5BVfR284iMaQYlcL8qlH0uYHdliiSzGdMMbqAZrUyx5J3aVR6l08sWbi1LgR3DPCjxTWpbxV6zfZ1cTrNRsOs5ulLB8r0Tr+f/AAAA//8qmFvWAAAABklEQVQDAOX9hz3GdXh6AAAAAElFTkSuQmCC
 // @match        https://*/*
 // @noframes
 // @run-at       document-idle
 // @inject-into  content
+// @grant        GM_info
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.deleteValue
@@ -2451,7 +2452,7 @@ SOFTWARE.
   });
 
   // extensions/connect/client/userscript/src/version.ts
-  var CONNECT_VERSION = "0.6.39";
+  var CONNECT_VERSION = "0.7.0";
 
   // extensions/connect/client/userscript/src/operation.ts
   class Operation {
@@ -4951,7 +4952,11 @@ SOFTWARE.
     });
   }
   function registerConnector(endpoint, id, recovered) {
-    client = { endpoint, id, recovered };
+    const binding = client = { endpoint, id, recovered };
+    return () => {
+      if (client === binding)
+        client = undefined;
+    };
   }
   var connectorName = (endpoint, id) => `${MARK}:${endpoint.href}:${id}`;
   var cancelWebsiteReturn;
@@ -6318,17 +6323,346 @@ SOFTWARE.
   }, x.prototype.render = $, i = [], u = 0, o = function(n2, t2) {
     return n2.__v.__b - t2.__v.__b;
   }, e = Symbol(), l = /(PointerCapture)$|Capture$/i, c = 0, a = {}, s = 0;
+
+  // node_modules/.bun/preact@11.3.0/node_modules/preact/hooks/dist/hooks.mjs
+  var t2;
+  var r2;
+  var u2;
+  var o2 = Object.is;
+  var i2 = 0;
+  var f2 = [];
+  var c2 = [];
+  var e2 = n;
+  var a2 = e2.__r;
+  var v2 = e2.diffed;
+  var l2 = e2.__c;
+  var h2 = e2.unmount;
+  function m2(n2) {
+    var u3 = t2++;
+    e2.__h && e2.__h(r2, u3, i2 || n2), i2 = 0;
+    var o3 = r2.__H || (r2.__H = { __: [], __h: [] });
+    return o3.__[u3] || (o3.__[u3] = {});
+  }
+  function s2(n2) {
+    return i2 = 1, p2(D2, n2);
+  }
+  function p2(n2, t3, u3) {
+    var i3, f3 = m2(2);
+    return f3.t = n2, f3.__c || (f3.__ = [u3 ? u3(t3) : D2(undefined, t3), function(n3) {
+      var t4 = (f3.__N || f3.__)[0], r3 = f3.t(t4, n3);
+      o2(t4, r3) || (f3.__N = [r3, f3.__[1]], f3.__c.setState({}));
+    }], f3.__c = r2, r2.__f || (r2.__f = true, r2.shouldComponentUpdate = (i3 = r2.shouldComponentUpdate, function(n3, t4, r3) {
+      var u4 = this.__H;
+      if (!u4)
+        return true;
+      var f4 = false, c3 = this.props != n3;
+      if (u4.__.some(function(n4) {
+        n4.__N && (f4 = true, o2(n4.__[0], n4.__N[0]) || (c3 = true));
+      }), i3) {
+        var e3 = i3.call(this, n3, t4, r3);
+        return f4 ? e3 || c3 : e3;
+      }
+      return !f4 || c3;
+    }))), f3.__;
+  }
+  function y2(n2, t3) {
+    var u3 = m2(3);
+    !e2.__s && C2(u3.__H, t3) && (u3.__P = true, u3.__ = n2, u3.u = t3, r2.__H.__h.push(u3));
+  }
+  function _2(n2) {
+    return i2 = 5, A2(function() {
+      return { current: n2 };
+    }, []);
+  }
+  function A2(n2, t3) {
+    var r3 = m2(7);
+    return C2(r3.__H, t3) && (r3.__ = n2(), r3.__H = t3), r3.__;
+  }
+  function x2(n2) {
+    for (var t3, r3 = [], u3 = function() {
+      try {
+        z2(t3);
+      } catch (u4) {
+        n2 ? e2.__e(u4, { __: (t3 = t3.__P) && t3.__v }) : (t3.__c = function() {
+          throw u4;
+        }, r3.push(t3));
+      }
+    };t3 = c2.shift(); )
+      u3();
+    c2 = r3;
+  }
+  function O2() {
+    var n2;
+    do {
+      for (x2(1);n2 = f2.shift(); ) {
+        var t3 = n2.__H;
+        if (n2.__P && t3)
+          try {
+            t3.__h.some(z2), t3.__h.some(B2), t3.__h = [];
+          } catch (r3) {
+            t3.__h = [], e2.__e(r3, n2.__v);
+          }
+      }
+    } while (c2.length);
+  }
+  e2.__k = x2, e2.__r = function(n2) {
+    a2 && a2(n2);
+    var u3 = n2.__c, o3 = u3.__H;
+    o3 && (r2 == u3 ? u3.__h = [] : (o3.__h.some(z2), o3.__h.some(B2)), o3.__h = [], o3.__.some(function(n3) {
+      n3.__N && (n3.__ = n3.__N), n3.u = n3.__N = undefined;
+    })), r2 = u3, t2 = 0;
+  }, e2.diffed = function(n2) {
+    v2 && v2(n2);
+    var t3 = n2.__c;
+    t3 && t3.__H && (t3.__H.__h.length && k2(f2.push(t3)), t3.__H.__.some(function(n3) {
+      n3.u && (n3.__H = n3.u);
+    })), r2 = null;
+  }, e2.__c = function(n2, t3) {
+    t3.some(function(n3) {
+      try {
+        n3.__h.some(z2), n3.__h = n3.__h.filter(function(n4) {
+          return !n4.__ || B2(n4);
+        });
+      } catch (t4) {
+        n3.__h = [function() {
+          throw t4;
+        }];
+      }
+    }), l2 && l2(n2, t3);
+  }, e2.unmount = function(n2) {
+    h2 && h2(n2);
+    var t3, r3, u3 = n2.__c;
+    u3 && u3.__H && (u3.__H.__.some(function(u4) {
+      try {
+        if (u4.__P && u4.__c) {
+          if (r3 === undefined) {
+            for (r3 = n2.__;r3 && (!r3.__c || !r3.__c.__P); )
+              r3 = r3.__;
+            r3 = r3 && r3.__c;
+          }
+          u4.__P = r3, k2(c2.push(u4));
+        } else
+          z2(u4);
+      } catch (n3) {
+        t3 = n3;
+      }
+    }), u3.__H = undefined, t3 && e2.__e(t3, u3.__v));
+  };
+  var P2 = typeof requestAnimationFrame == "function";
+  function g2(n2) {
+    var t3 = function() {
+      clearTimeout(r3), P2 && cancelAnimationFrame(u3), setTimeout(n2);
+    }, r3 = setTimeout(t3, 35), u3 = P2 && requestAnimationFrame(t3);
+  }
+  function k2(n2) {
+    n2 != 1 && u2 == e2.requestAnimationFrame || ((u2 = e2.requestAnimationFrame) || g2)(O2);
+  }
+  function z2(n2) {
+    var t3 = n2.__c;
+    typeof t3 == "function" && (n2.__c = undefined, t3());
+  }
+  function B2(n2) {
+    n2.__c = n2.__();
+  }
+  function C2(n2, t3) {
+    return !n2 || n2.length != t3.length || t3.some(function(t4, r3) {
+      return !o2(t4, n2[r3]);
+    });
+  }
+  function D2(n2, t3) {
+    return typeof t3 == "function" ? t3(n2) : t3;
+  }
+
+  // extensions/connect/client/userscript/src/connection-method.ts
+  var key2 = "keewebx-connect-method-v1";
+  var initial = { method: "web-tab", revision: "initial" };
+  function parseChoice(value) {
+    if (value === undefined)
+      return initial;
+    if (value && typeof value === "object") {
+      const { method, revision } = value;
+      if ((method === "web-tab" || method === "mesh") && typeof revision === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(revision))
+        return { method, revision };
+    }
+    throw Error("Invalid Connect method. Choose a connection method again.");
+  }
+  var supportsMesh = () => typeof GM_info !== "undefined" && GM_info.scriptHandler === "Violentmonkey" && GM_info.injectInto === "content" && /Firefox\//.test(navigator.userAgent) && isSecureContext;
+  var readChoice = async () => parseChoice(await GM.getValue(key2));
+  var watchChoice = (changed) => watchManagerStorage([key2], changed);
+  async function chooseMethod(method) {
+    if (method !== "web-tab" && !(method === "mesh" && supportsMesh()))
+      throw Error("Unsupported connection method");
+    await GM.setValue(key2, { method, revision: crypto.randomUUID() });
+  }
+  var same = (a3, b) => a3.method === b?.method && a3.revision === b.revision;
+
+  class MethodRouter {
+    mount;
+    read;
+    generation = 0;
+    active;
+    constructor(mount, read = readChoice) {
+      this.mount = mount;
+      this.read = read;
+    }
+    stop() {
+      ++this.generation;
+      const old = this.active;
+      this.active = undefined;
+      old?.controller.abort();
+    }
+    async refresh() {
+      let generation = ++this.generation;
+      try {
+        const choice = await this.read();
+        if (generation !== this.generation || same(choice, this.active?.choice))
+          return;
+        this.stop();
+        generation = this.generation;
+        const controller = new AbortController;
+        const { signal: signal2 } = controller;
+        this.active = { choice, controller };
+        this.mount(choice.method, {
+          signal: signal2,
+          current: async () => {
+            if (signal2.aborted)
+              return false;
+            try {
+              if (same(choice, await this.read()) && !signal2.aborted)
+                return true;
+            } catch {}
+            if (!signal2.aborted)
+              this.stop();
+            return false;
+          }
+        });
+      } catch (error) {
+        if (this.generation === generation)
+          this.stop();
+        throw error;
+      }
+    }
+  }
+  function followMethod(mount) {
+    const router = new MethodRouter(mount);
+    let suspended = false;
+    const refresh = () => !suspended && void router.refresh().catch(() => console.warn("KeeWebX Connect settings unavailable."));
+    const stop = watchChoice(() => {
+      router.stop();
+      refresh();
+    });
+    window.addEventListener("focus", refresh);
+    const resume = () => {
+      suspended = false;
+      refresh();
+    };
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("pagehide", (event) => {
+      suspended = true;
+      router.stop();
+      if (!event.persisted) {
+        stop();
+        window.removeEventListener("focus", refresh);
+        window.removeEventListener("pageshow", resume);
+      }
+    });
+    refresh();
+  }
   // node_modules/.bun/preact@11.3.0/node_modules/preact/jsx-runtime/dist/jsxRuntime.mjs
-  var f2 = Symbol.for("pv");
-  var o2 = 0;
-  function a2(t2, e2, n2, u2, a3, i2) {
-    e2 || (e2 = {});
-    var c2, l2, p2 = e2;
-    if ("ref" in p2 && typeof t2 != "function")
-      for (l2 in p2 = {}, e2)
-        l2 == "ref" ? c2 = e2[l2] : p2[l2] = e2[l2];
-    var s2 = { type: t2, props: p2, key: n2, ref: c2, __k: null, __: null, __b: 0, __e: null, __c: null, constructor: f2, __v: --o2, __i: -1, __u: 0 };
-    return (a3 || i2) && (s2.__source = a3, s2.__self = i2), n.vnode && n.vnode(s2), s2;
+  var f3 = Symbol.for("pv");
+  var o3 = 0;
+  function a3(t3, e3, n2, u3, a4, i3) {
+    e3 || (e3 = {});
+    var c3, l3, p3 = e3;
+    if ("ref" in p3 && typeof t3 != "function")
+      for (l3 in p3 = {}, e3)
+        l3 == "ref" ? c3 = e3[l3] : p3[l3] = e3[l3];
+    var s3 = { type: t3, props: p3, key: n2, ref: c3, __k: null, __: null, __b: 0, __e: null, __c: null, constructor: f3, __v: --o3, __i: -1, __u: 0 };
+    return (a4 || i3) && (s3.__source = a4, s3.__self = i3), n.vnode && n.vnode(s3), s3;
+  }
+
+  // extensions/connect/client/userscript/src/method-settings.tsx
+  function MethodSettings() {
+    const [method, setMethod] = s2();
+    const [saving, setSaving] = s2(false);
+    const [error, setError] = s2(false);
+    y2(() => {
+      let generation = 0;
+      const refresh = () => {
+        const token = ++generation;
+        readChoice().then((choice) => {
+          if (generation === token) {
+            setMethod(choice.method);
+            setError(false);
+          }
+        }, () => {
+          if (generation === token)
+            setError(true);
+        });
+      };
+      const stop = watchChoice(refresh);
+      window.addEventListener("focus", refresh);
+      refresh();
+      return () => {
+        ++generation;
+        stop();
+        window.removeEventListener("focus", refresh);
+      };
+    }, []);
+    if (!supportsMesh() && method !== "mesh" && !error)
+      return null;
+    return /* @__PURE__ */ a3("div", {
+      class: "connection-method",
+      children: [
+        /* @__PURE__ */ a3("label", {
+          children: [
+            "Connection method",
+            /* @__PURE__ */ a3("select", {
+              "data-connect-method": "",
+              value: error ? "" : method ?? "",
+              disabled: saving || !method && !error,
+              onChange: async (event) => {
+                const next = event.currentTarget.value;
+                if (!event.isTrusted || saving || next !== "web-tab" && next !== "mesh")
+                  return;
+                setSaving(true);
+                try {
+                  await chooseMethod(next);
+                  setMethod((await readChoice()).method);
+                  setError(false);
+                } catch {
+                  setError(true);
+                } finally {
+                  setSaving(false);
+                }
+              },
+              children: [
+                (!method || error) && /* @__PURE__ */ a3("option", {
+                  disabled: true,
+                  value: "",
+                  children: "Choose a method"
+                }),
+                /* @__PURE__ */ a3("option", {
+                  value: "web-tab",
+                  children: "Web Tab"
+                }),
+                /* @__PURE__ */ a3("option", {
+                  value: "mesh",
+                  disabled: !supportsMesh(),
+                  children: "Mesh (Beta)"
+                })
+              ]
+            })
+          ]
+        }),
+        error ? /* @__PURE__ */ a3("p", {
+          role: "alert",
+          children: "Check script storage and choose a connection method again."
+        }) : /* @__PURE__ */ a3("p", {
+          children: method === "mesh" ? "Pair once at beta.keewebx.app. Approve each fill in the unlocked KeeWebX Beta app. Use test logins only." : "Use your authorized KeeWebX tab. Keep it open and unlocked."
+        })
+      ]
+    });
   }
 
   // extensions/connect/client/userscript/src/app-settings.tsx
@@ -6379,36 +6713,39 @@ SOFTWARE.
     details { margin-top:12px; font-size:13px; }
     summary { cursor:pointer; padding:8px 0; }
     label { display:flex; gap:6px; align-items:center; }
+    .connection-method { margin:8px 0; }
+    select { font:inherit; color:inherit; background:var(--kx-sub); border:1px solid var(--kx-muted); border-radius:6px; padding:6px; }
     textarea { box-sizing:border-box; width:100%; margin-top:8px; background:var(--kx-sub); color:var(--kx-text); }
 `;
   function AppSettings({ state, onAction, children }) {
-    const button = (name) => /* @__PURE__ */ a2("button", {
+    const button = (name) => /* @__PURE__ */ a3("button", {
       type: "button",
       "data-action": name,
       disabled: state.actions[name].disabled,
       onClick: (event) => onAction(name, event),
       children: state.actions[name].label
     });
-    return /* @__PURE__ */ a2($, {
+    return /* @__PURE__ */ a3($, {
       children: [
-        /* @__PURE__ */ a2("style", {
+        /* @__PURE__ */ a3("style", {
           children: styles
         }),
-        /* @__PURE__ */ a2("small", {
+        (location.origin === "https://keewebx.app" || location.origin === "https://beta.keewebx.app") && /* @__PURE__ */ a3(MethodSettings, {}),
+        /* @__PURE__ */ a3("small", {
           children: [
             "App server · ",
             state.version
           ]
         }),
-        /* @__PURE__ */ a2("strong", {
+        /* @__PURE__ */ a3("strong", {
           dir: "ltr",
           children: state.address
         }),
-        /* @__PURE__ */ a2("p", {
+        /* @__PURE__ */ a3("p", {
           role: state.status === "Error" ? "alert" : "status",
           children: state.message
         }),
-        /* @__PURE__ */ a2("div", {
+        /* @__PURE__ */ a3("div", {
           class: "actions",
           children: [
             button("authorize"),
@@ -6422,32 +6759,32 @@ SOFTWARE.
 
   // core/ui-kit/src/brand-mark.tsx
   function Mark({ size }) {
-    return /* @__PURE__ */ a2("svg", {
+    return /* @__PURE__ */ a3("svg", {
       width: size,
       height: size,
       viewBox: "0 0 512 512",
       "aria-hidden": "true",
       focusable: "false",
       children: [
-        /* @__PURE__ */ a2("path", {
+        /* @__PURE__ */ a3("path", {
           fill: "#0a6fe8",
           d: "M160 0H352C460 0 512 52 512 160V352C512 460 460 512 352 512H160C52 512 0 460 0 352V160C0 52 52 0 160 0Z"
         }),
-        /* @__PURE__ */ a2("g", {
+        /* @__PURE__ */ a3("g", {
           transform: "translate(256 256) scale(0.88) translate(-256 -256)",
           children: [
-            /* @__PURE__ */ a2("g", {
+            /* @__PURE__ */ a3("g", {
               fill: "#16181d",
               transform: "rotate(-40 256 262)",
               children: [
-                /* @__PURE__ */ a2("rect", {
+                /* @__PURE__ */ a3("rect", {
                   x: "234",
                   y: "78",
                   width: "44",
                   height: "140",
                   rx: "7"
                 }),
-                /* @__PURE__ */ a2("rect", {
+                /* @__PURE__ */ a3("rect", {
                   x: "234",
                   y: "306",
                   width: "44",
@@ -6456,23 +6793,23 @@ SOFTWARE.
                 })
               ]
             }),
-            /* @__PURE__ */ a2("g", {
+            /* @__PURE__ */ a3("g", {
               fill: "none",
               stroke: "#fff",
               "stroke-linecap": "round",
               transform: "rotate(40 256 262)",
               children: [
-                /* @__PURE__ */ a2("circle", {
+                /* @__PURE__ */ a3("circle", {
                   cx: "256",
                   cy: "122",
                   r: "42.5",
                   "stroke-width": "39"
                 }),
-                /* @__PURE__ */ a2("path", {
+                /* @__PURE__ */ a3("path", {
                   d: "M256 192V420",
                   "stroke-width": "44"
                 }),
-                /* @__PURE__ */ a2("path", {
+                /* @__PURE__ */ a3("path", {
                   d: "M256 372H314",
                   "stroke-width": "42.5"
                 })
@@ -6487,12 +6824,12 @@ SOFTWARE.
   // core/ui-kit/src/connect/account-list.tsx
   function AccountList({ state, onAction, onSelectAccount }) {
     const action = state.actions.lookup;
-    return /* @__PURE__ */ a2("div", {
+    return /* @__PURE__ */ a3("div", {
       class: "kwx-connect__accounts",
       children: [
-        /* @__PURE__ */ a2("div", {
+        /* @__PURE__ */ a3("div", {
           class: "kwx-connect__actions",
-          children: /* @__PURE__ */ a2("button", {
+          children: /* @__PURE__ */ a3("button", {
             type: "button",
             class: `kwx-connect__button kwx-connect__button--${action.variant ?? "secondary"}`,
             "data-action": "lookup",
@@ -6502,34 +6839,34 @@ SOFTWARE.
             children: action.label
           })
         }),
-        /* @__PURE__ */ a2("div", {
+        /* @__PURE__ */ a3("div", {
           class: "kwx-connect__entries",
           "data-role": "entries",
           children: [
-            state.accounts.map((account) => /* @__PURE__ */ a2("button", {
+            state.accounts.map((account) => /* @__PURE__ */ a3("button", {
               type: "button",
               class: "kwx-connect__button kwx-connect__entry",
               "data-action": `entry-${account.id}`,
               disabled: state.busy,
               onClick: (event) => onSelectAccount(account.id, event),
               children: [
-                /* @__PURE__ */ a2("strong", {
+                /* @__PURE__ */ a3("strong", {
                   class: "kwx-connect__entry-title",
                   children: account.title || "Untitled account"
                 }),
-                /* @__PURE__ */ a2("span", {
+                /* @__PURE__ */ a3("span", {
                   class: "kwx-connect__entry-username",
                   children: account.username || "No username"
                 })
               ]
             }, account.id)),
-            state.accounts.length === 0 && state.emptyMessage && /* @__PURE__ */ a2("p", {
+            state.accounts.length === 0 && state.emptyMessage && /* @__PURE__ */ a3("p", {
               class: "kwx-connect__empty",
               children: state.emptyMessage
             })
           ]
         }),
-        /* @__PURE__ */ a2("p", {
+        /* @__PURE__ */ a3("p", {
           class: "kwx-connect__note",
           children: "Select an account to fill it. The login form will not be submitted automatically."
         })
@@ -6547,7 +6884,7 @@ SOFTWARE.
   }) {
     const actionButton = (name) => {
       const action = state.actions[name];
-      return /* @__PURE__ */ a2("button", {
+      return /* @__PURE__ */ a3("button", {
         type: "button",
         class: `kwx-connect__button kwx-connect__button--${action.variant ?? "secondary"}`,
         "data-action": name,
@@ -6557,43 +6894,43 @@ SOFTWARE.
         children: action.label
       }, name);
     };
-    return /* @__PURE__ */ a2("div", {
+    return /* @__PURE__ */ a3("div", {
       class: "kwx-connect__settings",
       children: [
-        /* @__PURE__ */ a2("div", {
+        /* @__PURE__ */ a3("div", {
           class: "kwx-connect__pairing",
           hidden: state.pairingOrigin === undefined,
           role: "group",
           "aria-labelledby": `${idPrefix}-pairing-title`,
           "aria-describedby": `${idPrefix}-pairing-origin`,
           children: [
-            /* @__PURE__ */ a2("h3", {
+            /* @__PURE__ */ a3("h3", {
               class: "kwx-connect__pairing-title",
               id: `${idPrefix}-pairing-title`,
               children: "Website connection request"
             }),
-            /* @__PURE__ */ a2("p", {
+            /* @__PURE__ */ a3("p", {
               class: "kwx-connect__note",
               children: "Connect this KeeWebX tab to:"
             }),
-            /* @__PURE__ */ a2("p", {
+            /* @__PURE__ */ a3("p", {
               class: "kwx-connect__pairing-origin",
               id: `${idPrefix}-pairing-origin`,
               dir: "ltr",
               children: state.pairingOrigin
             }),
-            /* @__PURE__ */ a2("div", {
+            /* @__PURE__ */ a3("div", {
               class: "kwx-connect__actions",
               children: ["pair", "decline"].map(actionButton)
             })
           ]
         }),
-        /* @__PURE__ */ a2("label", {
+        /* @__PURE__ */ a3("label", {
           class: "kwx-connect__label",
           for: `${idPrefix}-address`,
           children: "KeeWebX address"
         }),
-        /* @__PURE__ */ a2("input", {
+        /* @__PURE__ */ a3("input", {
           id: `${idPrefix}-address`,
           class: "kwx-connect__input",
           type: "url",
@@ -6604,20 +6941,20 @@ SOFTWARE.
           value: state.address,
           onInput: (event) => onAddressInput(event.currentTarget.value, event)
         }),
-        /* @__PURE__ */ a2("div", {
+        /* @__PURE__ */ a3("div", {
           class: "kwx-connect__actions",
           children: ["save", "open", "authorize", "return", "revoke", "probe"].map(actionButton)
         }),
-        /* @__PURE__ */ a2("div", {
+        /* @__PURE__ */ a3("div", {
           class: "kwx-connect__preference",
           hidden: state.mode !== "website",
           "aria-busy": state.preferencePending,
           children: [
-            /* @__PURE__ */ a2("label", {
+            /* @__PURE__ */ a3("label", {
               class: "kwx-connect__check-label",
               for: `${idPrefix}-auto-fill-single`,
               children: [
-                /* @__PURE__ */ a2("input", {
+                /* @__PURE__ */ a3("input", {
                   id: `${idPrefix}-auto-fill-single`,
                   class: "kwx-connect__checkbox",
                   type: "checkbox",
@@ -6627,17 +6964,17 @@ SOFTWARE.
                   "aria-describedby": `${idPrefix}-auto-fill-hint${state.preferenceError ? ` ${idPrefix}-preference-error` : ""}`,
                   onChange: (event) => onAutoFillSingleChange(event.currentTarget.checked, event)
                 }),
-                /* @__PURE__ */ a2("span", {
+                /* @__PURE__ */ a3("span", {
                   children: "Fill a single matching account automatically"
                 })
               ]
             }),
-            /* @__PURE__ */ a2("p", {
+            /* @__PURE__ */ a3("p", {
               class: "kwx-connect__note kwx-connect__preference-hint",
               id: `${idPrefix}-auto-fill-hint`,
               children: "Only fills when exactly one account matches. The login form will not be submitted automatically."
             }),
-            state.preferenceError && /* @__PURE__ */ a2("p", {
+            state.preferenceError && /* @__PURE__ */ a3("p", {
               class: "kwx-connect__error",
               id: `${idPrefix}-preference-error`,
               role: "alert",
@@ -6645,7 +6982,7 @@ SOFTWARE.
             })
           ]
         }),
-        state.note && /* @__PURE__ */ a2("p", {
+        state.note && /* @__PURE__ */ a3("p", {
           class: "kwx-connect__note",
           children: state.note
         })
@@ -6655,19 +6992,19 @@ SOFTWARE.
 
   // core/ui-kit/src/connect/connection-status.tsx
   function ConnectionStatus({ state, idPrefix = "kwx-connect" }) {
-    return /* @__PURE__ */ a2("p", {
+    return /* @__PURE__ */ a3("p", {
       class: "kwx-connect__status",
       id: `${idPrefix}-status`,
       role: "status",
       "aria-live": "polite",
       "aria-atomic": "true",
       children: [
-        /* @__PURE__ */ a2("span", {
+        /* @__PURE__ */ a3("span", {
           class: "kwx-connect__indicator",
           "data-state": state.status,
           "aria-hidden": "true"
         }),
-        /* @__PURE__ */ a2("span", {
+        /* @__PURE__ */ a3("span", {
           children: state.message
         })
       ]
@@ -6687,12 +7024,12 @@ SOFTWARE.
     const accountsActive = state.mode === "website" && state.tab === "accounts";
     const relay = state.mode === "relay";
     const draggable = state.mode === "app" && !!launcherRef;
-    return /* @__PURE__ */ a2("div", {
+    return /* @__PURE__ */ a3("div", {
       class: "kwx-connect",
       "data-mode": state.mode,
       onKeyDown: callbacks.onPanelKeyDown,
       children: [
-        /* @__PURE__ */ a2("section", {
+        /* @__PURE__ */ a3("section", {
           class: "kwx-connect__panel",
           id: `${idPrefix}-panel`,
           role: "dialog",
@@ -6702,42 +7039,42 @@ SOFTWARE.
           style: panelStyle,
           ref: panelRef,
           children: [
-            /* @__PURE__ */ a2("header", {
+            /* @__PURE__ */ a3("header", {
               class: "kwx-connect__header",
               children: [
-                /* @__PURE__ */ a2("h2", {
+                /* @__PURE__ */ a3("h2", {
                   class: "kwx-connect__title",
                   id: `${idPrefix}-title`,
                   children: [
-                    /* @__PURE__ */ a2(Mark, {
+                    /* @__PURE__ */ a3(Mark, {
                       size: 22
                     }),
-                    /* @__PURE__ */ a2("span", {
+                    /* @__PURE__ */ a3("span", {
                       children: "KeeWebX Connect"
                     })
                   ]
                 }),
-                /* @__PURE__ */ a2("button", {
+                /* @__PURE__ */ a3("button", {
                   type: "button",
                   class: "kwx-connect__button kwx-connect__close",
                   "data-action": "close",
                   hidden: relay,
                   "aria-label": "Close",
                   onClick: callbacks.onClose,
-                  children: /* @__PURE__ */ a2("span", {
+                  children: /* @__PURE__ */ a3("span", {
                     "aria-hidden": "true",
                     children: "×"
                   })
                 })
               ]
             }),
-            /* @__PURE__ */ a2("div", {
+            /* @__PURE__ */ a3("div", {
               class: "kwx-connect__tabs",
               role: "tablist",
               "aria-label": "KeeWebX Connect",
               hidden: relay,
               children: [
-                /* @__PURE__ */ a2("button", {
+                /* @__PURE__ */ a3("button", {
                   type: "button",
                   class: "kwx-connect__button kwx-connect__tab",
                   id: `${idPrefix}-accounts-tab`,
@@ -6749,7 +7086,7 @@ SOFTWARE.
                   onClick: (event) => callbacks.onTab("accounts", event),
                   children: "Accounts"
                 }),
-                /* @__PURE__ */ a2("button", {
+                /* @__PURE__ */ a3("button", {
                   type: "button",
                   class: "kwx-connect__button kwx-connect__tab",
                   id: `${idPrefix}-config-tab`,
@@ -6762,30 +7099,30 @@ SOFTWARE.
                 })
               ]
             }),
-            /* @__PURE__ */ a2(ConnectionStatus, {
+            /* @__PURE__ */ a3(ConnectionStatus, {
               state,
               idPrefix
             }),
-            /* @__PURE__ */ a2("section", {
+            /* @__PURE__ */ a3("section", {
               class: "kwx-connect__tab-panel",
               id: `${idPrefix}-accounts`,
               role: "tabpanel",
               "aria-labelledby": `${idPrefix}-accounts-tab`,
               hidden: !accountsActive,
-              children: /* @__PURE__ */ a2(AccountList, {
+              children: /* @__PURE__ */ a3(AccountList, {
                 state,
                 onAction: callbacks.onAction,
                 onSelectAccount: callbacks.onSelectAccount
               })
             }),
-            /* @__PURE__ */ a2("section", {
+            /* @__PURE__ */ a3("section", {
               class: "kwx-connect__tab-panel",
               id: `${idPrefix}-config`,
               role: relay ? undefined : "tabpanel",
               "aria-labelledby": relay ? `${idPrefix}-title` : `${idPrefix}-config-tab`,
               hidden: accountsActive,
               children: [
-                /* @__PURE__ */ a2(ConnectionSettings, {
+                /* @__PURE__ */ a3(ConnectionSettings, {
                   state,
                   idPrefix,
                   onAction: callbacks.onAction,
@@ -6795,14 +7132,14 @@ SOFTWARE.
                 connectionExtra
               ]
             }),
-            /* @__PURE__ */ a2("footer", {
+            /* @__PURE__ */ a3("footer", {
               class: "kwx-connect__version",
               "data-role": "version",
               children: state.version
             })
           ]
         }),
-        /* @__PURE__ */ a2("button", {
+        /* @__PURE__ */ a3("button", {
           type: "button",
           class: "kwx-connect__button kwx-connect__toggle",
           "data-action": "toggle",
@@ -6816,11 +7153,11 @@ SOFTWARE.
           title: draggable ? "Drag to move. Arrow keys move; Shift moves farther." : undefined,
           ref: draggable ? launcherRef : undefined,
           onClick: callbacks.onToggle,
-          children: /* @__PURE__ */ a2(Mark, {
+          children: /* @__PURE__ */ a3(Mark, {
             size: 44
           })
         }),
-        draggable && /* @__PURE__ */ a2("span", {
+        draggable && /* @__PURE__ */ a3("span", {
           class: "kwx-connect__move-hint",
           id: `${idPrefix}-move-hint`,
           children: "Drag to move. When focused, use arrow keys to move, or Shift and arrow keys to move farther. Enter or Space opens Connect."
@@ -7099,155 +7436,6 @@ SOFTWARE.
     };
   }
 
-  // node_modules/.bun/preact@11.3.0/node_modules/preact/hooks/dist/hooks.mjs
-  var t2;
-  var r2;
-  var u2;
-  var o3 = Object.is;
-  var i2 = 0;
-  var f3 = [];
-  var c2 = [];
-  var e2 = n;
-  var a3 = e2.__r;
-  var v2 = e2.diffed;
-  var l2 = e2.__c;
-  var h2 = e2.unmount;
-  function m2(n2) {
-    var u3 = t2++;
-    e2.__h && e2.__h(r2, u3, i2 || n2), i2 = 0;
-    var o4 = r2.__H || (r2.__H = { __: [], __h: [] });
-    return o4.__[u3] || (o4.__[u3] = {});
-  }
-  function s2(n2) {
-    return i2 = 1, p2(D2, n2);
-  }
-  function p2(n2, t3, u3) {
-    var i3, f4 = m2(2);
-    return f4.t = n2, f4.__c || (f4.__ = [u3 ? u3(t3) : D2(undefined, t3), function(n3) {
-      var t4 = (f4.__N || f4.__)[0], r3 = f4.t(t4, n3);
-      o3(t4, r3) || (f4.__N = [r3, f4.__[1]], f4.__c.setState({}));
-    }], f4.__c = r2, r2.__f || (r2.__f = true, r2.shouldComponentUpdate = (i3 = r2.shouldComponentUpdate, function(n3, t4, r3) {
-      var u4 = this.__H;
-      if (!u4)
-        return true;
-      var f5 = false, c3 = this.props != n3;
-      if (u4.__.some(function(n4) {
-        n4.__N && (f5 = true, o3(n4.__[0], n4.__N[0]) || (c3 = true));
-      }), i3) {
-        var e3 = i3.call(this, n3, t4, r3);
-        return f5 ? e3 || c3 : e3;
-      }
-      return !f5 || c3;
-    }))), f4.__;
-  }
-  function y2(n2, t3) {
-    var u3 = m2(3);
-    !e2.__s && C2(u3.__H, t3) && (u3.__P = true, u3.__ = n2, u3.u = t3, r2.__H.__h.push(u3));
-  }
-  function _2(n2) {
-    return i2 = 5, A2(function() {
-      return { current: n2 };
-    }, []);
-  }
-  function A2(n2, t3) {
-    var r3 = m2(7);
-    return C2(r3.__H, t3) && (r3.__ = n2(), r3.__H = t3), r3.__;
-  }
-  function x2(n2) {
-    for (var t3, r3 = [], u3 = function() {
-      try {
-        z2(t3);
-      } catch (u4) {
-        n2 ? e2.__e(u4, { __: (t3 = t3.__P) && t3.__v }) : (t3.__c = function() {
-          throw u4;
-        }, r3.push(t3));
-      }
-    };t3 = c2.shift(); )
-      u3();
-    c2 = r3;
-  }
-  function O2() {
-    var n2;
-    do {
-      for (x2(1);n2 = f3.shift(); ) {
-        var t3 = n2.__H;
-        if (n2.__P && t3)
-          try {
-            t3.__h.some(z2), t3.__h.some(B2), t3.__h = [];
-          } catch (r3) {
-            t3.__h = [], e2.__e(r3, n2.__v);
-          }
-      }
-    } while (c2.length);
-  }
-  e2.__k = x2, e2.__r = function(n2) {
-    a3 && a3(n2);
-    var u3 = n2.__c, o4 = u3.__H;
-    o4 && (r2 == u3 ? u3.__h = [] : (o4.__h.some(z2), o4.__h.some(B2)), o4.__h = [], o4.__.some(function(n3) {
-      n3.__N && (n3.__ = n3.__N), n3.u = n3.__N = undefined;
-    })), r2 = u3, t2 = 0;
-  }, e2.diffed = function(n2) {
-    v2 && v2(n2);
-    var t3 = n2.__c;
-    t3 && t3.__H && (t3.__H.__h.length && k2(f3.push(t3)), t3.__H.__.some(function(n3) {
-      n3.u && (n3.__H = n3.u);
-    })), r2 = null;
-  }, e2.__c = function(n2, t3) {
-    t3.some(function(n3) {
-      try {
-        n3.__h.some(z2), n3.__h = n3.__h.filter(function(n4) {
-          return !n4.__ || B2(n4);
-        });
-      } catch (t4) {
-        n3.__h = [function() {
-          throw t4;
-        }];
-      }
-    }), l2 && l2(n2, t3);
-  }, e2.unmount = function(n2) {
-    h2 && h2(n2);
-    var t3, r3, u3 = n2.__c;
-    u3 && u3.__H && (u3.__H.__.some(function(u4) {
-      try {
-        if (u4.__P && u4.__c) {
-          if (r3 === undefined) {
-            for (r3 = n2.__;r3 && (!r3.__c || !r3.__c.__P); )
-              r3 = r3.__;
-            r3 = r3 && r3.__c;
-          }
-          u4.__P = r3, k2(c2.push(u4));
-        } else
-          z2(u4);
-      } catch (n3) {
-        t3 = n3;
-      }
-    }), u3.__H = undefined, t3 && e2.__e(t3, u3.__v));
-  };
-  var P2 = typeof requestAnimationFrame == "function";
-  function g2(n2) {
-    var t3 = function() {
-      clearTimeout(r3), P2 && cancelAnimationFrame(u3), setTimeout(n2);
-    }, r3 = setTimeout(t3, 35), u3 = P2 && requestAnimationFrame(t3);
-  }
-  function k2(n2) {
-    n2 != 1 && u2 == e2.requestAnimationFrame || ((u2 = e2.requestAnimationFrame) || g2)(O2);
-  }
-  function z2(n2) {
-    var t3 = n2.__c;
-    typeof t3 == "function" && (n2.__c = undefined, t3());
-  }
-  function B2(n2) {
-    n2.__c = n2.__();
-  }
-  function C2(n2, t3) {
-    return !n2 || n2.length != t3.length || t3.some(function(t4, r3) {
-      return !o3(t4, n2[r3]);
-    });
-  }
-  function D2(n2, t3) {
-    return typeof t3 == "function" ? t3(n2) : t3;
-  }
-
   // extensions/connect/client/userscript/src/local-log-preference.ts
   var KEY3 = "keewebx-userscript-local-log-enabled-v1";
   var writes = Promise.resolve();
@@ -7275,9 +7463,9 @@ SOFTWARE.
   var ATTRIBUTE = "data-kwx-connect-local-log";
   var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   var EVENTS = new Set(["main-discovery", "main-handoff", "main-enabled", "main-visible", "main-hidden", "main-page-show", "main-page-hide"]);
-  var field2 = (value, key2) => {
+  var field2 = (value, key3) => {
     try {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key2);
+      const descriptor = Object.getOwnPropertyDescriptor(value, key3);
       return descriptor && "value" in descriptor ? descriptor.value : undefined;
     } catch {
       return;
@@ -7300,10 +7488,10 @@ SOFTWARE.
       if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || at > 8640000000000000 || typeof event !== "string" || !EVENTS.has(event) || typeof visible !== "boolean")
         continue;
       const safe = { event, visible };
-      for (const key2 of ["traceId", "portId"]) {
-        const id = field2(item, key2);
+      for (const key3 of ["traceId", "portId"]) {
+        const id = field2(item, key3);
         if (typeof id === "string" && UUID2.test(id))
-          safe[key2] = id;
+          safe[key3] = id;
       }
       const sentAt = field2(item, "sentAt");
       if (typeof sentAt === "number" && Number.isInteger(sentAt) && sentAt >= 0 && sentAt <= 8640000000000000)
@@ -7452,16 +7640,16 @@ App page receiver (local only)
         }
       }
     };
-    return /* @__PURE__ */ a2("details", {
+    return /* @__PURE__ */ a3("details", {
       class: "kwx-connect__local-log",
       children: [
-        /* @__PURE__ */ a2("summary", {
+        /* @__PURE__ */ a3("summary", {
           children: "Connection log"
         }),
-        /* @__PURE__ */ a2("label", {
+        /* @__PURE__ */ a3("label", {
           class: "kwx-connect__check-label",
           children: [
-            /* @__PURE__ */ a2("input", {
+            /* @__PURE__ */ a3("input", {
               class: "kwx-connect__checkbox",
               type: "checkbox",
               checked: enabled,
@@ -7480,24 +7668,24 @@ App page receiver (local only)
             "Record local connection events"
           ]
         }),
-        /* @__PURE__ */ a2("p", {
+        /* @__PURE__ */ a3("p", {
           class: "kwx-connect__note",
           children: "Your recording preference is saved for future tabs and reloads. This tab keeps the latest 300 events in memory until you turn logging off or reload. You can copy the log manually."
         }),
-        enabled && /* @__PURE__ */ a2("button", {
+        enabled && /* @__PURE__ */ a3("button", {
           type: "button",
           class: "kwx-connect__button",
           onClick: copy,
           children: "Copy connection log"
         }),
-        enabled && output && /* @__PURE__ */ a2($, {
+        enabled && output && /* @__PURE__ */ a3($, {
           children: [
-            /* @__PURE__ */ a2("p", {
+            /* @__PURE__ */ a3("p", {
               class: "kwx-connect__note",
               "aria-live": "polite",
               children: copied ? "Copied." : "You can also select and copy the text below."
             }),
-            /* @__PURE__ */ a2("textarea", {
+            /* @__PURE__ */ a3("textarea", {
               class: "kwx-connect__log-text",
               "aria-label": "Local connection log",
               readOnly: true,
@@ -7545,7 +7733,7 @@ App page receiver (local only)
     onOpen = (_event) => {};
     onAutoFillSingleChange = (_enabled) => {};
     connectionSnapshot = () => ({});
-    constructor(mode, endpoint2) {
+    constructor(mode, endpoint2, signal2) {
       this.mode = mode;
       this.host.id = "keewebx-userscript-connect";
       this.host.style.cssText = mode === "relay" ? "position:fixed;inset:0;display:grid;place-items:center;padding:16px;z-index:2147483647;" : "position:fixed;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:2147483647;";
@@ -7592,12 +7780,21 @@ App page receiver (local only)
           if (this.field?.isConnected)
             this.place();
         };
-        addEventListener("scroll", reposition, true);
-        addEventListener("resize", reposition);
-        visualViewport?.addEventListener("resize", reposition);
-        visualViewport?.addEventListener("scroll", reposition);
+        addEventListener("scroll", reposition, { capture: true, signal: signal2 });
+        addEventListener("resize", reposition, { signal: signal2 });
+        visualViewport?.addEventListener("resize", reposition, { signal: signal2 });
+        visualViewport?.addEventListener("scroll", reposition, { signal: signal2 });
+        const observer = new ResizeObserver(reposition);
         if (this.panel)
-          new ResizeObserver(reposition).observe(this.panel);
+          observer.observe(this.panel);
+        signal2?.addEventListener("abort", () => {
+          observer.disconnect();
+          this.actions.clear();
+          this.selections.clear();
+          this.host.remove();
+          this.disposed = true;
+          J(null, this.shadow);
+        }, { once: true });
       }
     }
     get address() {
@@ -7687,7 +7884,10 @@ App page receiver (local only)
         transportEvent({ action });
       this.actions.get(action)?.(event);
     };
+    disposed = false;
     paint() {
+      if (this.disposed)
+        return;
       if (this.settings) {
         J(k(AppSettings, { state: this.view, onAction: this.dispatch }, !this.shadow && k(LocalConnectLog, { mode: "app", snapshot: this.readLogSnapshot })), this.settings);
       }
@@ -7954,7 +8154,7 @@ App page receiver (local only)
     const rect = input.getBoundingClientRect();
     const viewport = window.visualViewport;
     let left = Math.max(rect.left, viewport?.offsetLeft ?? 0);
-    let top = Math.max(rect.top, viewport?.offsetTop ?? 0);
+    let top2 = Math.max(rect.top, viewport?.offsetTop ?? 0);
     let right = Math.min(rect.right, (viewport?.offsetLeft ?? 0) + (viewport?.width ?? innerWidth));
     let bottom = Math.min(rect.bottom, (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight));
     for (let element = input;element; element = element.parentElement) {
@@ -7968,12 +8168,12 @@ App page receiver (local only)
           right = Math.min(right, clip.right);
         }
         if (/^(?:auto|scroll|hidden|clip)$/.test(style.overflowY)) {
-          top = Math.max(top, clip.top);
+          top2 = Math.max(top2, clip.top);
           bottom = Math.min(bottom, clip.bottom);
         }
       }
     }
-    return right > left && bottom > top;
+    return right > left && bottom > top2;
   }
   function context(element) {
     const attributes = ["id", "class", "name", "action", "aria-label"].map((name) => element.getAttribute(name) ?? "");
@@ -8100,6 +8300,712 @@ App page receiver (local only)
     }
   };
 
+  // extensions/connect/client/userscript/mesh/launcher-lease.ts
+  var slot = "kwx-picker-open";
+  var pulse = (owner) => "kwx-picker-pulse-" + owner;
+  var ttl = 8000;
+  var settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+  function fresh(value) {
+    const now = Date.now();
+    return typeof value === "number" && value > now && value <= now + ttl;
+  }
+  async function readSlot(store) {
+    const owner = await store.getValue(slot);
+    if (typeof owner !== "string" || !/^[a-f0-9-]{36}$/.test(owner))
+      return { busy: fresh(owner) };
+    return { owner, busy: fresh(await store.getValue(pulse(owner))) };
+  }
+
+  class LauncherLease {
+    store;
+    owner;
+    deadline;
+    timer;
+    stopped = false;
+    constructor(store, owner, deadline) {
+      this.store = store;
+      this.owner = owner;
+      this.deadline = deadline;
+    }
+    static async claim(store, signal2, deadline) {
+      if (signal2.aborted)
+        return;
+      if ((await readSlot(store)).busy) {
+        await settle();
+        if ((await readSlot(store)).busy)
+          return;
+      }
+      if (signal2.aborted || Date.now() >= deadline)
+        return;
+      const lease = new LauncherLease(store, crypto.randomUUID(), deadline);
+      signal2.addEventListener("abort", lease.release, { once: true });
+      try {
+        await lease.write();
+        const prior = await readSlot(store);
+        if (prior.busy || signal2.aborted)
+          return;
+        await store.setValue(slot, lease.owner);
+        await settle();
+        if (!await lease.current() || signal2.aborted)
+          return;
+        if (prior.owner)
+          store.deleteValue(pulse(prior.owner)).catch(() => {});
+        lease.watch();
+        return lease;
+      } finally {
+        if (lease.timer === undefined)
+          lease.release();
+      }
+    }
+    static follow(store, owner, deadline) {
+      const lease = new LauncherLease(store, owner, deadline);
+      lease.watch();
+      return lease.release;
+    }
+    async write() {
+      await this.store.setValue(pulse(this.owner), Math.min(this.deadline, Date.now() + ttl));
+      if (this.stopped)
+        this.release();
+    }
+    async current() {
+      return !this.stopped && Date.now() < this.deadline && await this.store.getValue(slot) === this.owner && fresh(await this.store.getValue(pulse(this.owner)));
+    }
+    watch() {
+      this.timer = setInterval(() => {
+        this.current().then((active) => {
+          if (!active || this.stopped)
+            return clearInterval(this.timer);
+          return this.write();
+        }).catch(() => clearInterval(this.timer));
+      }, ttl / 3);
+    }
+    release = () => {
+      this.stopped = true;
+      clearInterval(this.timer);
+      this.store.deleteValue(pulse(this.owner)).catch(() => {});
+    };
+  }
+
+  // extensions/connect/client/userscript/mesh/launcher-position.ts
+  var size = 44;
+  var clamp = (value) => Math.min(1, Math.max(0, value));
+  function axis(start, length) {
+    const room = Math.max(0, length - size);
+    const inset = Math.min(8, room / 2);
+    const travel = room - 2 * inset;
+    return {
+      pixel: (fraction) => start + (fraction === undefined ? Math.max(inset, room - 20) : inset + travel * fraction),
+      fraction: (pixel) => travel ? clamp((pixel - start - inset) / travel) : 0.5
+    };
+  }
+  function viewport() {
+    const view = window.visualViewport;
+    return {
+      x: axis(view?.offsetLeft ?? 0, view?.width || window.innerWidth),
+      y: axis(view?.offsetTop ?? 0, view?.height || window.innerHeight)
+    };
+  }
+  function valid2(value) {
+    const point = value;
+    return !!point && clamp(point.x) === point.x && clamp(point.y) === point.y;
+  }
+  async function preferenceKey() {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(location.origin));
+    return "kwx-launcher-" + btoa(String.fromCharCode(...new Uint8Array(digest)));
+  }
+
+  class LauncherPosition {
+    button;
+    preferences;
+    saved;
+    drag;
+    dragged = false;
+    changed = false;
+    key = preferenceKey();
+    constructor(button, preferences, signal2) {
+      this.button = button;
+      this.preferences = preferences;
+      button.style.width = button.style.height = size + "px";
+      button.addEventListener("pointerdown", this.start, { signal: signal2 });
+      button.addEventListener("pointermove", this.move, { signal: signal2 });
+      button.addEventListener("pointerup", this.end, { signal: signal2 });
+      button.addEventListener("pointercancel", this.end, { signal: signal2 });
+      button.addEventListener("lostpointercapture", this.end, { signal: signal2 });
+      button.addEventListener("keydown", (event) => {
+        if (!event.isTrusted || event.key !== "Home" || this.drag)
+          return;
+        event.preventDefault();
+        this.save(undefined);
+      }, { signal: signal2 });
+      window.addEventListener("resize", this.layout, { signal: signal2 });
+      window.visualViewport?.addEventListener("resize", this.layout, { signal: signal2 });
+      window.visualViewport?.addEventListener("scroll", this.layout, { signal: signal2 });
+      this.layout();
+      this.key.then((key3) => preferences.getValue(key3)).then((value) => {
+        if (!signal2?.aborted && !this.changed && valid2(value)) {
+          this.saved = value;
+          if (!this.drag)
+            this.layout();
+        }
+      }).catch(() => {});
+    }
+    suppressClick(event) {
+      return this.dragged && event.detail > 0;
+    }
+    layout = () => {
+      const { x: x3, y: y3 } = viewport();
+      this.button.style.left = x3.pixel(this.saved?.x) + "px";
+      this.button.style.top = y3.pixel(this.saved?.y) + "px";
+    };
+    start = (event) => {
+      if (!event.isTrusted || !event.isPrimary || event.button !== 0 || this.drag)
+        return;
+      this.dragged = false;
+      const { left, top: top2 } = this.button.getBoundingClientRect();
+      this.button.setPointerCapture(event.pointerId);
+      this.drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, left, top: top2 };
+    };
+    move = (event) => {
+      const drag = this.drag;
+      if (!event.isTrusted || !drag || event.pointerId !== drag.pointer)
+        return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!this.dragged && Math.hypot(dx, dy) < 6)
+        return;
+      this.dragged = true;
+      const { x: x3, y: y3 } = viewport();
+      const point = { x: x3.fraction(drag.left + dx), y: y3.fraction(drag.top + dy) };
+      this.button.style.cursor = "grabbing";
+      this.button.style.left = x3.pixel(point.x) + "px";
+      this.button.style.top = y3.pixel(point.y) + "px";
+      return point;
+    };
+    end = (event) => {
+      if (!event.isTrusted || event.pointerId !== this.drag?.pointer)
+        return;
+      const point = event.type === "pointerup" ? this.move(event) : undefined;
+      this.drag = undefined;
+      this.button.style.cursor = "pointer";
+      if (point)
+        this.save(point);
+      else
+        this.layout();
+    };
+    save(point) {
+      this.changed = true;
+      this.saved = point;
+      this.layout();
+      this.key.then((key3) => point ? this.preferences.setValue(key3, point) : this.preferences.deleteValue(key3)).catch(() => {});
+    }
+  }
+
+  // extensions/connect/client/userscript/mesh/safe-form.ts
+  function checkSubmitters(form) {
+    for (const control of document.querySelectorAll("[formaction],[formmethod],[formtarget],[formenctype]")) {
+      if ((control instanceof HTMLButtonElement || control instanceof HTMLInputElement) && control.form === form) {
+        throw Error("Submit destination changed");
+      }
+    }
+  }
+  function exposed(input) {
+    const rect = input.getBoundingClientRect();
+    const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+    const top2 = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+    if (right - left < Math.max(8, rect.width / 2) || bottom - top2 < Math.max(8, rect.height / 2))
+      return false;
+    let opacity = 1;
+    for (let node = input;node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      opacity *= Number(style.opacity);
+      if (node.hidden || style.visibility !== "visible" || opacity < 0.1 || style.filter.includes("opacity("))
+        return false;
+    }
+    let misses = 0;
+    for (let i3 = 1;i3 <= 9; i3++) {
+      const hit = document.elementFromPoint(left + (right - left) * i3 / 10, (top2 + bottom) / 2);
+      if (hit !== input && ++misses > 1)
+        return false;
+    }
+    return true;
+  }
+
+  class SiteFormError extends Error {
+    issue;
+    constructor(issue) {
+      super(issue);
+      this.issue = issue;
+    }
+  }
+  var destinations = new WeakMap;
+  var panels = new WeakMap;
+  function checkPanel(target, account, secret) {
+    const identity2 = (field3, token, names) => field3.autocomplete.toLowerCase().split(/\s+/).includes(token) || names.test(field3.id) || names.test(field3.name);
+    if (!identity2(account, "username", /^(?:username|user[-_]name|email|login)$/i) || !identity2(secret, "current-password", /^(?:password|passwd|current[-_]password)$/i) || account.closest("form") || secret.closest("form") || document.querySelector("base[target]") || new URL(document.baseURI).origin !== location.origin)
+      throw new SiteFormError("no-form");
+    let root = secret.parentElement;
+    while (root && root !== document.body && (!root.contains(account) || !root.querySelector("button"))) {
+      root = root.parentElement;
+    }
+    if (!root || root === document.body || root === document.documentElement)
+      throw new SiteFormError("no-form");
+    if (root.querySelector("form,[form],[formaction],[formmethod],[formtarget],[formenctype]")) {
+      throw new SiteFormError("form-destination");
+    }
+    const fields = root.querySelectorAll("input:not([type=checkbox i]):not([type=hidden i]),textarea,select,[contenteditable]");
+    const buttons = root.querySelectorAll('button:not([type="button" i][role="checkbox"])');
+    const button = buttons[0];
+    if (fields.length !== 2 || fields[0] !== account || fields[1] !== secret || buttons.length !== 1 || button.form || button.matches(":disabled") || button.closest('[inert],[aria-hidden="true"]') || !(secret.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) || !/^(?:sign\s*in|log\s*in|登\s*[录錄入])$/iu.test(button.innerText.trim()) || !exposed(button)) {
+      throw new SiteFormError("no-form");
+    }
+    const previous = panels.get(target);
+    if (previous && (previous.root !== root || previous.button !== button))
+      throw new SiteFormError("no-form");
+    if (!previous)
+      panels.set(target, { root, button });
+  }
+  function siteForm(target, page, user = "", password = "") {
+    assertTargets(target);
+    const { user: account, password: secret, userForm: form } = target;
+    const url = new URL(page);
+    if (window !== window.top || !window.isSecureContext || location.href !== page || document.URL !== page || url.protocol !== "https:" || url.username || url.password || url.origin !== window.origin || !account || !secret || account === secret || account.type === "password" || secret.type !== "password" || form !== target.passwordForm || form && (!form.contains(account) || !form.contains(secret)) || !(account.compareDocumentPosition(secret) & Node.DOCUMENT_POSITION_FOLLOWING))
+      throw new SiteFormError("no-form");
+    if (account.value !== user || secret.value !== password)
+      throw new SiteFormError("form-filled");
+    if (!exposed(account) || !exposed(secret))
+      throw new SiteFormError("form-covered");
+    for (const input of document.querySelectorAll('input[type="password" i]')) {
+      if (input === secret)
+        continue;
+      if (input.form && input.form !== form && !input.getClientRects().length && !input.form.getClientRects().length)
+        continue;
+      throw new SiteFormError("form-multiple");
+    }
+    if (!form)
+      return checkPanel(target, account, secret);
+    if (form.getAttribute("method")?.toLowerCase() !== "post")
+      throw new SiteFormError("form-method");
+    const action = new URL(form.getAttribute("action") || page, document.baseURI);
+    const destination = form.getAttribute("target");
+    if (action.protocol !== "https:" || action.origin !== url.origin || action.username || action.password || destination && destination !== "_self" || document.querySelector("base[target]") || destinations.has(target) && destinations.get(target) !== action.href) {
+      throw new SiteFormError("form-destination");
+    }
+    try {
+      checkSubmitters(form);
+    } catch {
+      throw new SiteFormError("form-destination");
+    }
+    for (const input of document.querySelectorAll("input[autocomplete]")) {
+      if (input.form === form && /(?:^|\s)(?:new-password|one-time-code)(?:\s|$)/i.test(input.getAttribute("autocomplete"))) {
+        throw new SiteFormError("form-purpose");
+      }
+    }
+    destinations.set(target, action.href);
+  }
+  function writeLogin(target, data, check) {
+    const result = data;
+    if (!result || typeof result.username !== "string" || typeof result.password !== "string" || result.username.length > 2048 || !result.password.length || result.password.length > 8192 || /[\r\n]/.test(result.username) || /[\r\n]/.test(result.password) || Object.keys(result).length !== 2)
+      throw Error("Invalid login reply");
+    let writes2 = 0;
+    try {
+      const user = result.username;
+      fill(target, { user, password: result.password }, () => {
+        check(writes2 === 0 ? "" : user);
+        writes2++;
+      }, { includeEventData: false });
+      check(user, result.password);
+    } catch (error) {
+      const { user, password } = target;
+      if (writes2 === 2 && password?.value === result.password)
+        password.value = "";
+      if (writes2 && user?.value === result.username)
+        user.value = "";
+      throw error;
+    }
+  }
+
+  // extensions/connect/client/userscript/mesh/site-contract.ts
+  var host = "https://beta.keewebx.app";
+  var popupUrl = host + "/connect/fill.html";
+  var lifetime = 150000;
+  var ready = "keewebx/site/1/ready";
+  var attach = "keewebx/site/1/attach";
+  var accepted = "keewebx/site/1/accepted";
+  function validDeadline(until) {
+    const now = Date.now();
+    return typeof until === "number" && Number.isSafeInteger(until) && until > now && until <= now + lifetime;
+  }
+
+  // extensions/connect/client/userscript/mesh/site-gate.ts
+  async function stillSelected(gate) {
+    if (!gate)
+      return true;
+    try {
+      return !gate.signal.aborted && await gate.current() === true && !gate.signal.aborted;
+    } catch {
+      return false;
+    }
+  }
+
+  // extensions/connect/client/userscript/mesh/sites.ts
+  var key3 = (id) => "kwx-site-" + id;
+  async function binding(id, proof, site, until) {
+    const input = new TextEncoder().encode(JSON.stringify([id, proof, site, until]));
+    const hash = await crypto.subtle.digest("SHA-256", input);
+    return btoa(String.fromCharCode(...new Uint8Array(hash)));
+  }
+  var uuid2 = (id) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+  var marker = (name, gate) => gate ? name + "/unified" : name;
+  function receive(reminderPort, gate) {
+    const opener = window.opener;
+    if (!opener || opener.closed)
+      return;
+    const stop = new AbortController;
+    const { signal: signal2 } = stop;
+    const close = () => stop.abort();
+    gate?.signal.addEventListener("abort", close, { signal: signal2 });
+    const timeout = setTimeout(close, 15000);
+    signal2.addEventListener("abort", () => clearTimeout(timeout));
+    for (const name of ["pagehide", "popstate", "hashchange"])
+      window.addEventListener(name, close, { signal: signal2 });
+    const current = () => !signal2.aborted && location.href === popupUrl && opener === window.opener && !opener.closed;
+    let used = false;
+    async function accept(event) {
+      if (used || !current() || !event.isTrusted || event.source !== opener || event.origin === host || event.data?.kind !== marker(attach, gate) || event.ports.length !== 1)
+        return;
+      const { id, proof } = event.data;
+      if (!uuid2(id) || !uuid2(proof))
+        return;
+      const ticket = await GM.getValue(key3(id));
+      if (!ticket || !validDeadline(ticket.until) || ticket.digest !== await binding(id, proof, event.origin, ticket.until) || used || !current())
+        return;
+      used = true;
+      await GM.deleteValue(key3(id));
+      if (await stillSelected(gate) && current() && validDeadline(ticket.until)) {
+        const release = uuid2(ticket.owner) ? LauncherLease.follow(GM, ticket.owner, ticket.until) : undefined;
+        const dismiss = () => {
+          release?.();
+          if (location.href === popupUrl && window.opener === opener)
+            window.close();
+        };
+        gate?.signal.addEventListener("abort", dismiss, { once: true });
+        window.addEventListener("pagehide", () => {
+          gate?.signal.removeEventListener("abort", dismiss);
+          release?.();
+        }, { once: true });
+        const ports = [event.ports[0]];
+        if (reminderPort && document.documentElement.dataset.kwxWake === "1")
+          ports.push(reminderPort(ticket.until, gate));
+        window.postMessage({ kind: accepted, origin: event.origin, until: ticket.until }, host, ports);
+      }
+      close();
+    }
+    const announce = () => {
+      window.addEventListener("message", (event) => {
+        accept(event).catch(close);
+      }, { signal: signal2 });
+      if (current())
+        opener.postMessage(marker(ready, gate), "*");
+    };
+    if (document.readyState === "complete")
+      announce();
+    else
+      window.addEventListener("load", announce, { once: true, signal: signal2 });
+  }
+
+  class Attempt {
+    target;
+    issue;
+    button;
+    done;
+    gate;
+    page = location.href;
+    id = crypto.randomUUID();
+    proof = crypto.randomUUID();
+    deadline = Date.now() + lifetime;
+    limit = performance.now() + lifetime;
+    controller = new AbortController;
+    channel = new MessageChannel;
+    popup;
+    sent = false;
+    get closed() {
+      return this.popup?.closed === true;
+    }
+    constructor(target, issue, button, done, gate) {
+      this.target = target;
+      this.issue = issue;
+      this.button = button;
+      this.done = done;
+      this.gate = gate;
+    }
+    check = (user = "", password = "") => {
+      if (!this.button.isConnected || this.controller.signal.aborted || this.gate?.signal.aborted || !validDeadline(this.deadline) || performance.now() >= this.limit || !this.popup || this.popup.closed)
+        throw Error("Request ended");
+      if (location.href !== this.page)
+        throw Error("Page changed");
+      if (this.target)
+        siteForm(this.target, this.page, user, password);
+    };
+    cancel = () => {
+      this.finish("Fill with KeeWebX");
+      if (!this.sent)
+        this.popup?.close();
+    };
+    dismiss = () => {
+      this.finish("Fill with KeeWebX");
+      this.popup?.close();
+    };
+    finish(text, filled = false) {
+      if (this.controller.signal.aborted)
+        return;
+      this.controller.abort();
+      this.channel.port1.postMessage(filled ? "filled" : "cancel");
+      this.channel.port1.close();
+      this.channel.port2.close();
+      Promise.resolve().then(() => GM.deleteValue(key3(this.id))).catch(() => {});
+      this.done(text);
+    }
+    async start() {
+      const { signal: signal2 } = this.controller;
+      try {
+        for (const name of ["pagehide", "hashchange", "popstate"])
+          window.addEventListener(name, this.dismiss, { signal: signal2 });
+        window.addEventListener("input", (event) => {
+          if (event.isTrusted && this.target && (event.target === this.target.user || event.target === this.target.password))
+            this.cancel();
+        }, { signal: signal2, capture: true });
+        const lease = await LauncherLease.claim(GM, signal2, this.deadline);
+        if (!lease)
+          return this.finish("Finish the other KeeWebX request first");
+        if (!await stillSelected(this.gate) || signal2.aborted || location.href !== this.page || document.hidden || !this.button.isConnected)
+          return this.cancel();
+        if (this.target)
+          siteForm(this.target, this.page);
+        const timer = setInterval(() => {
+          try {
+            this.check();
+          } catch {
+            this.cancel();
+          }
+        }, 500);
+        signal2.addEventListener("abort", () => clearInterval(timer));
+        window.addEventListener("message", async (event) => {
+          if (this.sent || !event.isTrusted || event.source !== this.popup || event.origin !== host || event.data !== marker(ready, this.gate) || event.ports.length)
+            return;
+          try {
+            if (!await stillSelected(this.gate))
+              return this.dismiss();
+            if (this.sent)
+              return;
+            this.check();
+            this.popup.postMessage({ kind: marker(attach, this.gate), id: this.id, proof: this.proof }, host, [this.channel.port2]);
+            this.sent = true;
+          } catch {
+            this.dismiss();
+          }
+        }, { signal: signal2 });
+        this.channel.port1.onmessage = async (event) => {
+          try {
+            if (!this.sent || event.data === "cancel")
+              return this.cancel();
+            if (event.data === "busy")
+              return this.finish("Finish the other KeeWebX request first");
+            if (!await stillSelected(this.gate))
+              return this.dismiss();
+            this.check();
+            if (!this.target)
+              return this.channel.port1.postMessage(this.issue);
+            if (event.data === "check")
+              return this.channel.port1.postMessage("ready");
+            writeLogin(this.target, event.data, this.check);
+            this.finish("Filled · Review before signing in", true);
+          } catch {
+            this.cancel();
+          }
+        };
+        this.channel.port1.onmessageerror = this.cancel;
+        this.popup = window.open("about:blank", "_blank", "popup,width=420,height=640");
+        if (!this.popup)
+          return this.finish("Allow the KeeWebX popup and try again");
+        const handshake = setTimeout(() => {
+          if (!this.sent)
+            this.dismiss();
+        }, 15000);
+        signal2.addEventListener("abort", () => clearTimeout(handshake), { once: true });
+        this.check();
+        const digest = await binding(this.id, this.proof, location.origin, this.deadline);
+        this.check();
+        await GM.setValue(key3(this.id), { digest, until: this.deadline, owner: lease.owner });
+        if (signal2.aborted)
+          return void await GM.deleteValue(key3(this.id));
+        if (!await lease.current() || !await stillSelected(this.gate))
+          return this.dismiss();
+        this.check();
+        this.popup.location.replace(popupUrl);
+      } catch {
+        this.dismiss();
+      }
+    }
+  }
+  function icon() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 32 32");
+    svg.setAttribute("width", "32");
+    svg.setAttribute("height", "32");
+    svg.style.pointerEvents = "none";
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M24.5 10a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M18.5 12.5 8 23m3-3 3 3M8 8l5 5m5 5 6 6");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "white");
+    path.setAttribute("stroke-width", "2.8");
+    path.setAttribute("stroke-linecap", "round");
+    svg.append(path);
+    return svg;
+  }
+  function install(reminderPort, gate) {
+    const signal2 = gate?.signal;
+    if (signal2?.aborted || window !== top || !isSecureContext || location.protocol !== "https:" || new URL(location.href).username || new URL(location.href).password || typeof GM_info === "undefined" || GM_info.injectInto !== "content" || typeof GM === "undefined" || typeof GM.getValue !== "function" || typeof GM.setValue !== "function" || typeof GM.deleteValue !== "function")
+      return;
+    if (location.href === popupUrl)
+      return receive(reminderPort, gate);
+    if ([].length && ![].includes(location.origin))
+      return;
+    const labels = location.hostname.split(".");
+    if (location.origin !== window.origin || location.origin.length > 160 || labels.length < 2 || !/^[a-z]/.test(labels[labels.length - 1]) || !labels.every((label2) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label2)) || location.hostname === new URL(host).hostname || /(^|\.)keewebx\.app$/.test(location.hostname) || !document.body || !(document instanceof HTMLDocument))
+      return;
+    const button = document.createElement("button");
+    button.id = "kwx-connect";
+    button.type = "button";
+    const css = "all:initial;position:fixed;touch-action:none;user-select:none;z-index:2147483646;display:grid;place-items:center;" + "color:white;background:#1453cf;border-radius:50%;cursor:pointer;" + "box-shadow:0 3px 12px #14264240;font:700 19px system-ui;outline-offset:3px;";
+    button.style.cssText = css;
+    const position = new LauncherPosition(button, GM, signal2);
+    const label = (text) => {
+      button.setAttribute("aria-label", text);
+      button.title = text + " · Drag to move · Home to reset position";
+    };
+    button.append(icon());
+    label("KeeWebX · Pair or fill");
+    button.addEventListener("focus", () => {
+      button.style.outline = "3px solid #5495ff";
+    }, { signal: signal2 });
+    button.addEventListener("blur", () => {
+      button.style.outline = "";
+    }, { signal: signal2 });
+    let pending;
+    button.addEventListener("click", (event) => {
+      if (signal2?.aborted || !event.isTrusted || event.target !== button || !button.isConnected || document.hidden)
+        return;
+      event.preventDefault();
+      if (position.suppressClick(event))
+        return;
+      if (pending?.closed)
+        pending.cancel();
+      else if (pending)
+        return pending.dismiss();
+      let target;
+      let issue = "no-form";
+      try {
+        target = targets();
+        siteForm(target, location.href);
+      } catch (error) {
+        target = undefined;
+        if (error instanceof SiteFormError)
+          issue = error.issue;
+      }
+      label("Cancel KeeWebX request");
+      button.textContent = "×";
+      pending = new Attempt(target, issue, button, (text) => {
+        pending = undefined;
+        label(text);
+        button.replaceChildren(icon());
+      }, gate);
+      pending.start();
+    }, { signal: signal2 });
+    if (signal2) {
+      button.dataset.kwxUnified = "1";
+      const style = document.createElement("style");
+      style.textContent = 'button#kwx-connect[title$=" · Drag to move · Home to reset position"]:not([data-kwx-unified]){display:none!important}';
+      document.head?.append(style);
+      signal2.addEventListener("abort", () => {
+        pending?.dismiss();
+        button.remove();
+        style.remove();
+      }, { once: true });
+    }
+    document.body.append(button);
+  }
+
+  // shared/mesh/src/push-endpoint.ts
+  function webPushAudience(endpoint2) {
+    if (typeof endpoint2 !== "string" || endpoint2.length > 2048)
+      throw Error("unsupported push endpoint");
+    if (/^https:\/\/web\.push\.apple\.com\/[a-zA-Z0-9_-]{16,1024}$/.test(endpoint2))
+      return "https://web.push.apple.com";
+    if (/^https:\/\/updates\.push\.services\.mozilla\.com\/wpush\/v2\/[a-zA-Z0-9_-]{16,1024}$/.test(endpoint2)) {
+      return "https://updates.push.services.mozilla.com";
+    }
+    if (/^https:\/\/fcm\.googleapis\.com\/fcm\/send\/[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?$/.test(endpoint2) && endpoint2.length >= "https://fcm.googleapis.com/fcm/send/".length + 16)
+      return "https://fcm.googleapis.com";
+    throw Error("unsupported push endpoint");
+  }
+
+  // extensions/connect/client/userscript/mesh/reminder-port.ts
+  function reminderPort(until, gate) {
+    const { port1, port2 } = new MessageChannel;
+    const stop = new AbortController;
+    const close = () => {
+      stop.abort();
+      port1.close();
+    };
+    const timer = setTimeout(close, until - Date.now());
+    const { signal: signal2 } = stop;
+    signal2.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    if (gate?.signal.aborted) {
+      close();
+      return port2;
+    }
+    gate?.signal.addEventListener("abort", close, { signal: signal2 });
+    window.addEventListener("pagehide", close, { signal: signal2 });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden)
+        close();
+    }, { signal: signal2 });
+    let used = false;
+    port1.onmessage = async (event) => {
+      if (!event.data || used || !validDeadline(until) || document.hidden || location.href !== popupUrl)
+        return close();
+      used = true;
+      let status = 0;
+      try {
+        const { url, authorization } = event.data;
+        if ([].length)
+          throw Error("Local fixture");
+        webPushAudience(url);
+        if (typeof authorization !== "string" || authorization.length > 1024 || !/^vapid t=[\w-]+\.[\w-]+\.[\w-]{86}, k=[\w-]{87}$/.test(authorization))
+          throw Error("Invalid authorization");
+        if (!await stillSelected(gate) || signal2.aborted || !validDeadline(until) || document.hidden || location.href !== popupUrl)
+          return close();
+        const response = await fetch(url, {
+          method: "POST",
+          credentials: "omit",
+          redirect: "error",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
+          headers: { Authorization: authorization, TTL: "30" },
+          signal: AbortSignal.any([signal2, AbortSignal.timeout(5000)])
+        });
+        response.body?.cancel().catch(() => {});
+        if (!response.redirected && response.url === url)
+          status = response.status;
+      } catch {}
+      if (!signal2.aborted)
+        port1.postMessage(status);
+      close();
+    };
+    return port2;
+  }
+
   // extensions/connect/client/userscript/src/runtime-owner.ts
   var RUNTIME = Symbol.for("keewebx.connect.document-runtime.v1");
   function claimRuntime(scope, document2) {
@@ -8119,7 +9025,7 @@ App page receiver (local only)
   // extensions/connect/client/userscript/src/simple-connect.ts
   var VERSION = CONNECT_VERSION;
   var LOOKUP_BUDGET_MS = 30000;
-  var runtime = { getVersion: () => VERSION, getMessage: (key2) => key2 === "errorAppReturnedError" ? "KeeWebX returned an error" : key2, allowDebug: false };
+  var runtime = { getVersion: () => VERSION, getMessage: (key4) => key4 === "errorAppReturnedError" ? "KeeWebX returned an error" : key4, allowDebug: false };
   var message2 = (error) => error instanceof Error ? error.message : String(error);
   var assertWebsiteScope = (features, origin) => {
     if (!features.features.includes("website-matching-v1") || features.websiteOrigin !== origin) {
@@ -8143,11 +9049,24 @@ App page receiver (local only)
       return;
     }
     const app = resolveAppEndpoint(new URL(location.href), endpoint2);
-    const ui = new ConnectUI(app ? "app" : "website", (app ?? endpoint2).href);
     if (app) {
-      startAppAuthorization(ui, app, app.href === endpoint2.href, runtime);
+      startAppAuthorization(new ConnectUI("app", app.href), app, app.href === endpoint2.href, runtime);
       return;
     }
+    followMethod((method, gate) => {
+      if (method === "mesh") {
+        if (supportsMesh())
+          install(reminderPort, gate);
+        return;
+      }
+      if (location.origin === "https://beta.keewebx.app" && location.pathname.startsWith("/connect/"))
+        return;
+      startWebTab(endpoint2, gate);
+    });
+  }
+  function startWebTab(endpoint2, gate) {
+    const { signal: signal2 } = gate;
+    const ui = new ConnectUI("website", endpoint2.href, signal2);
     let autoFillSingle = false;
     let connectionRevision = 0, pageAlive = true;
     let refreshing;
@@ -8213,14 +9132,18 @@ App page receiver (local only)
       ui.busy(false);
       ui.action("open", { disabled: false });
     });
-    addEventListener("focus", refreshForeground);
+    addEventListener("focus", refreshForeground, { signal: signal2 });
     let selected;
     let detected;
     let connector;
     let clientId;
+    let unregister = () => {};
     const register = () => {
+      if (signal2.aborted)
+        return;
+      unregister();
       if (clientId)
-        registerConnector(endpoint2, clientId, (peer) => {
+        unregister = registerConnector(endpoint2, clientId, (peer) => {
           if (!connector || connector.closed) {
             connector = peer;
             ui.state("ReadyToConnect" /* ReadyToConnect */, "Connection page linked to this browser tab. Find accounts to continue.");
@@ -8249,8 +9172,14 @@ App page receiver (local only)
       ui.state("ReadyToConnect" /* ReadyToConnect */, "Connection test or lookup stopped. You can retry.");
     };
     const guard = (epoch) => {
-      if (epoch !== generation)
+      if (signal2.aborted || epoch !== generation)
         throw new Error("The operation was canceled. Find accounts again.");
+    };
+    const checkMethod = async (epoch) => {
+      guard(epoch);
+      if (!await gate.current())
+        throw Error("Connection method changed. Find accounts again.");
+      guard(epoch);
     };
     const beginOperation = (stage, epoch) => {
       const active = new Operation(stage, LOOKUP_BUDGET_MS, (stage2) => {
@@ -8317,6 +9246,7 @@ App page receiver (local only)
       ui.busy(true);
       const task = existingTask ?? beginOperation("Checking account access", epoch);
       try {
+        await checkMethod(epoch);
         active.rpc.assertCurrent();
         assertTargets(active.target);
         await task.run("Checking account access", () => active.rpc.assertSelected());
@@ -8329,6 +9259,7 @@ App page receiver (local only)
         if (before.locked || !before.canList || !before.paired)
           throw new Error("The database is locked or access was revoked. Unlock the existing KeeWebX tab.");
         const fields = [...active.target.user ? ["user"] : [], ...active.target.password ? ["password"] : []];
+        await checkMethod(epoch);
         const values = await task.run("Reading account details", () => active.protocol.getEntryFields(entry.handle, fields));
         guard(epoch);
         active.rpc.assertCurrent();
@@ -8342,6 +9273,7 @@ App page receiver (local only)
         assertTargets(active.target);
         await task.run("Checking access before filling", () => active.rpc.assertSelected());
         guard(epoch);
+        await checkMethod(epoch);
         task.assert();
         fill(active.target, values, () => {
           guard(epoch);
@@ -8386,6 +9318,7 @@ App page receiver (local only)
             ui.state("Connecting" /* Connecting */, stage + "…");
         });
         pending = rpc;
+        await checkMethod(epoch);
         if (!direct && !await approvedRoute(endpoint2)) {
           guard(epoch);
           setup();
@@ -8401,7 +9334,10 @@ App page receiver (local only)
         guard(epoch);
         if (waitingForApp)
           task.resetBudget(LOOKUP_BUDGET_MS);
-        const protocol = new ConnectProtocol({ request: (request) => rpc.call("wire", request, wireTimeout()) }, runtime);
+        const protocol = new ConnectProtocol({ request: async (request) => {
+          await checkMethod(epoch);
+          return rpc.call("wire", request, wireTimeout());
+        } }, runtime);
         await task.run("Connecting to KeeWebX", () => protocol.ping());
         await task.run("Connecting to KeeWebX", () => protocol.changePublicKeys());
         if (!await task.run("Checking account access", () => protocol.pair(keys)))
@@ -8416,6 +9352,7 @@ App page receiver (local only)
           throw new Error("Connect access was revoked. Authorize it again in KeeWebX.");
         const list = await task.run("Finding matching accounts", () => protocol.getEntries(undefined, undefined));
         guard(epoch);
+        await checkMethod(epoch);
         rpc.assertCurrent();
         assertTargets(target);
         if (list.locked)
@@ -8509,6 +9446,7 @@ App page receiver (local only)
         stage = "Checking the KeeWebX reply";
         progress();
         guard(epoch);
+        await checkMethod(epoch);
         const result = await rpc.call("probe", undefined, 5000);
         guard(epoch);
         ui.state("Connected" /* Connected */, `Connected to the authorized KeeWebX tab (${Math.round(performance.now() - started)} ms; ${result.visibility}).`);
@@ -8539,31 +9477,31 @@ App page receiver (local only)
         selected = field3;
         ui.anchor(field3);
       }
-    }, true);
+    }, { capture: true, signal: signal2 });
     const observeFields = (field3) => {
       detected = field3;
       if (!isLoginField(selected))
         selected = undefined;
       ui.anchor(field3);
     };
-    let stopWatching = watchLoginFields(observeFields);
+    const stopWatching = watchLoginFields(observeFields);
     const invalidated = () => {
       if (current?.rpc.href !== undefined && current.rpc.href !== location.href || pending && pending.href !== location.href)
         clean();
     };
-    addEventListener("popstate", invalidated);
-    addEventListener("hashchange", invalidated);
-    addEventListener("pagehide", (event) => {
+    addEventListener("popstate", invalidated, { signal: signal2 });
+    addEventListener("hashchange", invalidated, { signal: signal2 });
+    signal2.addEventListener("abort", () => {
       pageAlive = false;
       ++connectionRevision;
       refreshing = undefined;
       clean();
       stopWatching();
-      if (!event.persisted) {
-        stopRouteWatching();
-        stopServerWatching();
-      }
-    });
+      stopRouteWatching();
+      stopServerWatching();
+      unregister();
+      forgetDirect(endpoint2);
+    }, { once: true });
     addEventListener("visibilitychange", () => {
       if (document.hidden && (!pending || selecting)) {
         clean();
@@ -8571,15 +9509,7 @@ App page receiver (local only)
       }
       if (!document.hidden)
         refreshForeground();
-    });
-    addEventListener("pageshow", (event) => {
-      if (event.persisted) {
-        pageAlive = true;
-        clean();
-        stopWatching = watchLoginFields(observeFields);
-        refreshForeground();
-      }
-    });
+    }, { signal: signal2 });
   }
   start().catch((error) => console.warn("KeeWebX Connect initialization failed.", error instanceof Error ? error.name : "InitializationError"));
 })();

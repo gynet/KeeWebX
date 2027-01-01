@@ -1,1 +1,1 @@
-export const CONNECT_VERSION = '0.6.39';
+export const CONNECT_VERSION = '0.7.0';
