@@ -1,5 +1,6 @@
 import { browserScope, joinConnect, type ClientNetwork, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { ConnectDiscovery, PairedDirectory, type DiscoverySnapshot } from '../../shared/connect/src/mesh/discovery';
+import { SiteReminders } from './reminders';
 import { LoginPicker } from '../../extensions/connect/client/mesh/picker';
 import { checkPairing, forgetPairing, rememberSite, siteProfile } from '../../extensions/connect/client/mesh/profile-store';
 import { currentSite, FormSession, verifySite } from './target';
@@ -76,25 +77,107 @@ class LoginSearch {
     private discovery: ConnectDiscovery;
     private readonly controller = new AbortController();
     private readonly form: FormSession;
-    private stage: 'connecting' | 'listing' | 'approval' | 'done' = 'connecting';
+    private readonly reminders: SiteReminders;
+    private selected?: string;
+    private acknowledged = false;
+    private wakeTimer?: ReturnType<typeof setTimeout>;
+    private retry?: ReturnType<typeof setTimeout>;
+    private target?: string;
+    private attempts = 0;
+    private stage: 'connecting' | 'listing' | 'approval' | 'offline' | 'done' = 'connecting';
     private timer?: ReturnType<typeof setTimeout>;
     private collect?: ReturnType<typeof setTimeout>;
     private directoryPending = true;
 
-    constructor(site: Site, private readonly profile: Profile, lifetime: AbortSignal, channel: Channel,
+    constructor(private readonly site: Site, private readonly profile: Profile, lifetime: AbortSignal, private readonly channel: Channel,
         private readonly directory: PairedDirectory) {
         const { signal } = this.controller;
         this.form = new FormSession(site, this.controller);
-        this.discovery = new ConnectDiscovery({ ...channel, profile, providers: this.directory, origin: site.origin, signal,
-            current: () => !signal.aborted && !document.hidden && site.current(),
+        this.reminders = new SiteReminders(profile, directory, () => !document.hidden && site.current(), key => {
+            if (this.stage !== 'approval' || key !== this.selected) return;
+            this.acknowledged = true;
+            clearTimeout(this.wakeTimer);
+            status('Your device received the request. Review it in KeeWebX.');
+        }, signal, site.transport);
+        this.discovery = this.createDiscovery();
+        lifetime.addEventListener('abort', () => this.controller.abort(), { once: true, signal });
+        signal.addEventListener('abort', () => this.finish('Login form unavailable or changed. Reopen KeeWebX on a visible, empty sign-in form that posts to this site.', true), { once: true });
+    }
+
+    private createDiscovery() {
+        const { site, channel, profile, target, reminders } = this;
+        const { signal } = this.controller;
+        return new ConnectDiscovery({ ...channel, profile, providers: target ? [target] : this.directory, reminders, origin: site.origin, signal,
+            current: () => !signal.aborted && !document.hidden && site.current() && (!target || this.directory.keys.includes(target)),
             deliver: async (fields, active) => {
                 await checkPairing(profile);
                 await this.form.deliver(fields, active);
             },
             onChange: view => this.changed(view)
         });
-        lifetime.addEventListener('abort', () => this.controller.abort(), { once: true, signal });
-        signal.addEventListener('abort', () => this.finish('Login form unavailable or changed. Reopen KeeWebX on a visible, empty sign-in form that posts to this site.', true), { once: true });
+    }
+
+    private async offline() {
+        if (this.target) {
+            if (++this.attempts >= 4) return this.finish('Device still unavailable. Open KeeWebX and find logins again.');
+            this.retry ??= setTimeout(() => {
+                this.retry = undefined;
+                if (this.stage === 'connecting') this.discovery.prepare();
+            }, 2200);
+            return;
+        }
+        this.stage = 'offline';
+        const options = await this.reminders.targets().catch(() => []);
+        if (this.controller.signal.aborted) return;
+        if (!options.length) return this.finish('No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
+        this.discovery.close();
+        const container = element('reminders');
+        status('No device online. Remind one device to open KeeWebX, then unlock it to search again.');
+        container.hidden = false;
+        for (const { key, label } of options) {
+            const invite = document.createElement('button');
+            invite.textContent = 'Remind ' + label;
+            invite.onclick = e => {
+                if (!trusted(e) || this.stage !== 'offline' || this.target) return;
+                this.target = key;
+                this.clearReminders();
+                void this.wake(key, true);
+            };
+            container.append(invite);
+        }
+    }
+
+    private clearReminders() {
+        const container = element('reminders');
+        container.hidden = true;
+        container.replaceChildren();
+    }
+
+    private async wake(key: string, searchAgain: boolean) {
+        try {
+            if (this.acknowledged || this.controller.signal.aborted) return;
+            await this.form.check();
+            await checkPairing(this.profile);
+            const result = await this.reminders.wake(key);
+            if (this.controller.signal.aborted || this.acknowledged) return;
+            if (!searchAgain && result === 'unbound') return;
+            status(result === 'accepted' ? 'Push service accepted the reminder. Waiting for KeeWebX…' :
+                result === 'throttled' ? 'Reminder already attempted. Open KeeWebX to continue.' :
+                'Could not confirm the reminder. Open KeeWebX and unlock the vault.');
+            if (!searchAgain) return;
+            this.discovery = this.createDiscovery();
+            this.stage = 'connecting';
+            this.discovery.prepare();
+        } catch { this.controller.abort(); }
+    }
+
+    private async retrySearch() {
+        try {
+            await this.form.check();
+            await checkPairing(this.profile);
+            if (this.stage === 'listing' && this.directory.keys.includes(this.target!)) this.discovery.searchOnline();
+            else this.controller.abort();
+        } catch { this.controller.abort(); }
     }
 
     async run() {
@@ -129,7 +212,7 @@ class LoginSearch {
             } else {
                 clearTimeout(this.collect);
                 this.collect = undefined;
-                if (!view.checking && !this.directoryPending) this.finish('No device ready. Keep KeeWebX open and unlocked. Check vault access and the connection.');
+                if (!view.checking && !this.directoryPending && !this.retry) void this.offline();
             }
             return;
         }
@@ -147,6 +230,7 @@ class LoginSearch {
     private list() {
         if (this.stage !== 'connecting') return;
         this.stage = 'listing';
+        if (this.target) return void this.retrySearch();
         try { this.discovery.searchOnline(); }
         catch { this.finish('Device disconnected. Find logins again.'); }
     }
@@ -160,10 +244,30 @@ class LoginSearch {
             try {
                 await this.form.check();
                 await checkPairing(this.profile);
+                this.selected = row.provider.id;
+                if (this.reminders.canRemindSelection(row.provider.id)) {
+                    this.wakeTimer = setTimeout(() => { void this.wake(row.provider.id, false); }, 2500);
+                }
                 const result = await this.discovery.requestAccount(account, row);
                 this.finish(result === 'filled' ? 'Filled. Review the form before signing in.' : 'Request declined or no longer authorized.',
                     result === 'filled');
-            } catch { this.finish('Request ended. Check the selected device and try again.'); }
+            } catch {
+                clearTimeout(this.wakeTimer);
+                if (this.selected && this.reminders.canRemindSelection(this.selected) && !this.target) {
+                    // An interrupted selection never survives the lost channel.
+                    // Reconnect only to this peer and require a fresh choice.
+                    const targets = await this.reminders.targets().catch(() => []);
+                    if (targets.some(t => t.key === this.selected) && !this.controller.signal.aborted) {
+                        this.stage = 'offline';
+                        this.target = this.selected;
+                        this.discovery.close();
+                        this.wakeTimer = setTimeout(() => void this.wake(row.provider.id, true), 2500);
+                        status('Device disconnected. Waiting to reconnect…');
+                        return;
+                    }
+                }
+                this.finish('Request ended. Check the selected device and try again.');
+            }
         });
     }
 
@@ -171,6 +275,9 @@ class LoginSearch {
         if (this.stage === 'done') return;
         this.stage = 'done';
         clearTimeout(this.timer);
+        clearTimeout(this.retry);
+        clearTimeout(this.wakeTimer);
+        this.clearReminders();
         clearTimeout(this.collect);
         this.controller.abort();
         picker.clear();

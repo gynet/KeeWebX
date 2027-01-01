@@ -10,3 +10,4 @@ code { display: block; margin: .7rem 0; font-size: 1.4rem; letter-spacing: .09em
 #choices { max-height: 285px; overflow: auto; }
 .actions button { flex: 1; }
 .actions #cancel:only-child, .actions #search[hidden] + #cancel { flex: none; width: auto; margin-left: auto; }
+#reminders button { display: block; width: 100%; margin: .5rem 0; overflow-wrap: anywhere; }

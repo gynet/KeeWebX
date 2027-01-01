@@ -34,6 +34,33 @@ Reopen from the original site if the form changes. Only a visible, unambiguous e
 and password form posting to its own HTTPS origin is supported. Frames, IP addresses, KeeWebX
 domains, blocked popups, isolated openers and many multi-step or federated logins are unsupported.
 
+## Optional reminders
+
+Use the matching Beta app and Sites 0.1.0-beta.3 in Firefox with Violentmonkey. Install the update
+manually and reload the sign-in page. A paired Sites browser keeps its identity in the same profile.
+
+1. Allow autofill for a test vault. Open the vault and choose **Find logins** once while both clients are connected.
+2. On the receiving device, open **Mesh → Devices**, select the gear beside that Connect browser
+   and choose **Enable reminders on this device**. On iPhone, use the Home Screen app.
+   **Test notification** only checks local display.
+3. Find logins again while online to share the subscription with this browser. When no provider
+   is online, choose **Remind** for one previously bound device. Keep the picker and form open.
+   Unlock KeeWebX, select a fresh result and approve once. Declining never tries another copy.
+4. Turn reminders off for this browser to unsubscribe. Remove the browser to revoke its access.
+
+The notification contains no account, site, vault or approval token. A push service can see
+the endpoint, sender, timing and network address. A successful response only means the service
+accepted the request. If delivery fails, open KeeWebX and run the search again. Offline changes
+to access take effect as they reach each peer. A queued reminder cannot authorize a fill.
+
+The trusted picker stores a separate non-exportable signing key per receiver. It shares a short-lived
+authorization and a validated endpoint with the isolated script on the picker origin only. The
+script can send one empty POST to an approved Apple, Mozilla or Google endpoint. It omits cookies
+and rejects redirects. The login page receives no notification port. A signed receipt suppresses
+fallback. Without a receipt, a selected device with a confirmed subscription may be reminded once
+after 2.5 seconds. Bindings expire after at most seven days without renewal. Send attempts are
+limited to one per receiver every 30 seconds, even across tabs.
+
 ## Trust boundaries
 
 - Loading the launcher does not query a vault. A user click opens the trusted picker. The adapter

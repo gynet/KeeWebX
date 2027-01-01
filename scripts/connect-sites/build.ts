@@ -36,7 +36,7 @@ export async function buildSites(lab?: Lab) {
         return (await result.outputs[0].text()).replace(/\r\n?/g, '\n').replace(/<\/(?=script)/gi, '<\\/');
     }
     const [page, content, template, styles, extra] = await Promise.all([
-        bundle('entry.ts', true), bundle('../../extensions/connect/client/userscript/mesh/sites.ts', false),
+        bundle('entry.ts', true), bundle('adapter.ts', false),
         Bun.file(join(root, 'popup.html')).text(), Bun.file(join(root, '../connect-beta/styles.css')).text(),
         Bun.file(join(root, 'popup.css')).text()
     ]);
@@ -47,7 +47,7 @@ export async function buildSites(lab?: Lab) {
         'https://client.keewebx.test/connect/fill.html'] : ['https://*/*'];
     const script = [
         '// ==UserScript==', '// @name         KeeWebX Connect for Sites (Beta)',
-        '// @namespace    https://beta.keewebx.app/connect/sites/', '// @version      0.1.0-beta.2',
+        '// @namespace    https://beta.keewebx.app/connect/sites/', '// @version      0.1.0-beta.3',
         '// @description  Choose one approved login on an HTTPS sign-in page. Firefox and Violentmonkey preview.',
         ...scope.map(url => '// @match        ' + url), '// @noframes', '// @run-at       document-idle',
         '// @inject-into  content', '// @grant        GM_info', '// @grant        GM.getValue',

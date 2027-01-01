@@ -23,7 +23,7 @@ const uuid = (id: unknown): id is string => typeof id === 'string' &&
 
 // An opener's own scripts can also send postMessage. Only a matching ticket
 // issued by the isolated userscript for this site may transfer the private port.
-function receive() {
+function receive(reminderPort?: (until: number) => MessagePort) {
     const opener = window.opener;
     if (!opener || opener.closed) return;
     const stop = new AbortController();
@@ -45,7 +45,11 @@ function receive() {
         used = true;
         await GM.deleteValue(key(id));
         if (current() && validDeadline(ticket.until)) {
-            window.postMessage({ kind: accepted, origin: event.origin, until: ticket.until }, host, [event.ports[0]]);
+            const ports = [event.ports[0]];
+            // The optional second port stays on the trusted popup origin.
+            // It is created here, never transferred from or back to the site.
+            if (reminderPort && document.documentElement.dataset.kwxWake === '1') ports.push(reminderPort(ticket.until));
+            window.postMessage({ kind: accepted, origin: event.origin, until: ticket.until }, host, ports);
         }
         close();
     }
@@ -151,12 +155,12 @@ function icon() {
     return svg;
 }
 
-function install() {
+export function install(reminderPort?: (until: number) => MessagePort) {
     if (window !== top || !isSecureContext || location.protocol !== 'https:' ||
         new URL(location.href).username || new URL(location.href).password || typeof GM_info === 'undefined' || GM_info.injectInto !== 'content' ||
         typeof GM === 'undefined' || typeof GM.getValue !== 'function' || typeof GM.setValue !== 'function' ||
         typeof GM.deleteValue !== 'function') return;
-    if (location.href === popupUrl) return receive();
+    if (location.href === popupUrl) return receive(reminderPort);
     if (__LOGIN_ORIGINS__.length && !__LOGIN_ORIGINS__.includes(location.origin)) return;
     const labels = location.hostname.split('.');
     if (location.origin !== window.origin || location.origin.length > 160 || labels.length < 2 ||
@@ -200,5 +204,3 @@ function install() {
     });
     document.body.append(button);
 }
-
-install();

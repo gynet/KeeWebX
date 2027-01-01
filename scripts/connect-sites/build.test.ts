@@ -78,7 +78,9 @@ function checkAdapter(script: string, host: string, matches: string[]) {
     expect(content).toContain(host);
     expect(content).toContain('/connect/fill.html');
     expect(content).toContain('MessageChannel');
-    expect(script).not.toMatch(/unsafeWindow|indexedDB|localStorage|sessionStorage|WebSocket|RTCPeerConnection|fetch\(|XMLHttpRequest/);
+    expect(script).not.toMatch(/unsafeWindow|indexedDB|localStorage|sessionStorage|WebSocket|RTCPeerConnection|XMLHttpRequest|GM\.xmlHttpRequest|GM_xmlhttpRequest/);
+    expect(script).toContain('redirect: "error"');
+    expect(script).toContain('credentials: "omit"');
     expect(script).not.toMatch(/privateKey|generateIdentity|Kdbx|connect\.(fill\.v2|lookup\.v1)|matchToken|queryId|wss:|stun:/);
 }
 

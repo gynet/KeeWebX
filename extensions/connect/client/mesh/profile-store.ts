@@ -3,7 +3,15 @@ import { browserScope, isConnectLoginSite, type ConnectProfile } from '@keewebx/
 // Origin-private structured clones preserve the non-exportable CryptoKey.
 // Only the dedicated companion or extension popup loads this module. Never copy this record to GM.
 const records = 'members';
-type Stored = ConnectProfile & { providers?: readonly string[] };
+export interface ReminderRecord {
+    readonly privateKey: CryptoKey;
+    readonly applicationServerKey: string;
+    readonly vapidPublicKey: string;
+    readonly target?: { name: string; endpoint: string; expires: number };
+    readonly sent?: number;
+}
+
+type Stored = ConnectProfile & { providers?: readonly string[]; reminders?: Record<string, ReminderRecord> };
 type Edit = (previous?: Stored) => Stored | null;
 
 async function profileTransaction(origin: string, profile?: Stored | Edit | null): Promise<Stored | undefined> {
@@ -88,6 +96,31 @@ export function rememberSite(profile: ConnectProfile, providers?: readonly strin
             throw Error('Pairing changed');
         }
         if (profile.keys.privateKey.extractable !== false) throw Error('Unsupported key');
-        return { ...profile, providers };
+        const { keys, link } = profile;
+        const reminders = providers && previous?.reminders &&
+            Object.fromEntries(Object.entries(previous.reminders).filter(([key]) => providers.includes(key)));
+        return { keys, link, providers, ...(reminders && { reminders }) };
     });
+}
+
+// Same read/write transaction as directory replacement and forgetting. A late
+// worker or popup cannot restore a retired endpoint or spend a second send slot.
+export async function editReminder(profile: ConnectProfile, key: string,
+    edit: (before?: ReminderRecord) => ReminderRecord) {
+    let result: ReminderRecord | undefined;
+    await profileTransaction(browserScope, previous => {
+        if (!previous || !sameAdmission(previous, profile) ||
+            !(previous.providers ?? [previous.link.ownerKey]).includes(key)) throw Error('Peer changed');
+        result = edit(previous.reminders?.[key]);
+        if (result.privateKey.extractable !== false) throw Error('Unsupported key');
+        return { ...previous, reminders: { ...previous.reminders, [key]: result } };
+    });
+    if (!result) throw Error('No reminder');
+    return result;
+}
+
+export async function readReminders(profile: ConnectProfile): Promise<Record<string, ReminderRecord>> {
+    const previous = await readPairing(browserScope);
+    if (!previous || !sameAdmission(previous, profile)) throw Error('Pairing changed');
+    return previous.reminders ?? {};
 }

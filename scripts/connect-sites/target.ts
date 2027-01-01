@@ -7,7 +7,7 @@ export class Site {
     private sent = false;
     private readonly opener = window.opener;
 
-    constructor(readonly origin: string, private until: number, private port: MessagePort, readonly stop: AbortController) {
+    constructor(readonly origin: string, private until: number, private port: MessagePort, readonly stop: AbortController, private readonly wake?: MessagePort) {
         this.deadline = performance.now() + Math.min(until - Date.now(), lifetime);
         const monitor = setInterval(() => { if (!this.current()) stop.abort(); }, 500);
         stop.signal.addEventListener('abort', () => {
@@ -15,6 +15,7 @@ export class Site {
             this.pending?.();
             port.postMessage('cancel');
             port.close();
+            wake?.close();
         }, { once: true });
         port.onmessage = event => {
             if (!this.pending || event.data === 'cancel') stop.abort();
@@ -26,6 +27,25 @@ export class Site {
     current() {
         return !this.stop.signal.aborted && window.opener === this.opener && !this.opener.closed &&
             location.href === popupUrl && validDeadline(this.until) && performance.now() < this.deadline;
+    }
+
+    get transport() {
+        const port = this.wake;
+        if (!port) return;
+        return (url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+            if (!this.current() || document.hidden || !init.signal || init.signal.aborted) return reject(Error('Expired'));
+            const cancel = () => {
+                port.postMessage(null);
+                reject(Error('Cancelled'));
+            };
+            init.signal.addEventListener('abort', cancel, { once: true });
+            port.onmessage = event => {
+                init.signal?.removeEventListener('abort', cancel);
+                if (!this.current() || document.hidden || ![201, 202, 404, 410].includes(event.data)) reject(Error('Unavailable'));
+                else resolve(new Response(null, { status: event.data }));
+            };
+            port.postMessage({ url, authorization: new Headers(init.headers).get('authorization') });
+        });
     }
 
     exchange(message: 'check' | MeshFillValues, signal: AbortSignal) {
@@ -60,10 +80,10 @@ export function currentSite(stop: AbortController) {
         const cancel = () => { cleanup(); reject(Error('Missing site')); };
         function receive(event: MessageEvent) {
             if (!event.isTrusted || event.source !== window || event.origin !== host || event.data?.kind !== accepted ||
-                event.ports.length !== 1 || !validDeadline(event.data.until) || !isConnectLoginSite(event.data.origin) ||
+                (event.ports.length !== 1 && event.ports.length !== 2) || !validDeadline(event.data.until) || !isConnectLoginSite(event.data.origin) ||
                 new URL(event.data.origin).hostname === location.hostname || location.href !== popupUrl) return;
             cleanup();
-            resolve(new Site(event.data.origin, event.data.until, event.ports[0], stop));
+            resolve(new Site(event.data.origin, event.data.until, event.ports[0], stop, event.ports[1]));
         }
         window.addEventListener('message', receive);
         stop.signal.addEventListener('abort', cancel, { once: true });
