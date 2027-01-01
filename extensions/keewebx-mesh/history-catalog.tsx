@@ -24,8 +24,9 @@ interface Props {
 
 export function HistoryCatalog(props: Props) {
     const [open, setOpen] = useState(false);
-    return <details class="device-sync__catalog" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-        <summary>{t('Shared history catalog')}<Icon name="chevron" /></summary>
+    return <details class="device-sync__catalog device-sync__help" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+        <summary>{t('Repair older versions')}<Icon name="chevron" /></summary>
+        {open && <p class="muted">{t('For missing versions from older shares only. Editors can retrieve branches shared for repair across multiple vaults.')}</p>}
         {open && <CatalogPanel {...props} />}
     </details>;
 }
@@ -83,7 +84,7 @@ function CatalogPanel({ model, offline, devices }: Props) {
                 timer = window.setTimeout(() => reload(value => value + 1), Math.max(0, expiry - Date.now()));
             }
         }).catch(() => {
-            if (!controller.signal.aborted) setError(t('Could not read the catalog. Reopen this panel to try again.'));
+            if (!controller.signal.aborted) setError(t('Could not load repair settings. Reopen this panel to try again.'));
         });
         return () => { controller.abort(); clearTimeout(timer); };
     }, [model, revision, offline]);
@@ -96,7 +97,7 @@ function CatalogPanel({ model, offline, devices }: Props) {
         try {
             await action(job.signal);
         } catch {
-            if (!job.signal.aborted) setError(t('Catalog setup was interrupted. Keep both pages visible and try again.'));
+            if (!job.signal.aborted) setError(t('Repair setup was interrupted. Keep both pages visible and try again.'));
         } finally {
             if (running.current === job) {
                 running.current = undefined;
@@ -114,7 +115,7 @@ function CatalogPanel({ model, offline, devices }: Props) {
                     signal.throwIfAborted();
                     parseNetworkInvitation(invitation);
                 } catch {
-                    if (!signal.aborted) setError(t('Choose a current invitation from Shared history catalog.'));
+                    if (!signal.aborted) setError(t('Choose a current repair file or a photo of the repair code.'));
                     return;
                 }
             }
@@ -125,10 +126,10 @@ function CatalogPanel({ model, offline, devices }: Props) {
     }
     if (progress) return <div class="device-sync__setup">
         {progress.kind === 'invite' ? <>
-            <small>{t('On the other device, open Advanced settings → Shared history catalog. Choose the invitation file or a photo of this code. The invitation expires in 10 minutes.')}</small>
-            <InvitationImage text={progress.text} alt={t('Catalog invitation')} />
-            <button type="button" class="pill" onClick={() => download('catalog.kwx-pair', progress.text)}>
-                {t('Download catalog invitation')}
+            <small>{t('On the other device, open Vaults → Repair older versions. Open the repair file or a photo of this code within 10 minutes.')}</small>
+            <InvitationImage text={progress.text} alt={t('Repair code')} />
+            <button type="button" class="pill" onClick={() => download('history-repair.kwx-pair', progress.text)}>
+                {t('Download repair file')}
             </button>
         </> : progress.kind === 'compare' ? <>
             <p>{progress.accept ? t('Check that both devices show the same code.') : t('If the codes match, confirm on the other device.')}</p>
@@ -144,7 +145,7 @@ function CatalogPanel({ model, offline, devices }: Props) {
     return <div>
         {error && <p role="alert">{error}</p>}
         {!view && !error && <small>{t('Loading…')}</small>}
-        {catalog && <p role="status">{t('Catalog editors · {}', String(catalog.editors.length))}</p>}
+        {catalog && <p role="status">{t('Editors for repair · {}', String(catalog.editors.length))}</p>}
         {view && (view.pending.length ? <>
             <p>{t('Choose Finish setup on both devices to complete the invitation.')}</p>
             {view.pending.map(({ id, peer, expiry }) => <div class="device-sync__actions" key={id}>
@@ -158,15 +159,14 @@ function CatalogPanel({ model, offline, devices }: Props) {
                 }}>{t('Discard invitation')}</button>
             </div>)}
         </> : (!catalog || catalog.admin) && <>
-            <small class="muted">{t('Editors can repair shared version history. Share each branch separately in Local version history.')}</small>
-            {!catalog && <p>{t('This browser can belong to one catalog. If you already have one, join it with an invitation.')}</p>}
+            {!catalog && <small class="muted">{t('This browser can join one group of editors. If a group already exists, open its repair file.')}</small>}
             <div class="device-sync__actions">
                 <button type="button" class="pill" disabled={busy} onClick={() => start()}>
-                    {catalog ? t('Invite editor') : t('Create catalog and invite')}
+                    {catalog ? t('Invite editor') : t('Invite first editor')}
                 </button>
                 {!catalog && <>
                     <button type="button" class="link" disabled={busy} onClick={() => picker.current?.click()}>
-                        {t('Join with catalog invitation')}
+                        {t('Open repair file')}
                     </button>
                     <input ref={picker} type="file" hidden accept={invitationFileAccept(navigator)} onChange={e => {
                         const file = e.currentTarget.files?.[0];

@@ -284,15 +284,25 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
         catch { setError(true); }
         finally { setBusy(false); }
     }
-    function change(devices: Device[], enabled: boolean, revoke?: Device[]) {
+    function change(devices: Device[], enabled: boolean, revoke?: Device[], fullShare = false) {
         return save(enabled && devices.length > 0, () => {
             const sync = runtime(model);
+            if (fullShare && includeHistory) return sync.allowCopies(file, devices, enabled, revoke ?? [], members);
             return revoke ? sync.allowCopies(file, devices, enabled, revoke) : sync.allowCopies(file, devices, enabled);
         });
     }
     // A retained link belongs to this browser alone. Its grant must never
     // contribute to the Mesh checkbox or be withdrawn by the group action.
     const { members, backups, linked } = groupDevices(available);
+    // A missing history grant on an existing share also means the owner
+    // may have explicitly declined it. Never expand that choice on upgrade.
+    const editors = members.filter(device => device.kind !== 'headless');
+    const networkId = editors[0]?.networkId;
+    const shared = editors.some(device => sharing.shared.has(device.key));
+    const includeHistory = !!networkId && !shared && members.length === list.filter(isRosterMember).length &&
+        members.every(device => device.networkId === networkId);
+    const history = includeHistory || (shared && networkId === sharing.historyNetworkId);
+    const memberHints = (hint: string) => history ? hint + ' ' + historyHint : hint;
     const names = (group: Device[]) => group.map(deviceName).join(', ');
     const twoWay = t('Two-way sync lets every member edit this vault. Share only with devices you trust.');
     const backupOnly = (nodes: Device[]) =>
@@ -312,13 +322,13 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
                     {partial && <small class="muted">{t('Partially shared')}</small>}
                     {!linkedChoice && <small class="muted" id={hint}>{partial ? partialAccess(selected) : description}</small>}
                 </span>
-                <input type="checkbox" aria-label={label} aria-describedby={hint}
+                <input type="checkbox" aria-label={label} aria-describedby={key === 'members' ? memberHints(hint) : hint}
                     checked={all} ref={input => { if (input) input.indeterminate = partial; }}
                     disabled={busy || (!all && blocked)}
                     onChange={event => {
                         event.currentTarget.checked = all;
                         event.currentTarget.indeterminate = partial;
-                        void change(all ? selected : pending, !all);
+                        void change(all ? selected : pending, !all, undefined, !all && key === 'members');
                     }} />
             </label>
         );
@@ -354,12 +364,12 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
         };
         return <>
             <select class="mesh-sharing-mode" value={current} aria-label={t('Sharing for {}', name)}
-                aria-describedby={sharingHint} disabled={busy} onChange={event => {
+                aria-describedby={memberHints(sharingHint)} disabled={busy} onChange={event => {
                     const value = event.currentTarget.value;
                     event.currentTarget.value = current;
                     if (value === current || (value !== 'none' && value !== 'backup' && value !== 'all')) return;
                     const next = targets[value];
-                    void change(grants(next), true, selected.filter(device => !next.includes(device)));
+                    void change(grants(next), true, selected.filter(device => !next.includes(device)), value === 'all');
                 }}>
                 {current === 'partial' && <option value="partial" disabled>{t('Partially shared')}</option>}
                 <option value="none">{t('Private')}</option>
@@ -369,32 +379,12 @@ export function VaultSharing({ model, file, list, listings, offline, sharing, co
             <small class="muted" id={sharingHint} aria-live="polite">{descriptions[current]}</small>
         </>;
     }
-    function historyChoice() {
-        // Check the full roster, including members excluded from new offers.
-        // A partial selection can still withdraw a previous history grant.
-        const roster = list.filter(isRosterMember);
-        const networkId = roster.find(device => device.kind !== 'headless' && sharing.shared.has(device.key))?.networkId;
-        if (!networkId || roster.some(device => device.networkId !== networkId)) return null;
-        const checked = sharing.historyNetworkId === networkId;
-        if (!checked && !roster.every(device => sharing.shared.has(device.key))) return null;
-        const label = t('Also share version history');
-        return <label class="cardlist__row">
-            <span>{label}
-                <small id={historyHint} class="muted">
-                    {t('Older versions may include deleted items. Stopping sharing won’t remove copies already received.')}
-                </small>
-            </span>
-            <input type="checkbox" aria-label={label} aria-describedby={historyHint}
-                checked={checked} disabled={busy || (!checked && blocked)}
-                onChange={event => {
-                    event.currentTarget.checked = checked;
-                    void save(!checked, () => runtime(model).shareHistory(file, !checked));
-                }} />
-        </label>;
-    }
     return <div class="vault-sharing">
         {memberChoice()}
-        {historyChoice()}
+        {history && <small class="muted" id={historyHint}>
+            {includeHistory && members.length !== editors.length && t('Share with all members') + ' · '}
+            {t('Includes version history, which may contain old passwords and deleted items.')}
+        </small>}
         {choice(linked, 'linked', t('Share with linked devices'), t('Share {} with linked devices', name),
             t('Two-way sync lets linked devices edit this vault. Share only with devices you trust.'))}
         {backups.map(backupChoice)}

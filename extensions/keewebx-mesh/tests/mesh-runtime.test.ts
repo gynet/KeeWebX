@@ -1067,6 +1067,34 @@ test('changing sharing modes replaces just the selected grants in one operation'
     } finally { detach(); }
 });
 
+test('a new full Mesh share commits and withdraws history alongside the editor grant', async () => {
+    unshareAll();
+    const networkId = nonce();
+    const membership = { networkId, ownerKey: identity.publicKey, roster: true } as const;
+    const backup: Device = { ...device, ...membership, kind: 'headless' };
+    const member: Device = { ...additional, ...membership };
+    installed = [backup, member];
+    streaming = true;
+    const [file] = files;
+    const sync = profile(), detach = sync.attach();
+    try {
+        await waitForCatalog(2);
+        const record = records.get(file.id)!;
+        await sync.allowCopies(file, [backup], true);
+        expect(record.historyShare).toBeUndefined();
+        await sync.allowCopies(file, [member], true, [], installed);
+        expect(record.historyShare).toMatchObject({ networkId, vaultId: await scope(file) });
+        await sync.allowCopies(file, [], true, [member]);
+        expect(record.historyShare).toBeUndefined();
+        expect(record.copyGrants?.map(g => g.key)).toEqual([backup.key]);
+
+        // A newly opened window must not silently upgrade an older live-only share.
+        await sync.allowCopies(file, [member], true);
+        await expect(sync.allowCopies(file, [member], true, [], installed)).rejects.toThrow('sharing changed');
+        expect(record.historyShare).toBeUndefined();
+    } finally { detach(); }
+});
+
 test('a Mesh share and an older Headless backup on the same vault can be stopped independently', async () => {
     unshareAll();
     const backup: Device = { ...device, kind: 'headless' };

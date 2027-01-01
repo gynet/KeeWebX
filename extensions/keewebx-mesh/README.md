@@ -72,7 +72,7 @@ need to be reachable at the same time for a direct exchange.
   editors for each vault. Membership alone gives no access to a vault.
 - An editor can forward a signed decision and exchange changes. This grants
   no permission to add editors, offer the vault to new devices or distribute
-  the optional version history. A member receipt confirms only that member's
+  the vault’s version history. A member receipt confirms only that member's
   copy. Headless issues its own backup receipt.
 - Revocation takes effect when a device receives the newer decision.
   Two isolated devices can keep using their last known permissions until
@@ -134,14 +134,15 @@ for up to five seconds. A reload always reconnects and authenticates each
 device. **Last connection** shows a recent Direct or Relay path for up to
 five seconds. It grants no relay access and never counts as online.
 
-Mesh defaults to **Direct only**. On a host that offers TURN, both devices
-must allow the relay. For a network where direct connections often fail,
-open **Mesh → Settings → Advanced settings** and select **Relay only** after
-allowing the relay. It applies to this device, including its Connect sessions.
-The other device may keep automatic fallback. Discovery still runs, but this
-device sends no direct ICE candidates and cannot use a direct data channel.
-If the relay is unavailable the connection fails. Clear **Relay only** to
-try direct first again, or select **Direct only** to withdraw relay consent.
+On hosts that offer KeeWebX Relay, choose a connection mode in **Mesh → Settings**.
+Connect has the same choices in its own settings.
+
+- **Direct only** is the default. The device never requests a relay.
+- **Use relay if direct connection fails** tries a direct connection first.
+- **Relay only** skips direct connections. If the relay is unavailable the connection fails.
+
+Both devices must allow relaying. Choosing **Relay only** on one device is
+enough to require a relayed connection. Discovery still runs in every mode.
 
 For a received vault, a matching backup remains visible when the original
 owner disconnects. If the owner listed a connected node but the node has
@@ -165,13 +166,12 @@ independent edits and conflicting values over in-memory channels.
 [The owner tests](tests/owner-merge.test.ts) cover replay after restart,
 direct sync arriving first and changes based on another member's edit.
 
-## Version history (Beta 13)
+## Version history
 
-Use the **Versions** tests to check the optional history exchange. In the browser,
-open **Mesh → Vaults** on the device that owns a shared vault, expand the vault
-and check **Also share version history**. The vault must be shared with the whole
-Mesh and have at least one other browser member. Owning the Mesh alone gives
-no control over another member’s vault history.
+New full shares from **Mesh → Vaults** include recent versions automatically
+when there is at least one other browser member. Only the vault owner can
+start sharing. Existing grants keep their previous scope. A new member must
+still be granted access to the vault before receiving any versions.
 
 - Editors record local saves, merges and received changes in IndexedDB. Each
   shared vault keeps up to 50 changes and 64 MiB of prior encrypted copies.
@@ -182,7 +182,7 @@ no control over another member’s vault history.
   earlier versions in sequence. A recipient asks for missing copies one at
   a time. Reconnecting resumes from the copies already saved. The owner
   may have gaps, including edits made offline on another device.
-- Turning the option off stops further history delivery. It does not erase
+- Stopping the share stops further history delivery. It does not erase
   copies already received or remove entry history embedded in a KDBX file.
   Private Headless backups and manual browser backups stay separate.
 

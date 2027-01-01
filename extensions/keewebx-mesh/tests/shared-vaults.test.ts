@@ -17,9 +17,9 @@ const node: Device = { key: 'node', name: 'Archive', secret: 'third', kind: 'hea
 const groupLabel = 'Share Work with all members';
 const backupLabel = 'Back up Work to Mac mini';
 const nodeLabel = 'Back up Work only';
-const allowCopies = mock(async (_file: FileModel, _devices: Device[], _enabled: boolean, _revoke?: Device[]) => {});
-const shareHistory = mock(async (_file: FileModel, _enabled: boolean) => {});
-mock.module('../runtime', () => ({ runtime: () => ({ allowCopies, shareHistory }) }));
+const historyNote = 'Includes version history, which may contain old passwords and deleted items.';
+const allowCopies = mock(async (_file: FileModel, _devices: Device[], _enabled: boolean, _revoke?: Device[], _historyMembers?: Device[]) => {});
+mock.module('../runtime', () => ({ runtime: () => ({ allowCopies }) }));
 mock.module('../host', () => ({ canAccessDevices: () => true, clean: () => true, eligible: () => true,
     ownsVault: (_model: AppModel, file: FileModel) => file.id !== 'received' }));
 mock.module('../discovery', () => ({ matchOpenVaults: mock() }));
@@ -39,7 +39,6 @@ let root: Element;
 beforeEach(() => {
     root = container();
     allowCopies.mockClear();
-    shareHistory.mockClear();
 });
 afterEach(() => act(() => render(null, root)));
 
@@ -85,11 +84,13 @@ function currentMode() {
 }
 
 function description(control: HTMLSelectElement | HTMLInputElement) {
-    const id = control.getAttribute('aria-describedby');
-    expect(id).toBeTruthy();
-    const hints = Array.from(root.getElementsByTagName('small')).filter(hint => hint.getAttribute('id') === id);
-    expect(hints).toHaveLength(1);
-    return hints[0].textContent;
+    const ids = control.getAttribute('aria-describedby');
+    expect(ids).toBeTruthy();
+    return ids!.split(' ').map(id => {
+        const hints = Array.from(root.getElementsByTagName('small')).filter(hint => hint.getAttribute('id') === id);
+        expect(hints).toHaveLength(1);
+        return hints[0].textContent;
+    }).join(' ');
 }
 
 const tablet: Device = { ...membership, key: 'tablet', secret: 'pair', admission: 'one', name: 'Tablet' };
@@ -166,7 +167,6 @@ test('review grants exactly the checked vaults to one device only after confirma
     expect(allowCopies).not.toHaveBeenCalled();
     await act(async () => { button.click(); await Promise.resolve(); });
     expect(allowCopies.mock.calls).toEqual([[file, [tablet], true], [travel, [tablet], true]]);
-    expect(shareHistory).not.toHaveBeenCalled();
     expect(button.hasAttribute('disabled')).toBe(true);
 });
 
@@ -192,7 +192,8 @@ test('each mode explains its scope even before opening vault details', async () 
     expect(description(mode())).toContain('trusted devices');
     expect(description(mode())).toContain('private backup to Archive');
     await show([node, backup], undefined, { expanded: false });
-    expect(description(mode())).toBe('Encrypted backup from this device to Archive only. Other members can’t download it.');
+    expect(description(mode())).toBe('Encrypted backup from this device to Archive only. Other members can’t download it. ' +
+        'Share with all members · ' + historyNote);
     expect(description(checkbox(backupLabel))).toBe('Encrypted backup only. Other members can’t download it.');
     await show([node, phone, backup], undefined, { expanded: false });
     expect(description(mode())).toContain('Two-way sync lets every member edit this vault.');
@@ -211,7 +212,7 @@ test('a retained backup never contributes to a Mesh mode or a group write', asyn
     await show([backup, phone, node]);
     expect(currentMode()).toBe('all');
     await select('none');
-    expect(allowCopies.mock.calls).toEqual([[file, [phone, node], true, []], [file, [], true, [phone, node]]]);
+    expect(allowCopies.mock.calls).toEqual([[file, [phone, node], true, [], [phone, node]], [file, [], true, [phone, node]]]);
 });
 
 test('local backups remain independent of full Mesh sharing', async () => {
@@ -244,10 +245,10 @@ test('partial sharing is explicit and switching to backup only commits both chan
     expect(root.textContent).not.toContain('Partially shared');
     expect(description(mode())).toContain('Archive, Studio only');
     await select('all');
-    expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true, []);
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true, [], [phone, node, second]);
     await show([node], list);
     expect(currentMode()).toBe('partial');
-    expect(description(mode())).toBe('Current access · Archive');
+    expect(description(mode())).toBe('Current access · Archive Share with all members · ' + historyNote);
     await select('none');
     expect(allowCopies).toHaveBeenLastCalledWith(file, [], true, [node]);
 });
@@ -306,7 +307,7 @@ test('a rejected scope change never replaces the saved mode', async () => {
     expect(description(mode())).toContain('Other members can’t download it.');
     expect(checkbox(backupLabel).checked).toBe(true);
     await select('none');
-    expect(allowCopies.mock.calls).toEqual([[file, [phone], true, []], [file, [], true, [node]]]);
+    expect(allowCopies.mock.calls).toEqual([[file, [phone], true, [], [phone, node]], [file, [], true, [node]]]);
 });
 
 test('linked help starts collapsed, but current partial access is always visible', async () => {
@@ -337,7 +338,7 @@ test('linked browsers and individual backup choices stay separate from roster me
     await toggle(linkedLabel);
     await toggle(groupLabel);
     await toggle('Back up Work to Studio');
-    expect(allowCopies.mock.calls).toEqual([[file, [linked], false], [file, [phone], true], [file, [other], true]]);
+    expect(allowCopies.mock.calls).toEqual([[file, [linked], false], [file, [phone], true, [], [phone]], [file, [other], true]]);
 
     await show([], [linked, backup]);
     expect(root.textContent).not.toContain('Share with all members');
@@ -345,21 +346,42 @@ test('linked browsers and individual backup choices stay separate from roster me
     expect(allowCopies).toHaveBeenLastCalledWith(file, [linked], true);
 });
 
-test('only full Mesh sharing offers history and withdrawing it never changes the live selection', async () => {
-    const label = 'Also share version history';
-    for (const selected of [[], [backup], [node], [phone]]) {
-        await show(selected);
-        expect(root.textContent).not.toContain(label);
-    }
-    await show([phone, node]);
-    expect(checkbox(label).checked).toBe(false);
-    await toggle(label);
-    expect(shareHistory).toHaveBeenCalledWith(file, true);
+test('a new full share discloses history before enabling it, without a second control', async () => {
+    await show([], [phone]);
+    expect(root.textContent).toContain(historyNote);
+    expect(description(checkbox(groupLabel))).toContain(historyNote);
+    expect(root.getElementsByTagName('input')).toHaveLength(1);
+    await toggle(groupLabel);
+    expect(allowCopies.mock.calls).toEqual([[file, [phone], true, [], [phone]]]);
+    await show([phone], [phone], { historyNetworkId: 'mesh' });
+    expect(root.textContent).toContain(historyNote);
+    expect(description(checkbox(groupLabel))).toContain(historyNote);
+    expect(root.getElementsByTagName('input')).toHaveLength(1);
+    await toggle(groupLabel);
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], false);
+
+    await show([], [phone, node]);
+    expect(root.textContent).toContain('Share with all members · ' + historyNote);
+    expect(description(mode())).toContain(historyNote);
+    expect(root.getElementsByTagName('input')).toHaveLength(0);
+    await select('backup');
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [node], true, []);
+    await show([node], [phone, node]);
+    expect(root.textContent).toContain('Share with all members · ' + historyNote);
+    await select('all');
+    expect(allowCopies).toHaveBeenLastCalledWith(file, [phone], true, [], [phone, node]);
+});
+
+test('older live-only shares keep their choice and backups alone never offer history', async () => {
+    await show([], [node, backup]);
+    expect(root.textContent).not.toContain(historyNote);
+    await show([phone, node], [phone, node]);
+    expect(root.textContent).not.toContain(historyNote);
+    expect(root.getElementsByTagName('input')).toHaveLength(0);
     await show([phone, node], [phone, node], { historyNetworkId: 'other' });
-    expect(checkbox(label).checked).toBe(false);
-    await show([phone], [phone, node], { offline: true, historyNetworkId: 'mesh' });
-    expect(checkbox(label).checked).toBe(true);
-    await toggle(label);
-    expect(shareHistory).toHaveBeenLastCalledWith(file, false);
-    expect(allowCopies).not.toHaveBeenCalled();
+    expect(root.textContent).not.toContain(historyNote);
+    await show([phone], [phone, node]);
+    expect(root.textContent).not.toContain(historyNote);
+    await select('all');
+    expect(allowCopies.mock.calls).toEqual([[file, [node], true, []]]);
 });

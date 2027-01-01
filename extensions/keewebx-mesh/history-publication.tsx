@@ -66,7 +66,7 @@ export function HistoryPublication({ model, file, vaultId, head, revisions }: Pr
     if (!preview.remaining) return <small role="status">{t('Versions available for repair · {}', String(preview.count))}</small>;
     if (status === 'failed') return <small role="alert">{t('Could not share history. Reopen the history panel and try again.')}</small>;
     return <div>
-        <small class="muted">{t('Editors in this catalog can retrieve this branch and its earlier versions during repair. Share again to add later versions.')}</small>
+        <small class="muted">{t('Editors can retrieve this branch and its earlier versions during repair. Share again to add later versions.')}</small>
         <div class="device-sync__actions">
             <button type="button" class="pill" disabled={status === 'busy'} onClick={() => void run.current?.()}>
                 {t('Share branch history')}

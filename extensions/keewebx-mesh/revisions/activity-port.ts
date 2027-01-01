@@ -3,21 +3,19 @@ import { offerId, ownerTag, type ShareSource } from '@keewebx/sync/catalog';
 import type { HistoryPort } from '@keewebx/sync/replication';
 import { isRosterMember, sameLink } from '../device-groups';
 import { vaultStateKey } from '../records';
-import { assertDeviceLinks, cacheDb, devices, findDevice, state, update,
+import { assertDeviceLinks, cacheDb, findDevice, state,
     type Device, type Peer, type VaultState } from '../store';
 import { activityStore, type Activity } from './activity';
 import { canOfferHistory, confirmedEditor, decodeHistory, encodeHistory } from './activity-sharing';
-import type { CheckWrite, Guard } from './transaction';
+import type { CheckWrite, Guard, Operation } from './transaction';
 
-export async function selectHistory(fileId: string, root: string, vaultId: string, enabled: boolean, current: Guard) {
-    const members = enabled ? (await devices()).filter(isRosterMember) : [];
+// Resolve IDs before opening IndexedDB, then validate the reviewed roster
+// and the live grants in the very same transaction that enables sharing.
+export async function prepareHistory(root: string, vaultId: string, members: readonly Device[]) {
     const ids = await Promise.all(members.map(member => offerId(member, root)));
-    await update(fileId, (record, store, read) => {
-        current();
-        if (!enabled) {
-            delete record.historyShare;
-            return;
-        }
+    return (record: VaultState, store: IDBObjectStore, read: Operation<void>['read']) => {
+        check(members.every(isRosterMember) && new Set(members.map(member => member.key)).size === members.length,
+            'invalid roster');
         const networkId = members[0]?.networkId;
         check(isDigest(networkId) && members.some(member => member.kind !== 'headless'), 'no Mesh editors');
         assertDeviceLinks(store, read, members, 'roster');
@@ -28,7 +26,7 @@ export async function selectHistory(fileId: string, root: string, vaultId: strin
                 member.networkId === networkId, 'vault not shared with all members');
         }
         record.historyShare = { vaultId, networkId, id: nonce() };
-    }, undefined, undefined, current);
+    };
 }
 
 interface HistoryLink {

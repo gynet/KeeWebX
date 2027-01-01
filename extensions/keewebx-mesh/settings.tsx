@@ -483,7 +483,6 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
                         try { sync.setRelayOnly(only); setError(false); }
                         catch { setError(true); }
                     }} />}
-                {networkOpen && enabled && canManageDevices && !draft && <HistoryCatalog model={model} devices={list} offline={offline} />}
                 <p><strong>{t('Discovery relays and STUN servers never receive your vault or master password.')}</strong></p>
                 <small class="muted">{t('Nostr relays exchange encrypted connection details. STUN helps devices connect directly. Both can see your IP address and connection times. A directly connected device may also see your IP address.')}</small>
                 {networkOpen && enabled && canManageDevices && !draft && <TurnSettings grant={grant} session={getSessionAccess(model)}
@@ -536,6 +535,9 @@ export function MeshSettings({ model, onManageLocalFile, versionLabel, target, a
                     initialSection={target?.fileId === file.id ? target.section : undefined}
                     register={register} listings={listings} />)}
         </div>}
+        {/* Older branch repair spans vaults and can be needed before any local history exists. */}
+        {tab === 'vaults' && enabled && canManageDevices && !draft && !setupBusy &&
+            <HistoryCatalog model={model} devices={list} offline={offline} />}
     </>;
     return <div class="device-sync">
         {catalogs}

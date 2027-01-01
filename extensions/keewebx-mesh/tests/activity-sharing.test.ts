@@ -97,7 +97,7 @@ const grant = { key: member.key, id: await offerId(member, nonce()), sync: true 
 const historyShare = { vaultId, networkId, id: nonce() };
 const record: VaultState = { peers: [{ ...link }], copyGrants: [grant], historyShare };
 
-test('sharing the live vault never opts a device into its history', () => {
+test('a live grant alone never authorizes history without a matching history grant', () => {
     const canOffer = (state: VaultState) => canOfferHistory(state, member, link, grant.id, vaultId);
     expect(canOffer(record)).toBe(true);
     expect(canOfferHistory(record, member, link, nonce(), vaultId)).toBe(false);

@@ -10,8 +10,8 @@ import { transactionFixture } from './transaction-fixture';
 
 const storage = transactionFixture();
 const { db } = storage;
-const { activityPort, selectHistory } = await import('../revisions/activity-port');
-const { grantSecret, state } = await import('../store');
+const { activityPort, prepareHistory } = await import('../revisions/activity-port');
+const { devices, grantSecret, state, update } = await import('../store');
 
 const fileId = 'local', root = nonce(), vaultId = nonce(), networkId = nonce();
 const author = await identity(await generateIdentity());
@@ -36,7 +36,11 @@ const grant = { key: device.key, id, sync: true } as const;
 const current = () => {};
 const options = { fileId, root, vaultId, device, link, current };
 const journal = activityStore(fileId, vaultId);
-const select = (enabled: boolean) => selectHistory(fileId, root, vaultId, enabled, current);
+async function select(enabled: boolean) {
+    const edit = enabled ? await prepareHistory(root, vaultId, await devices()) :
+        (record: VaultState) => { delete record.historyShare; };
+    await update(fileId, edit);
+}
 const manifest = encodeHistory(vaultId, rows);
 
 function directory(...list: Device[]) {
@@ -64,7 +68,7 @@ function receive() {
     return activityPort({ ...options, source })!;
 }
 
-test('opt-in needs a shared vault with an editor and the full roster, but withdrawal needs no roster', async () => {
+test('history needs a shared vault with an editor and the full roster', async () => {
     expect(activityPort({ ...options, device: node })).toBeUndefined();
     expect(activityPort({ ...options, device: { ...device, roster: undefined } })).toBeUndefined();
     directory(node);
@@ -84,13 +88,19 @@ test('opt-in needs a shared vault with an editor and the full roster, but withdr
     expect(await state(fileId)).toEqual({ peers: [link, backup], copyGrants: [grant, backupGrant] });
 });
 
-test('a new admission in another tab between reading the roster and enabling history aborts the write', async () => {
+test('a changed admission rolls back live and history grants together', async () => {
+    save({ peers: [] });
+    const publish = await prepareHistory(root, vaultId, [device]);
     storage.beforeWrite = () => directory({ ...device, admission: nonce() });
-    await expect(select(true)).rejects.toThrow();
-    expect((await state(fileId)).historyShare).toBeUndefined();
+    await expect(update(fileId, (record, store, read) => {
+        record.peers.push(link);
+        record.copyGrants = [grant];
+        publish(record, store, read);
+    })).rejects.toThrow('stale membership');
+    expect(await state(fileId)).toEqual({ peers: [] });
 });
 
-test('a new member joining during opt-in requires reviewing the expanded roster', async () => {
+test('a new member joining during sharing requires reviewing the expanded roster', async () => {
     storage.beforeWrite = () => directory(device, node);
     await expect(select(true)).rejects.toThrow('stale roster');
     expect((await state(fileId)).historyShare).toBeUndefined();

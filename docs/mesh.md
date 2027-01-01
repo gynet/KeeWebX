@@ -79,7 +79,7 @@ A Headless node must receive the change before it can enforce a revocation. Turn
 
 **Check old connections separately.** The choices above apply to Mesh members. **Share with linked devices** and **Local backups** have independent switches and can still send copies when you select **Private**.
 
-**Check what history you send.** When sharing with the whole Mesh, including another browser, you can turn on **Also share version history** to send earlier versions of the vault. Entry history already inside the KDBX travels with the file either way and may include previous passwords.
+**Check what history you send.** When you first share a vault with all members, authorized browsers automatically receive available earlier versions after confirming the current copy. These versions may contain old passwords and deleted entries. Existing shares keep their history permissions. Entry history saved inside the KDBX always travels with the file. No extra invitation is needed.
 
 On the other device, open **Mesh → Vaults → Available vaults**. Choose the shared vault and unlock it with its normal credentials. Edit a sample entry, save it and check that the other browser shows the change.
 

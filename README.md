@@ -111,7 +111,7 @@ The network owner manages membership. Each vault’s original owner controls sha
 | **Backup only** | Headless stores encrypted backups. Other browsers cannot download the vault through Mesh. |
 | **Share with all members** | All current browser members can receive and edit the vault. Choose this only for devices you trust. |
 
-With all members selected, **Also share version history** lets you send earlier vault versions. Entry history already inside the KDBX travels with the file either way. Stopping sharing cannot recall copies already received.
+New shares with all members include recent vault versions. They can contain old passwords and deleted items. Existing shares keep their previous history permissions. Stopping sharing cannot recall copies already received.
 
 If you see **Device Sync · Deprecated**, open it to manage existing links. These devices don’t automatically join a Mesh. Check linked devices and local backups separately. They have their own switches even when you choose **Private**.
 

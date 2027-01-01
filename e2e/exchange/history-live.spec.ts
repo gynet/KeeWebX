@@ -62,9 +62,8 @@ function repairButton(page: Page) {
 }
 
 async function openCatalog(page: Page) {
-    await selectMeshTab(page, 'Settings');
-    await page.getByText('Advanced settings', { exact: true }).click();
-    await page.getByText('Shared history catalog', { exact: true }).click();
+    await selectMeshTab(page, 'Vaults');
+    await page.getByText('Repair older versions', { exact: true }).click();
 }
 
 async function joinCatalog(owner: Page, guest: Page, password: string) {
@@ -73,11 +72,11 @@ async function joinCatalog(owner: Page, guest: Page, password: string) {
     const finish = panels.map(panel => panel.getByRole('button', { name: 'Finish setup', exact: true }));
     await Promise.all(pages.map(async page => {
         await openCatalog(page);
-        await expect(page.getByRole('button', { name: 'Create catalog and invite', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Invite first editor', exact: true })).toBeVisible();
         await expect(repairButton(page)).toHaveCount(0);
     }));
-    await panels[0].getByRole('button', { name: 'Create catalog and invite', exact: true }).click();
-    await transferInvitation(owner, panels[0].getByRole('button', { name: 'Download catalog invitation', exact: true }),
+    await panels[0].getByRole('button', { name: 'Invite first editor', exact: true }).click();
+    await transferInvitation(owner, panels[0].getByRole('button', { name: 'Download repair file', exact: true }),
         panels[1].locator('input[type=file]'));
     await compareCodes(panels);
     await panels[0].getByRole('button', { name: 'Codes match. Add editor', exact: true }).click();
@@ -92,7 +91,7 @@ async function joinCatalog(owner: Page, guest: Page, password: string) {
     }));
     await Promise.all(finish.map(button => button.click()));
     await Promise.all(panels.map(async (panel, index) => {
-        await expect(panel.getByText('Catalog editors · 2', { exact: true })).toBeVisible({ timeout: 65_000 });
+        await expect(panel.getByText('Editors for repair · 2', { exact: true })).toBeVisible({ timeout: 65_000 });
         await expect(finish[index]).toHaveCount(0);
         await expect(panel.getByRole('alert')).toHaveCount(0);
     }));
@@ -102,7 +101,7 @@ async function joinCatalog(owner: Page, guest: Page, password: string) {
     }));
 }
 
-test('two editors repair missing KDBX history from settings without changing the active file', async ({ baseURL }) => {
+test('two editors repair missing KDBX history from Vaults without changing the active file', async ({ baseURL }) => {
     const browsers: Browser[] = [];
     const load = revisionFixture('admission', baseURL);
     try {
@@ -121,7 +120,7 @@ test('two editors repair missing KDBX history from settings without changing the
         await pairEditors(owner, guest);
         console.log('PASS two production editors paired by invitation using live discovery');
         await joinCatalog(owner, guest, password);
-        console.log('PASS both editors resumed catalog setup after reload and enabled repair through settings');
+        console.log('PASS both editors resumed manual repair setup in Vaults after reload');
 
         // Only the incomplete version history is synthetic.
         const fixtures = await Promise.all(pages.map(async page => {
@@ -155,7 +154,7 @@ test('two editors repair missing KDBX history from settings without changing the
         await owner.getByRole('button', { name: 'Share branch history', exact: true }).click();
         await expect(owner.getByText('Versions available for repair · 3', { exact: true })).toBeVisible();
         console.log('PASS owner prepared three versions from local vault history');
-        await selectMeshTab(owner, 'Settings');
+        await selectMeshTab(owner, 'Vaults');
         const repair = async (expected: number) => {
             await Promise.all(pages.map(page => repairButton(page).click()));
             await Promise.all(pages.map(page => expect(page.getByText(
@@ -164,14 +163,14 @@ test('two editors repair missing KDBX history from settings without changing the
         };
         await repair(3);
         await repair(0);
-        console.log('PASS repeated repair from both settings panels added no versions');
+        console.log('PASS repeated repair from both Vaults panels added no versions');
         await reopen(guest, password, 'Travel');
         await openSyncPanel(guest);
         await guest.locator('summary').filter({ hasText: 'Local version history' }).click();
         await expect(guest.getByText('Saved versions · 4', { exact: true })).toBeVisible();
         await expect(guest.getByText('Versions waiting for ancestors · 0', { exact: true })).toBeVisible();
         await expect(guest.getByText('Complete branches · 1', { exact: true })).toBeVisible();
-        console.log('PASS three missing KDBX versions restored from settings, current edit retained after unlock');
+        console.log('PASS three missing KDBX versions restored from Vaults, current edit retained after unlock');
     } finally {
         await Promise.all(browsers.map(browser => browser.close()));
     }

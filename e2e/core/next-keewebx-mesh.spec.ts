@@ -74,6 +74,7 @@ async function renameSelf(page: Page, name: string) {
 const vaultPanel = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 const shareAll = (page: Page, vault = 'Travel') =>
     vaultPanel(page, vault).locator('.vault-sharing').getByRole('checkbox', { name: 'Share ' + vault + ' with all members', exact: true });
+const historyWarning = /Includes version history, which may contain old passwords and deleted items\./;
 
 async function linkCopies(page: Page, vault = 'Travel') {
     const panel = (await expandVaultDetails(page, vault)).locator('details.vault-links');
@@ -1752,6 +1753,7 @@ async function shareWithEmptyDevice(contexts: BrowserContext[], server: ReturnTy
     const share = shareAll(a);
     await expect(share).toBeVisible();
     await expect(share).not.toBeChecked();
+    await expect(share).toHaveAccessibleDescription(historyWarning);
     await share.click();
     await expect(share).toBeChecked();
     await expect(a.getByText('Shared with Phone', { exact: true })).toBeVisible();
@@ -2000,6 +2002,7 @@ test('a received vault counts a later member only after sharing and version conf
         await expect(share).toHaveJSProperty('indeterminate', true);
         const review = phone.locator('.vault-review').filter({ hasText: 'Review sharing with Laptop' });
         await review.locator('summary').click();
+        await expect(review.getByText(/Includes version history/)).toBeVisible();
         const choice = review.getByRole('checkbox');
         await expect(choice).not.toBeChecked();
         const grant = button(phone, 'Share selected with Laptop');
@@ -2189,7 +2192,7 @@ test('shared vault history preserves each editor, time and changed fields after 
     }
 });
 
-test('shared vault history is opt-in for a late recipient and controlled by the vault owner', async ({ browser, baseURL }) => {
+test('shared vault history arrives with a new full share without a separate invitation or toggle', async ({ browser, baseURL }) => {
     test.setTimeout(120000);
     const server = relay();
     const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
@@ -2199,16 +2202,16 @@ test('shared vault history is opt-in for a late recipient and controlled by the 
         const historyToggle = (page: Page) => vaultPanel(page, 'Travel').getByRole('checkbox', {
             name: 'Also share version history', exact: true
         });
-        const toggle = historyToggle(owner);
-        await expect(toggle).toBeVisible();
-        await expect(toggle).not.toBeChecked();
+        await expect(historyToggle(owner)).toHaveCount(0);
+        await expect(shareAll(owner)).toHaveAccessibleDescription(historyWarning);
 
         // Both changes predate the first download. The current item alone
         // cannot prove that the intermediate version was transferred.
         await owner.bringToFront();
         await backFromSyncPanel(owner);
-        await edit(owner, 'Travel Maps', 'Weekday maps');
-        await edit(owner, 'Weekday maps', 'Weekend maps');
+        const previous = 'synthetic-prior-password';
+        await edit(owner, 'Travel Maps', 'Weekday maps', false, previous);
+        await edit(owner, 'Weekday maps', 'Weekend maps', false, 'synthetic-current-password');
         await phone.bringToFront();
         await openShared.click();
         await phone.locator('#password').fill(password);
@@ -2221,16 +2224,6 @@ test('shared vault history is opt-in for a late recipient and controlled by the 
         const timeline = received.locator('details.vault-timeline');
         const summary = timeline.locator(':scope > summary');
         const edits = timeline.locator('.vault-timeline__version').filter({ has: phone.locator('.vault-timeline__compare') });
-        if (await summary.isVisible()) await summary.click();
-        await expect(edits).toHaveCount(0);
-
-        await owner.bringToFront();
-        await openMeshFromExtensions(owner);
-        await expandVaultDetails(owner, 'Travel');
-        await expect(toggle).not.toBeChecked();
-        await toggle.click();
-        await expect(toggle).toBeChecked();
-        await phone.bringToFront();
         await expect(summary).toBeVisible({ timeout: 30000 });
         if (!await timeline.evaluate((el: HTMLDetailsElement) => el.open)) await summary.click();
         await expect(edits).toHaveCount(2, { timeout: 30000 });
@@ -2239,13 +2232,15 @@ test('shared vault history is opt-in for a late recipient and controlled by the 
             await expect(version.locator('.vault-timeline__author')).toContainText('Laptop');
             await version.locator('.vault-timeline__compare').click();
             await expect(version.locator('.vault-timeline__changes')).toContainText(title, { timeout: 30000 });
+            await expect(version.locator('.vault-timeline__changes')).toContainText('Password');
+            const markup = await timeline.innerHTML();
+            expect(markup).not.toContain(previous);
+            expect(markup).not.toContain('synthetic-current-password');
         }
         await expect(historyToggle(phone)).toHaveCount(0);
 
-        // A fresh page must read the committed preference. Turning it off
-        // must not withdraw the live vault or roll back the current version.
+        // The original grant and disclosure must survive a fresh page.
         await owner.bringToFront();
-        await backFromSyncPanel(owner);
         await activateVaultUtility(owner, 'Lock');
         await expect(owner.locator('#password')).toBeVisible();
         await owner.reload();
@@ -2254,10 +2249,9 @@ test('shared vault history is opt-in for a late recipient and controlled by the 
         await expect(row(owner, 'Weekend maps')).toBeVisible();
         await openMeshFromExtensions(owner);
         await expandVaultDetails(owner, 'Travel');
-        await expect(toggle).toBeChecked();
-        await toggle.click();
-        await expect(toggle).not.toBeChecked();
+        await expect(historyToggle(owner)).toHaveCount(0);
         await expect(shareAll(owner)).toBeChecked();
+        await expect(shareAll(owner)).toHaveAccessibleDescription(historyWarning);
         await phone.bringToFront();
         await backFromSyncPanel(phone);
         await expect(row(phone, 'Weekend maps')).toBeVisible();

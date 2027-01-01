@@ -1,7 +1,7 @@
 import { isWritableLocalVault, reconcileVaultName, vaultRoot } from 'app/vault-sync-host';
 import { openedLocalHash, registerLocalSaves } from 'hooks/local-save';
 import { prepareLocalRevision } from './revisions/local-save';
-import { activityPort, selectHistory } from './revisions/activity-port';
+import { activityPort, prepareHistory } from './revisions/activity-port';
 import { isRosterMember } from './device-groups';
 import { hasLocalVersions } from './revisions/snapshots';
 import { recoverStagedParents } from './network/repair';
@@ -671,31 +671,17 @@ class Runtime {
         this.removals.wake();
     }
     catalogVersion() { return this.catalogEpoch; }
-    async shareHistory(file: FileModel, enabled: boolean) {
-        const generation = this.generation, id = file.id, root = vaultRoot(file);
-        const current = recoveryGuard(this.model, file, () => {
-            check(generation === this.generation && ownsVault(this.model, file) && vaultRoot(file) === root, 'vault changed');
-            if (enabled) check(this.active(file) && clean(this.model, file), 'inactive');
-        });
-        check(!this.mutations.has(file), 'grant change in progress');
-        this.mutations.add(file);
-        try {
-            await selectHistory(id, root, await scope(file), enabled, current);
-            current();
-            for (const link of this.links.values()) {
-                if (link.file === file) link.session?.historyChanged?.();
-            }
-        } finally {
-            this.mutations.delete(file);
-            this.tick();
-        }
-    }
-    async allowCopies(file: FileModel, devices: readonly Device[], enabled: boolean, revoke: readonly Device[] = []) {
+    async allowCopies(file: FileModel, devices: readonly Device[], enabled: boolean, revoke: readonly Device[] = [],
+        historyMembers?: readonly Device[]) {
         const members = [...devices, ...revoke];
         const keys = new Set(members.map(device => device.key));
         const granting = new Set(enabled ? devices.map(device => device.key) : []);
         const withdrawing = [...keys].filter(key => !granting.has(key));
         check(keys.size && keys.size === members.length, 'invalid selection');
+        if (historyMembers) {
+            check(enabled && !revoke.length && historyMembers.every(d => d.kind === 'headless' || granting.has(d.key)),
+                'not a new full share');
+        }
         // Withdraw live permissions before awaiting storage. A single vault
         // transaction commits the entire selection, including removal notices.
         return this.changeVault(file, withdrawing.length ? { withdraw: withdrawing, offers: true } : 'add', async () => {
@@ -707,14 +693,16 @@ class Runtime {
             const sameVault = () => generation === this.generation && file.id === fileId &&
                 file.db === database && this.loaded.has(file) === loaded;
             const root = vaultRoot(file);
-            const current = () => {
+            const validate = () => {
                 check(sameVault() && eligible(this.model, file) &&
                     vaultRoot(file) === root, 'vault changed');
                 if (granting.size) check(ownsVault(this.model, file) && this.active(file) && clean(this.model, file), 'inactive');
             };
+            const current = historyMembers ? recoveryGuard(this.model, file, validate) : validate;
             const grants = await Promise.all(members.map(async device => ({
                 id: await offerId(device, root), grant: await syncGrant(file, device)
             })));
+            const publishHistory = historyMembers && await prepareHistory(root, grants[0].grant.scope, historyMembers);
             const added: Peer[] = [];
             current();
             // Cancel a pending payload before the grant transaction can
@@ -726,6 +714,9 @@ class Runtime {
                 await update(fileId, (record, store, read) => {
                     current();
                     assertDeviceLinks(store, read, members);
+                    // An older window may already have granted live access without history.
+                    if (historyMembers) check(!historyMembers.some(d => d.kind !== 'headless' &&
+                        record.copyGrants?.some(g => g.key === d.key)), 'sharing changed');
                     const retained = (record.copyGrants ?? []).filter(g => !keys.has(g.key));
                     for (const { id, grant } of grants) {
                         const { key } = grant;
@@ -738,6 +729,7 @@ class Runtime {
                         }
                     }
                     record.copyGrants = retained;
+                    publishHistory?.(record, store, read);
                     if (members.some(d => !granting.has(d.key) && isRosterMember(d) && d.kind !== 'headless')) {
                         delete record.historyShare;
                     }

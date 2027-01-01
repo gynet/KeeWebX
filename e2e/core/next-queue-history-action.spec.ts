@@ -10,7 +10,7 @@ declare global {
 
 test.use({ serviceWorkers: 'block' });
 
-test('opening the catalog and rejecting a bad invitation leaves the device unchanged', async ({ page, context }) => {
+test('opening manual repair and rejecting a bad file leaves the device unchanged', async ({ page, context }) => {
     await simulateOffline(page);
     const { enabled } = await openSettings(page);
     await enabled.check();
@@ -27,10 +27,16 @@ test('opening the catalog and rejecting a bad invitation leaves the device uncha
     const catalog = page.locator('.device-sync__catalog');
     await expect(catalog).toHaveCount(0);
     await advanced.click();
-    const toggle = catalog.getByText('Shared history catalog', { exact: true });
-    const create = catalog.getByRole('button', { name: 'Create catalog and invite' });
-    const join = catalog.getByRole('button', { name: 'Join with catalog invitation' });
+    await expect(catalog).toHaveCount(0);
+    await selectMeshTab(page, 'Vaults');
+    const toggle = catalog.getByText('Repair older versions', { exact: true });
+    const create = catalog.getByRole('button', { name: 'Invite first editor', exact: true });
+    const join = catalog.getByRole('button', { name: 'Open repair file', exact: true });
+    await expect(catalog).toHaveCount(1);
+    await expect(catalog.locator('button')).toHaveCount(0);
     await toggle.click();
+    await expect(catalog).toContainText('across multiple vaults');
+    await expect(catalog).not.toContainText(/catalog/i);
     await expect(create).toBeDisabled();
     await expect(join).toBeDisabled();
     await goOnline(page);
@@ -48,15 +54,15 @@ test('opening the catalog and rejecting a bad invitation leaves the device uncha
     });
     await expect(catalog.getByRole('alert')).toHaveCount(0);
     await setHidden(false);
-    await expect(catalog.getByRole('alert')).toHaveText('Choose a current invitation from Shared history catalog.');
+    await expect(catalog.getByRole('alert')).toHaveText('Choose a current repair file or a photo of the repair code.');
     await toggle.click();
     await expect(join).toBeHidden();
     await toggle.click();
     await expect(join).toBeEnabled();
     await expect(catalog.getByRole('alert')).toHaveCount(0);
-    await advanced.click();
+    await selectMeshTab(page, 'Settings');
     await expect(catalog).toHaveCount(0);
-    await advanced.click();
+    await selectMeshTab(page, 'Vaults');
     await expect(toggle).toBeVisible();
     await expect(join).toHaveCount(0);
     await expect(page.locator('.device-sync__devices')).toHaveCount(0);
@@ -178,7 +184,7 @@ test('an incomplete publication and a different copy of the same vault have no s
     }
 });
 
-test('offline history repair appears only for an editing member inside the advanced catalog', async ({ page, context }) => {
+test('offline history repair appears only for an editing member in the manual Vaults tools', async ({ page, context }) => {
     await simulateOffline(page);
     const { password } = await openSettings(page);
     const other = await context.newPage();
@@ -209,10 +215,9 @@ test('offline history repair appears only for an editing member inside the advan
     const action = { name: 'Repair version history', exact: true, includeHidden: true };
     for (const name of ['Maple', 'Birch', 'Pine']) await expect(peer(name)).toBeVisible();
     await expect(page.getByRole('button', action)).toHaveCount(0);
-    await selectMeshTab(page, 'Settings');
-    await page.getByText('Advanced settings', { exact: true }).click();
+    await selectMeshTab(page, 'Vaults');
     const catalog = page.locator('.device-sync__catalog');
-    await catalog.getByText('Shared history catalog', { exact: true }).click();
+    await catalog.getByText('Repair older versions', { exact: true }).click();
     await expect(catalog.getByText('Pine', { exact: true })).toBeVisible();
     await expect(catalog.getByText('Maple', { exact: true })).toHaveCount(0);
     await expect(catalog.getByText('Birch', { exact: true })).toHaveCount(0);
