@@ -36,9 +36,12 @@ test('desktop group actions open on hover, right click and keyboard with focus r
     const group = nav.getByRole('button', exact('Projects'));
     const trigger = nav.getByRole('button', exact('Manage Projects'));
     const sheet = page.getByRole('dialog', exact('Groups'));
-    // No center management panel or always-visible desktop action buttons.
     await expect(page.getByRole('button', exact('New group'))).toHaveCount(0);
-    await expect(trigger).toHaveCSS('opacity', '0');
+    // Even at desktop widths, coarse pointers and devices without hover need a visible target.
+    const alwaysVisible = await page.evaluate(() => matchMedia('(any-pointer: coarse), (hover: none)').matches);
+    await page.mouse.move(1000, 750);
+    await expect(trigger).toHaveCSS('opacity', alwaysVisible ? '1' : '0');
+    await expect(trigger).toHaveCSS('pointer-events', alwaysVisible ? 'auto' : 'none');
     await group.hover();
     await expect(trigger).toHaveCSS('opacity', '1');
     await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');

@@ -269,6 +269,9 @@ test.describe('New same-vault entry move', () => {
         await choose(page);
         await page.keyboard.press('Escape');
         await expect(moveTrigger(page)).toBeFocused();
+        // The chooser returns focus to the open Entry actions panel, which can cover Edit notes.
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('group', { name: 'Entry actions', exact: true })).toBeHidden();
         const notes = page.getByRole('region', { name: 'Notes', exact: true });
         await notes.getByRole('button', { name: 'Edit notes', exact: true }).click();
         await notes.getByRole('textbox').fill('Discard me, never persist');
