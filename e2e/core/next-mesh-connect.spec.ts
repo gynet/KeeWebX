@@ -10,6 +10,7 @@ test.use({ serviceWorkers: 'block' });
 
 const beta = 'https://beta.keewebx.app';
 const demo = beta + '/connect/demo.html';
+const sitesLogin = 'https://login.example.test/sign-in';
 test.skip(process.env.KEEWEBX_CONNECT_MESH_BETA !== '1', 'Build and test with KEEWEBX_CONNECT_MESH_BETA=1.');
 
 async function localApp(page: Page, baseURL: string, discovery = relay()) {
@@ -188,16 +189,16 @@ async function openSyntheticVault(page: Page, testUrl = demo, multiple = false) 
     await expect(page.locator('#sync-state')).toHaveText(/Saved in browser|Up to date/);
 }
 
-async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<typeof relay>, lookup = false) {
+async function restrictedBrowser(client: BrowserContext, discovery: ReturnType<typeof relay>, lookup = false, url = demo) {
     // Separate profile and storage. The fixture bundles only the client SDK and a synthetic form.
     await discovery.install(client);
-    await client.route('**/*', route => route.request().url() !== demo ? route.abort() :
+    await client.route('**/*', route => route.request().url() !== url ? route.abort() :
         route.fulfill({ contentType: 'text/html', body: '<textarea></textarea><button id="join">Join</button>' +
             '<button id="show">Show QR</button><img alt="Browser QR">' +
             '<code></code><button id="match" disabled>Match</button><button id="fill" disabled>Fill</button><output></output>' +
             (lookup ? '<div id="choices"></div><form method="post"><input id="username"><input id="password" type="password"></form>' : '') }));
     const tab = await client.newPage();
-    await tab.goto(demo);
+    await tab.goto(url);
     await tab.addScriptTag({ content: execFileSync('bun', ['build', resolve(__dirname, 'mesh-connect-client.ts'),
         '--target=browser', '--format=iife', '--minify'], { encoding: 'utf8' }) });
     return tab;
@@ -257,6 +258,7 @@ async function pairBrowser(page: Page, tab: Page, issuer: 'owner' | 'browser' = 
     }
     await expect(setup.getByText('Connect browser', { exact: true })).toBeVisible({ timeout: 30000 });
     await expect(setup).toContainText('Autofill requests only.');
+    if (tab.url() === sitesLogin) await expect(setup).toContainText('HTTPS sites');
     await expect(confirm).toHaveCount(0);
     const approve = setup.getByRole('button', { name: 'Approve browser', exact: true });
     await expect(approve).toBeEnabled();
@@ -435,6 +437,43 @@ test('Connect and Mesh show the same browser, role and per-vault authorization',
         await expect(devices).toContainText('Travel · Not authorized');
         await page.getByLabel('Autofill via Mesh', { exact: true }).uncheck();
         await expect(devices).toHaveCount(0);
+    } finally { await client.close(); }
+});
+
+test('Sites pairing shows the scope during enrollment and the requested origin during approval', async ({
+    page, browser, baseURL
+}) => {
+    test.setTimeout(120000);
+    const discovery = await localApp(page, baseURL!);
+    const client = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+        const tab = await restrictedBrowser(client, discovery, true, sitesLogin);
+        await page.bringToFront();
+        await setupOwner(page, 'https://login.example.test/account');
+        await pairBrowser(page, tab, 'browser');
+        const browsers = await expectBrowserInDirectory(page, 0);
+        await expect(browsers).toContainText('HTTPS sites');
+        await expect(browsers).not.toContainText('urn:keewebx');
+        const access = browsers.getByRole('checkbox', { name: /^Allow Connect browser .* from Travel$/ });
+        await expect(access).not.toBeChecked();
+        await access.press('Space');
+        await expect(access).toBeChecked();
+        const prompt = page.getByRole('dialog', { name: 'Allow one autofill?' });
+        await tab.locator('#fill').click();
+        const accounts = tab.locator('#choices button');
+        await expect(accounts).toHaveCount(1, { timeout: 30000 });
+        await expect(accounts).toContainText('demo-user');
+        await expect(prompt).toHaveCount(0);
+        await accounts.click();
+        await page.bringToFront();
+        await expect(prompt).toBeVisible({ timeout: 20000 });
+        await expect(prompt.getByText(new URL(sitesLogin).origin, { exact: true })).toBeVisible();
+        await expect(prompt).not.toContainText(/urn:keewebx|different-page|synthetic-fill/);
+        await expect(tab.locator('#password')).toHaveValue('');
+        await prompt.getByRole('button', { name: 'Allow once' }).click();
+        await expect(tab.locator('output')).toHaveText('filled', { timeout: 15000 });
+        await expect(tab.locator('#password')).toHaveValue('synthetic-fill');
+        expect([...discovery.addresses]).toEqual(['wss://relay.example.test/']);
     } finally { await client.close(); }
 });
 

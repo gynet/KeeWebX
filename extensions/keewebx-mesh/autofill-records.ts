@@ -3,14 +3,14 @@
 // specifies exactly which of its two-way copies can serve that client.
 import { check, encode, hash, isDigest, verify, type Identity } from '@keewebx/crypto';
 import { verifyConnectMember, type ConnectMember } from '@keewebx/mesh/connect';
-import { isConnectLoginSite } from '@keewebx/p2p/pairing';
+import { browserScope, isConnectLoginSite } from '@keewebx/p2p/pairing';
 import { cacheDb, autofillNamespace as namespace, localAutofillKey as localKey, state,
     storeAutofillAccess, type Device } from './store';
 
 export const maxConnectBrowsers = 8;
 export const autofillChanged = 'keewebx-mesh-autofill-changed';
 export const testOrigin = 'https://beta.keewebx.app';
-export const allowedSite = (origin: string) => origin === testOrigin || isConnectLoginSite(origin);
+export const allowedSite = (scope: string) => scope === browserScope || scope === testOrigin || isConnectLoginSite(scope);
 export const lookupProtocol = 'connect.lookup.v1';
 export interface Registration {
     member: ConnectMember;

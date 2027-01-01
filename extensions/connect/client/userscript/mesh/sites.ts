@@ -10,7 +10,7 @@ declare const GM: {
 };
 
 const key = (id: string) => 'kwx-site-' + id;
-declare const __LOGIN_ORIGIN__: string;
+declare const __LOGIN_ORIGINS__: readonly string[];
 
 // Even a tab crash must not leave a browsing history or a reusable proof in GM storage.
 async function binding(id: string, proof: string, site: string, until: number) {
@@ -157,7 +157,7 @@ function install() {
         typeof GM === 'undefined' || typeof GM.getValue !== 'function' || typeof GM.setValue !== 'function' ||
         typeof GM.deleteValue !== 'function') return;
     if (location.href === popupUrl) return receive();
-    if (__LOGIN_ORIGIN__ && location.origin !== __LOGIN_ORIGIN__) return;
+    if (__LOGIN_ORIGINS__.length && !__LOGIN_ORIGINS__.includes(location.origin)) return;
     const labels = location.hostname.split('.');
     if (location.origin !== window.origin || location.origin.length > 160 || labels.length < 2 ||
         !/^[a-z]/.test(labels[labels.length - 1]) ||

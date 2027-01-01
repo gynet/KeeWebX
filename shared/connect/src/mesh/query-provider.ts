@@ -1,7 +1,7 @@
 import { nonce } from '@keewebx/crypto';
 import type { MeshFillApproval } from './approval-types';
 import { values } from './protocol';
-import { checkBinding, maxMatches, QueryError, queryProtocol, readMetadata, readQueryMessage, readVersions, requireQuery,
+import { checkProviderBinding, maxMatches, QueryError, queryProtocol, readMetadata, readQueryMessage, readVersions, requireQuery,
     type FillResult, type MatchMetadata, type QueryBinding, type QueryMatches, type QueryRequest,
     type SelectRequest, type VaultVersion } from './query-contract';
 
@@ -31,13 +31,14 @@ interface Pending {
 /** One authenticated browser, origin and session. The host aborts the session on expiry or revocation. */
 export class ConnectQueryProvider {
     readonly protocols = Object.freeze([queryProtocol]);
-    private readonly origin: string;
+    private readonly scope: string;
+    private site?: string;
     private pending?: Pending;
     private selected?: { approval: QueryApproval; queryId: string; version?: VaultVersion };
     private busy = false;
 
     constructor(private readonly adapter: QueryProviderAdapter) {
-        this.origin = adapter.origin;
+        this.scope = adapter.origin;
         adapter.signal.addEventListener('abort', () => {
             this.pending = undefined;
             this.selected = undefined;
@@ -46,15 +47,19 @@ export class ConnectQueryProvider {
 
     current(): boolean {
         try {
-            checkBinding(this.adapter, this.origin);
+            this.check();
             return !this.selected || this.selected.approval.current() === true;
         } catch { return false; }
     }
 
+    private check() {
+        checkProviderBinding(this.adapter, this.scope, this.site);
+    }
+
     async revalidate(): Promise<void> {
-        checkBinding(this.adapter, this.origin);
+        this.check();
         await this.adapter.verify?.();
-        checkBinding(this.adapter, this.origin);
+        this.check();
         // The same check runs before reading and at dispatch of both result and done.
         const selected = this.selected;
         if (selected?.version) await this.checkVersion(selected.queryId, selected.version);
@@ -71,7 +76,10 @@ export class ConnectQueryProvider {
         try {
             const request = readQueryMessage(input);
             requireQuery(request.kind === 'query' || request.kind === 'select');
-            requireQuery(request.origin === this.origin, 'forbidden');
+            // The encrypted, authenticated first query pins exactly one origin.
+            // A second query or selection cannot move these capabilities to another tab.
+            if (request.kind === 'query' && !this.site) this.site = request.origin;
+            requireQuery(request.origin === this.site, 'forbidden');
             await this.revalidate();
             if (request.kind === 'query') {
                 const candidates = await this.adapter.find(Object.freeze(request), this.adapter.signal);
@@ -88,7 +96,7 @@ export class ConnectQueryProvider {
             if (version) await this.checkVersion(request.queryId, version);
             const approval = await choice.candidate.approve(Object.freeze(request), this.adapter.signal);
             if (approval) {
-                checkBinding(this.adapter, this.origin);
+                this.check();
                 this.selected = { approval, queryId: request.queryId, version };
             }
             await this.revalidate();
@@ -98,7 +106,7 @@ export class ConnectQueryProvider {
             requireQuery(this.current(), 'stale');
             const fields = values(approval.read());
             requireQuery(approval.current() === true && fields.username === choice.metadata.username, 'stale');
-            checkBinding(this.adapter, this.origin);
+            this.check();
             return { ...base, kind: 'result', fields };
         } catch (error) {
             this.selected = undefined;
@@ -109,14 +117,14 @@ export class ConnectQueryProvider {
 
     // A newly admitted child can make the opened file obsolete without an edit to that file.
     private async checkVersion(queryId: string, pinned: VaultVersion) {
-        requireQuery(!pinned.superseded && this.adapter.versions, 'stale');
+        requireQuery(this.site && !pinned.superseded && this.adapter.versions, 'stale');
         const versions = await this.adapter.versions({ protocol: queryProtocol, kind: 'query',
-            queryId, origin: this.origin, versioned: true });
+            queryId, origin: this.site, versioned: true });
         const [live, duplicate] = versions.filter(v => v.vaultRef === pinned.vaultRef);
         requireQuery(live && !duplicate && live.superseded === false && live.head === pinned.head &&
             live.complete === pinned.complete && live.ancestors.length === pinned.ancestors.length &&
             pinned.ancestors.every(id => live.ancestors.includes(id)), 'stale');
-        checkBinding(this.adapter, this.origin);
+        this.check();
     }
 
     private matches(request: QueryRequest, candidates: readonly QueryCandidate[], evidence?: readonly VaultVersion[]): QueryMatches {
@@ -129,7 +137,7 @@ export class ConnectQueryProvider {
             return { ...metadata, matchToken };
         });
         const versions = evidence && readVersions(evidence, matches);
-        checkBinding(this.adapter, this.origin);
+        this.check();
         this.pending = { queryId: request.queryId, choices, versions };
         const { origin, protocol, queryId } = request;
         return { origin, protocol, queryId, kind: 'matches', matches, ...(versions && { versions }) };

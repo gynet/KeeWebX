@@ -9,8 +9,8 @@ this lab. The regular Connect installers and default Web build exclude this expe
 
 For the separate [Sites userscript](../../scripts/connect-sites), run
 `node e2e/connect-mesh/sites-firefox.cjs` with the same Firefox, geckodriver
-and Violentmonkey variables described below. It opens a synthetic login, a protected
-chooser and a local Mesh owner on three HTTPS origins and checks the installed script.
+and Violentmonkey variables described below. It opens two synthetic login sites, a protected
+chooser and a local Mesh owner on four HTTPS origins. It checks both sites with one pairing.
 It runs independently of the demo flow.
 
 For the [hosted Beta demo](../../scripts/connect-beta), enable **Autofill via Mesh**

@@ -1,10 +1,10 @@
-// One disposable owner, one signed site grant and a real encrypted demo vault.
+// One disposable owner, one signed browser grant and two sites in the same encrypted vault.
 // Only the comparison, approval controls and read counters are exposed to Selenium.
-import { ProtectedValue } from '../../core/db';
-import { nonce } from '../../shared/crypto/src';
+import { Kdbx, ProtectedValue } from '../../core/db';
+import { hash, nonce } from '../../shared/crypto/src';
 import { ConnectMembers, type ConnectLease } from '../../shared/mesh/src/connect';
 import { decodeInvitation } from '../../shared/p2p/src/qr';
-import { pairConnect } from '../../shared/connect/src/mesh/provider';
+import { browserScope, pairConnect } from '../../shared/connect/src/mesh/provider';
 import { serveDirectories } from '../../extensions/connect/app/mesh/directory';
 import { serveKdbxLookup } from '../../extensions/connect/app/mesh/kdbx-lookup';
 import { LookupInactive, type LookupHost } from '../../extensions/connect/app/mesh/lookup';
@@ -12,14 +12,26 @@ import { lookupAudience, signLookup, verifyLookup } from '../../extensions/keewe
 import { lookupReferences, lookupVersion } from '../../extensions/keewebx-mesh/lookup-references';
 import { openOwnerDirectory } from './directory';
 import { button, channel, decide, status } from './endpoint';
-import { openDemoSnapshot } from './vault';
+import { openDemoVault } from './vault';
 
 declare const __CONNECT_LAB_LOGIN__: string;
-const origin = __CONNECT_LAB_LOGIN__;
+declare const __CONNECT_LAB_OTHER__: string;
+const login = __CONNECT_LAB_LOGIN__, otherLogin = __CONNECT_LAB_OTHER__;
 const lifetime = new AbortController();
 window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
 let reads = 0, approvals = 0;
 let started = false;
+
+async function twoSiteVault() {
+    const db = await openDemoVault(login);
+    const other = db.createEntry(db.getDefaultGroup());
+    other.fields.set('Title', 'Second login');
+    other.fields.set('URL', otherLogin + '/account');
+    other.fields.set('UserName', 'other@example.test');
+    other.fields.set('Password', ProtectedValue.fromString('other-only-456'));
+    const bytes = await db.save();
+    return { db: await Kdbx.load(bytes, db.credentials), head: await hash(bytes) };
+}
 
 async function scan(qr: string) {
     if (!qr.startsWith('data:image/png;base64,')) throw Error('Expected a local QR screenshot');
@@ -40,7 +52,7 @@ async function run(qr: string) {
     if (started) throw Error('Pairing already started');
     started = true;
     status('Scanning');
-    const [browserRequest, file, owner] = await Promise.all([scan(qr), openDemoSnapshot(origin), openOwnerDirectory()]);
+    const [browserRequest, file, owner] = await Promise.all([scan(qr), twoSiteVault(), openOwnerDirectory()]);
     const { identity, directory, verifyDirectory } = owner;
     const members = new ConnectMembers(identity, directory);
     lifetime.signal.addEventListener('abort', () => members.close(), { once: true });
@@ -54,7 +66,7 @@ async function run(qr: string) {
     status('Pairing');
     let admission: ConnectLease | undefined;
     const link = await pairConnect({
-        ...channel, identity, signal: lifetime.signal, origin,
+        ...channel, identity, signal: lifetime.signal, origin: browserScope,
         intent: { temporary: true, name: 'Lab owner', networkId: members.networkId, browserRequest },
         invite() { throw Error('Unexpected invitation'); },
         confirm(code, cancel) {
@@ -70,7 +82,7 @@ async function run(qr: string) {
     if (!admission) throw Error('Missing admission');
     const lease = admission;
     const signal = AbortSignal.any([lifetime.signal, lease.signal]);
-    const current = () => !signal.aborted && lease.permits(link.clientKey, origin);
+    const current = () => !signal.aborted && lease.permits(link.clientKey, browserScope);
     const audience = await lookupAudience(link);
     const permission = { admission: link.admission, decision: nonce(), fileId: nonce(), vaultId: nonce(), copies: [] };
     const grant = { ...permission, lookup: await signLookup(identity, permission, audience) };
@@ -110,10 +122,13 @@ async function run(qr: string) {
                 await serveKdbxLookup(host, link.admission, signal, {
                     name: vault => vault.db.meta.name!,
                     async confirm(row, cancel) {
-                        if (!current() || row.clientKey !== link.clientKey || row.origin !== origin ||
-                            row.username !== 'demo@example.test' || row.title !== 'Demo login') return false;
+                        if (!current() || row.clientKey !== link.clientKey) return false;
+                        const first = row.origin === login && row.username === 'demo@example.test' && row.title === 'Demo login';
+                        const second = row.origin === otherLogin && row.username === 'other@example.test' && row.title === 'Second login';
+                        if (!first && !second) return false;
                         approvals++;
                         status('Approval required');
+                        document.getElementById('site')!.textContent = row.origin;
                         document.getElementById('account')!.textContent = [row.username, row.title, row.vaultName].join(' · ');
                         return decide(document.getElementById('approval')!, 'approve', 'deny', cancel);
                     }

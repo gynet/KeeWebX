@@ -5,7 +5,7 @@ import { rankAccounts, type AccountMatch, type Quality } from './routing';
 import { withLookupClient, type LookupClientOptions, type EntryMatch } from './lookup-client';
 import { checkedLink } from './pair';
 import { PairedDirectory } from './paired-directory';
-import { QueryError, requireQuery } from './query-contract';
+import { permitsLookupOrigin, QueryError, requireQuery } from './query-contract';
 
 export type { VersionStatus } from './versions';
 export type { AccountMatch, Quality } from './routing';
@@ -153,7 +153,7 @@ export class ConnectDiscovery {
 
     constructor(options: DiscoveryOptions) {
         const link = checkedLink(options.profile.link);
-        requireQuery(link.origin === options.origin, 'forbidden');
+        requireQuery(permitsLookupOrigin(link.origin, options.origin), 'forbidden');
         requireQuery(options.providers instanceof PairedDirectory || Array.isArray(options.providers));
         this.#directory = options.providers instanceof PairedDirectory ? options.providers :
             new PairedDirectory(options, options.profile, options.providers);

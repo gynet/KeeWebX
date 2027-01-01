@@ -12,12 +12,12 @@
 <header>KeeWebX Connect <span>Mesh</span></header>
 <h1 dir="ltr" id="site">Checking this tab…</h1>
 <p role="status" id="status" aria-live="polite"></p>
-<button id="pair" hidden>Pair this site</button>
+<button id="pair" hidden>Pair this browser</button>
 <img id="qr" alt="Private pairing code" hidden>
 <section id="compare" hidden>
     <bdi id="owner"></bdi>
     <code></code>
-    <button id="yes">Site and codes match</button>
+    <button id="yes">Codes match · Pair browser</button>
 </section>
 <div id="choices"></div>
 <div class="actions">
@@ -28,8 +28,9 @@
 <details id="manage" hidden>
     <summary>Pairing settings</summary>
     <bdi id="client"></bdi>
+    <bdi id="scope"></bdi>
     <p>To revoke access, remove this browser in Mesh → Devices.</p>
-    <button id="forget" class="secondary">Forget this site</button>
+    <button id="forget" class="secondary">Forget this browser on all sites</button>
 </details>
 <details id="connection" hidden>
     <summary id="route">Direct only</summary>

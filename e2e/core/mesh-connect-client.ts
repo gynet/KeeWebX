@@ -1,9 +1,10 @@
 // Test-only restricted browser. Keep the identity and response inside its own tab.
-import { joinConnect, probeDirectProvider, receiveDirectDirectory, requestDirectFill, type ConnectProfile } from '../../shared/connect/src/mesh/client';
+import { browserScope, joinConnect, probeDirectProvider, receiveDirectDirectory, requestDirectFill, type ConnectProfile } from '../../shared/connect/src/mesh/client';
 import { ConnectDiscovery } from '../../shared/connect/src/mesh/discovery';
 import { queryProtocol } from '../../shared/connect/src/mesh/query-contract';
 import { DemoTarget } from '../../extensions/connect/client/userscript/mesh/demo-target';
-import { writeLogin } from '../../extensions/connect/client/userscript/mesh/safe-form';
+import { siteForm, writeLogin } from '../../extensions/connect/client/userscript/mesh/safe-form';
+import { targets } from '../../extensions/connect/client/autofill';
 import { invitationImage } from '../../shared/p2p/src/qr-encode';
 import { temporaryBrowserTransport } from '../../shared/p2p/src/browser/trystero';
 
@@ -11,6 +12,12 @@ const output = document.querySelector('output')!;
 const code = document.querySelector('code')!;
 const invitation = document.querySelector('textarea')!;
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
+const sitesFixture = location.href === 'https://login.example.test/sign-in';
+function fixtureTarget() {
+    const fields = targets(document.querySelector<HTMLInputElement>('#username')!);
+    const page = location.href;
+    return { fields, remaining: () => 45_000, check: (user = '', password = '') => siteForm(fields, page, user, password) };
+}
 const channel = {
     network: { relays: ['wss://relay.example.test'], stun: [] },
     transport: temporaryBrowserTransport()
@@ -39,7 +46,7 @@ function enableLookup(profile: ConnectProfile, providers: readonly string[], sig
     const choices = document.getElementById('choices')!;
     fill.onclick = async event => {
         if (!event.isTrusted) return;
-        const target = new DemoTarget(fill);
+        const target = sitesFixture ? fixtureTarget() : new DemoTarget(fill);
         let delivered = false;
         fill.disabled = true;
         const scan = new ConnectDiscovery({
@@ -95,7 +102,7 @@ async function pair(show: boolean) {
     invitation.value = '';
     try {
         const profile = await joinConnect({
-            ...channel, signal, origin: location.origin, ...intent,
+            ...channel, signal, origin: sitesFixture ? browserScope : location.origin, ...intent,
             confirm(value, active, owner) {
                 if (!owner?.name || !owner.key) throw Error('Expected an authenticated network owner');
                 qr.removeAttribute('src');

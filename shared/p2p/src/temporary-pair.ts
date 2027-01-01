@@ -34,7 +34,12 @@ export interface TemporaryPairEvents extends Pick<PairEvents,
 
 export const connectLifetime = 120_000;
 
+// A distinct wire value in the signed declaration. It is deliberately not
+// an HTTPS origin, so an existing site admission cannot acquire this scope.
+export const browserScope = 'urn:keewebx:connect:sites:1';
+
 function origin(value: string) {
+    if (value === browserScope) return value;
     const url = new URL(value);
     check(value.length <= 160 && url.origin === value && url.protocol === 'https:' &&
         !url.hostname.endsWith('.'), 'invalid origin');

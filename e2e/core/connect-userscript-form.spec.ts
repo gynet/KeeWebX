@@ -10,17 +10,19 @@ const fixture = '<!doctype html><body>' + form + '</body>';
 
 // Only local, in-memory routes. Exercise the real userscript form helpers
 // with browser geometry and synchronous event handlers, never a login site.
-let helpers: string, fields: string;
+let helpers: string, fields: string, profiles: string;
 test.beforeAll(() => {
     const build = (file: string) => execFileSync('bun', ['build', '--target=browser',
         resolve(__dirname, '../../extensions/connect/client', file)], { encoding: 'utf8' });
     helpers = build('userscript/mesh/safe-form.ts');
     fields = build('autofill/form-targets.ts');
+    profiles = build('mesh/profile-store.ts');
 });
 
 test.beforeEach(async ({ page }) => {
     await page.route('**/*', route => {
         const { pathname } = new URL(route.request().url());
+        if (pathname === '/profiles.js') return route.fulfill({ contentType: 'text/javascript', body: profiles });
         if (pathname === '/helpers.js' || pathname === '/fields.js') {
             return route.fulfill({ contentType: 'text/javascript', body: pathname === '/helpers.js' ? helpers : fields });
         }
@@ -28,6 +30,38 @@ test.beforeEach(async ({ page }) => {
         return route.abort();
     });
     await page.goto(site + '/login');
+});
+
+test('browser pairing persists across sites without upgrading an existing site grant or reviving a forgotten key', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        const path = '/profiles.js';
+        const store = await import(path) as typeof import('../../extensions/connect/client/mesh/profile-store');
+        const other = 'https://other.example.test';
+        const scope = 'urn:keewebx:connect:sites:1';
+        const fixture = async (origin: string) => ({
+            keys: await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']),
+            link: { origin, admission: crypto.randomUUID(), clientKey: crypto.randomUUID(),
+                ownerKey: 'synthetic', networkId: 'synthetic', secret: 'synthetic' }
+        });
+        const [fixed, shared, replacement] = await Promise.all([fixture(location.origin), fixture(scope), fixture(scope)]);
+        const denied = (op: Promise<unknown>) => op.then(() => false, () => true);
+        await store.saveProfile(fixed);
+        const fixedOnly = (await store.siteProfile(location.origin))?.link.clientKey === fixed.link.clientKey &&
+            !(await store.siteProfile(other));
+        await store.rememberSite(shared);
+        const sharedKey = (await store.siteProfile(other))?.link.clientKey === shared.link.clientKey &&
+            (await store.siteProfile(location.origin))?.link.clientKey === shared.link.clientKey;
+        const duplicate = await denied(store.rememberSite(replacement));
+        const reserved = await denied(store.siteProfile('https://beta.keewebx.app'));
+        await store.forgetPairing(shared);
+        const forgotten = await denied(store.checkPairing(shared)) && await denied(store.rememberSite(shared, [])) &&
+            !(await store.siteProfile(other)) && (await store.siteProfile(location.origin))?.link.clientKey === fixed.link.clientKey;
+        await store.rememberSite(replacement);
+        const stale = await denied(store.forgetPairing(shared)) && await denied(store.rememberSite(shared, [])) &&
+            (await store.siteProfile(other))?.link.clientKey === replacement.link.clientKey;
+        return { fixedOnly, sharedKey, duplicate, reserved, forgotten, stale };
+    });
+    expect(result).toEqual({ fixedOnly: true, sharedKey: true, duplicate: true, reserved: true, forgotten: true, stale: true });
 });
 
 async function attempt(frame: Page | Frame, change: string) {

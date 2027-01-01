@@ -78,7 +78,7 @@ class LookupProvider extends FillSession<void> {
     }
 }
 
-/** Serve one pinned browser using its live, site-scoped metadata permission. */
+/** Serve one authenticated browser. Each lookup pins one site inside its signed scope. */
 export async function serveLookup(options: LookupProviderOptions): Promise<void> {
     const { adapter } = options;
     try {

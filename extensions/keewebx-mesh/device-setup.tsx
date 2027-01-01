@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { isTemporaryInvitation, type PairReview } from '@keewebx/p2p/pairing';
+import { browserScope, isTemporaryInvitation, type PairReview } from '@keewebx/p2p/pairing';
 import { pairingMode } from '@keewebx/p2p/transport';
 import { download } from './download';
 import { InvitationImage } from './invitation-image';
@@ -64,6 +64,7 @@ function Comparison({ code, review, headless, needsApproval, bothConfirm, accept
     const panel = useRef<HTMLDivElement>(null);
     const connect = review?.kind === 'connect';
     const remote = review?.remote;
+    const sites = remote?.role === 'connect' && remote.origin === browserScope;
     // The QR or camera may have been scrolled in either direction. Reveal the
     // new step once, without stealing focus or moving it on status updates.
     useLayoutEffect(() => {
@@ -74,10 +75,11 @@ function Comparison({ code, review, headless, needsApproval, bothConfirm, accept
             needsApproval ? t('Request to join Mesh') : t('Mesh member')}</strong>
         {review && remote && <small style={{ overflowWrap: 'anywhere' }}>
             {remote.role === 'owner' ? t('Network owner') : remote.role === 'member' ? t('Inviting member') :
-                remote.role === 'applicant' ? t('New device') : remote.role === 'connect' ? t('Site') : t('Device')}
-            {' · '}<bdi>{remote.role === 'connect' ? remote.origin : remote.name}</bdi>
+                remote.role === 'applicant' ? t('New device') : sites ? t('Scope') : remote.role === 'connect' ? t('Site') : t('Device')}
+            {' · '}<bdi>{sites ? t('HTTPS sites') : remote.role === 'connect' ? remote.origin : remote.name}</bdi>
             {' · '}<bdi>{review.key.slice(-10)}</bdi>
         </small>}
+        {sites && <small>{t('This browser can find matching accounts across websites in vaults you allow. Each password needs your approval.')}</small>}
         {!needsApproval && <small class="muted">{connect ?
             t('Autofill requests only. No database, backup or network management access.') : headless ?
             t('Stores encrypted backups for authorized vaults. Cannot unlock them.') :

@@ -28,6 +28,11 @@ function transcript({ networkId, ownerKey, clientKey, admission, origin }: Conne
     check(isDigest(networkId) && isDigest(admission) && validKey(ownerKey) && validKey(clientKey) &&
         ownerKey !== clientKey, 'invalid Connect admission');
     check(typeof origin === 'string' && origin.length <= 512, 'invalid Connect site');
+    // Only this versioned, non-URL scope represents an entire browser. Use
+    // a distinct signature domain and preserve the exact legacy transcript.
+    if (origin === 'urn:keewebx:connect:sites:1') {
+        return encode('kwx/mesh/connect/sites/1', networkId, ownerKey, clientKey, admission, origin, 'connect', 'fill');
+    }
     const url = new URL(origin);
     check(url.protocol === 'https:' && url.origin === origin && !url.hostname.endsWith('.'), 'invalid Connect site');
     return encode('kwx/mesh/connect/1', networkId, ownerKey, clientKey, admission, origin, 'connect', 'fill');

@@ -1,5 +1,5 @@
 // End-to-end test for the site userscript with a real Violentmonkey install.
-// All three sites, WebRTC peers and discovery traffic are local to this run.
+// Both sign-in sites, the companion, the owner and discovery traffic stay local.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -17,7 +17,8 @@ async function main() {
     try {
         const lines = createInterface({ input: lab.stdout });
         const [line] = await Promise.race([once(lines, 'line'), once(lab, 'exit').then(() => { throw Error('Lab stopped'); })]);
-        const { login, client, provider, hosts } = JSON.parse(line);
+        const { login, otherLogin, client, provider, hosts } = JSON.parse(line);
+        assert.notEqual(login, otherLogin);
         const options = new firefox.Options().setBinary(KX_FIREFOX).addArguments('-headless')
             .setAcceptInsecureCerts(true).setPageLoadStrategy('eager')
             .setPreference('intl.locale.requested', 'en-US').setPreference('network.dns.localDomains', hosts.join(','))
@@ -84,9 +85,9 @@ async function main() {
                 && !window.submitted && !window.writes;
         `);
 
-        async function openPicker(first = false) {
+        async function openPicker(origin, first = false) {
             await switchTo(form);
-            await driver.get(login + '/signin');
+            await driver.get(origin + '/signin');
             const action = await visible('#kwx-connect');
             if (first) await capture('keewebx-sites-login');
             const before = await driver.getAllWindowHandles();
@@ -114,11 +115,75 @@ async function main() {
             assert.deepEqual(await driver.getAllWindowHandles(), before, 'Ignore untrusted clicks');
             assert(await empty());
             const popup = await openWindow(() => action.click(), client + '/connect/fill.html');
-            await driver.wait(until.elementTextIs(await find('#site'), login), 8000, 'Wrong requesting origin');
+            await driver.wait(until.elementTextIs(await find('#site'), origin), 8000, 'Wrong requesting origin');
             return popup;
         }
 
-        const first = await openPicker(true);
+        async function browserIdentity() {
+            // Only a fingerprint of the public client identity leaves the companion.
+            const fingerprint = await driver.executeAsyncScript(`
+                const done = arguments[0], scope = 'urn:keewebx:connect:sites:1';
+                const open = indexedDB.open('keewebx-connect-companion');
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const store = db.transaction('members').objectStore('members');
+                    const count = store.count(), request = store.get(scope);
+                    request.onsuccess = async () => {
+                        db.close();
+                        const profile = request.result;
+                        if (count.result !== 1 || profile?.link.origin !== scope || !profile.link.clientKey ||
+                            !(profile.keys.privateKey instanceof CryptoKey) || profile.keys.privateKey.extractable ||
+                            /demo@example|other@example|demo-only-123|other-only-456|provider-only-demo-field/.test(JSON.stringify(profile))) {
+                            return done(null);
+                        }
+                        const key = new TextEncoder().encode(profile.link.clientKey);
+                        done(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', key))));
+                    };
+                };
+            `);
+            assert(fingerprint?.length === 32, 'One browser pairing, a non-exportable private key and no saved login');
+            return fingerprint;
+        }
+
+        async function rejectUnverifiedOpener() {
+            // A user gesture on a site's own button is not a userscript-issued ticket.
+            // The public ready marker alone cannot authorize this opener to claim the other site.
+            await switchTo(form);
+            await driver.get(login + '/signin');
+            await driver.executeScript(`
+                const [companion, claimed] = arguments;
+                const button = document.createElement('button');
+                button.id = 'site-button';
+                button.textContent = 'Open companion';
+                button.onclick = () => {
+                    const popup = window.open(companion + '/connect/fill.html', '_blank', 'popup,width=420,height=640');
+                    window.addEventListener('message', event => {
+                        if (event.source !== popup || event.origin !== companion || event.data !== 'keewebx/site/1/ready') return;
+                        const channel = new MessageChannel();
+                        channel.port1.onmessage = () => { window.unexpectedReply = true; };
+                        popup.postMessage({ kind: 'keewebx/site/1/attach', id: crypto.randomUUID(),
+                            proof: crypto.randomUUID(), origin: claimed }, companion, [channel.port2]);
+                        window.testSent = true;
+                    });
+                };
+                document.body.append(button);
+            `, client, otherLogin);
+            await openWindow(() => click('#site-button'), client + '/connect/fill.html');
+            await driver.wait(until.elementTextIs(await find('#site'), 'Site unavailable'), 20000);
+            assert(await driver.executeScript(`
+                return ['pair', 'search', 'qr', 'compare'].every(id => document.getElementById(id).hidden);
+            `));
+            await driver.close();
+            await switchTo(form);
+            assert(await driver.executeScript('return window.testSent && !window.unexpectedReply'));
+            assert(await empty());
+            await switchTo(owner);
+            assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
+            assert.equal(await reads(), 1);
+            console.log('PASS Firefox + Violentmonkey: unverified site opener rejected');
+        }
+
+        const first = await openPicker(login, true);
         await click('#pair');
         const image = await visible('#qr');
         await driver.wait(() => driver.executeScript('return arguments[0].complete && arguments[0].naturalWidth > 0', image), 6000);
@@ -142,42 +207,39 @@ async function main() {
         await click('#search');
         console.log('PASS Firefox: trusted site action and two-sided QR pairing');
 
-        for (const decision of ['approve', 'deny', 'revoke']) {
-            const popup = decision === 'approve' ? first : await openPicker();
+        const identity = await browserIdentity();
+        let approved = 0;
+        for (const [origin, decision] of [[login, 'approve'], [otherLogin, 'approve'], [login, 'deny'], [otherLogin, 'revoke']]) {
+            const firstRequest = approved === 0;
+            const popup = firstRequest ? first : await openPicker(origin);
             await status(/^Choose one login\./);
-            if (decision === 'approve') await capture('keewebx-sites-picker');
-            // Return only a boolean, never a key, pairing record or account.
-            assert(await driver.executeAsyncScript(`
-                const site = arguments[0], done = arguments[1];
-                const open = indexedDB.open('keewebx-connect-companion');
-                open.onsuccess = () => {
-                    const db = open.result;
-                    const request = db.transaction('members').objectStore('members').get(site);
-                    request.onsuccess = () => {
-                        db.close();
-                        const profile = request.result;
-                        done(profile?.link.origin === site && profile.keys.privateKey instanceof CryptoKey &&
-                            !profile.keys.privateKey.extractable &&
-                            !/demo@example|demo-only-123|provider-only-demo-field/.test(JSON.stringify(profile)));
-                    };
-                };
-            `, login), 'Store a non-exportable key and no account data on the companion origin');
+            if (firstRequest) await capture('keewebx-sites-picker');
+            assert.deepEqual(await browserIdentity(), identity, 'Switching sites must preserve the browser identity');
+            assert(!(await (await find('#pair')).isDisplayed()), 'The second site must not require pairing');
             assert(await driver.executeScript(`
                 const choices = document.querySelector('#choices');
                 return document.activeElement === choices && !choices.shadowRoot;
             `), 'The closed account picker should focus the first choice');
+            // WebDriver can inspect the closed picker. Neither login page can access it.
+            const picker = await (await find('#choices')).getShadowRoot();
+            const cards = await picker.findElements(By.css('article.account'));
+            assert.equal(cards.length, 1, 'Only the account for this origin may appear');
+            const username = origin === login ? 'demo@example.test' : 'other@example.test';
+            const title = origin === login ? 'Demo login' : 'Second login';
+            assert.equal(await cards[0].findElement(By.css('strong bdi')).getText(), username);
+            assert.equal(await cards[0].findElement(By.css('.account-info span bdi')).getText(), title);
             await driver.actions().sendKeys(Key.ENTER).perform();
             await status(/^Approve on /);
             await switchTo(owner);
             await visible('#approve');
-            assert.equal(await (await find('#account')).getText(), 'demo@example.test · Demo login · Connect lab');
-            const previous = decision === 'approve' ? 0 : 1;
-            assert.equal(await reads(), previous, 'Keep password protected until approval');
+            assert.equal(await (await find('#site')).getText(), origin);
+            assert.equal(await (await find('#account')).getText(), [username, title, 'Connect lab'].join(' · '));
+            assert.equal(await reads(), approved, 'Keep password protected until approval');
             await switchTo(form);
             assert(await empty());
             assert(await driver.executeScript(`
                 const content = document.body.innerText.replace(document.querySelector('h1').innerText, '');
-                return !/demo@example|Demo login|Connect lab|demo-only-123/.test(content)
+                return !/@example.test|Demo login|Second login|Connect lab|demo-only-123|other-only-456/.test(content)
                     && typeof window.GM === 'undefined';
             `), 'No account metadata on the destination before approval');
             await switchTo(owner);
@@ -189,9 +251,10 @@ async function main() {
             await switchTo(popup);
             await status(decision === 'approve' ? /^Filled\./ : /^Request (declined|ended)/);
             await switchTo(owner);
-            assert.equal(await reads(), 1, 'Decline and revoke must never read a password');
+            if (decision === 'approve') approved++;
+            assert.equal(await reads(), approved, 'Read a password once per approval, never on denial or revocation');
             await switchTo(form);
-            assert.equal(await driver.getCurrentUrl(), login + '/signin');
+            assert.equal(await driver.getCurrentUrl(), origin + '/signin');
             assert(await driver.executeAsyncScript(`
                 const done = arguments[0];
                 indexedDB.databases().then(dbs => done(window.clean && window.markers === 1 &&
@@ -199,19 +262,19 @@ async function main() {
             `), 'No private message payload, port or saved state on the login origin');
             if (decision === 'approve') {
                 assert(await driver.executeScript(`
-                    return document.querySelector('#username').value === 'demo@example.test'
-                        && document.querySelector('#password').value === 'demo-only-123'
+                    return document.querySelector('#username').value === arguments[0]
+                        && document.querySelector('#password').value === (arguments[1] ? 'demo-only-123' : 'other-only-456')
                         && window.writes === 2 && !window.submitted;
-                `), 'Fill both fields once and never submit');
+                `, username, origin === login), 'Fill only this site’s login once and never submit');
             } else assert(await empty(), 'Denied or revoked requests must not fill');
             await switchTo(popup);
             await driver.close();
-            console.log('PASS Firefox + Violentmonkey: ' + decision);
-            if (decision === 'approve') {
+            console.log('PASS Firefox + Violentmonkey: ' + new URL(origin).hostname + ' ' + decision);
+            if (firstRequest) {
                 // The launcher still opens when a site cannot be filled. A paired client must stop before lookup.
                 await switchTo(form);
                 await driver.get(login + '/signin');
-                await driver.executeScript("document.querySelector('#login').action = arguments[0]", provider + '/session');
+                await driver.executeScript("document.querySelector('#login').action = arguments[0]", otherLogin + '/session');
                 await openWindow(() => click('#kwx-connect'), client + '/connect/fill.html');
                 await status(/^Login form unavailable/);
                 await driver.close();
@@ -220,6 +283,7 @@ async function main() {
                 await switchTo(owner);
                 assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
                 console.log('PASS Firefox + Violentmonkey: unsafe form rejected without approval');
+                await rejectUnverifiedOpener();
             }
         }
     } finally {

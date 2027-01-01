@@ -1,7 +1,7 @@
-import { joinConnect, type ClientNetwork, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
+import { browserScope, joinConnect, type ClientNetwork, type ConnectOwnerReview } from '../../shared/connect/src/mesh/client';
 import { ConnectDiscovery, PairedDirectory, type DiscoverySnapshot } from '../../shared/connect/src/mesh/discovery';
 import { LoginPicker } from '../../extensions/connect/client/mesh/picker';
-import { forgetProfile, rememberSite, siteProfile } from '../../extensions/connect/client/mesh/profile-store';
+import { checkPairing, forgetPairing, rememberSite, siteProfile } from '../../extensions/connect/client/mesh/profile-store';
 import { currentSite, FormSession, verifySite } from './target';
 
 interface Channel extends ClientNetwork { invitationImage(text: string): string }
@@ -26,7 +26,7 @@ function confirm(code: string, signal: AbortSignal, owner?: ConnectOwnerReview) 
     qr.removeAttribute('src');
     if (!owner) return Promise.resolve(false);
     element('compare').hidden = false;
-    status('Check the site and compare this code on both devices.');
+    status('Check that both devices show the same code and access for HTTPS sites.');
     element('owner').textContent = owner.name + ' · ' + owner.key.slice(-10);
     document.querySelector('code')!.textContent = code.slice(0, 5) + ' ' + code.slice(5);
     return new Promise<boolean>(resolve => {
@@ -51,7 +51,7 @@ async function enroll(site: Site, signal: AbortSignal, channel: Channel) {
     status('Waiting for your device…');
     try {
         await verifySite(site, signal);
-        const profile = await joinConnect({ ...channel, origin: site.origin, temporary: true, signal, confirm,
+        const profile = await joinConnect({ ...channel, origin: browserScope, temporary: true, signal, confirm,
             showRequest(text) {
                 signal.throwIfAborted();
                 qr.src = channel.invitationImage(text);
@@ -81,13 +81,16 @@ class LoginSearch {
     private collect?: ReturnType<typeof setTimeout>;
     private directoryPending = true;
 
-    constructor(site: Site, profile: Profile, lifetime: AbortSignal, channel: Channel,
+    constructor(site: Site, private readonly profile: Profile, lifetime: AbortSignal, channel: Channel,
         private readonly directory: PairedDirectory) {
         const { signal } = this.controller;
         this.form = new FormSession(site, this.controller);
         this.discovery = new ConnectDiscovery({ ...channel, profile, providers: this.directory, origin: site.origin, signal,
-            current: () => !signal.aborted && !document.hidden,
-            deliver: (fields, active) => this.form.deliver(fields, active),
+            current: () => !signal.aborted && !document.hidden && site.current(),
+            deliver: async (fields, active) => {
+                await checkPairing(profile);
+                await this.form.deliver(fields, active);
+            },
             onChange: view => this.changed(view)
         });
         lifetime.addEventListener('abort', () => this.controller.abort(), { once: true, signal });
@@ -103,6 +106,7 @@ class LoginSearch {
         this.timer = setTimeout(() => this.finish('Request expired. Find logins again.'), 60_000);
         try {
             await this.form.connect();
+            await checkPairing(this.profile);
             signal.throwIfAborted();
             status('Finding online devices…');
             this.discovery.prepare();
@@ -155,6 +159,7 @@ class LoginSearch {
             status('Approve on ' + row.provider.name + '.');
             try {
                 await this.form.check();
+                await checkPairing(this.profile);
                 const result = await this.discovery.requestAccount(account, row);
                 this.finish(result === 'filled' ? 'Filled. Review the form before signing in.' : 'Request declined or no longer authorized.',
                     result === 'filled');
@@ -193,13 +198,16 @@ function directoryFor(profile: Profile, channel: Channel, signal: AbortSignal) {
 function start(site: Site, profile: Profile, signal: AbortSignal, channel: Channel, find = false) {
     const directory = directoryFor(profile, channel, signal);
 
+    const browser = profile.link.origin === browserScope;
+    element('scope').textContent = browser ? 'HTTPS sites' : 'This site only';
+    button('forget').textContent = browser ? 'Forget this browser on all sites' : 'Forget this site';
     element('client').textContent = 'Connect browser · ' + profile.link.clientKey.slice(-10);
     element('manage').hidden = element('disclosure').hidden = false;
     cancel.hidden = true;
     button('forget').onclick = async event => {
         if (!trusted(event)) return;
         stop.abort();
-        try { await forgetProfile(site.origin); window.close(); }
+        try { await forgetPairing(profile); window.close(); }
         catch { status('Could not forget the pairing. Check browser storage.'); }
     };
     search.hidden = false;
@@ -243,7 +251,7 @@ async function open(create: CreateChannel) {
         return;
     }
     pair.hidden = false;
-    status('Pair this site with your network owner. This pairing only works on the exact address above.');
+    status('Pair this browser once for HTTPS sites. Only matching accounts from allowed vaults will appear. Each fill needs approval.');
     pair.onclick = event => { if (trusted(event)) void enroll(site, stop.signal, channel); };
 }
 

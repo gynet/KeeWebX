@@ -1,5 +1,5 @@
 import { check, encode, hash, isDigest, nonce, type Identity } from '@keewebx/crypto';
-import { isTemporaryInvitation, pair, pairTemporary, parseInvitation, route,
+import { browserScope, isTemporaryInvitation, pair, pairTemporary, parseInvitation, route,
     type Pair, type PairDeclaration, type PairFailure, type PairReview } from '@keewebx/p2p/pairing';
 import type { Network, PairTransport, Route } from '@keewebx/p2p/transport';
 import { isMeshFillOrigin } from './protocol';
@@ -9,6 +9,7 @@ export interface ConnectLink {
     readonly networkId: string;
     readonly ownerKey: string;
     readonly clientKey: string;
+    /** Signed admission scope. An exact origin for old profiles, browserScope for Sites. */
     readonly origin: string;
     readonly admission: string;
     readonly secret: string;
@@ -130,8 +131,9 @@ class ConnectPairing {
 
     constructor(private readonly input: PairInput) {
         this.local = input.identity.publicKey;
-        check(validKey(this.local) && isMeshFillOrigin(input.origin), 'invalid pairing');
         this.intent = readIntent(input.intent);
+        check(validKey(this.local) && (isMeshFillOrigin(input.origin) ||
+            (input.origin === browserScope && this.intent.temporary === true)), 'invalid pairing');
         this.expires = this.intent.requestExpires ?? this.started + lifetimeMs;
         this.deadline = performance.now() + (this.expires - this.started);
     }
@@ -288,7 +290,7 @@ export async function pairConnect(input: PairInput): Promise<ConnectLink> {
 export function checkedLink(link: ConnectLink): ConnectLink {
     const { networkId, ownerKey, clientKey, admission, secret, origin } = link;
     check(isDigest(networkId) && validKey(ownerKey) && validKey(clientKey) && ownerKey !== clientKey &&
-        isDigest(admission) && isDigest(secret) && isMeshFillOrigin(origin), 'invalid Connect link');
+        isDigest(admission) && isDigest(secret) && (isMeshFillOrigin(origin) || origin === browserScope), 'invalid Connect link');
     return Object.freeze({ networkId, ownerKey, clientKey, admission, secret, origin });
 }
 
@@ -315,6 +317,7 @@ export async function providerLink(link: ConnectLink, providerKey: string): Prom
 /** Separate the fill channel from pairing, roster and ordinary device routes. */
 export async function connectRoute(link: ConnectLink, network: Network): Promise<Route> {
     const { networkId, ownerKey, clientKey, admission, secret, origin } = checkedLink(link);
+    check(isMeshFillOrigin(origin), 'site required for legacy fill');
     const seed = await hash(encode('kwx/connect-route/1', secret, networkId, ownerKey, clientKey, admission, origin).buffer);
     return route(seed, network, 'pair');
 }

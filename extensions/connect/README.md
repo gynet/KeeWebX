@@ -56,12 +56,14 @@ needs a separate grant from the vault owner.
 
 | Decision | Who controls it | Effect |
 | --- | --- | --- |
-| **Mesh → Devices → Add device** | Network owner | Show the QR on either screen. Check the autofill-only role, HTTPS origin and full code, then confirm on both devices. |
+| **Mesh → Devices → Add device** | Network owner | Scan the browser QR. Check the autofill-only role, site scope and full code, then confirm on both devices. |
 | **Manage autofill access** | Original vault owner | Select an open, saved vault after pairing or under **Mesh → Devices → Mesh members**. The same permission appears under **Mesh → Vaults → Allow autofill requests**. |
 | **Allow once** | Person using an authorized, unlocked device | Review the browser, site and account on every request. Only the selected login is released. |
 
-The [restricted membership](../../shared/mesh/src/connect.ts) binds a browser key to an
-origin and the `fill` role. Connect browsers appear in the same **Mesh members** list
+The [restricted membership](../../shared/mesh/src/connect.ts) binds a browser key to its
+scope and the `fill` role. Sites pairs once for the browser profile. Every lookup and approval
+is pinned to one exact HTTPS origin. Older single-site grants remain restricted to their site.
+Connect browsers appear in the same **Mesh members** list
 with **Paired** and **Autofill only** labels. They cannot enumerate entries, receive
 vaults or backups, sync data or manage the network. The network owner cannot
 authorize a vault owned by another device.
@@ -74,8 +76,8 @@ revoked access. **Vault settings** opens the other sync and backup controls.
 The [Mesh host](../keewebx-mesh/autofill-host.ts) checks the saved grant and the
 underlying vault share. After permissions reach an authorized Member, it can approve
 requests directly while the owner is offline. Keep the approving App visible and the
-vault unlocked. The [listener](app/mesh/autofill-listener.tsx) requires one eligible
-match and rechecks access during approval. The [KDBX adapter](app/mesh/kdbx.ts) requires
+vault unlocked. The [listener](app/mesh/autofill-listener.tsx) rechecks access during approval
+of one selected login. For the hosted demo, the [KDBX adapter](app/mesh/kdbx.ts) requires
 the exact URL `https://beta.keewebx.app/connect/demo.html` in the primary URL field
 for this test. This keeps other logins on the same host out of the demo. A domain alone,
 an extra slash, a query or a fragment will not match. Use a single synthetic login.

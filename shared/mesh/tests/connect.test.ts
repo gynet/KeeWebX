@@ -41,6 +41,23 @@ test('identity, site, admission and role cannot be changed on a signed record', 
     }
 });
 
+test('site grants cannot be relabeled as a browser grant or downgraded to a single-site lease', async () => {
+    const scope = 'urn:keewebx:connect:sites:1';
+    for (const [from, to] of [[origin, scope], [scope, origin]]) {
+        const { members, input, signal } = await setup();
+        const lease = await members.admit({ ...input, origin: from }, signal);
+        await verifyConnectMember(lease.member, { ...input, origin: from });
+        const changed = { ...lease.member, origin: to };
+        await expect(verifyConnectMember(changed, changed)).rejects.toThrow();
+        expect(lease.permits(input.clientKey, from)).toBe(true);
+        expect(lease.permits(input.clientKey, to)).toBe(false);
+    }
+    for (const value of ['*', scope + '/', 'urn:keewebx:connect:sites:2']) {
+        const { members, input, signal } = await setup();
+        await expect(members.admit({ ...input, origin: value }, signal)).rejects.toThrow();
+    }
+});
+
 test('only the active owner may admit a separate, newly paired key', async () => {
     const { input, members, signal, owner, client, directory } = await setup();
     expect(() => new ConnectMembers(client, () => directory)).toThrow();

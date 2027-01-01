@@ -5,9 +5,10 @@ import { checkTurn, type DiscoveryMode, type Network, type PairTransport, type R
 
 import { TemporaryConsent, connectLifetime, type TemporaryPairEvents } from './temporary-pair';
 export type { PairDeclaration, PairReview, TemporaryPairEvents } from './temporary-pair';
+export { browserScope } from './temporary-pair';
 export { pairingDirectMs } from './relay-fallback';
 
-/** A site pairing is for one canonical HTTPS DNS origin. KeeWebX hosts stay
+/** Each Sites request is for one canonical HTTPS DNS origin. KeeWebX hosts stay
  * reserved for the app and the separately pinned test page. */
 export function isConnectLoginSite(value: string) {
     if (typeof value !== 'string' || value.length > 160) return false;

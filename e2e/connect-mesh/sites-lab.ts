@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { buildSites } from '../../scripts/connect-sites/build';
 import { startLoopbackStun } from '../core/loopback-stun';
 
-const hosts = ['login.keewebx.test', 'client.keewebx.test', 'provider.keewebx.test'];
-const [login, client, provider] = hosts;
+const hosts = ['login.keewebx.test', 'other.keewebx.test', 'client.keewebx.test', 'provider.keewebx.test'];
+const [login, otherLogin, client, provider] = hosts;
 
 function certificate() {
     const folder = mkdtempSync(join(tmpdir(), 'kwx-sites-cert-'));
@@ -62,15 +62,17 @@ const server = Bun.serve<Map<string, Filter>>({
         if (host === login) {
             if (path === '/install') return response(page('Install Connect', '<a id="install" href="/demo.user.js">Install lab</a>'));
             if (path === '/demo.user.js') return response(built.script, 'application/javascript');
-            if (path === '/' || path === '/signin') return response(page('Demo login', signIn));
+        }
+        if ((host === login || host === otherLogin) && (path === '/' || path === '/signin')) {
+            return response(page(host === login ? 'Demo login' : 'Other site', signIn));
         }
         if (path === '/lab.css' && host !== client) return response(styles, 'text/css');
         if (host === client && path === '/connect/fill.html') return response(built.html);
         if (host === provider && path === '/') {
-            return response(page('Lab owner', '<p id="site">' + url(login) + '</p>' + owner));
+            return response(page('Lab owner', '<p id="site"></p>' + owner));
         }
         if (host === provider && path === '/owner.js') return response(ownerScript, 'application/javascript');
-        if (host !== login && path === '/relay' && request.headers.get('origin') === origin &&
+        if ((host === client || host === provider) && path === '/relay' && request.headers.get('origin') === origin &&
             server.upgrade(request, { data: new Map() })) return;
         return new Response(null, { status: 404 });
     },
@@ -100,12 +102,14 @@ function url(host: string): string { return 'https://' + host + ':' + server.por
 const network = { relays: ['wss://' + client + ':' + server.port + '/relay'], stun: [stun.url] };
 const bundle = await Bun.build({
     target: 'browser', format: 'iife', entrypoints: [join(import.meta.dir, 'sites-owner.ts')],
-    define: { __CONNECT_LAB_LOGIN__: JSON.stringify(url(login)), __CONNECT_LAB_STUN__: JSON.stringify(stun.url) }
+    define: { __CONNECT_LAB_LOGIN__: JSON.stringify(url(login)), __CONNECT_LAB_OTHER__: JSON.stringify(url(otherLogin)),
+        __CONNECT_LAB_STUN__: JSON.stringify(stun.url) }
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'Failed to build the test owner');
 ownerScript = await bundle.outputs[0].text();
-built = await buildSites({ companion: url(client), network, login: url(login) });
-if (/demo-only-123|provider-only-demo-field|unrelated-demo-password|openDemoSnapshot/.test(built.script + built.html)) {
+const sites = { login: url(login), otherLogin: url(otherLogin) };
+built = await buildSites({ companion: url(client), network, ...sites });
+if (/demo-only-123|other-only-456|provider-only-demo-field|unrelated-demo-password|openDemoSnapshot/.test(built.script + built.html)) {
     throw Error('Unexpected provider material outside the owner');
 }
-console.log(JSON.stringify({ login: url(login), client: url(client), provider: url(provider), hosts }));
+console.log(JSON.stringify({ ...sites, client: url(client), provider: url(provider), hosts }));

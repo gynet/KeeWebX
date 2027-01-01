@@ -4,17 +4,17 @@ import { Credentials, CryptoEngine, Kdbx, ProtectedValue } from 'kdbxweb';
 import { argon2 } from '../../../core/db/test/test-support/argon2';
 import { encode, generateIdentity, hash, identity, isDigest, nonce } from '@keewebx/crypto';
 import { issueDeviceRoster, vaultMembership } from '@keewebx/mesh';
-import { ConnectMembers } from '@keewebx/mesh/connect';
+import { ConnectMembers, verifyConnectMember } from '@keewebx/mesh/connect';
 import { offerId, ownerTag } from '@keewebx/sync/catalog';
 import { pairConnect } from '../../../shared/connect/src/mesh/pair';
 import { approvalRoute, controlRoute, deliverGrant, issueFillGrant,
     receiveMemberGrant, sendControl, serveMemberFill } from '../../../shared/connect/src/mesh/provider';
 import { joinConnect, receiveDirectDirectory, requestDirectFill, requestMemberFill } from '../../../shared/connect/src/mesh/client';
-import { providerLink, sendDirectDirectory, serveDirectFill } from '../../../shared/connect/src/mesh/provider';
+import { browserScope, providerLink, sendDirectDirectory, serveDirectFill } from '../../../shared/connect/src/mesh/provider';
 import { ConnectQueryService } from '../../../companions/headless/src/connect-query';
 import { makeReply, makeRequest } from '../../../shared/connect/src/mesh/live-box';
 import { wire } from '../../../shared/connect/tests/pair-wire';
-import { withLookupClient } from '../../../shared/connect/src/mesh/lookup-client';
+import { withLookupClient, type EntryMatch } from '../../../shared/connect/src/mesh/lookup-client';
 import { ConnectDiscovery } from '../../../shared/connect/src/mesh/discovery';
 import { maxMatches } from '../../../shared/connect/src/mesh/query-provider';
 import { serveAppLookup } from '../../connect/app/mesh/lookup';
@@ -287,12 +287,16 @@ async function enrollBrowser(s: Awaited<ReturnType<typeof scenario>>, scan = fal
     const options = { ...channel, signal, origin: site, confirm: async () => true };
     let invite!: (text: string) => void;
     const invitation = new Promise<string>(resolve => { invite = resolve; });
-    const browser = scan && joinConnect({ ...options, showRequest: invite });
+    const temporary = site === browserScope;
+    const browser = scan && joinConnect({ ...options, showRequest: invite, temporary });
     const request = scan ? await invitation : undefined;
-    const ready = pairConnect({ ...options, identity: host.identity, intent: { networkId: s.networkId, browserRequest: request }, invite,
+    const intent = { networkId: s.networkId, browserRequest: request };
+    // Mesh signs temporary device declarations. The restricted autofill host
+    // verifies and registers the resulting link without that signing authority.
+    const ready = pairConnect({ ...options, identity: temporary ? s.owner : host.identity, invite,
+        intent: temporary ? { ...intent, temporary: true, name: 'Laptop' } : intent,
         prepareAdmission: () => host.verify() });
-    const profile = await (browser || joinConnect({ ...options, invitation: await invitation }));
-    const link = await ready;
+    const [profile, link] = await Promise.all([browser || joinConnect({ ...options, invitation: await invitation }), ready]);
     const secret = (await providerLink(link, s.memberKey)).secret;
     const routes = new Map([[s.memberKey, secret]]);
     await host.register(link, routes);
@@ -570,6 +574,135 @@ test('a full Connect roster blocks pairing until the owner removes a browser', a
 });
 
 const lookupProtocol = 'connect.lookup.v1';
+
+test('Sites signs a restricted browser identity and binds one lookup grant to that admission and scope', async () => {
+    const s = await scenario();
+    try {
+        expect(browserScope).toBe('urn:keewebx:connect:sites:1');
+        const { localKey, localState, lookupAudience, verifyLookup } = await import('../autofill-records');
+        const { link, profile, signal, owner } = await enrollBrowser(s, true, browserScope);
+        const { ownerKey, admission } = link;
+        expect(profile.link).toEqual(link);
+        expect(link.origin).toBe(browserScope);
+        await expect(owner.lookup(admission, signal)).rejects.toThrow();
+        await owner.grant(s.a.file, admission, true, lookupProtocol);
+        const state = await localState(localKey(s.networkId, ownerKey, ownerKey));
+        expect(state.clients).toHaveLength(1);
+        expect(state.permissions).toHaveLength(1);
+        const [{ member }] = state.clients;
+        const [grant] = state.permissions;
+        await verifyConnectMember(member, link);
+        expect([member.role, member.permission]).toEqual(['connect', 'fill']);
+        expect(grant.lookup!.audience).toBe(await lookupAudience(link));
+        await verifyLookup(ownerKey, grant);
+        for (const change of [{ origin }, { clientKey: s.memberKey }, { admission: nonce() }]) {
+            const changed = { ...link, ...change };
+            await expect(verifyConnectMember({ ...member, ...change }, changed)).rejects.toThrow();
+            const audience = await lookupAudience(changed);
+            expect(audience).not.toBe(grant.lookup!.audience);
+            await expect(verifyLookup(ownerKey, { ...grant, lookup: { ...grant.lookup!, audience } })).rejects.toThrow();
+        }
+    } finally { s.close(); }
+});
+
+test('one Sites grant serves separate HTTPS origins and a withdrawal cancels a pending selection', async () => {
+    const s = await scenario();
+    const { a, b, memberKey, phone, laptop } = s;
+    let discovery: ConnectDiscovery | undefined;
+    try {
+        const { channel, profile, link, signal, owner, devices } = await enrollBrowser(s, true, browserScope);
+        const { admission, ownerKey } = link;
+        const first = 'https://mail.example.test', second = 'https://shop.example.test';
+        const reads: string[] = [], reviews: string[] = [], fills: unknown[] = [];
+        function add(file: typeof b.file, site: string, username: string) {
+            const entry = file.db.createEntry(file.db.getDefaultGroup());
+            const secret = ProtectedValue.fromString('synthetic-' + username);
+            const read = secret.getBinary.bind(secret);
+            secret.getBinary = () => { reads.push(username); return read(); };
+            entry.fields.set('URL', site + '/login');
+            entry.fields.set('Title', 'Login');
+            entry.fields.set('UserName', username);
+            entry.fields.set('Password', secret);
+        }
+        add(a.file, first, 'mail');
+        add(a.file, second, 'shop');
+        add(a.file, first + ':8443', 'other-port');
+        const hidden = modelFixture('unshared');
+        Object.assign(hidden.file, { db: Kdbx.create(new Credentials(null), 'Private') });
+        b.model.files.push(hidden.file);
+        b.model.fileInfos.push(hidden.model.fileInfos[0]);
+        b.storage.seed(hidden.file.id, new Uint8Array([1]).buffer);
+        add(hidden.file, first, 'unshared');
+
+        await owner.grant(a.file, admission, true, lookupProtocol);
+        const allowed = (await sendAccess(ownerKey, phone))!;
+        await (await a.direct()).grant(a.file, admission, false);
+        const revoked = (await sendAccess(ownerKey, phone))!;
+        a.lease.abort();
+        await b.activate();
+        const install = (packet: typeof allowed) => receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
+        await install(allowed);
+        const member = await b.direct();
+        const options = { ...channel, profile, signal, timeoutMs: 2500, current: () => true,
+            async deliver(fields: unknown) { fills.push(fields); } };
+        for (const invalid of [browserScope, testOrigin, first + '/login', 'http://mail.example.test']) {
+            expect(() => new ConnectDiscovery({ ...options, providers: devices, origin: invalid, onChange() {} })).toThrow();
+        }
+        let cancelled = false;
+        const serve = (withdraw = false) => serveKdbxLookup(member, admission, signal, {
+            name: file => file.id,
+            async confirm(row, active) {
+                reviews.push(row.origin);
+                if (withdraw) {
+                    // A positive answer arriving after the signed withdrawal must not release the password.
+                    await install(revoked);
+                    cancelled = active.aborted;
+                }
+                return row.clientKey === link.clientKey;
+            }
+        });
+        let prior: EntryMatch | undefined;
+        for (const [site, username] of [[first, 'mail'], [second, 'shop']]) {
+            const client = withLookupClient({ ...options, origin: site, provider: { id: memberKey, name: 'Phone' } }, async session => {
+                await expect(session.query(site === first ? second : first)).rejects.toThrow('forbidden');
+                const rows = await session.query(site);
+                expect(rows.map(row => [row.username, row.vaultName])).toEqual([[username, b.file.id]]);
+                expect(reads.length).toBe(fills.length);
+                expect(reviews.length).toBe(fills.length);
+                if (prior) await expect(session.requestFill(prior)).rejects.toThrow('stale');
+                prior = rows[0];
+                return session.requestFill(rows[0]);
+            });
+            expect(await Promise.all([serve(), client])).toEqual([undefined, 'filled']);
+        }
+        expect(reviews).toEqual([first, second]);
+        expect(fills).toEqual([{ username: 'mail', password: 'synthetic-mail' },
+            { username: 'shop', password: 'synthetic-shop' }]);
+
+        const ready = Promise.withResolvers<void>(), listed = Promise.withResolvers<void>();
+        discovery = new ConnectDiscovery({ ...options, origin: first, providers: devices,
+            onChange(view) {
+                if (view.sources.some(source => source.online)) ready.resolve();
+                if (!view.checking && view.accounts.length) listed.resolve();
+            }
+        });
+        const pending = async () => {
+            discovery!.prepare();
+            await ready.promise;
+            discovery!.searchOnline();
+            await listed.promise;
+            return discovery!.requestAccount(discovery!.snapshot.accounts[0]);
+        };
+        const results = await Promise.allSettled([serve(true), pending()]);
+        expect(results.map(outcome => outcome.status)).toEqual(['rejected', 'rejected']);
+        expect(reviews).toEqual([first, second, first]);
+        expect(cancelled).toBe(true);
+        expect(reads).toEqual(['mail', 'shop']);
+        expect(fills).toHaveLength(2);
+        await install(allowed);
+        await expect((await b.direct()).lookup(admission, signal)).rejects.toThrow();
+    } finally { discovery?.close(); s.close(); }
+}, 10_000);
 
 test('a signed HTTPS site pairing scopes member lookup to one origin and one live vault grant', async () => {
     const site = 'https://login.example.test';

@@ -6,7 +6,7 @@ import type { AutofillHost, AutofillLink } from 'app/extension-host/sync-contrib
 import { PromptDialog } from 'app/prompt-dialog';
 import { vaultDisplayName } from 'app/vault-location';
 import { t } from 'app/i18n';
-import { serveDirectFill } from '@keewebx/connect-sdk/mesh/provider';
+import { permitsLookupOrigin, serveDirectFill } from '@keewebx/connect-sdk/mesh/provider';
 import { AppFillApproval } from './approval';
 import { KdbxFillSource } from './kdbx';
 import { serveKdbxLookup } from './kdbx-lookup';
@@ -57,12 +57,12 @@ class AutofillService {
     private readonly cancel = () => this.pending?.answer(false);
     close() { this.stop.abort(); }
 
-    private review(link: AutofillLink, account: string, vault: string, signal: AbortSignal, title?: string) {
+    private review(link: AutofillLink, origin: string, account: string, vault: string, signal: AbortSignal, title?: string) {
         return new Promise<boolean>(resolve => {
-            if (this.pending || signal.aborted || !this.current()) return resolve(false);
+            if (!permitsLookupOrigin(link.origin, origin) || this.pending || signal.aborted || !this.current()) return resolve(false);
             const deny = () => prompt.answer(false);
             const prompt: Review = {
-                origin: link.origin, client: link.clientKey.slice(-10), account, vault, title,
+                origin, client: link.clientKey.slice(-10), account, vault, title,
                 answer: allow => {
                     if (this.pending !== prompt) return;
                     signal.removeEventListener('abort', deny);
@@ -114,7 +114,7 @@ class AutofillService {
             permits: (peer, origin) => current() && peer === link.clientKey && origin === link.origin,
             select: origin => source.select(origin),
             confirm: async (_request, pin, cancel) => {
-                if (!current() || !await this.review(link, pin.account, vaultDisplayName(model, file), cancel)) return false;
+                if (!current() || !await this.review(link, request.origin, pin.account, vaultDisplayName(model, file), cancel)) return false;
                 await host.verify();
                 return current() && await host.allows(file, link.admission);
             },
@@ -143,8 +143,8 @@ class AutofillService {
                 await serveKdbxLookup(this.host, link.admission, signal, {
                     // The local display suffix can reveal other open, unshared vaults.
                     name: file => file.name,
-                    confirm: async (row, active) => row.clientKey === link.clientKey && row.origin === link.origin &&
-                        this.review(link, row.username, row.vaultName, active, row.title)
+                    confirm: async (row, active) => row.clientKey === link.clientKey &&
+                        this.review(link, row.origin, row.username, row.vaultName, active, row.title)
                 });
             } catch (error) {
                 if (signal.aborted || error instanceof LookupInactive) return;

@@ -4,7 +4,7 @@ import { FillSession, type MeshFillEndpoint } from './session';
 import { openConnectClient, type ClientNetwork, type ConnectProfile } from './profile';
 
 export { isMeshFillOrigin, type MeshFillValues } from './protocol';
-export { isConnectLoginSite } from '@keewebx/p2p/pairing';
+export { browserScope, isConnectLoginSite } from '@keewebx/p2p/pairing';
 export type { MeshFillEndpoint } from './session';
 
 export interface MeshFillClient extends MeshFillEndpoint {

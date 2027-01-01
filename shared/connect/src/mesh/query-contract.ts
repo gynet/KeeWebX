@@ -1,4 +1,5 @@
 import { isDigest } from '@keewebx/crypto';
+import { browserScope, isConnectLoginSite } from '@keewebx/p2p/pairing';
 import { isMeshFillOrigin, values, type MeshFillValues } from './protocol';
 
 // An opt-in application protocol, independent of connect.fill.v2 and the old delegated query route.
@@ -33,9 +34,23 @@ export interface QueryBinding {
     allowsMetadata(): boolean;
 }
 
+/** A signed admission authorizes a lookup, never a wildcard in a query or selection. */
+export function permitsLookupOrigin(scope: string, origin: string) {
+    return scope === browserScope ? isConnectLoginSite(origin) : scope === origin && isMeshFillOrigin(origin);
+}
+
 export function checkBinding(binding: QueryBinding, origin: string) {
     requireQuery(!binding.signal.aborted, 'cancelled');
     requireQuery(isMeshFillOrigin(origin) && binding.origin === origin &&
+        binding.current() === true && binding.allowsMetadata() === true, 'forbidden');
+}
+
+/** A provider may prove readiness before a site is disclosed. Its admission
+ * must remain unchanged throughout lookup, selection and delivery. */
+export function checkProviderBinding(binding: QueryBinding, scope: string, site?: string) {
+    requireQuery(!binding.signal.aborted, 'cancelled');
+    requireQuery((scope === browserScope || isMeshFillOrigin(scope)) && binding.origin === scope &&
+        (site === undefined || permitsLookupOrigin(scope, site)) &&
         binding.current() === true && binding.allowsMetadata() === true, 'forbidden');
 }
 

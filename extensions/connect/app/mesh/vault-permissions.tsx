@@ -5,10 +5,10 @@ import type { AutofillHost, AutofillLink, AutofillPanelProps } from 'app/extensi
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
 
-import { betaOrigin } from './beta';
+import { betaOrigin, browserScope } from './beta';
 
 export const browser = (link: AutofillLink) => t('Connect browser · {}', link.clientKey.slice(-10)) +
-    (link.origin === betaOrigin ? '' : ' · ' + link.origin);
+    (link.origin === betaOrigin ? '' : ' · ' + (link.origin === browserScope ? t('HTTPS sites') : link.origin));
 type Vault = NonNullable<AutofillPanelProps['file']>;
 interface AccessProps {
     model: AppModel;
@@ -159,7 +159,7 @@ export function Permissions({ model, host, file, client, readOnly, compact, vaul
     }
     const common = { model, host, change, busy };
     const title = readOnly ? t('Autofill access') : t('Allow Autofill');
-    const description = t('Authorizing a vault lets this browser see matching usernames, entry titles and vault names for the paired site before approval.') +
+    const description = t('Before approval, this browser can see matching usernames, entry titles and vault names for the current site within its pairing scope.') +
         ' ' + t('Each fill requires approval. Browsers cannot sync or back up this database.');
     return <fieldset ref={panel} class="autofill-permissions" aria-label={title}
         aria-describedby={readOnly ? undefined : hint}>

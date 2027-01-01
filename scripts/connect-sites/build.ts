@@ -6,7 +6,7 @@ import { validateNetwork, type Network } from '../../shared/p2p/src/transport';
 import { connectSources } from '../connect-beta/build';
 import { relayProvider } from '../connect-beta/relay-provider';
 
-type Lab = { companion: string; login: string; network: Network };
+type Lab = { companion: string; login: string; otherLogin?: string; network: Network };
 const root = import.meta.dir;
 const beta = 'https://beta.keewebx.app';
 const hash = (text: string) => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'";
@@ -18,6 +18,7 @@ export async function buildSites(lab?: Lab) {
         const port = new URL(host).port;
         if (!port || host !== 'https://client.keewebx.test:' + port ||
             lab.login !== 'https://login.keewebx.test:' + port ||
+            (lab.otherLogin !== undefined && lab.otherLogin !== 'https://other.keewebx.test:' + port) ||
             network.relays.some(url => url !== 'wss://client.keewebx.test:' + port + '/relay') ||
             network.stun.some(url => !/^stun:127\.0\.0\.1:\d+$/.test(url))) throw Error('Only loopback fixtures are supported');
     }
@@ -25,7 +26,8 @@ export async function buildSites(lab?: Lab) {
     async function bundle(entry: string, trusted: boolean) {
         const result = await Bun.build({
             entrypoints: [join(root, entry)], format: 'iife', target: 'browser', minify: trusted,
-            define: { __FILL_HOST__: JSON.stringify(host), __LOGIN_ORIGIN__: JSON.stringify(lab?.login ?? ''),
+            define: { __FILL_HOST__: JSON.stringify(host),
+                __LOGIN_ORIGINS__: JSON.stringify(lab ? [lab.login, lab.otherLogin].filter(Boolean) : []),
                 __CONNECT_NETWORK__: JSON.stringify({
                 relays: network.relays, stun: network.stun
             }) }
@@ -41,10 +43,11 @@ export async function buildSites(lab?: Lab) {
     if (/indexedDB|generateIdentity|requestMeshFill|connect\.(fill\.v2|lookup\.v1)|unsafeWindow|KdbxFillSource/.test(content)) {
         throw Error('Privileged code in form adapter');
     }
-    const scope = lab ? ['https://login.keewebx.test/*', 'https://client.keewebx.test/connect/fill.html'] : ['https://*/*'];
+    const scope = lab ? ['https://login.keewebx.test/*', ...(lab.otherLogin ? ['https://other.keewebx.test/*'] : []),
+        'https://client.keewebx.test/connect/fill.html'] : ['https://*/*'];
     const script = [
         '// ==UserScript==', '// @name         KeeWebX Connect for Sites (Beta)',
-        '// @namespace    https://beta.keewebx.app/connect/sites/', '// @version      0.1.0-beta.1',
+        '// @namespace    https://beta.keewebx.app/connect/sites/', '// @version      0.1.0-beta.2',
         '// @description  Choose one approved login on an HTTPS sign-in page. Firefox and Violentmonkey preview.',
         ...scope.map(url => '// @match        ' + url), '// @noframes', '// @run-at       document-idle',
         '// @inject-into  content', '// @grant        GM_info', '// @grant        GM.getValue',

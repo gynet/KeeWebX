@@ -8,7 +8,7 @@ adapters. The Mesh prototype and the released legacy transport have separate pub
 | --- | --- | --- |
 | `/legacy/contract` | App and legacy clients | Type-only wire envelopes. Existing numeric and string error codes remain readable. |
 | `/legacy` | Browser extension and classic userscript | Existing encrypted protocol, transport and runtime interfaces, conversion helpers |
-| `/mesh/client` | Trusted companion | `joinConnect` creates a site-specific profile, `openConnectClient` checks it, and `requestMeshFill` or `requestMemberFill` requests one fill |
+| `/mesh/client` | Trusted companion | `joinConnect` creates a signed pairing. Sites uses lookup. Older fixed-origin profiles support direct fill. |
 | `/mesh/query` | Trusted client | Negotiate `connect.lookup.v1`, list metadata and request one selected login |
 | `/mesh/discovery` | Trusted client | Refresh the signed directory, verify reachability and query ready App members on demand |
 | `/mesh/query-provider` | Unlocked App adapter | Filter candidates and obtain local approval for one selection |
@@ -29,6 +29,15 @@ These SDK entry points are experimental. The released App, userscript and Headle
 not advertise them. The single-provider adapter uses an authenticated, confidential Mesh session.
 The calling client pins the provider and canonical HTTPS origin, including any non-default port,
 and binds the session lifetime to the target document.
+
+The signed `link.origin` represents the admission scope. A fixed HTTPS value only permits
+that origin. A new, explicitly confirmed `browserScope` admission uses the non-URL wire value
+`urn:keewebx:connect:sites:1`. It can use the directory and lookup protocols. Legacy direct
+fill and delegated grants require a concrete origin. In a browser lookup the first authenticated
+query pins one canonical HTTPS origin, including its effective port. Discovery, selection,
+version checks and the device prompt must preserve that origin. A new site requires a new
+lookup session. Signatures authenticate the requester. The trusted browser adapter must still
+authenticate the tab, and the approving device must show the requested site.
 
 ```ts
 import { withLookupClient } from '@keewebx/connect-sdk/mesh/query';
@@ -59,7 +68,7 @@ The network owner signs a restricted browser admission. A separate decision by t
 vault owner controls each vault. Old fill-only grants keep working. An owner can renew a grant
 using the same **Allow autofill requests** checkbox by turning it off and back on after reviewing
 the metadata disclosure. Both the device and vault views use the same record. New grants bind the
-protocol, network authority, browser key, admission, paired site, vault and decision. Signed
+protocol, network authority, browser key, admission, signed scope, vault and decision. Signed
 per-recipient snapshots convey the scope to eligible two-way copies using their private offer IDs.
 
 `serveAppLookup` accepts only a local admission ID and a trusted match source. It obtains the
@@ -184,15 +193,16 @@ only to the replies observed in this search. Lookup never changes a KDBX or perf
 ### Pairing and authorization
 
 Supply a confidential, ordered Mesh transport and a network configuration on each side.
-The browser calls `joinConnect` with its exact canonical HTTPS origin and gets a fresh,
+The browser calls `joinConnect` with `browserScope` for Sites or an exact HTTPS origin for a
+single-site client. Each pairing gets a fresh,
 non-exportable signing key. Require explicit comparison and consent on both devices within
 two minutes. Either device can show the QR code.
 
 - Direct mode uses Mesh’s temporary `kwx4` QR. To display one on the browser, pass
   `showRequest` and `temporary: true`. To scan or paste the owner’s code, pass `invitation`.
   The QR alone gives no authority. The signed handshake binds the roles, owner key, network,
-  origin and code. Show the owner’s name and key suffix from the third argument to `confirm`.
-- The network owner checks the Connect role and allowed origin in `pairTemporary`. Derive
+  scope and code. Show the owner’s name and key suffix from the third argument to `confirm`.
+- The network owner checks the Connect role and allowed scope in `pairTemporary`. Derive
   the scoped link with `temporaryConnectLink` only after approval. A dedicated Connect-only
   provider can instead call `pairConnect` with `intent: { networkId, temporary: true, name }`,
   adding `browserRequest` to scan the browser’s QR. That adapter rejects member enrollment.

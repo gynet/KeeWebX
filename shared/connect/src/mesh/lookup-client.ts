@@ -3,7 +3,7 @@ import { FillSession, type MeshFillEndpoint } from './session';
 import { providerLink } from './pair';
 import type { ClientNetwork, ConnectProfile } from './profile';
 import { ConnectQueryClient, type QueryClientAdapter } from './query';
-import { QueryError, requireQuery, type QueryRequest, type SelectRequest, type QueryMatches,
+import { permitsLookupOrigin, QueryError, requireQuery, type QueryRequest, type SelectRequest, type QueryMatches,
     type FillResult } from './query-contract';
 import { header, lookupChannel, pack, unpack } from './lookup-channel';
 
@@ -88,7 +88,7 @@ export async function withLookupClient<T>(options: LookupClientOptions, use: Use
         signal.throwIfAborted();
         const { profile, provider: { id }, network, transport, origin, timeoutMs } = options;
         const link = await providerLink(profile.link, id);
-        requireQuery(link.origin === origin);
+        requireQuery(permitsLookupOrigin(link.origin, origin));
         const client = await identity(profile.keys);
         const { purpose, route } = await lookupChannel(link, id, network);
         return await new LookupClient({ identity: client, peerKey: id, transport, route, signal, timeoutMs,

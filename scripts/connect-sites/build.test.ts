@@ -103,7 +103,7 @@ function checkPopup(html: string, sources: string[]) {
 test('Sites keeps Mesh and pairing storage in the trusted popup with exact inline hashes', () => {
     const { html, script } = bundle();
     checkAdapter(script, 'https://beta.keewebx.app', ['https://*/*']);
-    expect(script + html).not.toMatch(/\.keewebx\.test|__FILL_HOST__|__LOGIN_ORIGIN__|__CONNECT_NETWORK__/);
+    expect(script + html).not.toMatch(/\.keewebx\.test|__FILL_HOST__|__LOGIN_ORIGINS__|__CONNECT_NETWORK__/);
     const sources = defaultDiscoveryRelays();
     if (relayProvider) sources.push('https://beta.keewebx.app' + relayProvider.path);
     checkPopup(html, sources);
@@ -123,6 +123,7 @@ test('lab installer and popup are pinned to the loopback fixture, including its 
 test('lab build rejects mismatched origins, alternative relay paths and non-local services', async () => {
     for (const change of [
         { companion: 'https://beta.keewebx.app:8443' }, { login: 'https://login.keewebx.test:9443' },
+        { otherLogin: 'https://other.keewebx.test:9443' }, { otherLogin: 'https://other.example:8443' },
         { network: { ...lab.network, relays: ['wss://client.keewebx.test:8443/other'] } },
         { network: { ...lab.network, relays: ['wss://example.test:8443/relay'] } },
         { network: { ...lab.network, stun: ['stun:example.test:3478'] } }
