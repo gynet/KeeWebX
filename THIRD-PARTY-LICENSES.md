@@ -10,12 +10,12 @@ Production dependencies bundled into the KeeWebX app and browser extension. Each
 | [@trystero-p2p/core](https://github.com/dmotz/trystero) | 0.27.0 | MIT | shared/p2p | Copyright (c) 2021 Dan Motzenbecker |
 | [@trystero-p2p/nostr](https://github.com/dmotz/trystero) | 0.27.0 | MIT | shared/p2p | Copyright (c) 2021 Dan Motzenbecker |
 | [@xmldom/xmldom](https://github.com/xmldom/xmldom) | 0.8.15 | MIT | db | Copyright 2019 - present Christopher J. Brody and [other contributors](https://github.com/xmldom/xmldom/graphs/contributors), Copyright 2012 - 2017 @jindw and [other contributors](https://github.com/jindw/xmldom/graphs/contributors) |
-| [dompurify](git://github.com/cure53/DOMPurify) | 2.5.9 | (MPL-2.0 OR Apache-2.0) | ui-kit | Copyright 2025 Dr.-Ing. Mario Heiderich, Cure53 |
+| [dompurify](https://github.com/cure53/DOMPurify) | 3.5.3 | (MPL-2.0 OR Apache-2.0) | ui-kit | Copyright (c) Cure53 and other contributors |
 | [fflate](https://github.com/101arrowz/fflate) | 0.7.5 | MIT | db | Copyright (c) 2020 Arjun Barrett |
 | [hash-wasm](https://github.com/Daninet/hash-wasm) | 4.12.0 | MIT | vault | Copyright (c) 2020 Dani Biró |
 | [jsQR](https://github.com/cozmo/jsQR) | 1.4.0 | Apache-2.0 | shared/p2p | Cosmo Wolfe and contributors |
 | [jsqrcode](https://antelle@github.com/antelle/jsqrcode) | 0.1.3 | Apache-2.0 | ui | "Licensor" shall mean the copyright owner or entity authorized by |
-| [marked](git://github.com/markedjs/marked) | 2.1.3 | MIT | ui-kit | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/) |
+| [marked](https://github.com/markedjs/marked) | 18.4.5 | MIT | ui-kit | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/), Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/) |
 | [preact](https://github.com/preactjs/preact) | 11.3.0 | MIT | core/ui, core/ui-kit, extensions | Copyright (c) 2015-present Jason Miller |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 2.0.4 | MIT | shared/p2p | Copyright (c) 2009 Kazuhiko Arase |
 | [tiny-typed-emitter](https://github.com/binier/tiny-typed-emitter) | 2.1.0 | MIT | extension | Copyright (c) 2020 Zurab Benashvili (binier) <zura.bena@gmail.com> |

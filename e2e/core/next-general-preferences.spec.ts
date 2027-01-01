@@ -8,7 +8,8 @@ import { argon2 } from '../../core/db/test/test-support/argon2';
 
 const password = 'settings parity password';
 const title = 'Settings record';
-const notes = '# Heading\n\n**Keep this source** & <literal>\n中文 notes';
+const notes = '# Heading\n\n**Keep this source** & <literal>\n中文 notes' +
+    '\n\n[Guide](https://example.org/guide "Help")\n<span onclick="">Details</span>';
 const timeout = 30_000;
 const entries = (db: kdbx.Kdbx) => db.groups.flatMap(group => [...group.allEntries()]);
 const text = (entry: kdbx.KdbxEntry, field: string) => {
@@ -366,6 +367,16 @@ test.describe('New general preferences', () => {
             const source = await fixture(); await open(page, source);
             await page.locator(`.entry-row[data-entry="${title}"]`).click();
             await expect(page.locator('.entry-notes h1')).toHaveText('Heading');
+            const rendered = page.locator('.entry-notes .markdown');
+            await expect(rendered.locator('strong')).toHaveText('Keep this source');
+            await expect(rendered.locator('br')).toHaveCount(2);
+            const guide = rendered.getByRole('link', { name: 'Guide' });
+            await expect(guide).toHaveAttribute('href', 'https://example.org/guide');
+            await expect(guide).toHaveAttribute('title', 'Help');
+            await expect(guide).toHaveAttribute('target', '_blank');
+            await expect(guide).toHaveAttribute('rel', 'noreferrer noopener');
+            await expect(rendered.locator('span')).toHaveText('Details');
+            await expect(rendered.locator('literal, [onclick]')).toHaveCount(0);
             await settings(page); await expect(page.locator('#setting-markdown')).toBeChecked();
             await page.locator('#setting-markdown').uncheck();
             await page.locator('#setting-auto-save').selectOption('0');
