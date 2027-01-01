@@ -9,9 +9,9 @@ Production dependencies bundled into the KeeWebX app and browser extension. Each
 | [@phosphor-icons/core](https://github.com/phosphor-icons/core) | 2.1.1 | MIT | ui-kit (New UI and extension) | Copyright (c) 2023 Phosphor Icons |
 | [@trystero-p2p/core](https://github.com/dmotz/trystero) | 0.27.0 | MIT | shared/p2p | Copyright (c) 2021 Dan Motzenbecker |
 | [@trystero-p2p/nostr](https://github.com/dmotz/trystero) | 0.27.0 | MIT | shared/p2p | Copyright (c) 2021 Dan Motzenbecker |
-| [@xmldom/xmldom](git://github.com/xmldom/xmldom) | 0.8.13 | MIT | db | Copyright 2019 - present Christopher J. Brody and other contributors, as listed in: https://github.com/xmldom/xmldom/graphs/contributors |
+| [@xmldom/xmldom](https://github.com/xmldom/xmldom) | 0.8.15 | MIT | db | Copyright 2019 - present Christopher J. Brody and [other contributors](https://github.com/xmldom/xmldom/graphs/contributors), Copyright 2012 - 2017 @jindw and [other contributors](https://github.com/jindw/xmldom/graphs/contributors) |
 | [dompurify](git://github.com/cure53/DOMPurify) | 2.5.9 | (MPL-2.0 OR Apache-2.0) | ui-kit | Copyright 2025 Dr.-Ing. Mario Heiderich, Cure53 |
-| [fflate](https://github.com/101arrowz/fflate) | 0.7.4 | MIT | db | Copyright (c) 2020 Arjun Barrett |
+| [fflate](https://github.com/101arrowz/fflate) | 0.7.5 | MIT | db | Copyright (c) 2020 Arjun Barrett |
 | [hash-wasm](https://github.com/Daninet/hash-wasm) | 4.12.0 | MIT | vault | Copyright (c) 2020 Dani Biró |
 | [jsQR](https://github.com/cozmo/jsQR) | 1.4.0 | Apache-2.0 | shared/p2p | Cosmo Wolfe and contributors |
 | [jsqrcode](https://antelle@github.com/antelle/jsqrcode) | 0.1.3 | Apache-2.0 | ui | "Licensor" shall mean the copyright owner or entity authorized by |
