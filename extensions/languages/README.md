@@ -42,6 +42,10 @@ Automatic updates are on by default.
    [the built-in catalog](catalog.ts). Update the reviewed release list in
    [the staging tools](../../scripts/official-release-packs.cjs) when including
    a pack in a standalone Web archive.
+   If the app still references an already signed catalog, preserve the original
+   file under `docs/releases/v<version>/packs/` before editing its source.
+   The build and staging tool use those exact bytes for that release only.
+   Sign the updated sources in the next catalog.
 4. Run the checks below. Review unlock, sharing and recovery prompts for
    accuracy and try both selectors in a narrow window.
 

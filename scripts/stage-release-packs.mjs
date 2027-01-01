@@ -10,7 +10,7 @@ const snapshot = join('docs/releases', 'v' + version);
 const roots = JSON.parse(readFileSync(join(snapshot, 'trusted-keys.json'), 'utf8'));
 const envelope = readFileSync(join(snapshot, 'catalog.json'), 'utf8');
 const catalog = await verifyOfficialCatalog(envelope, new Map(Object.entries(roots)));
-const reviewed = releasePacks();
+const reviewed = releasePacks(snapshot);
 const packs = new Map(reviewed.map(({ id, bytes }) => [id, bytes]));
 assert.equal(packs.size, reviewed.length, 'Duplicate pack ID');
 assert.deepEqual(catalog.entries.map(item => item.id).sort(), [...packs.keys()].sort());

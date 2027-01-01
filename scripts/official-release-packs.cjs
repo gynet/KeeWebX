@@ -1,7 +1,7 @@
 // Exact reviewed bytes, shared by the release staging tool and local builds.
 // Only public data belongs here. A host with custom keys supplies its own catalog.
-const { readFileSync } = require('node:fs');
-const { resolve } = require('node:path');
+const { existsSync, readFileSync } = require('node:fs');
+const { basename, resolve } = require('node:path');
 const root = resolve(__dirname, '..');
 const paths = [
     'extensions/languages/packs/de-DE.json',
@@ -16,9 +16,13 @@ const paths = [
     'core/extension-sdk/examples/official-theme.json'
 ];
 
-function releasePacks() {
+// Sources may move on while the app still references a published catalog.
+// Pin only the changed packages in that snapshot until the next signed release.
+/** @param {string} [snapshot] */
+function releasePacks(snapshot) {
     return paths.map(file => {
-        const path = resolve(root, file);
+        const pinned = snapshot && resolve(snapshot, 'packs', basename(file));
+        const path = pinned && existsSync(pinned) ? pinned : resolve(root, file);
         const bytes = readFileSync(path);
         return { id: String(JSON.parse(bytes.toString()).id), path, bytes };
     });

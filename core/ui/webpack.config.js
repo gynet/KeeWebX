@@ -50,7 +50,7 @@ function downloadablePacks() {
     const { releasePacks } = require('../../scripts/official-release-packs.cjs');
     return [
         { from: path.join(releaseDir, 'catalog.json'), to: 'official-packs/catalog.json' },
-        ...releasePacks().map(({ path: from, bytes }) => {
+        ...releasePacks(releaseDir).map(({ path: from, bytes }) => {
             const hash = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
             return { from, to: 'official-packs/packages/' + hash + '.kwx.json' };
         })
