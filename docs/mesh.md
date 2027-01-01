@@ -6,7 +6,22 @@ The Beta site and the main site have separate browser storage and device identit
 
 ## Connect two devices
 
-On both devices, open **Mesh → Devices** and turn on **Enable device sync**.
+On both devices, choose **Set up Mesh** on the start screen or **Extensions → Installed → Mesh (Beta)**. In **Devices**, turn on **Enable device sync**. With a vault open, use the four connected dots in the toolbar to return to Mesh.
+
+<details>
+<summary>Find Mesh in Extensions and on the phone toolbar</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../screenshots/mesh-extensions-dark.png">
+  <img src="../screenshots/mesh-extensions-light.png" width="320" alt="Mesh in the built-in extensions list, between Linked local file and KeeWebX Connect">
+</picture>
+<br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../screenshots/mesh-toolbar-dark.png">
+  <img src="../screenshots/mesh-toolbar-light.png" width="320" alt="Mesh in the phone toolbar between Password generator and Lock">
+</picture>
+
+</details>
 
 - **Create network** starts a new Mesh. Choose this once, on a device you keep handy, such as your phone. It becomes the network owner and approves new members.
 - **Join existing network** connects a new device to a Mesh you already have. Choose this on the new device, including when you have an invitation file.

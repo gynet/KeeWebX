@@ -1,10 +1,8 @@
 {
-  "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-  "bundleSha256": "252e40bc9479e6dda63ef80c1a6bfa37fd9e1e3a600c84b3cdccd1d41bceae69",
-  "bundleUrl": "https://keewebx.app/js/next.js",
-  "appUrl": "https://keewebx.app/app",
-  "capturedAt": "2026-12-13T07:30:16.250Z",
-  "fixture": "bundled disposable demo; GitHub entry",
+  "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+  "bundleSha256": "54a6b82ac5325e1e81781a925f8357db54764fb57c240d52d5ff96ed8f8150c9",
+  "capturedAt": "2027-01-01T20:48:24.293Z",
+  "fixture": "Bundled demo vault, GitHub entry, Mesh enabled without pairing",
   "realUserData": false,
   "applicationHttpMocks": false,
   "captures": [
@@ -14,8 +12,8 @@
       "height": 900,
       "theme": "light",
       "screen": "start",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-      "sha256": "3c3ce16f9996a3199cc1ac9e9b12593ffd1cf2c5e0d3a5adca104c657725da71"
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "0600274dda1051d491a5656b6b618ce1401c2abe0f8de1d4da4dfda3b11c182d"
     },
     {
       "file": "colorful-tags.png",
@@ -23,8 +21,8 @@
       "height": 900,
       "theme": "light",
       "screen": "demo-entry",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-      "sha256": "a4581a2c39bf915a523387a2667bc3f2d014206815f8275cb953bb27429e8c82"
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "3c62f92ff5402b72386a3e990f36b2d0dd753d4e22271ba742db530f83c23f51"
     },
     {
       "file": "new-start-phone-light.png",
@@ -32,8 +30,17 @@
       "height": 844,
       "theme": "light",
       "screen": "start",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-      "sha256": "c14accd8a0f9e777d1e61867e7ea2c2fbb264bc1e68693bff8922dd8406d9268"
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "119056e42131ff64ef7bc42cb6a10ff0e836dfb67d081753ac8b09cee8947a2a"
+    },
+    {
+      "file": "mesh-extensions-light.png",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "screen": "extensions",
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "2f27863b5a3863117398115ec1fd872c4273baa8e9d4c580a3db748a3f8262a5"
     },
     {
       "file": "phone-demo.png",
@@ -41,7 +48,7 @@
       "height": 844,
       "theme": "light",
       "screen": "demo-entry",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
       "toolbarDefault": "bottom-visible",
       "toolbar": {
         "x": 0,
@@ -51,7 +58,16 @@
         "bottom": 844,
         "viewport": 844
       },
-      "sha256": "b15a1e18ef39cf806c0609933757e90a484d099a163b5aa353d703fb5fd5adfd"
+      "sha256": "c0f76784b0c34901a5614cddb893377bb94964f6cca495da24751ea5155ef352"
+    },
+    {
+      "file": "mesh-toolbar-light.png",
+      "width": 1170,
+      "height": 159,
+      "theme": "light",
+      "screen": "toolbar",
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "83c5567a759962edf2d0e5143d8cde1777b4eec3ef94aef0aab94e138e76d8df"
     },
     {
       "file": "new-start-desktop-dark.png",
@@ -59,8 +75,8 @@
       "height": 900,
       "theme": "dark",
       "screen": "start",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-      "sha256": "9cd2e0a23090cb6d5acf13e4c7ca99b8bb94f0a1bcb5e202cbd90ee06bd518f8"
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "5ef9ed1039a642fdc7f33e3d45f496b8c0c145bfee5f008f6053c8fcccf7236e"
     },
     {
       "file": "new-desktop-dark.png",
@@ -68,8 +84,8 @@
       "height": 900,
       "theme": "dark",
       "screen": "demo-entry",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-      "sha256": "05923a7707078b56ada4f3a4f074a17ea8c51ce826ac90a46cae603b2951fda0"
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "d64991bf2fe42782d772fd22a150cf8176eafac0faa8fb2ef1b2693f2bea6404"
     },
     {
       "file": "new-start-phone-dark.png",
@@ -77,8 +93,17 @@
       "height": 844,
       "theme": "dark",
       "screen": "start",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
-      "sha256": "7a4d461e3321ee1b5c34758a0eec93ff7bb41e00b3361cbd7f66cb9f982ee489"
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "0d617394bf2f100bc4fc17e19371ff53f80ec0c1fc83a7863f4f9d1a0485528a"
+    },
+    {
+      "file": "mesh-extensions-dark.png",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "screen": "extensions",
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "231a18298a71a28f653b801720839049c18dbd7390fd13bd9bf82c33750fffc6"
     },
     {
       "file": "new-phone-dark.png",
@@ -86,7 +111,7 @@
       "height": 844,
       "theme": "dark",
       "screen": "demo-entry",
-      "sourceSha": "34dd84f9fa0aa31b37384c600c5f805edc51c3a3",
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
       "toolbarDefault": "bottom-visible",
       "toolbar": {
         "x": 0,
@@ -96,7 +121,16 @@
         "bottom": 844,
         "viewport": 844
       },
-      "sha256": "a2c0968ce5d96b3dcf4c947af88bcf9c66266a6179cdf82353a16c25ebd5a813"
+      "sha256": "7151273e8ffe1c6f55acb241dc94455f7c16d495cc8978e794193d4be2d9d867"
+    },
+    {
+      "file": "mesh-toolbar-dark.png",
+      "width": 1170,
+      "height": 159,
+      "theme": "dark",
+      "screen": "toolbar",
+      "sourceSha": "952b3b6b405c7e5102009d2313b2bd361b5a5245",
+      "sha256": "a00392ece07613a69e1a841e665dc719a6416845a91883047bc1a308f930eee7"
     }
   ]
 }

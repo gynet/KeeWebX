@@ -79,6 +79,13 @@ Change a password on your phone and use it on your laptop. **Mesh** syncs encryp
 
 KeeWebX 0.5 includes **Mesh (Beta)** as a built-in extension. Sync is off by default. Open **Mesh** to enable it. **Headless (Beta)** is a separate download that can keep encrypted backups on your own NAS or Mac mini. Keep an independent KDBX backup before trying either feature.
 
+Once you enable device sync, the four connected dots open **Mesh** from the vault toolbar. **Settings** moves to **More**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/mesh-toolbar-dark.png">
+  <img src="screenshots/mesh-toolbar-light.png" width="390" alt="The Mesh shortcut between Password generator and Lock on the phone toolbar">
+</picture>
+
 <p align="center">
   <img src="screenshots/mesh-devices.png" width="67%" alt="The desktop Mesh panel shows an iPhone and a Headless Mac mini online">
   &nbsp;
