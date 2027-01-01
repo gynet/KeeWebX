@@ -3,7 +3,7 @@ import { ConnectDiscovery, PairedDirectory, type DiscoverySnapshot } from '../..
 import { setupSettings } from './settings';
 import { claimPicker } from './picker-lock';
 import { SiteReminders } from './reminders';
-import { SearchBudget } from './search-budget';
+import { SearchBudget, type DirectoryState } from './search-budget';
 import { LoginPicker } from '../../extensions/connect/client/mesh/picker';
 import { checkPairing, forgetPairing, rememberSite, siteProfile } from '../../extensions/connect/client/mesh/profile-store';
 import { currentSite, FormSession, FormUnavailable, verifySite } from './target';
@@ -95,8 +95,7 @@ class LoginSearch {
     private stage: 'connecting' | 'listing' | 'approval' | 'offline' | 'done' = 'connecting';
     private timer?: ReturnType<typeof setTimeout>;
     private collect?: ReturnType<typeof setTimeout>;
-    private directoryPending = true;
-    private directorySilent = false;
+    private directoryState: DirectoryState = 'pending';
 
     constructor(private readonly site: Site, private readonly profile: Profile, lifetime: AbortSignal, private readonly channel: Channel,
         private readonly directory: PairedDirectory) {
@@ -155,12 +154,13 @@ class LoginSearch {
         const options = await this.reminders.targets().catch(() => undefined);
         if (this.controller.signal.aborted) return;
         if (!options?.length) {
-            if (options && this.budget.takeRetry(view, this.directorySilent)) {
+            if (options && this.budget.takeRetry(view, this.directoryState)) {
                 // No query or reminder has been sent. Retire the old channels
                 // before checking the same form and pairing for a fresh scan.
                 this.discovery.close();
                 try {
                     if (!await this.verifyRequest()) return;
+                    status('Rechecking online devices…');
                     this.discovery = this.createDiscovery();
                     this.prepare();
                 } catch { this.finish('Could not restart device discovery. Check the connection and try again.'); }
@@ -243,24 +243,28 @@ class LoginSearch {
     private prepare() {
         const { signal } = this.controller;
         this.stage = 'connecting';
-        this.directoryPending = true;
-        this.directorySilent = false;
+        // Reuse only a directory authenticated during this search. A new search
+        // always starts with a fresh exchange, even with previously saved keys.
+        if (this.directoryState === 'verified') return this.discovery.prepare();
+        this.directoryState = 'pending';
         this.discovery.prepare();
         // Keep the longer TURN window only for a responding directory.
         const scan = new AbortController();
+        let outcome: DirectoryState = 'failed';
         const silence = setTimeout(() => {
             if (!this.directory.responding) {
-                this.directorySilent = true;
+                outcome = 'silent';
                 scan.abort();
             }
         }, this.budget.silentMs);
         const limit = setTimeout(() => scan.abort(), 20_000);
         void this.directory.refresh(AbortSignal.any([signal, scan.signal])).then(() => {
             if (!signal.aborted) this.discovery.directoryChanged();
+            outcome = 'verified';
         }).catch(() => {}).finally(() => {
             clearTimeout(silence);
             clearTimeout(limit);
-            this.directoryPending = false;
+            this.directoryState = outcome;
             if (this.stage === 'connecting') this.changed(this.discovery.snapshot);
         });
     }
@@ -270,12 +274,12 @@ class LoginSearch {
             if (view.sources.some(s => s.online)) {
                 // Give other live channels a short chance to join the selection.
                 // Never wait for offline peers or for the directory refresh.
-                if (!view.checking && !this.directoryPending) this.list();
+                if (!view.checking && this.directoryState !== 'pending') this.list();
                 else this.collect ??= setTimeout(() => this.list(), 350);
             } else {
                 clearTimeout(this.collect);
                 this.collect = undefined;
-                if (!view.checking && !this.directoryPending && !this.retry) void this.offline(view);
+                if (!view.checking && this.directoryState !== 'pending' && !this.retry) void this.offline(view);
             }
             return;
         }

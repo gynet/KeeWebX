@@ -19,11 +19,13 @@ declare const __CONNECT_LAB_OTHER__: string;
 const login = __CONNECT_LAB_LOGIN__, otherLogin = __CONNECT_LAB_OTHER__;
 const lifetime = new AbortController();
 window.addEventListener('pagehide', () => lifetime.abort(), { once: true });
-let reads = 0, approvals = 0;
+let reads = 0, approvals = 0, queries = 0;
 let started = false;
 const reminderTrial = location.search === '?reminders';
 let offline: (() => void) | undefined;
 let reopen: (() => void) | undefined;
+let pauseLookup: (() => void) | undefined;
+let resumeLookup: (() => void) | undefined;
 let title = 'Demo login';
 
 async function twoSiteVault() {
@@ -104,7 +106,10 @@ async function run(qr: string) {
                     if (!live()) throw Error('Revoked');
                 },
                 references: (_file, queryId, entryId) => lookupReferences(scope, queryId, entryId),
-                version: (_file, queryId) => lookupVersion(scope, queryId, { ancestors: [], complete: true })
+                version: (_file, queryId) => {
+                    queries++;
+                    return lookupVersion(scope, queryId, { ancestors: [], complete: true });
+                }
             };
         }
     };
@@ -156,7 +161,19 @@ async function run(qr: string) {
         const active = AbortSignal.any([signal, phone.signal]);
         void serveDirectories({ ...channel, identity, clients: [link], owner: true, signal: active, providers,
             verify: verifyDirectory, async updateProviders() { return providers; } }, active, current);
-        void listen(active).catch(() => status('Lookup failed'));
+        function startLookup() {
+            const lookup = new AbortController();
+            void listen(AbortSignal.any([active, lookup.signal])).catch(() => status('Lookup failed'));
+            pauseLookup = () => {
+                lookup.abort();
+                pauseLookup = undefined;
+                resumeLookup = () => {
+                    resumeLookup = undefined;
+                    if (!active.aborted) startLookup();
+                };
+            };
+        }
+        startLookup();
         if (reminderTrial) offline = () => {
             phone.abort();
             offline = undefined;
@@ -177,6 +194,8 @@ async function run(qr: string) {
 const siteOwner = {
     run: (qr: string) => run(qr).catch(() => { status('Pairing failed'); throw Error('Pairing failed'); }),
     reads: () => reads, approvals: () => approvals,
+    queries: () => queries,
+    pauseLookup: () => pauseLookup?.(), resumeLookup: () => resumeLookup?.(),
     offline: () => offline?.(), reopen: () => reopen?.()
 };
 declare global { interface Window { siteOwner: typeof siteOwner } }

@@ -25,10 +25,11 @@ the form adapter on top-level HTTPS pages. Inspect that access before installing
    close the picker. Only one request can use the picker at a time in a browser storage partition.
    Finish or cancel the original request before starting one from another tab.
 
-If all devices and the directory stay silent for five seconds and there is no reminder target,
-Connect checks the form and pairing again and retries discovery once. The second check allows
-eight seconds of silence. Both checks share the same 60-second request deadline. A retry never
-sends a reminder, selects an account or approves a fill.
+If all lookup channels stay silent for five seconds and there is no reminder target, Connect
+rechecks the form and pairing before one retry. It reuses a device list verified during this
+search, or refreshes the list if the directory was silent too. A failed verification or an
+empty device list stops the search. The retry allows eight seconds of silence within the
+original 60-second deadline. It never sends a reminder, selects an account or approves a fill.
 
 The gear opens **Settings**. Opening it ends a search and clears its results. Use **Back** and
 **Find logins** to start a fresh search. Connection details and relay consent live here. Under
@@ -121,7 +122,8 @@ The Firefox test uses local HTTPS fixtures, synthetic KDBX data and a disposable
 It pairs once, verifies the same non-exportable key on two login origins and checks approval,
 refusal, revocation, a forged opener, duplicate windows, reopening and unsafe forms. It does not
 certify public websites or a hosted TURN service. Use the same environment with `sites-firefox.cjs --reminders`
-for offline recovery, with `sites-firefox.cjs --retry` for a 6.1-second interruption,
+for offline recovery, with `sites-firefox.cjs --retry` for separate 6.1-second interruptions
+of all discovery traffic and of the lookup listener alone,
 and with `inline-isolation.cjs` for the inert in-page UI experiment.
 In that experiment, a destination can read labels in ordinary page content. A closed shadow
 root hides labels from the tested page APIs but cannot prevent a page from covering a button

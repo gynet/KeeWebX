@@ -350,7 +350,29 @@ async function main() {
         let approved = 0;
         for (const [origin, decision] of [[login, 'approve'], [otherLogin, 'approve'], [login, 'deny'], [otherLogin, 'revoke']]) {
             const firstRequest = approved === 0;
+            const lookupGap = retry && origin === otherLogin && decision === 'approve';
+            let queries;
+            if (lookupGap) {
+                // The owner can answer the directory even while its vault listener is renewing.
+                await switchTo(owner);
+                queries = await driver.executeScript('siteOwner.pauseLookup(); return siteOwner.queries()');
+            }
             const popup = firstRequest ? first : await openPicker(origin);
+            if (lookupGap) {
+                await status(/^Finding online devices/);
+                await switchTo(owner);
+                await driver.executeScript('setTimeout(() => siteOwner.resumeLookup(), 6100)');
+                await switchTo(popup);
+                const message = await find('#status');
+                await driver.wait(async () => /^(Choose one login|No device ready)/.test(await message.getText()), 16000);
+                assert.match(await message.getText(), /^Choose one login/);
+                await switchTo(owner);
+                assert.equal(await driver.executeScript('return siteOwner.queries()'), queries + 1);
+                assert.equal(await driver.executeScript('return siteOwner.approvals()'), 1);
+                assert.equal(await reads(), 1);
+                await switchTo(popup);
+                console.log('PASS Firefox: recovered a silent lookup with an active directory, one query and no automatic approval');
+            }
             await status(/^Choose one login\./);
             if (firstRequest) {
                 await capture('keewebx-sites-picker');
