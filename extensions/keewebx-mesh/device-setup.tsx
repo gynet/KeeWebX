@@ -460,7 +460,7 @@ export function DeviceSetup({ model, role, browser, connectOptIn, joining, setJo
                 </>}
             </small>
         </>}
-        {liveCamera &&
+        {methods && liveCamera &&
             <video ref={video} hidden={!scanning} muted playsInline disablePictureInPicture disableRemotePlayback />}
         {busy && activeStep()}
         {error && <p role="alert">{error}</p>}

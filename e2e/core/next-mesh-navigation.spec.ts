@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DeviceNetwork } from '../../shared/mesh/src';
@@ -261,6 +261,10 @@ type DeviceGroup = typeof groups[number];
 const groupNames = new RegExp('^(' + groups.join('|') + ')$');
 const group = (page: Page, name: DeviceGroup) => page.getByRole('region', { name, exact: true });
 
+// A device name can match the adjacent client or role badge, e.g. Headless.
+const deviceName = (section: Locator, name: string) =>
+    section.locator('.device-sync__member-name strong').getByText(name, { exact: true });
+
 type GroupContents = Partial<Record<DeviceGroup, string[]>>;
 const expectedGroups = {
     owner: { 'Mesh members': ['Headless'] },
@@ -285,7 +289,7 @@ async function checkGroups(page: Page, expected: GroupContents) {
         await expect(heading).toHaveAttribute('aria-expanded', 'true');
         await expect(heading).toHaveAccessibleDescription('0 of ' + names.length + ' online');
         await expect(section.locator('.device-sync__member-name strong')).toHaveText(names);
-        for (const label of names) await expect(section.getByText(label, { exact: true })).toBeVisible();
+        for (const label of names) await expect(deviceName(section, label)).toBeVisible();
         await expect(section.getByRole('combobox')).toHaveCount(0);
         await expect(section.getByText('Backs up this device only · Not a Mesh member', { exact: true })).toHaveCount(
             name === 'Local backups' ? names.length : 0);
@@ -378,13 +382,13 @@ async function checkMemberSettings(page: Page, exit: 'Dissolve network' | 'Leave
     await expect(page.getByRole('checkbox', { name: 'Enable device sync', exact: true })).toBeChecked();
     await expect(button(page, 'Rename this device')).toBeVisible();
     await expect(button(page, exit)).toBeVisible();
-    await expect(page.getByText(name, { exact: true })).toBeHidden();
+    await expect(page.getByText(name, { exact: true }).filter({ visible: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^(Add device|Show QR code|Scan QR code|Connect browser)/ })).toHaveCount(0);
     const settings = page.getByRole('tabpanel', { name: 'Settings', exact: true });
     await expect(settings.getByRole('region', { name: groupNames, includeHidden: true })).toHaveCount(0);
     await tab(page, 'Devices').click();
     await expect(tab(page, 'Devices')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('region', { name: groupNames }).getByText(name, { exact: true })).toBeVisible();
+    await expect(deviceName(page.getByRole('region', { name: groupNames }), name)).toBeVisible();
 }
 
 test('an owner can scan or show a QR code directly from Add device', async ({ page }) => {
@@ -420,12 +424,12 @@ test('an owner can scan or show a QR code directly from Add device', async ({ pa
     await button(page, 'Extensions').click();
     await openMesh(page);
     await expect(add).toBeInViewport({ ratio: 1 });
-    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    await expect(deviceName(members, 'Headless')).toBeVisible();
     const enabled = page.getByRole('checkbox', { name: 'Enable device sync', exact: true });
     await enabled.uncheck();
     await expect(add.or(show).or(scan)).toHaveCount(0);
     await expect(page.getByText('Enable device sync to invite another device.', { exact: true })).toBeVisible();
-    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    await expect(deviceName(members, 'Headless')).toBeVisible();
     await enabled.check();
     await expect(add).toBeVisible();
     await checkEmptyVaults(page);
@@ -449,11 +453,11 @@ test('an owner can scan or show a QR code directly from Add device', async ({ pa
     });
     const retry = page.getByRole('alert').getByRole('button', { name: 'Try again', exact: true });
     await expect(retry).toBeVisible();
-    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    await expect(deviceName(members, 'Headless')).toBeVisible();
     await expect(add.or(show).or(scan)).toHaveCount(0);
     await retry.click();
     await expect(retry).toHaveCount(0);
-    await expect(members.getByText('Headless', { exact: true })).toBeVisible();
+    await expect(deviceName(members, 'Headless')).toBeVisible();
     await expect(add).toBeVisible();
 });
 
@@ -461,8 +465,8 @@ test('a narrow screen keeps Mesh members and local backups distinct after foldin
     await openWithDirectory(page, 'owner-with-backup');
     const members = group(page, 'Mesh members');
     const backups = group(page, 'Local backups');
-    const laptop = members.getByText('Laptop', { exact: true });
-    const headless = backups.getByText('Headless', { exact: true });
+    const laptop = deviceName(members, 'Laptop');
+    const headless = deviceName(backups, 'Headless');
     const memberHeading = button(page, 'Mesh members');
     const backupHeading = button(page, 'Local backups');
     const memberOptions = button(page, 'Device options for Laptop');
@@ -523,7 +527,7 @@ test('a member can invite a browser for owner approval but cannot add Headless',
     await expect(owner.getByText(/To make this device the owner/)).toBeVisible();
     await owner.locator('summary').click();
     await expectMemberInvite(page);
-    await expect(members.getByText('Laptop', { exact: true })).toBeVisible();
+    await expect(deviceName(members, 'Laptop')).toBeVisible();
     await checkMemberSettings(page, 'Leave network');
 });
 

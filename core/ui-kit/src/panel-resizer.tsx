@@ -31,6 +31,11 @@ export function PanelResizer({ label, value, min, max, edge = 'right', controls,
             const gesture = drag.current;
             if (gesture?.id === event.pointerId) change(gesture.value + position(event) - gesture.start);
         }}
+        onTouchMove={(event) => {
+            // The Tags divider owns this drag. A native fling can swallow the
+            // next tap on a different control, even after switching layouts.
+            if (horizontal && drag.current && event.touches.length === 1 && event.cancelable) event.preventDefault();
+        }}
         onPointerUp={finish}
         onPointerCancel={finish}
         onLostPointerCapture={finish}

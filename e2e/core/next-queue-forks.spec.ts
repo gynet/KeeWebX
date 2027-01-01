@@ -17,18 +17,23 @@ test('an expanded branch review follows primary changes that do not add history'
         try {
             const { first, left, base, all } = await forkEditors(page, await profile.newPage());
             const { panel } = stopControls(page);
-            const review = panel.getByRole('button', { name: 'Review branches', exact: true });
+            // The owner and timeline can also say "This device" independently of the current branch.
+            const branches = panel.getByRole('status').filter({ hasText: 'Complete branches · 2' });
+            const review = branches.getByRole('button', { name: 'Review branches', exact: true });
+            const localHead = branches.getByText('This device', { exact: true });
             await expect(review).toBeEnabled();
+            await expect(localHead).toHaveCount(1);
             await revisionFixture('state', new URL(page.url()).origin)(writer);
             const local = await writer.evaluateHandle(target =>
                 window.revisionState.editor({ target, unobserved: true }), first.target);
             try {
                 await local.evaluate((editor, bytes) => editor.commit(Uint8Array.from(bytes).buffer), base.primary);
                 await expect(review).toHaveCount(0);
-                await expect(panel).toContainText('Complete branches · 2');
-                await expect(panel).not.toContainText('This device');
+                await expect(branches.getByRole('button', { name: /^Download branch / })).toHaveCount(2);
+                await expect(localHead).toHaveCount(0);
                 await local.evaluate((editor, bytes) => editor.commit(Uint8Array.from(bytes).buffer), left.primary);
                 await expect(review).toBeEnabled();
+                await expect(localHead).toHaveCount(1);
                 await verifyCopy(first, left, all, [base, left]);
             } finally { await local.evaluate(editor => editor.dispose()); }
         } finally {

@@ -3281,7 +3281,10 @@ test('mobile photo returns before visibility and a small QR survives camera down
             ctx.translate(1512, 1136);
             ctx.rotate(0.06);
             ctx.drawImage(image, -125, -125, 250, 250);
-            return canvas.toDataURL('image/jpeg', 0.86).split(',')[1];
+            const jpeg = canvas.toDataURL('image/jpeg', 0.86).split(',')[1];
+            // Release the 12 MP source before the other browser decodes the photo.
+            canvas.width = canvas.height = 0;
+            return jpeg;
         });
         await b.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
         await camera.setInputFiles({ name: 'camera.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
@@ -3428,6 +3431,7 @@ for (const mode of ['live camera', 'iOS Files']) {
             await Promise.all([a, b].map(async p => {
                 const peer = p === a ? 'Mobile browser' : 'Desktop browser';
                 await expect(p.getByText('Added ' + peer, { exact: true })).toBeVisible({ timeout: 15000 });
+                await expect(p.locator('.device-sync video')).toHaveCount(0);
                 await expandMembers(p);
                 await expect(p.locator('.device-sync__peer .device-sync__member-name strong')).toHaveText(peer);
                 if (p === a) {

@@ -139,7 +139,9 @@ test.describe('touch navigation', () => {
         await expect.poll(height).toBe(initial + 80);
 
         await page.setViewportSize({ width: 390, height: 480 });
-        await page.getByRole('button', { name: 'Browse vault', exact: true }).tap();
+        const browse = page.getByRole('button', { name: 'Browse vault', exact: true });
+        await browse.tap();
+        await expect(browse).toHaveAttribute('aria-expanded', 'true');
         await expect(divider).toHaveCount(0);
         const drawer = page.locator('#vault-sidebar-content');
         await expect(drawer).toBeInViewport({ ratio: 0.99 });

@@ -73,7 +73,8 @@ export function SettingsPage({ title, titleId, titleRef, backLabel, onBack, mobi
             </div>
             {tabs}
         </header>
-        <div class="settings__scroll" ref={scrollRef}>
+        {/* Firefox otherwise inserts a tab stop before the active panel's controls. */}
+        <div class="settings__scroll" ref={scrollRef} tabIndex={tabs ? -1 : undefined}>
             <div class="settings__inner">{children}</div>
         </div>
     </main>;
