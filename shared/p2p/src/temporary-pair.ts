@@ -24,7 +24,7 @@ export interface TemporaryPairEvents extends Pick<PairEvents,
     failed(reason?: PairFailure, incompatibleRole?: PairDeclaration['role']): void;
     declaration: PairDeclaration;
     /** Only a network owner with an active local provider can admit a browser. */
-    connectOrigin?: string;
+    connectOrigin?: string | ((origin: string) => boolean);
     /** Explicit local opt-out, distinct from a missing provider or an unsupported site. */
     connectDisabled?: boolean;
     compare(code: string, review: PairReview): void;
@@ -66,7 +66,8 @@ function declaration(frame: string[], key: string): PairDeclaration {
     return Object.freeze({ role, name, networkId, ownerKey });
 }
 
-function purpose(local: PairDeclaration, remote: PairDeclaration, key: string, me: string, allowed?: string) {
+function purpose(local: PairDeclaration, remote: PairDeclaration, key: string, me: string,
+    allowed?: TemporaryPairEvents['connectOrigin']) {
     const directory = 'networkId' in local ? local : remote;
     const client = directory === local ? remote : local;
     if (!('networkId' in directory) || 'networkId' in client) return;
@@ -78,7 +79,8 @@ function purpose(local: PairDeclaration, remote: PairDeclaration, key: string, m
     }
     if (directory.role !== 'owner') return;
     if (client.role === 'headless') return { kind: 'backup', networkId, ownerKey } as const;
-    if (client.role === 'connect' && (client === local || allowed === client.origin)) {
+    if (client.role === 'connect' && (client === local || allowed === client.origin ||
+        (typeof allowed === 'function' && allowed(client.origin) === true))) {
         return { kind: 'connect', networkId, ownerKey, origin: client.origin } as const;
     }
 }
@@ -86,7 +88,7 @@ function purpose(local: PairDeclaration, remote: PairDeclaration, key: string, m
 /** All frames here have passed session signature, sequence and channel checks. */
 export class TemporaryConsent {
     readonly local: PairDeclaration;
-    private readonly allowed?: string;
+    private readonly allowed?: TemporaryPairEvents['connectOrigin'];
     private readonly connectDisabled: boolean;
     private review?: PairReview;
     private refused?: PairDeclaration['role'];
@@ -102,7 +104,7 @@ export class TemporaryConsent {
             'conflicting Connect policy');
         if (events.connectOrigin !== undefined) {
             check(this.local.role === 'owner', 'owner required');
-            this.allowed = origin(events.connectOrigin);
+            this.allowed = typeof events.connectOrigin === 'function' ? events.connectOrigin : origin(events.connectOrigin);
         }
     }
 

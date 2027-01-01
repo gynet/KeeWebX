@@ -5,7 +5,10 @@ import type { AutofillHost, AutofillLink, AutofillPanelProps } from 'app/extensi
 import { t } from 'app/i18n';
 import { vaultDisplayName } from 'app/vault-location';
 
-export const browser = (link: AutofillLink) => t('Connect browser · {}', link.clientKey.slice(-10));
+import { betaOrigin } from './beta';
+
+export const browser = (link: AutofillLink) => t('Connect browser · {}', link.clientKey.slice(-10)) +
+    (link.origin === betaOrigin ? '' : ' · ' + link.origin);
 type Vault = NonNullable<AutofillPanelProps['file']>;
 interface AccessProps {
     model: AppModel;

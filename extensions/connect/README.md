@@ -30,10 +30,12 @@ share the SDK and autofill helpers rather than importing each other's internals.
 
 ## Autofill via Mesh (Beta)
 
-Use a separate test Mesh and **synthetic credentials only**. The experimental Firefox
-userscript works on the [Beta demo](https://beta.keewebx.app/connect/demo.html) only.
-The [setup guide](../../scripts/connect-beta) covers the demo and build flags. No Headless
-node, companion site or Marketplace download is needed for direct autofill.
+Use a separate test Mesh and **synthetic credentials only**. Two Firefox installers have
+different site permissions. The [demo installer](../../scripts/connect-beta) runs only
+on the [Beta demo](https://beta.keewebx.app/connect/demo.html). The separate
+[Sites preview](../../scripts/connect-sites) adds a floating key on eligible HTTPS pages.
+It requires an explicit install and a matching Beta build. Installing the demo never
+grants access to other sites. Neither flow needs Headless for direct autofill.
 
 Connect declares `core.mesh` as an optional bundled dependency. The regular browser
 connection, existing installer and Legacy protocol keep working without Mesh. In an

@@ -7,6 +7,12 @@ this lab. The regular Connect installers and default Web build exclude this expe
 
 ## Which flow to test
 
+For the separate [Sites userscript](../../scripts/connect-sites), run
+`node e2e/connect-mesh/sites-firefox.cjs` with the same Firefox, geckodriver
+and Violentmonkey variables described below. It opens a synthetic login, a protected
+chooser and a local Mesh owner on three HTTPS origins and checks the installed script.
+It runs independently of the demo flow.
+
 For the [hosted Beta demo](../../scripts/connect-beta), enable **Autofill via Mesh**
 in Connect. This switch is off by default. On the demo, choose **Show QR code**.
 The network owner scans it under **Mesh → Devices → Add device → Scan QR code**.

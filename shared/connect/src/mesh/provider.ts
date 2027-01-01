@@ -5,6 +5,7 @@ import { checkedLink, connectRoute, type ConnectLink } from './pair';
 import type { ClientNetwork } from './profile';
 
 export { isMeshFillOrigin, type MeshFillValues } from './protocol';
+export { isConnectLoginSite } from '@keewebx/p2p/pairing';
 export type { MeshFillEndpoint } from './session';
 
 import type { MeshFillApproval, MeshFillRequest } from './approval-types';

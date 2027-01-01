@@ -75,6 +75,12 @@ export function CoreConnectSettings({ model, sessions, control, mesh, browsers, 
                     </p>}
                 {preview && control.enabled && control.meshAutofill && mesh === 'ready' && <>
                     <p class="general-preferences__help">
+                        <a href="/connect/keewebx-connect-sites.user.js" target="_blank" rel="noopener noreferrer">
+                            {t('Install the Firefox userscript (Beta)')}
+                        </a>
+                        {' '}{t('Requires Violentmonkey. Click the KeeWebX key on an HTTPS site to pair or fill.')}
+                    </p>
+                    <p class="general-preferences__help">
                         {t('Pair a browser in Mesh → Devices → Add device. Check the autofill-only role and confirm on both devices.')}
                     </p>
                     {browsers && <section class="device-sync" aria-label={t('Connect devices')}>

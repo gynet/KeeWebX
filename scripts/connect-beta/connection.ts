@@ -16,7 +16,8 @@ export class ConnectConnection {
     private last?: 'direct' | 'relay';
 
     constructor(private readonly network: Network, private readonly provider: RelayProvider,
-        private readonly signal: AbortSignal, private readonly render: (message: string) => void) {
+        private readonly signal: AbortSignal, private readonly render: (message: string) => void,
+        private readonly allowed: () => boolean = onDemoPage) {
         signal.addEventListener('abort', () => this.configure(false), { once: true });
     }
 
@@ -28,9 +29,9 @@ export class ConnectConnection {
         delete this.network.requestRelay;
         previous?.close();
         this.last = undefined;
-        if (allow && !this.signal.aborted && onDemoPage()) {
+        if (allow && !this.signal.aborted && this.allowed()) {
             const access: RelayAccess = this.provider.create(
-                () => this.access === access && !this.signal.aborted && !document.hidden && onDemoPage(), this.update);
+                () => this.access === access && !this.signal.aborted && !document.hidden && this.allowed(), this.update);
             this.access = access;
             this.network.requestRelay = signal => access.request(signal);
         }

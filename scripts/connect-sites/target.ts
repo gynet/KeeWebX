@@ -1,0 +1,91 @@
+import { isConnectLoginSite, type MeshFillValues } from '../../shared/connect/src/mesh/client';
+import { accepted, host, lifetime, popupUrl, validDeadline } from '../../extensions/connect/client/userscript/mesh/site-contract';
+
+export class Site {
+    private readonly deadline: number;
+    private pending?: (answer?: unknown) => void;
+    private sent = false;
+    private readonly opener = window.opener;
+
+    constructor(readonly origin: string, private until: number, private port: MessagePort, readonly stop: AbortController) {
+        this.deadline = performance.now() + Math.min(until - Date.now(), lifetime);
+        const monitor = setInterval(() => { if (!this.current()) stop.abort(); }, 500);
+        stop.signal.addEventListener('abort', () => {
+            clearInterval(monitor);
+            this.pending?.();
+            port.postMessage('cancel');
+            port.close();
+        }, { once: true });
+        port.onmessage = event => {
+            if (!this.pending || event.data === 'cancel') stop.abort();
+            else this.pending(event.data);
+        };
+        port.onmessageerror = () => stop.abort();
+    }
+
+    current() {
+        return !this.stop.signal.aborted && window.opener === this.opener && !this.opener.closed &&
+            location.href === popupUrl && validDeadline(this.until) && performance.now() < this.deadline;
+    }
+
+    exchange(message: 'check' | MeshFillValues, signal: AbortSignal) {
+        signal.throwIfAborted();
+        if (this.pending || this.sent || !this.current()) throw Error('Expired');
+        this.sent = message !== 'check';
+        return new Promise<void>((resolve, reject) => {
+            const expire = () => this.stop.abort();
+            const timeout = setTimeout(expire, 3500);
+            signal.addEventListener('abort', expire, { once: true });
+            this.pending = value => {
+                clearTimeout(timeout);
+                this.pending = undefined;
+                signal.removeEventListener('abort', expire);
+                if (!signal.aborted && this.current() && value === (message === 'check' ? 'ready' : 'filled')) resolve();
+                else reject(Error('Form unavailable'));
+            };
+            this.port.postMessage(message);
+        });
+    }
+}
+
+export function currentSite(stop: AbortController) {
+    if (window !== top || !isSecureContext || !window.opener || location.href !== popupUrl) throw Error('Invalid popup');
+    return new Promise<Site>((resolve, reject) => {
+        const timer = setTimeout(() => stop.abort(), 15_000);
+        const cleanup = () => {
+            clearTimeout(timer);
+            window.removeEventListener('message', receive);
+            stop.signal.removeEventListener('abort', cancel);
+        };
+        const cancel = () => { cleanup(); reject(Error('Missing site')); };
+        function receive(event: MessageEvent) {
+            if (!event.isTrusted || event.source !== window || event.origin !== host || event.data?.kind !== accepted ||
+                event.ports.length !== 1 || !validDeadline(event.data.until) || !isConnectLoginSite(event.data.origin) ||
+                new URL(event.data.origin).hostname === location.hostname || location.href !== popupUrl) return;
+            cleanup();
+            resolve(new Site(event.data.origin, event.data.until, event.ports[0], stop));
+        }
+        window.addEventListener('message', receive);
+        stop.signal.addEventListener('abort', cancel, { once: true });
+    });
+}
+
+export async function verifySite(site: Site, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (document.hidden || !site.current()) throw Error('Site changed');
+}
+
+export class FormSession {
+    constructor(private site: Site, readonly controller: AbortController) {}
+    async connect() { return this.check(); }
+    async check() {
+        await verifySite(this.site, this.controller.signal);
+        await this.site.exchange('check', this.controller.signal);
+    }
+    async deliver(fields: MeshFillValues, active: AbortSignal) {
+        await this.check();
+        active.throwIfAborted();
+        this.controller.signal.throwIfAborted();
+        await this.site.exchange({ username: fields.username, password: fields.password }, active);
+    }
+}

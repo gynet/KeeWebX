@@ -280,11 +280,11 @@ test('the Headless query service can relay one approved fill after the profile o
     } finally { service.close(); s.close(); }
 }, 15_000);
 
-async function enrollBrowser(s: Awaited<ReturnType<typeof scenario>>, scan = false) {
+async function enrollBrowser(s: Awaited<ReturnType<typeof scenario>>, scan = false, site = testOrigin) {
     const host = await s.a.direct();
     const channel = { network: config.network, transport: bus.transport };
     const signal = new AbortController().signal;
-    const options = { ...channel, signal, origin: testOrigin, confirm: async () => true };
+    const options = { ...channel, signal, origin: site, confirm: async () => true };
     let invite!: (text: string) => void;
     const invitation = new Promise<string>(resolve => { invite = resolve; });
     const browser = scan && joinConnect({ ...options, showRequest: invite });
@@ -570,6 +570,61 @@ test('a full Connect roster blocks pairing until the owner removes a browser', a
 });
 
 const lookupProtocol = 'connect.lookup.v1';
+
+test('a signed HTTPS site pairing scopes member lookup to one origin and one live vault grant', async () => {
+    const site = 'https://login.example.test';
+    const other = 'https://other.example.test';
+    const s = await scenario();
+    const { a, b, memberKey, phone, laptop } = s;
+    try {
+        const { channel, profile, link, signal, owner } = await enrollBrowser(s, true, site);
+        const { admission, ownerKey } = link;
+        expect(link.origin).toBe(site);
+        await expect(owner.lookup(admission, signal)).rejects.toThrow();
+        const reads: string[] = [], reviews: string[] = [], fills: unknown[] = [];
+        for (const url of [other, 'https://sub.login.example.test', site + ':8443', site + '/sign-in?next=home']) {
+            const entry = a.file.db.createEntry(a.file.db.getDefaultGroup());
+            const password = ProtectedValue.fromString('synthetic');
+            const read = password.getBinary.bind(password);
+            password.getBinary = () => { reads.push(url); return read(); };
+            entry.fields.set('URL', url);
+            entry.fields.set('Title', 'Login');
+            entry.fields.set('UserName', 'demo');
+            entry.fields.set('Password', password);
+        }
+        await owner.grant(a.file, admission, true, lookupProtocol);
+        const allowed = (await sendAccess(ownerKey, phone))!;
+        await (await a.direct()).grant(a.file, admission, false);
+        const revoked = (await sendAccess(ownerKey, phone))!;
+        a.lease.abort();
+        await b.activate();
+        const install = (packet: typeof allowed) => receiveAccess(memberKey, laptop, packet, () => true, () => b.file.id);
+        await install(allowed);
+        const member = await b.direct();
+        const client = {
+            ...channel, profile, signal, origin: site, provider: { id: memberKey, name: 'Phone' },
+            timeoutMs: 2500, current: () => true, async deliver(fields: unknown) { fills.push(fields); }
+        };
+        await expect(withLookupClient({ ...client, origin: other }, async () => {})).rejects.toThrow('unavailable');
+        const server = serveKdbxLookup(member, admission, signal, {
+            name: file => file.id,
+            async confirm(review) { reviews.push(review.origin); return review.origin === site; }
+        });
+        const browser = withLookupClient(client, async session => {
+            await expect(session.query(other)).rejects.toThrow('forbidden');
+            const { matches } = await session.queryVersions(site, nonce());
+            expect(matches.map(row => row.vaultName)).toEqual([b.file.id]);
+            expect([reads, reviews, fills]).toEqual([[], [], []]);
+            return session.requestFill(matches[0]);
+        });
+        expect(await Promise.all([server, browser])).toEqual([undefined, 'filled']);
+        expect(reviews).toEqual([site]);
+        expect(reads).toEqual([site + '/sign-in?next=home']);
+        expect(fills).toEqual([{ username: 'demo', password: 'synthetic' }]);
+        await install(revoked);
+        await expect((await b.direct()).lookup(admission, signal)).rejects.toThrow();
+    } finally { s.close(); }
+});
 
 for (const action of ['empty', 'single', 'overflow', 'allow', 'withdraw', 'lock'] as const) {
     test('KDBX lookup isolates browser grants and follows the live Mesh session · ' + action, async () => {

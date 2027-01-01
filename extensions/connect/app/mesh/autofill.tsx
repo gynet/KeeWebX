@@ -6,7 +6,7 @@ import { t } from 'app/i18n';
 import { browser, Permissions, VaultSummary } from './vault-permissions';
 import { isConnectBrowserRequest, pairConnect, temporaryConnectLink } from '@keewebx/connect-sdk/mesh/provider';
 import type { ConnectMeshAccess } from '../mesh-dependency';
-import { betaDemo, betaOrigin } from './beta';
+import { acceptsSite, betaDemo, betaOrigin } from './beta';
 import { directoryRoutes } from './directory';
 import { IconTile } from 'ui-kit/components';
 import { BrowserInvitation } from './scan';
@@ -106,10 +106,11 @@ function BrowserPair({ surface, busy, suspended, registerPairing, vaults, direct
             await active.verify();
         }
         registerPairing({
-            origin: betaOrigin, verify,
-            async register(secret, networkId, ownerKey, clientKey, current) {
+            origin: betaOrigin, acceptsSite, verify,
+            async register(secret, networkId, ownerKey, clientKey, current, origin) {
+                if (!acceptsSite(origin)) throw Error('Invalid site');
                 await verify(networkId, ownerKey, clientKey);
-                const link = await temporaryConnectLink(secret, networkId, ownerKey, clientKey, betaOrigin);
+                const link = await temporaryConnectLink(secret, networkId, ownerKey, clientKey, origin);
                 const routes = await directoryRoutes(active, link);
                 if (!current() || session.current || document.hidden) throw Error('Pairing expired');
                 await active.register(link, routes, current);
@@ -243,7 +244,8 @@ function BrowserPair({ surface, busy, suspended, registerPairing, vaults, direct
             </> : <button type="button" class="link" onClick={() => select(link.admission)}>{t('Remove')}</button>)}
             {editing === link.admission && <>
                 <Permissions model={model} host={host} client={link} vaults={vaults} />
-                <TestUrl />
+                {link.origin === betaOrigin ? <TestUrl /> :
+                    <small>{t('Only logins with this exact HTTPS origin can be requested.')} <bdi>{link.origin}</bdi></small>}
                 <small>{t('This device · {}', host.identity.publicKey.slice(-10))}</small>
             </>}
         </div>)}

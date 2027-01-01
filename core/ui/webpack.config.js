@@ -81,12 +81,17 @@ function emitConnectMeshBeta(compilation) {
         require('node:child_process').execFileSync('bun', ['scripts/connect-beta/build.ts', temp], {
             cwd: path.resolve(rootDir, '../..')
         });
+        require('node:child_process').execFileSync('bun', ['scripts/connect-sites/build.ts', path.join(temp, 'sites')], {
+            cwd: path.resolve(rootDir, '../..')
+        });
         const installers = fs.readdirSync(temp).filter(name =>
             /^keewebx-connect-mesh-\d+\.\d+\.\d+-beta\.\d+\.user\.js$/.test(name));
         if (installers.length !== 1) throw new Error('Expected a single Connect Mesh Beta installer');
         // Preserve the inline CSP hashes and the userscript metadata byte for byte.
         for (const [file, asset] of [
             ['connect/demo.html', 'connect/demo.html'],
+            ['sites/fill.html', 'connect/fill.html'],
+            ['sites/keewebx-connect-sites.user.js', 'connect/keewebx-connect-sites.user.js'],
             [installers[0], 'connect/keewebx-connect-mesh.user.js']
         ]) {
             const bytes = fs.readFileSync(path.join(temp, file));
@@ -101,6 +106,15 @@ function emitConnectMeshBeta(compilation) {
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
 /connect/keewebx-connect-mesh.user.js
+  Cache-Control: no-store, no-transform
+  X-Content-Type-Options: nosniff
+/connect/fill.html
+  Cache-Control: no-store, no-transform
+  Content-Security-Policy: frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+/connect/keewebx-connect-sites.user.js
   Cache-Control: no-store, no-transform
   X-Content-Type-Options: nosniff
 `));

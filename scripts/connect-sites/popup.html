@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KeeWebX Connect</title>
+<!--policy-->
+<meta name="referrer" content="no-referrer">
+<!--styles-->
+</head>
+<body>
+<header>KeeWebX Connect <span>Mesh</span></header>
+<h1 dir="ltr" id="site">Checking this tab…</h1>
+<p role="status" id="status" aria-live="polite"></p>
+<button id="pair" hidden>Pair this site</button>
+<img id="qr" alt="Private pairing code" hidden>
+<section id="compare" hidden>
+    <bdi id="owner"></bdi>
+    <code></code>
+    <button id="yes">Site and codes match</button>
+</section>
+<div id="choices"></div>
+<div class="actions">
+    <button id="search" hidden>Find logins</button>
+    <button id="cancel" class="secondary" hidden>Cancel</button>
+</div>
+<p id="disclosure" hidden>Choose one login and approve it on your device. This site can read the filled fields.</p>
+<details id="manage" hidden>
+    <summary>Pairing settings</summary>
+    <bdi id="client"></bdi>
+    <p>To revoke access, remove this browser in Mesh → Devices.</p>
+    <button id="forget" class="secondary">Forget this site</button>
+</details>
+<details id="connection" hidden>
+    <summary id="route">Direct only</summary>
+    <label><input type="checkbox" id="allow-relay"> Allow KeeWebX Relay (TURN)</label>
+    <small>Try direct first. If needed, a relay can forward encrypted traffic and see your IP address.
+        Both devices must allow it. This setting applies to Connect in this browser.</small>
+</details>
+<!--client-->
+</body>
+</html>

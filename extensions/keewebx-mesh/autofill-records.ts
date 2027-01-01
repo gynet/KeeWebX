@@ -3,12 +3,14 @@
 // specifies exactly which of its two-way copies can serve that client.
 import { check, encode, hash, isDigest, verify, type Identity } from '@keewebx/crypto';
 import { verifyConnectMember, type ConnectMember } from '@keewebx/mesh/connect';
+import { isConnectLoginSite } from '@keewebx/p2p/pairing';
 import { cacheDb, autofillNamespace as namespace, localAutofillKey as localKey, state,
     storeAutofillAccess, type Device } from './store';
 
 export const maxConnectBrowsers = 8;
 export const autofillChanged = 'keewebx-mesh-autofill-changed';
 export const testOrigin = 'https://beta.keewebx.app';
+export const allowedSite = (origin: string) => origin === testOrigin || isConnectLoginSite(origin);
 export const lookupProtocol = 'connect.lookup.v1';
 export interface Registration {
     member: ConnectMember;
@@ -157,7 +159,7 @@ export async function validateAccess(me: string, peer: Device, packet: Packet) {
             (p.lookup === undefined || isDigest(p.lookup))), 'Invalid Connect policy');
     await verify(peer.key, transcript(networkId, ownerKey, peer.key, me, packet), packet.signature);
     for (const { member, secret } of packet.clients) {
-        check(isDigest(secret) && member.origin === testOrigin && member.clientKey !== me, 'Invalid Connect route');
+        check(isDigest(secret) && allowedSite(member.origin) && member.clientKey !== me, 'Invalid Connect route');
         await verifyConnectMember(member, { ...member, networkId, ownerKey });
     }
 }

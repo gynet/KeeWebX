@@ -72,9 +72,9 @@ function Comparison({ code, review, headless, needsApproval, bothConfirm, accept
     return <div class="device-sync__comparison" ref={panel}>
         <strong>{connect ? t('Connect browser') : headless ? t('Headless backup node') :
             needsApproval ? t('Request to join Mesh') : t('Mesh member')}</strong>
-        {review && remote && <small>
+        {review && remote && <small style={{ overflowWrap: 'anywhere' }}>
             {remote.role === 'owner' ? t('Network owner') : remote.role === 'member' ? t('Inviting member') :
-                remote.role === 'applicant' ? t('New device') : t('Device')}
+                remote.role === 'applicant' ? t('New device') : remote.role === 'connect' ? t('Site') : t('Device')}
             {' · '}<bdi>{remote.role === 'connect' ? remote.origin : remote.name}</bdi>
             {' · '}<bdi>{review.key.slice(-10)}</bdi>
         </small>}

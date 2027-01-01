@@ -13,7 +13,7 @@ import { runtime } from './runtime';
 import { cacheDb, readAutofillDirectory, readConnectSnapshot, state } from './store';
 import { verifiedShare } from './connect-profile';
 import { commitAccess, contact, localKey, localState, lookupAudience, lookupProtocol, maxConnectBrowsers,
-    permitsCopy, remoteState, signLookup, testOrigin, verifyLookup, type Permission } from './autofill-records';
+    allowedSite, permitsCopy, remoteState, signLookup, verifyLookup, type Permission } from './autofill-records';
 import { openLookup } from './autofill-lookup';
 
 // The bundled Connect adapter cannot sign a roster, vault grant, sync write or backup.
@@ -82,7 +82,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         const { clientKey, admission, origin } = member;
         check(!devices.some(d => d.key === clientKey) && !members.has(clientKey) && clientKey !== me.publicKey &&
             !clients.some(c => c.clientKey === clientKey || c.admission === admission) &&
-            isDigest(secret) && origin === testOrigin, 'Invalid restricted client');
+            isDigest(secret) && allowedSite(origin), 'Invalid restricted client');
         clients.push(Object.freeze({ ownerKey, networkId, clientKey, admission, origin, secret }));
     }
     current();
@@ -172,7 +172,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         async register(link, routes, pairingActive) {
             await verify();
             check(!atBrowserLimit, 'Connect browser limit reached');
-            check(owner && !members.has(link.clientKey) && isDigest(link.secret) && link.origin === testOrigin && !find(link.admission) &&
+            check(owner && !members.has(link.clientKey) && isDigest(link.secret) && allowedSite(link.origin) && !find(link.admission) &&
                 !clients.some(c => c.clientKey === link.clientKey), 'Restricted pairing refused');
             const admissions = new ConnectMembers(me, () => directory);
             try {

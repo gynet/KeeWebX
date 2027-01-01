@@ -13,10 +13,11 @@ import { serveKdbxLookup } from './kdbx-lookup';
 import { LookupInactive } from './lookup';
 import { allowVaultSearch } from './lookup-budget';
 import { guardedChannel, serveDirectories } from './directory';
-import { betaDemo, betaOrigin } from './beta';
+import { acceptsSite, betaDemo, betaOrigin } from './beta';
 import { useAutofillHost, type Surface } from './autofill';
 
 interface Review {
+    origin: string;
     client: string;
     title?: string;
     account: string;
@@ -47,7 +48,7 @@ class AutofillService {
         private readonly display: (review?: Review) => void, private readonly notify: (reason: Notice) => void) {
         this.signal = AbortSignal.any([this.stop.signal, host.signal]);
         this.signal.addEventListener('abort', this.cancel, { once: true });
-        for (const link of host.clients) void this.listen(link);
+        for (const link of host.clients) if (link.origin === betaOrigin) void this.listen(link);
         this.refreshLookups();
         if (host.owner) void serveDirectories(host, this.signal, this.current);
     }
@@ -61,7 +62,7 @@ class AutofillService {
             if (this.pending || signal.aborted || !this.current()) return resolve(false);
             const deny = () => prompt.answer(false);
             const prompt: Review = {
-                client: link.clientKey.slice(-10), account, vault, title,
+                origin: link.origin, client: link.clientKey.slice(-10), account, vault, title,
                 answer: allow => {
                     if (this.pending !== prompt) return;
                     signal.removeEventListener('abort', deny);
@@ -130,7 +131,7 @@ class AutofillService {
         this.lookupStop = new AbortController();
         const signal = AbortSignal.any([this.signal, this.lookupStop.signal]);
         for (const link of this.host.clients) {
-            if (link.origin === betaOrigin) void this.listenLookup(link, signal);
+            if (acceptsSite(link.origin)) void this.listenLookup(link, signal);
         }
     }
 
@@ -243,11 +244,12 @@ export function AutofillListener(props: Surface) {
         </div>;
     }
     return <PromptDialog title={t('Allow one autofill?')} icon="key" cancel={() => review.answer(false)}>
-        <p><bdi>{betaDemo}</bdi></p>
+        <p style={{ overflowWrap: 'anywhere' }}><bdi>{review.origin === betaOrigin ? betaDemo : review.origin}</bdi></p>
         <p>{t('Connect browser · {}', review.client)}</p>
         {review.title && <p><bdi>{review.title}</bdi></p>}
         <p><bdi>{review.vault}</bdi> · <bdi>{review.account}</bdi></p>
-        <p>{t('Use test credentials only. The page can read the filled login.')}</p>
+        <p>{review.origin === betaOrigin ? t('Use test credentials only. The page can read the filled login.') :
+            t('Check the site and account. The page can read the filled login.')}</p>
         <button type="button" class="pill pill--primary" onClick={e => {
             if (e.isTrusted) review.answer(true);
         }}>{t('Allow once')}</button>

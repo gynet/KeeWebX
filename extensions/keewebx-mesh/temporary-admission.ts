@@ -32,15 +32,20 @@ export class TemporaryAdmission {
     }
 
     get connectOrigin() {
-        if (this.declaration.role === 'owner' && !this.browser?.disabled) return this.browser?.origin;
+        if (this.declaration.role === 'owner' && !this.browser?.disabled) {
+            return this.browser?.acceptsSite ?? this.browser?.origin;
+        }
     }
 
     get committed() { return this.saved; }
     get notifyBrowser() { return this.deliver; }
 
     private provider(review: PairReview) {
-        check(this.browser && this.connectOrigin && this.connectOrigin === review.origin &&
-            review.ownerKey === this.me.publicKey && review.remote.role === 'connect', 'autofill unavailable');
+        const allowed = this.connectOrigin;
+        check(this.browser && review.origin && review.remote.role === 'connect' &&
+            review.origin === review.remote.origin && review.ownerKey === this.me.publicKey &&
+            (typeof allowed === 'function' ? allowed(review.origin) === true : allowed === review.origin),
+            'autofill unavailable');
         return this.browser;
     }
 
@@ -65,7 +70,7 @@ export class TemporaryAdmission {
         const { key, ownerKey, networkId, remote } = review;
         switch (review.kind) {
             case 'connect':
-                this.deliver = await this.provider(review).register(peer.secret, networkId, ownerKey, key, this.current);
+                this.deliver = await this.provider(review).register(peer.secret, networkId, ownerKey, key, this.current, review.origin!);
                 break;
             case 'request': {
                 const inviter = this.declaration.role === 'member';

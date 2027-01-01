@@ -7,6 +7,19 @@ import { TemporaryConsent, connectLifetime, type TemporaryPairEvents } from './t
 export type { PairDeclaration, PairReview, TemporaryPairEvents } from './temporary-pair';
 export { pairingDirectMs } from './relay-fallback';
 
+/** A site pairing is for one canonical HTTPS DNS origin. KeeWebX hosts stay
+ * reserved for the app and the separately pinned test page. */
+export function isConnectLoginSite(value: string) {
+    if (typeof value !== 'string' || value.length > 160) return false;
+    try {
+        const url = new URL(value);
+        const host = url.hostname;
+        return url.origin === value && url.protocol === 'https:' && !/(^|\.)keewebx\.app$/.test(host) &&
+            /^[a-z]/.test(host.split('.').at(-1)!) && host.includes('.') &&
+            host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+    } catch { return false; }
+}
+
 export interface PairMembership {
     readonly networkId?: string;
     readonly ownerKey?: string;

@@ -102,6 +102,7 @@ const clientSdk = new Map([
     ['@keewebx/connect-sdk/legacy', legacy + 'index.ts'],
     ['@keewebx/connect-sdk/legacy/contract', legacy + 'contract.ts'],
     ['@keewebx/connect-sdk/mesh/client', sdk + 'mesh/client.ts'],
+    ['@keewebx/connect-sdk/mesh/discovery', sdk + 'mesh/discovery.ts'],
     ['@keewebx/connect-sdk/mesh/query', sdk + 'mesh/lookup-client.ts']
 ]);
 const transport = 'shared/p2p/src/browser/';

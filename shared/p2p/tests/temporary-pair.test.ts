@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { isDigest, nonce } from '@keewebx/crypto';
 import {
-    isTemporaryInvitation, pairTemporary, parseInvitation,
+    isConnectLoginSite, isTemporaryInvitation, pairTemporary, parseInvitation,
     type Pair, type PairDeclaration, type PairFailure, type PairReview, type TemporaryPairEvents
 } from '../src/pairing';
 import { deadlineClock } from '../../../scripts/tests/deadline-clock';
@@ -10,7 +10,8 @@ import { link, me, network } from './link';
 const site = 'https://login.example.org';
 type Role = PairDeclaration['role'];
 
-async function pending(first: Role, second: Role, allowed?: string, disabled = false) {
+async function pending(first: Role, second: Role, allowed?: TemporaryPairEvents['connectOrigin'],
+    disabled = false, origin = site) {
     const wire = link();
     const keys = await Promise.all([me(), me()]);
     const roles = [first, second];
@@ -24,7 +25,7 @@ async function pending(first: Role, second: Role, allowed?: string, disabled = f
     let invite = '';
     for (const [i, role] of roles.entries()) {
         const name = i ? 'Scanner' : 'Issuer';
-        const declaration: PairDeclaration = role === 'connect' ? { role, origin: site } :
+        const declaration: PairDeclaration = role === 'connect' ? { role, origin } :
             role === 'member' || role === 'owner' ? { role, name, ownerKey, networkId } : { role, name };
         events[i] = {
             declaration, connectOrigin: role === 'owner' ? allowed : undefined,
@@ -142,6 +143,61 @@ test('Connect requires a locally enabled, exact HTTPS origin on the owner', asyn
     }
 });
 
+test('Connect site policy admits only canonical HTTPS DNS origins outside reserved KeeWebX hosts', () => {
+    for (const valid of [site, site + ':8443', 'https://accounts.example.co.uk', 'https://mykeewebx.app']) {
+        expect(isConnectLoginSite(valid)).toBe(true);
+    }
+    for (const invalid of [
+        'https://keewebx.app', 'https://beta.keewebx.app', 'https://a.b.keewebx.app',
+        'https://localhost', 'https://127.0.0.1', 'https://[::1]', 'http://login.example.org',
+        'https://name@login.example.org', 'https://Login.example.org', 'https://bad_.example.org',
+        'https://-bad.example.org', 'https://login..example.org', 'https://login.example.org.',
+        site + ':443', site + '/', site + '/login', site + '?query', site + '#fragment',
+        'https://' + 'a'.repeat(64) + '.org', 'https://' + 'a.'.repeat(76) + 'org'
+    ]) expect(isConnectLoginSite(invalid)).toBe(false);
+});
+
+test.each(['owner', 'connect'] as const)('site policy checks the signed origin before both devices approve (%s shows QR)',
+    async issuer => {
+        const seen: string[] = [];
+        const origin = site + ':8443';
+        using session = await pending(issuer, issuer === 'owner' ? 'connect' : 'owner', value => {
+            seen.push(value);
+            return isConnectLoginSite(value) && value === origin;
+        }, false, origin);
+        const { wire, jobs, invite, reviews, codes, saved, ownerKey } = session;
+        expect(invite).not.toContain(origin);
+        expect(seen).toEqual([]);
+        await wire.handshake();
+        expect(seen).toEqual([origin]);
+        expect(codes[0]).toMatch(/^[A-F0-9]{10}$/);
+        expect(codes[0]).toBe(codes[1]);
+        for (const review of reviews) expect(review).toMatchObject({ kind: 'connect', origin, ownerKey });
+        await jobs[0].accept();
+        await wire.drain();
+        expect(saved).toEqual([]);
+        await jobs[1].accept();
+        await wire.drain();
+        expect(saved).toHaveLength(2);
+        for (const peer of saved) expect(Object.keys(peer).sort()).toEqual(['key', 'secret']);
+    });
+
+test('a site policy may deny an otherwise valid site and cannot implicitly allow the pinned demo', async () => {
+    const demo = 'https://beta.keewebx.app';
+    for (const origin of [site, demo]) {
+        using session = await pending('connect', 'owner', candidate =>
+            isConnectLoginSite(candidate) && candidate !== site, false, origin);
+        await session.wire.handshake();
+        expect(session.refused[1]).toBe('connect');
+        expect(session.reviews[1]).toBeUndefined();
+        expect(session.saved).toEqual([]);
+    }
+    using pinned = await pending('connect', 'owner', demo, false, demo);
+    await pinned.wire.handshake();
+    expect(pinned.reviews[1].origin).toBe(demo);
+    expect(pinned.codes[0]).toBe(pinned.codes[1]);
+});
+
 test('the disabled setting only affects Connect and never changes a regular pairing', async () => {
     for (const client of ['applicant', 'headless'] as const) {
         using session = await pending('owner', client, undefined, true);
@@ -183,6 +239,9 @@ test('invalid owner and member declarations fail locally before issuing any code
         ...events[1], connectOrigin: site
     })).rejects.toThrow();
     await expect(pairTemporary(wire.transport, keys[1], network, undefined, {
+        ...events[1], declaration: { ...directory, role: 'member' }, connectOrigin: isConnectLoginSite
+    })).rejects.toThrow('owner required');
+    await expect(pairTemporary(wire.transport, keys[1], network, undefined, {
         ...events[1], connectDisabled: true
     })).rejects.toThrow();
     await expect(pairTemporary(wire.transport, keys[0], network, undefined, {
@@ -219,6 +278,27 @@ test('changes to the signed role in transit fail before either device displays a
     expect(frame.slice(3, 5)).toEqual(['declare', 'headless']);
     frame[4] = 'applicant';
     await expect(wire.step()).rejects.toThrow();
+    expect(session.codes).toEqual([]);
+    expect(session.saved).toEqual([]);
+});
+
+test('a changed signed site never reaches the owner policy or comparison screen', async () => {
+    const seen: string[] = [];
+    using session = await pending('connect', 'owner', origin => {
+        seen.push(origin);
+        return isConnectLoginSite(origin);
+    });
+    const { wire } = session;
+    const [issuer, , scanner] = wire.endpoints;
+    const a = nonce(), b = nonce();
+    await issuer.events.connected(a, b);
+    await scanner.events.connected(b, a);
+    while (wire.queue[0].frame[0] !== 'data') await wire.step();
+    const frame = wire.queue[0].frame;
+    expect(frame.slice(3, 6)).toEqual(['declare', 'connect', site]);
+    frame[5] = 'https://other.example.org';
+    await expect(wire.step()).rejects.toThrow();
+    expect(seen).toEqual([]);
     expect(session.codes).toEqual([]);
     expect(session.saved).toEqual([]);
 });

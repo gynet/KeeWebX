@@ -1,0 +1,12 @@
+:root { font-size: 14px; background: white; }
+body { width: min(100%, 420px); margin: 0 auto; padding: 18px; border: 0; border-radius: 0; box-shadow: none; }
+h1, #status { overflow-wrap: anywhere; }
+h1 { font-size: 1.15rem; }
+#qr { width: 222px; margin: auto; display: block; }
+code { display: block; margin: .7rem 0; font-size: 1.4rem; letter-spacing: .09em; }
+#manage { border-top: 1px solid #e2e8f1; margin-top: .9rem; padding-top: .8rem; }
+#manage, #disclosure { color: #42516b; font-size: .92rem; }
+#manage summary { cursor: pointer; }
+#choices { max-height: 285px; overflow: auto; }
+.actions button { flex: 1; }
+.actions #cancel:only-child, .actions #search[hidden] + #cancel { flex: none; width: auto; margin-left: auto; }

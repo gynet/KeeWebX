@@ -47,9 +47,12 @@ export interface BrowserPairAction {
     /** Receive a previous-generation browser request only. */
     start(event: Event, request: string): boolean;
     readonly origin: string;
+    /** Optional site policy for a signed declaration shown in the pairing review. */
+    acceptsSite?(origin: string): boolean;
     verify(networkId: string, ownerKey: string, clientKey: string): Promise<void>;
     /** Register a restricted key after mutual consent. Send its directory only after both receipts. */
-    register(secret: string, networkId: string, ownerKey: string, clientKey: string, current: () => boolean): Promise<() => void>;
+    register(secret: string, networkId: string, ownerKey: string, clientKey: string, current: () => boolean,
+        origin: string): Promise<() => void>;
 }
 export interface BrowserDirectoryState {
     paired: number;
