@@ -1,4 +1,6 @@
-import { nonce, type Identity } from '@keewebx/crypto';
+import { readOffer, readReply, readyId, type ReminderProvider } from './reminders';
+export type { ReminderProvider, ReminderOffer, ReminderReply } from './reminders';
+import { type Identity } from '@keewebx/crypto';
 import { FillSession, type MeshFillEndpoint } from './session';
 import { checkedLink, type ConnectLink } from './pair';
 import type { ClientNetwork } from './profile';
@@ -11,16 +13,19 @@ export interface LookupProviderOptions extends ClientNetwork {
     /** The owner's original link or the authorized provider's scoped link. */
     readonly link: ConnectLink;
     readonly timeoutMs?: number;
+    readonly reminders?: ReminderProvider;
     readonly adapter: QueryProviderAdapter & { verify(): Promise<void> };
 }
 
 class LookupProvider extends FillSession<void> {
     private readonly provider: ConnectQueryProvider;
+    private offered = false;
     private next: 'query' | 'select' | 'processing' | 'ack' | 'closed' = 'query';
     private pending?: { id: string; sent: Promise<void>; next: 'select' | 'closed' };
     private confirmation?: Promise<void>;
 
-    constructor(endpoint: MeshFillEndpoint, purpose: string, adapter: LookupProviderOptions['adapter']) {
+    constructor(endpoint: MeshFillEndpoint, purpose: string, adapter: LookupProviderOptions['adapter'],
+        private readonly reminders?: ReminderProvider) {
         super(endpoint, 'provider', purpose, true);
         this.provider = new ConnectQueryProvider({
             origin: adapter.origin, signal: AbortSignal.any([this.signal, adapter.signal]),
@@ -37,11 +42,11 @@ class LookupProvider extends FillSession<void> {
     }
 
     protected async ready() {
-        await this.sendFrame(header('ready', nonce()), undefined, () => this.provider.revalidate());
+        await this.sendFrame(header('ready', readyId(!!this.reminders)), undefined, () => this.provider.revalidate());
     }
 
     protected async message(fields: string[], bytes?: ArrayBuffer) {
-        const { op, id, body } = unpack(fields, bytes);
+        const { op, id, body, reminder } = unpack(fields, bytes);
         if (op === 'ack') {
             const pending = this.pending;
             requireQuery(this.next === 'ack' && pending && id === pending.id);
@@ -57,13 +62,28 @@ class LookupProvider extends FillSession<void> {
         this.next = 'processing';
         this.confirmation = undefined;
         // A disconnect or an out-of-order frame must cancel the prompt immediately.
-        void this.respond(id, body).catch(this.fail);
+        void this.respond(id, body, reminder).catch(this.fail);
     }
 
-    private async respond(id: string, request: QueryRequest | SelectRequest) {
+    private async respond(id: string, request: QueryRequest | SelectRequest, reminder?: unknown) {
+        if (request.kind === 'select' && this.offered) {
+            // Receipt suppresses fallback. It is never an approval or a result.
+            await this.sendFrame(header('ack', id), undefined, () => this.provider.revalidate());
+        }
         const response = await this.provider.handle(request);
         this.guard();
-        const sent = this.sendFrame(header(response.kind, id), pack(response), async () => {
+        let reply;
+        if (reminder !== undefined) {
+            requireQuery(this.reminders && request.kind === 'query' && response.kind === 'matches');
+            this.offered = true;
+            try {
+                const offered = readOffer(reminder);
+                requireQuery(offered.vapidPublicKey !== this.peerKey);
+                const value = await this.reminders.receive(offered, this.signal);
+                if (value && value.vapidPublicKey === offered.vapidPublicKey) reply = readReply(value);
+            } catch { /* Invalid optional metadata never authorizes a subscription. */ }
+        }
+        const sent = this.sendFrame(header(response.kind, id), pack(response, reply), async () => {
             await this.provider.revalidate();
             this.next = 'ack';
         });
@@ -90,7 +110,7 @@ export async function serveLookup(options: LookupProviderOptions): Promise<void>
         await new LookupProvider({
             identity, peerKey: link.clientKey, transport, route, timeoutMs, signal: adapter.signal,
             current: () => identity.publicKey === provider && adapter.origin === link.origin
-        }, purpose, adapter).run();
+        }, purpose, adapter, options.reminders).run();
     } catch { throw new QueryError(adapter.signal.aborted ? 'cancelled' : 'unavailable'); }
 }
 

@@ -61,7 +61,7 @@ async function mapVaults<Vault, T>(files: readonly Vault[], current: () => boole
 
 /** Serve a single browser using the exact set of vaults authorized when the session opened. */
 export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: string, cancel: AbortSignal,
-    find: FindInVault<Vault>) {
+    find: FindInVault<Vault>, reminders?: LookupProviderOptions['reminders']) {
     const stop = new AbortController();
     try {
         let lease: LookupLease<Vault>;
@@ -79,7 +79,7 @@ export async function serveAppLookup<Vault>(host: LookupHost<Vault>, admission: 
         let session = active;
         const current = () => !active.aborted && !session.aborted && lease.current();
         await serveLookup({
-            network: host.network, transport: host.transport, identity: lease.identity, link: lease.link,
+            network: host.network, transport: host.transport, identity: lease.identity, link: lease.link, reminders,
             adapter: {
                 signal: active, origin: lease.link.origin,
                 current, allowsMetadata: current, verify: () => lease.verify(),

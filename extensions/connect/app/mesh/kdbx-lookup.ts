@@ -1,6 +1,6 @@
 import type { Kdbx, KdbxEntry } from 'kdbxweb';
 import type { MatchMetadata, QueryRequest, SelectRequest } from '@keewebx/connect-sdk/mesh/query';
-import { newMatchRef, type QueryCandidate } from '@keewebx/connect-sdk/mesh/query-provider';
+import { newMatchRef, type QueryCandidate, type ReminderProvider } from '@keewebx/connect-sdk/mesh/query-provider';
 import { AppFillApproval } from './approval';
 import { liveLogin, matchingLogins, Selection, type Candidate } from './kdbx';
 import { serveAppLookup, type LookupContext, type LookupHost } from './lookup';
@@ -18,6 +18,7 @@ export interface LookupReview {
 }
 
 export interface LookupOptions<File extends Vault> {
+    readonly reminders?: ReminderProvider;
     name(file: File): string;
     confirm(review: LookupReview, signal: AbortSignal): Promise<boolean>;
 }
@@ -124,5 +125,5 @@ export function serveKdbxLookup<File extends Vault>(host: LookupHost<File>, admi
     return serveAppLookup(host, admission, signal, async (file, request, active, context) => {
         const rows = findKdbxMatches(file, request, active, context, options);
         return Promise.all(rows.map(row => row.forSession(context)));
-    });
+    }, options.reminders);
 }

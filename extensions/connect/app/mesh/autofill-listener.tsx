@@ -13,7 +13,8 @@ import { serveKdbxLookup } from './kdbx-lookup';
 import { LookupInactive } from './lookup';
 import { allowVaultSearch } from './lookup-budget';
 import { guardedChannel, serveDirectories } from './directory';
-import { acceptsSite, betaDemo, betaOrigin } from './beta';
+import { remindersFor } from './reminders';
+import { acceptsSite, betaDemo, betaOrigin, browserScope } from './beta';
 import { useAutofillHost, type Surface } from './autofill';
 
 interface Review {
@@ -143,6 +144,7 @@ class AutofillService {
                 await serveKdbxLookup(this.host, link.admission, signal, {
                     // The local display suffix can reveal other open, unshared vaults.
                     name: file => file.name,
+                    reminders: link.origin === browserScope ? remindersFor(link) : undefined,
                     confirm: async (row, active) => row.clientKey === link.clientKey &&
                         this.review(link, row.origin, row.username, row.vaultName, active, row.title)
                 });

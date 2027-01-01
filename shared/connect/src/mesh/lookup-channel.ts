@@ -14,7 +14,8 @@ export async function lookupChannel(link: ConnectLink, provider: string, network
 
 type Operation = QueryMessage['kind'] | 'ready' | 'ack' | 'done';
 export const header = (op: Operation, id: string) => [queryProtocol, op, id];
-export const pack = (value: QueryMessage) => new TextEncoder().encode(JSON.stringify(value)).buffer;
+export const pack = (value: QueryMessage, reminder?: unknown) =>
+    new TextEncoder().encode(JSON.stringify(reminder === undefined ? value : [value, reminder])).buffer;
 
 export function unpack(fields: string[], bytes?: ArrayBuffer) {
     try {
@@ -29,9 +30,12 @@ export function unpack(fields: string[], bytes?: ArrayBuffer) {
         const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
         const value = JSON.parse(text);
         requireQuery(JSON.stringify(value) === text);
-        const body = readQueryMessage(value);
+        const wrapped = Array.isArray(value);
+        if (wrapped) requireQuery(value.length === 2 && (op === 'query' || op === 'matches') &&
+            JSON.stringify(value[1]).length <= 4096);
+        const body = readQueryMessage(wrapped ? value[0] : value);
         requireQuery(op === body.kind && id === ('requestId' in body ? body.requestId : body.queryId));
-        return { protocol, op, id, body } as const;
+        return { protocol, op, id, body, reminder: wrapped ? value[1] as unknown : undefined } as const;
     } finally {
         if (bytes?.byteLength) new Uint8Array(bytes).fill(0);
     }

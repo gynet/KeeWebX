@@ -1,3 +1,5 @@
+import { headlessPeer } from './headless-subscriptions';
+import { disableNotifications, pruneNotificationPeers } from 'app/extension-host/notifications';
 import { check, isDigest, nonce, type Identity } from '@keewebx/crypto';
 import { ConnectMembers, verifyConnectMember } from '@keewebx/mesh/connect';
 import { assertNetworkCurrent, rosterClient, vaultMembership, verifyDeviceRoster } from '@keewebx/mesh';
@@ -22,7 +24,7 @@ function channelIdentity(me: Identity, role: 'owner' | 'member' | 'lookup', netw
         if (!Array.isArray(fields)) return false;
         if (role === 'lookup') {
             return fields.length === 3 && fields[0] === lookupProtocol && isDigest(fields[2]) &&
-                ['ready', 'matches', 'denied', 'result', 'done'].includes(fields[1]);
+                ['ready', 'matches', 'denied', 'result', 'done', 'ack'].includes(fields[1]);
         }
         return fields[0] === 'connect.fill.v2' || (role === 'owner' && (
             ['approve', 'saved', 'directory'].includes(fields[0]) ||
@@ -86,6 +88,13 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
         clients.push(Object.freeze({ ownerKey, networkId, clientKey, admission, origin, secret }));
     }
     current();
+
+    // Only the committed, authenticated directory can retire old bindings.
+    const nodes = devices.flatMap(d => {
+        const peer = headlessPeer(d);
+        return peer && peer.networkId === networkId && peer.ownerKey === ownerKey ? [peer] : [];
+    });
+    void pruneNotificationPeers(networkId, [...clients, ...nodes]).catch(() => {});
 
     async function verify() {
         current();
@@ -213,6 +222,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
             check(owner && find(admission), 'Network owner required');
             await commit({ ...local, clients: local.clients.filter(c => c.member.admission !== admission),
                 permissions: local.permissions.filter(p => p.admission !== admission) });
+            await disableNotifications(clients.find(c => c.admission === admission)!, true).catch(() => {});
         },
         async grant(file, admission, allow, protocol) {
             const link = clients.find(c => c.admission === admission);
@@ -238,6 +248,7 @@ export async function openAutofill(model: AppModel, cancel: AbortSignal): Promis
                 permissions.push(permission);
             }
             await commit({ ...local, permissions });
+            if (!allow || !protocol) await disableNotifications(link).catch(() => {});
         },
         async granted(file, admission) {
             return !!await host.permission(file, admission);

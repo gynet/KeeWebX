@@ -72,6 +72,8 @@ for (const decision of ['allow', 'deny', 'edit', 'superseded', 'overflow']) {
         const reads = secrets.map(value => spyOn(value, 'getBinary'));
         const opened = () => reads.flatMap((read, i) => read.mock.calls.map(() => secrets[i]));
         const reviews: unknown[] = [], delivered: unknown[] = [];
+        const notices: string[] = [];
+        const sender = (await identity(await generateIdentity())).publicKey;
         let beforeSelection: unknown;
         let rows: readonly EntryMatch[] = [];
         const cancel = new AbortController();
@@ -79,6 +81,12 @@ for (const decision of ['allow', 'deny', 'edit', 'superseded', 'overflow']) {
         try {
             const server = serveKdbxLookup(host, link.admission, signal, {
                 name: file => file.db.meta.name!,
+                reminders: decision === 'edit' ? undefined : {
+                    async receive(offer) {
+                        notices.push('offered:' + offer.vapidPublicKey);
+                        return { vapidPublicKey: offer.vapidPublicKey, name: 'Phone', endpoint: null, expires: 0 };
+                    }
+                },
                 async confirm(review) {
                     reviews.push({ review, opened: opened() });
                     // Same object, account and timestamp. The listed password has changed.
@@ -89,6 +97,11 @@ for (const decision of ['allow', 'deny', 'edit', 'superseded', 'overflow']) {
             });
             const browser = withLookupClient({
                 transport, network, profile: { link, keys }, provider: { id: owner.publicKey, name: 'Laptop' },
+                reminders: decision === 'superseded' ? undefined : {
+                    async offer() { return { name: 'Browser', type: 'userscript', version: '0.1.0', vapidPublicKey: sender }; },
+                    async remember(key, reply) { notices.push('bound:' + key + ':' + reply.vapidPublicKey); },
+                    received(key) { notices.push('received:' + key); }
+                },
                 signal, origin, timeoutMs: 2500, current: () => !signal.aborted,
                 async deliver(fields) { delivered.push(fields); }
             }, async client => {
@@ -108,6 +121,7 @@ for (const decision of ['allow', 'deny', 'edit', 'superseded', 'overflow']) {
                 expect(opened()).toEqual([]);
                 expect(delivered).toEqual([]);
                 expect(reviews).toHaveLength(decision === 'overflow' ? 0 : 1);
+                expect(notices).toEqual([]);
                 if (decision === 'overflow') {
                     expect(references).toBe(2);
                     expect(rows).toEqual([]);
@@ -115,6 +129,9 @@ for (const decision of ['allow', 'deny', 'edit', 'superseded', 'overflow']) {
                 return;
             }
             const [, outcome] = await Promise.all([server, browser]);
+            expect(notices).toEqual(decision === 'edit' ? [] : [
+                'offered:' + sender, 'bound:' + owner.publicKey + ':' + sender, 'received:' + owner.publicKey
+            ]);
             expect(beforeSelection).toEqual({ prompts: 0, opened: [], fills: 0 });
             expect(rows.map(row => row.vaultName)).toEqual(['Personal', 'Personal', 'Work', 'Work']);
             expect(rows.map(row => [row.vaultName, row.title, row.username]).sort()).toEqual([

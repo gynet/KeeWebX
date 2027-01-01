@@ -1,3 +1,5 @@
+import { readOffer, readReply, supportsReminders, type ReminderClient } from './reminders';
+export type { ReminderClient, ReminderOffer, ReminderReply } from './reminders';
 import { identity } from '@keewebx/crypto';
 import { FillSession, type MeshFillEndpoint } from './session';
 import { providerLink } from './pair';
@@ -10,6 +12,7 @@ import { header, lookupChannel, pack, unpack } from './lookup-channel';
 export interface LookupClientOptions extends ClientNetwork,
     Pick<QueryClientAdapter, 'origin' | 'signal' | 'current' | 'deliver' | 'provider'> {
     readonly profile: ConnectProfile;
+    readonly reminders?: ReminderClient;
     readonly timeoutMs?: number;
     responding?(): void;
 }
@@ -18,6 +21,9 @@ type Use<T> = (client: ConnectQueryClient, signal: AbortSignal, path?: 'direct' 
 type Reply = QueryMatches | FillResult;
 
 class LookupClient<T> extends FillSession<T> {
+    private negotiated = false;
+    private offered = false;
+    private received = false;
     private next: 'ready' | 'query' | 'select' | 'closed' = 'ready';
     private pending?: { id: string; request: QueryRequest | SelectRequest; reply?: Reply;
         resolve(reply: Reply): void; reject(error: Error): void };
@@ -33,22 +39,32 @@ class LookupClient<T> extends FillSession<T> {
 
     protected async ready() {} // Wait for the provider's signed capability before invoking the picker.
 
-    private exchange(request: QueryRequest | SelectRequest) {
+    private async exchange(request: QueryRequest | SelectRequest) {
         this.guard();
         requireQuery(!this.pending && this.next === request.kind, 'stale');
         this.next = request.kind === 'query' ? 'select' : 'closed';
+        let offer: import('./reminders').ReminderOffer | undefined;
+        if (request.kind === 'query' && this.negotiated) {
+            try {
+                const offered = await this.host.reminders?.offer(this.peerKey);
+                if (offered) offer = readOffer(offered);
+            } catch { /* Storage errors do not block an ordinary lookup. */ }
+            this.offered = !!offer;
+            this.guard();
+        }
         const id = request.kind === 'query' ? request.queryId : request.requestId;
         return new Promise<Reply>((resolve, reject) => {
             this.pending = { id, request, resolve, reject };
-            void this.sendFrame(header(request.kind, id), pack(request)).catch(this.fail);
+            void this.sendFrame(header(request.kind, id), pack(request, offer)).catch(this.fail);
         });
     }
 
     protected async message(fields: string[], bytes?: ArrayBuffer) {
-        const { op, id, body, protocol } = unpack(fields, bytes);
+        const { op, id, body, protocol, reminder } = unpack(fields, bytes);
         if (this.next === 'ready') {
             requireQuery(op === 'ready');
             this.next = 'query';
+            this.negotiated = !!this.host.reminders && supportsReminders(id);
             const { host } = this;
             const client = new ConnectQueryClient({
                 origin: host.origin, provider: host.provider, protocols: [protocol], signal: this.signal,
@@ -73,9 +89,21 @@ class LookupClient<T> extends FillSession<T> {
             return;
         }
         const { request } = pending;
+        if (op === 'ack') {
+            requireQuery(this.offered && !this.received && request.kind === 'select');
+            this.received = true;
+            this.host.reminders?.received(this.peerKey);
+            return;
+        }
+        if (reminder !== undefined) requireQuery(this.offered && request.kind === 'query');
         requireQuery(body && body.origin === request.origin && body.queryId === request.queryId &&
             (body.kind === 'matches' || body.kind === 'denied' || body.kind === 'result'));
         requireQuery((body.kind === 'matches') === (request.kind === 'query'));
+        if (reminder !== undefined) {
+            try { await this.host.reminders?.remember(this.peerKey, readReply(reminder)); }
+            catch { /* Notification storage is optional. */ }
+            this.guard();
+        }
         pending.reply = body;
         await this.sendFrame(header('ack', id));
     }

@@ -166,7 +166,7 @@ export class ConnectDiscovery {
             Number.isSafeInteger(this.lifetime) && this.lifetime > 0 && this.lifetime <= 120_000);
         const { origin, signal, transport, network, presence, profile: { keys } } = options;
         this.#host = {
-            origin, signal, network, transport, presence, silentMs: options.silentMs, profile: { keys, link },
+            origin, signal, network, transport, presence, reminders: options.reminders, silentMs: options.silentMs, profile: { keys, link },
             current: () => options.origin === origin && options.current() === true,
             deliver: (fields, active) => options.deliver(fields, active),
             onChange: view => options.onChange(view)
