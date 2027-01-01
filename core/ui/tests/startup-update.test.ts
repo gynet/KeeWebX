@@ -1,7 +1,7 @@
 import { afterEach, expect, jest, mock, test } from 'bun:test';
 
 mock.module('const/runtime-info', () => ({ RuntimeInfo: { devMode: false } }));
-const { checkStartupUpdate } = await import('../src/startup-update');
+const { checkStartupUpdate, startupUpdateBudget } = await import('../src/startup-update');
 
 const scriptURL = 'https://keewebx.app/service-worker.js';
 const globals = new Map(['navigator', 'window', 'location', '__KEEWEBX_HOSTED_APP_UPDATES__']
@@ -105,6 +105,22 @@ test('offline and hung version checks continue within the same startup budget', 
     jest.useFakeTimers(); const hung = fixture(); hung.registration.update = () => new Promise(() => {});
     const checking = checkStartupUpdate(hung.options); await settle(); jest.advanceTimersByTime(2500);
     expect(await checking).toBe('continue'); expect(hung.reloads()).toBe(0);
+});
+
+test('slow navigation reduces the wait without skipping activation or reloading an open vault', async () => {
+    expect(startupUpdateBudget(0)).toBe(2500);
+    expect(startupUpdateBudget(1600)).toBe(1650);
+    expect(startupUpdateBudget(60_000)).toBe(1000);
+    jest.useFakeTimers();
+    const f = fixture();
+    f.registration.waiting = f.waiting;
+    const checking = checkStartupUpdate({ ...f.options, timeoutMs: startupUpdateBudget(1600) });
+    await settle();
+    expect(f.waiting.posts).toEqual([{ type: 'skip-waiting' }]);
+    jest.advanceTimersByTime(1650);
+    expect(await checking).toBe('continue');
+    f.activate();
+    expect(f.reloads()).toBe(0);
 });
 
 test('abort while reading registrations prevents a late worker registration or reload', async () => {

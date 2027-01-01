@@ -11,6 +11,12 @@ export interface StartupUpdateOptions {
     timeoutMs?: number;
 }
 
+/** Allow 250 ms for the unlock screen within the 3.5 s startup target.
+ * Even a late start gets a second to activate an already installed update. */
+export function startupUpdateBudget(elapsedMs: number) {
+    return Math.max(1000, Math.min(2500, 3250 - Math.ceil(elapsedMs)));
+}
+
 /** Check the web shell before constructing a vault. Offline startup stays bounded. */
 export function checkStartupUpdate(options: StartupUpdateOptions): Promise<'continue' | 'reloading'> {
     if (!canUseAppUpdates()) return Promise.resolve('continue');
@@ -18,7 +24,7 @@ export function checkStartupUpdate(options: StartupUpdateOptions): Promise<'cont
     const url = new URL(options.scriptURL);
     const scope = new URL('.', url).href;
     const hadController = !!container.controller;
-    const budget = options.timeoutMs ?? 2500;
+    const budget = options.timeoutMs ?? startupUpdateBudget(performance.now());
     const deadline = Date.now() + budget;
     return new Promise(resolve => {
         let settled = false;
