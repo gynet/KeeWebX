@@ -551,6 +551,9 @@ test('a failed New asset update keeps the old offline shell and encrypted vault'
     expect(before).toHaveLength(1);
     await page.getByRole('button', { name: 'Lock', exact: true }).click();
     await page.reload();
+    // Let the startup check finish before publishing the broken revision.
+    // Otherwise Firefox can start a second install during the cleanup assertion.
+    await expect(page.locator('#password')).toBeVisible();
     expect(await encryptedRecords(page)).toEqual(before);
     const names = await page.evaluate(() => caches.keys());
     failUpdate = true;
