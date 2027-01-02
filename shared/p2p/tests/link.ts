@@ -40,13 +40,16 @@ export function link() {
         await receiver.message(frame, bytes);
     }
     async function drain() { while (queue.length) await step(); }
-    async function handshake(scanner = endpoints.at(-1)!) {
+    async function bind(scanner = endpoints.at(-1)!) {
         const a = nonce(), b = nonce();
         const issuer = endpoints.find(e => e !== scanner && !e.closed && e.address.room === scanner.address.room)!;
         expect(issuer.address).toEqual(scanner.address);
         await issuer.events.connected(a, b);
         await scanner.events.connected(b, a);
+    }
+    async function handshake(scanner?: typeof endpoints[number]) {
+        await bind(scanner);
         await drain();
     }
-    return { transport, endpoints, queue, step, drain, handshake };
+    return { transport, endpoints, queue, step, drain, bind, handshake };
 }

@@ -102,9 +102,13 @@ test('relay-only fails closed without permission or on an unexpected direct bind
 });
 
 test('absent peers, discovery failures and successful direct sessions never request a relay', async () => {
+    // Only discovery and ICE use a simulated clock. Generate and verify the
+    // signed session on the normal event loop, outside the fallback window.
+    jest.useRealTimers();
     const request = mock(async () => temporaryRelay());
     const { wire, sessions, messages } = await editors(request);
     try {
+        jest.useFakeTimers();
         const [left, right] = wire.endpoints;
         left.events.unreachable!('relay');
         jest.advanceTimersByTime(90_000);
@@ -114,11 +118,16 @@ test('absent peers, discovery failures and successful direct sessions never requ
             side.events.negotiating!();
         }
         jest.advanceTimersByTime(9_999);
-        await wire.handshake();
+        await wire.bind();
+        // A binding must cancel both deadlines even before proofs arrive.
+        left.events.unreachable!('peer');
+        jest.advanceTimersByTime(60_000);
+        expect(request).not.toHaveBeenCalled();
+        jest.useRealTimers();
+        await wire.drain();
         expect(sessions[0].ping).toBeUndefined();
         expect(sessions[0].liveCatalog).toBe(false);
         left.events.unreachable!('peer');
-        jest.advanceTimersByTime(60_000);
         await sessions[0].send(['direct']);
         await wire.drain();
         expect(messages).toEqual([['direct']]);

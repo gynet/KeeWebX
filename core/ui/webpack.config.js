@@ -247,6 +247,9 @@ module.exports = (env, argv) => {
                 compiler.hooks.thisCompilation.tap('ShellIntegrity', compilation => {
                     compilation.hooks.processAssets.tap({ name: 'ShellIntegrity',
                         stage: webpack.Compilation.PROCESS_ASSETS_STAGE_SUMMARIZE }, () => {
+                        // Test fixtures can replace the app entries with a standalone page.
+                        // Only a build that includes the worker has a shell to pin.
+                        if (!compilation.entrypoints.has('service-worker')) return;
                         const files = ['js/next.js', 'css/next.css'];
                         if (process.env.KEEWEBX_DEVICE_SYNC !== '0') files.push('js/mesh-qr.js');
                         const integrity = Object.fromEntries(files.map(file => {
