@@ -5,6 +5,9 @@ English is the default and the only language built into the app. Pick a language
 marked **Install** to download and use it in one step. A pack marked **Enable** is
 already on this device. The two selectors share one preference in this browser.
 
+Official packs are available for French, German, Italian, Simplified Chinese,
+Spanish and Vietnamese. Italian has partial coverage.
+
 **Browser language** follows browser preferences in order. For example, a
 browser set to Mexican Spanish can use **Español (España)**. Explicitly choosing
 this option can install a matching official pack. A disabled pack stays disabled.

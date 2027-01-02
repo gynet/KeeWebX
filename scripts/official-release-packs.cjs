@@ -7,6 +7,8 @@ const paths = [
     'extensions/languages/packs/de-DE.json',
     'extensions/languages/packs/es-ES.json',
     'extensions/languages/packs/fr-FR.json',
+    'extensions/languages/packs/vi-VN.json',
+    'extensions/languages/packs/zh-CN.json',
     'core/extension-sdk/examples/official-language.json',
     'extensions/themes/packs/blue.json',
     'extensions/themes/packs/brown.json',

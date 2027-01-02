@@ -9,7 +9,9 @@ import { palettes, palettePairs } from '../../../extensions/themes/palette-contr
 beforeAll(() => {
     expect(Object.keys(uiDictionaries)).toEqual(['en-US']);
     expect(resolveUiLocale('es-ES')).toBe('en-US');
-    const packs = ['de-DE', 'es-ES', 'fr-FR'].map(locale =>
+    expect(resolveUiLocale('vi-VN')).toBe('en-US');
+    expect(resolveUiLocale('zh-CN')).toBe('en-US');
+    const packs = ['de-DE', 'es-ES', 'fr-FR', 'vi-VN', 'zh-CN'].map(locale =>
         JSON.parse(readFileSync(import.meta.dir + '/../../../extensions/languages/packs/' + locale + '.json', 'utf8')).data);
     replaceInstalledLanguages(packs);
 });
@@ -24,6 +26,10 @@ test('locale choice respects explicit settings, browser order and unsupported fa
     expect(resolveUiLocale('es', [])).toBe('es-ES');
     expect(resolveUiLocale(null, ['es-MX', 'fr-CA'])).toBe('es-ES');
     expect(resolveUiLocale(null, ['ES-419'])).toBe('es-ES');
+    expect(resolveUiLocale('vi-VN', ['zh-CN'])).toBe('vi-VN');
+    expect(resolveUiLocale('zh-CN', ['vi-VN'])).toBe('zh-CN');
+    expect(resolveUiLocale(null, ['ja-JP', 'vi', 'zh-CN'])).toBe('vi-VN');
+    expect(resolveUiLocale(null, ['zh-Hans-CN', 'vi'])).toBe('zh-CN');
     expect(resolveUiLocale('est', ['es-ES'])).toBe('en-US');
     expect(resolveUiLocale('__proto__', [])).toBe('en-US');
     expect(resolveUiLocale(undefined, ['en-GB', 'de-DE'])).toBe('en-US');

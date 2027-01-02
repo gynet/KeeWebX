@@ -37,6 +37,7 @@ try {
             writeFileSync(file, JSON.stringify(sample));
             return file;
         });
+        packs.push('extensions/languages/packs/zh-CN.json', 'extensions/languages/packs/vi-VN.json');
         keys = execFileSync(process.execPath, [cli, 'sign-official', key, join(stage, String(sequence)), String(sequence), ...packs],
             { encoding: 'utf8' }).trim();
         JSON.parse(keys);

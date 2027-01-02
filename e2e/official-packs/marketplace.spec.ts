@@ -144,6 +144,34 @@ for (const width of [1280, 320]) test('signed updates, opt-out, rollback and fal
     await expect(themes.locator('option[value="official.theme.tide"]')).toHaveText('Tide · Install');
 });
 
+for (const { locale, name, extensions, settings } of [
+    { locale: 'zh-CN', name: '简体中文', extensions: '扩展', settings: '设置' },
+    { locale: 'vi-VN', name: 'Tiếng Việt', extensions: 'Tiện ích', settings: 'Cài đặt' }
+]) test('Marketplace installs ' + name + ' and retains it offline', async ({ page }) => {
+    const { button, open, install } = controls(page);
+    const language = page.locator('html');
+    await page.goto(origin + '/next.html');
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await activateVaultUtility(page, 'Extensions', { start: true });
+    await button('Marketplace').click();
+    await open(name);
+    await install();
+    await button('Use language').click();
+    await expect(language).toHaveAttribute('lang', locale);
+    await expect(page.locator('#extensions-title')).toHaveText(extensions);
+    offline = true;
+    await page.reload();
+    await expect(language).toHaveAttribute('lang', locale);
+    await activateVaultUtility(page, settings, { start: true });
+    const selector = page.locator('#setting-locale');
+    await expect(selector).toHaveValue(locale);
+    await selector.selectOption('en-US');
+    await expect(language).toHaveAttribute('lang', 'en-US');
+    await selector.selectOption(locale);
+    await expect(language).toHaveAttribute('lang', locale);
+    expect(requests.filter(path => path.endsWith('.kwx.json'))).toHaveLength(1);
+});
+
 test('workspace theme, disabled pack, offline restart and incompatible release', async ({ page }) => {
     const { button, detail, check, back, open, install, screenshot } = controls(page);
     await page.goto(origin + '/next.html');
