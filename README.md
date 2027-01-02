@@ -146,7 +146,9 @@ Keep the HTML files and bundled assets together. HTTPS or localhost enables feat
 
 WebDAV and other optional network features still make requests when you use them from a downloaded copy.
 
-The official web app checks for updates and applies them at a safe startup. Built-in extensions, including Mesh, update with the app and keep your settings. To update a local or self-hosted copy, replace the extracted files together. KeeWebX Connect browser clients have their own release cycle.
+The official web app checks for updates before you unlock a vault. On a [self-hosted HTTPS site](docs/self-host.md#updating-a-deployment), you choose when to deploy a release. The browser checks your own site for that release at startup. For local HTML, replace the entire extracted folder manually.
+
+Built-in extensions, including Mesh, update with the app and keep your settings. KeeWebX Connect browser clients have their own release cycle.
 
 Official marketplace packs can change only interface text or workspace colors. Enabled packs update independently of the app by default. In **Extensions → Installed**, select a pack to review updates, turn off **Automatic updates**, disable it or uninstall it. When a previous version is available, **Roll back** restores it and turns off automatic updates for that pack.
 

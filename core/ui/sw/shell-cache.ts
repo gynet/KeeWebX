@@ -73,7 +73,11 @@ function integrityFor(deps: ShellDeps, url: string): string | undefined {
 
 async function fetchFresh(deps: ShellDeps, url: string): Promise<Response> {
     const integrity = integrityFor(deps, url);
-    return deps.fetch(new Request(url, { cache: 'reload', integrity }));
+    // Page aliases may redirect inside the deployment. Pinned assets must
+    // come from their exact URLs. Never follow a shell fetch to another host.
+    return deps.fetch(new Request(url, {
+        cache: 'reload', mode: 'same-origin', redirect: integrity ? 'error' : 'follow', integrity
+    }));
 }
 
 // Navigation requests use manual redirects. A followed network response cannot

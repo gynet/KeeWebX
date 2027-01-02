@@ -49,18 +49,21 @@ a tab from the same deployment directory.
 
 ## Platform and upgrade boundaries
 
-On `https://keewebx.app` and `https://beta.keewebx.app`, the visible primary
-page checks its own service worker before constructing the vault model or
-showing the unlock form. An installed update can activate and reload the page
-at this point, even offline. A controlled page checks the network when online.
+On official sites and [self-hosted HTTPS deployments](../../../docs/self-host.md#updating-a-deployment),
+the visible primary page checks the service worker in its own deployment
+directory before constructing the vault model or showing the unlock form.
+An installed update can activate and reload the page at this point, even
+offline. A controlled page checks the network when online.
 The first visit can continue during the initial offline precache. A 2.5-second
 budget bounds the startup check. A late response cannot reload a running app.
 
-While visible and online, the app checks hourly and on return to the foreground
-after 15 minutes. A transition through offline permits a fresh check when
-the connection returns. The hosted worker checks JS and CSS against the build's
-integrity hashes before accepting an update. A stale bundle served with HTTP 200
-or an incomplete download leaves the existing offline shell usable.
+The worker checks JS and CSS against the build's integrity hashes before
+accepting an update. A stale bundle served with HTTP 200 or an incomplete
+download leaves the existing offline shell usable.
+
+On official sites, the visible, online app also checks hourly and on return to
+the foreground after 15 minutes. A transition through offline permits a fresh
+check when the connection returns.
 
 A downloaded update waits for the next safe startup. A suspended PWA returning
 to an untouched welcome screen can apply an already installed update. Entering
@@ -70,8 +73,9 @@ even when the controller changed after the startup timeout. Leaving the welcome
 screen or starting a new interaction cancels a pending reload. A secondary tab
 checks for a changed controller before taking over as primary.
 
-Local HTML and self-hosted releases use manual upgrades. A self-hosted service
-worker can cache assets from that deployment for offline use.
+The administrator controls the release served at each self-hosted address.
+Plain HTTP and local HTML retain manual upgrades. Local HTML never registers
+a service worker.
 
 This feature coordinates top-level HTTP(S) pages in a browser that supports Web
 Locks. Downloaded file pages, extension documents and embedded frames retain

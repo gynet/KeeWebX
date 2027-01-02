@@ -243,8 +243,7 @@ module.exports = (env, argv) => {
             // A successful HTTP response can still contain last release's bytes
             // during a rollout. Pin executable shell assets after minimization.
             { apply(compiler) {
-                if (!offlineEnabled || (process.env.KEEWEBX_HOSTED_APP_UPDATES !== '1' &&
-                    process.env.KEEWEBX_TEST_APP_UPDATES !== '1')) return;
+                if (!offlineEnabled) return;
                 compiler.hooks.thisCompilation.tap('ShellIntegrity', compilation => {
                     compilation.hooks.processAssets.tap({ name: 'ShellIntegrity',
                         stage: webpack.Compilation.PROCESS_ASSETS_STAGE_SUMMARIZE }, () => {

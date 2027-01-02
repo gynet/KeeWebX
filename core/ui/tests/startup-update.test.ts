@@ -3,8 +3,7 @@ import { afterEach, expect, jest, mock, test } from 'bun:test';
 mock.module('const/runtime-info', () => ({ RuntimeInfo: { devMode: false } }));
 const { checkStartupUpdate, startupUpdateBudget } = await import('../src/startup-update');
 
-const scriptURL = 'https://keewebx.app/service-worker.js';
-const globals = new Map(['navigator', 'window', 'location', '__KEEWEBX_HOSTED_APP_UPDATES__']
+const globals = new Map(['navigator', 'window', 'document', 'location', '__KW_STORAGE_NAMESPACE__', '__KEEWEBX_HOSTED_APP_UPDATES__']
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 afterEach(() => {
     jest.useRealTimers(); jest.restoreAllMocks();
@@ -15,32 +14,34 @@ afterEach(() => {
 });
 async function settle() { for (let n = 0; n < 20; n++) await Promise.resolve(); }
 
-function fixture() {
+function fixture(base = 'https://keewebx.app/', hosted = true) {
+    const workerURL = new URL('service-worker.js', base).href;
     class Worker extends EventTarget {
-        scriptURL = 'https://keewebx.app/service-worker.js';
+        scriptURL = workerURL;
         state: ServiceWorkerState = 'installed';
         posts: unknown[] = [];
         postMessage(data: unknown) { this.posts.push(data); }
     }
     const old = new Worker(), waiting = new Worker();
     let reloads = 0, updates = 0, registrations = 0, allowed = true;
-    const registration = Object.assign(new EventTarget(), { scope: 'https://keewebx.app/',
+    const registration = Object.assign(new EventTarget(), { scope: new URL('.', base).href,
         active: old as Worker | null, waiting: null as Worker | null, installing: null as Worker | null,
         update: async () => { updates++; } });
     const container = Object.assign(new EventTarget(), { controller: old as Worker | null,
         getRegistration: async (_url: string) => registration as unknown as ServiceWorkerRegistration | undefined,
         register: async (url: string, options: RegistrationOptions) => {
-            registrations++; expect(url).toBe(scriptURL); expect(options.updateViaCache).toBe('none');
+            registrations++; expect(url).toBe(workerURL); expect(options.updateViaCache).toBe('none');
             return registration as unknown as ServiceWorkerRegistration;
         } });
     const window = { isSecureContext: true, get top() { return window; } };
     Object.defineProperties(globalThis, {
         window: { configurable: true, value: window },
-        location: { configurable: true, value: new URL(scriptURL) },
+        document: { configurable: true, value: { baseURI: base } },
+        location: { configurable: true, value: new URL(base) },
         navigator: { configurable: true, value: { serviceWorker: container } },
-        __KEEWEBX_HOSTED_APP_UPDATES__: { configurable: true, value: true }
+        __KEEWEBX_HOSTED_APP_UPDATES__: { configurable: true, value: hosted }
     });
-    const options = { container: container as unknown as ServiceWorkerContainer, scriptURL,
+    const options = { container: container as unknown as ServiceWorkerContainer, scriptURL: workerURL,
         reload: () => { reloads++; }, canReload: () => allowed, timeoutMs: 2500 };
     const activate = () => {
         registration.active = waiting; registration.waiting = registration.installing = null;
@@ -207,7 +208,8 @@ test('direct startup checks in local HTML never access service workers', async (
     Object.defineProperty(globalThis, 'location', { configurable: true, value: { protocol: 'file:' } });
     try {
         const options = { get container(): ServiceWorkerContainer { throw new Error('Local HTML accessed service workers'); },
-            scriptURL, reload: () => { throw new Error('Local HTML reloaded'); }, canReload: () => true };
+            scriptURL: 'https://keewebx.app/service-worker.js',
+            reload: () => { throw new Error('Local HTML reloaded'); }, canReload: () => true };
         expect(await checkStartupUpdate(options)).toBe('continue');
     } finally {
         if (original) Object.defineProperty(globalThis, 'location', original);
@@ -215,18 +217,65 @@ test('direct startup checks in local HTML never access service workers', async (
     }
 });
 
-test('the official build cannot check from another origin and the standalone build cannot check on any origin', async () => {
-    const f = fixture();
-    f.registration.waiting = f.waiting;
+test('a hosted build cannot check from another origin', async () => {
     for (const host of ['https://example.test', 'https://keewebx.app.example.test', 'https://keewebx.app:8443']) {
-        Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL(host) });
+        const f = fixture(host);
+        f.registration.waiting = f.waiting;
         expect(await checkStartupUpdate(f.options)).toBe('continue');
+        expect(f.waiting.posts).toEqual([]);
+        expect(f.updates()).toBe(0);
     }
-    Object.defineProperties(globalThis, {
-        location: { configurable: true, value: new URL(scriptURL) },
-        __KEEWEBX_HOSTED_APP_UPDATES__: { configurable: true, value: false }
-    });
-    expect(await checkStartupUpdate(f.options)).toBe('continue');
-    expect(f.waiting.posts).toEqual([]);
+});
+
+test('a self-hosted startup checks its own HTTPS deployment and applies only a safe update', async () => {
+    for (const path of ['/', '/team/next.html', '/vault/index.html']) {
+        const f = fixture('https://vault.example.test:8443' + path, false);
+        expect(await checkStartupUpdate(f.options)).toBe('continue');
+        expect(f.updates()).toBe(1);
+        f.registration.waiting = f.waiting;
+        const checking = checkStartupUpdate(f.options);
+        await settle();
+        expect(f.waiting.posts).toEqual([{ type: 'skip-waiting' }]);
+        f.activate();
+        expect(await checking).toBe('reloading');
+        expect(f.reloads()).toBe(1);
+    }
+});
+
+test('self-hosted startup never registers or asks a different worker for an update', async () => {
+    const f = fixture('https://vault.test/base/next.html', false);
+    for (const url of ['https://keewebx.app/service-worker.js', 'https://vault.test/service-worker.js',
+        'https://vault.test/base/connect-port/worker.js', f.options.scriptURL + '?v=1']) {
+        expect(await checkStartupUpdate({ ...f.options, scriptURL: url })).toBe('continue');
+    }
+    for (const baseURI of ['https://other.test/base/', 'https://vault.test/sibling/', 'https://vault.test/']) {
+        Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI } });
+        expect(await checkStartupUpdate({ ...f.options, scriptURL: baseURI + 'service-worker.js' })).toBe('continue');
+    }
+    expect(f.registrations()).toBe(0);
     expect(f.updates()).toBe(0);
+});
+
+test('bundled Classic bookmarks can still use their own deployment worker', async () => {
+    for (const path of ['classic/', 'classic/index.html?file=example#/recent']) {
+        const f = fixture('https://vault.test/base/', false);
+        Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL(path, document.baseURI) });
+        expect(await checkStartupUpdate(f.options)).toBe('continue');
+        expect(f.updates()).toBe(1);
+    }
+});
+
+test('self-hosted checks require a secure top-level page with a normal storage namespace', async () => {
+    for (const mode of ['http', 'loopback', 'insecure', 'frame', 'namespace']) {
+        const base = mode === 'loopback' ? 'http://localhost:9000/' :
+            mode === 'http' ? 'http://vault.test/' : 'https://vault.test/';
+        const f = fixture(base, false);
+        if (mode === 'insecure') Object.assign(window, { isSecureContext: false });
+        if (mode === 'frame') Object.defineProperty(window, 'top', { value: {} });
+        if (mode === 'namespace') Object.defineProperty(globalThis, '__KW_STORAGE_NAMESPACE__',
+            { configurable: true, value: 'isolated' });
+        expect(await checkStartupUpdate(f.options)).toBe('continue');
+        expect(f.registrations()).toBe(0);
+        expect(f.updates()).toBe(0);
+    }
 });

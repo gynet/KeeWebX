@@ -2,7 +2,7 @@
 
 Download the Web ZIP or TAR.GZ archive from [Releases](https://github.com/gynet/KeeWebX/releases) and verify its accompanying SHA-256 checksum. Beta Web builds use `keewebx-web-`. Stable builds use `keewebx-new-`. Extract the complete archive and double-click **index.html**. Both archive formats contain the app, offline assets and license notices.
 
-Self-hosted releases and local HTML have no app update checker or automatic updater. To update a static deployment, download a new release and replace the complete directory. Keep an encrypted KDBX backup. Existing bookmarks and app addresses using `next.html`, `classic.html`, or `classic/index.html` open the current interface. Upgrading in place keeps browser-stored vaults on the same origin.
+Existing bookmarks and app addresses using `next.html`, `classic.html`, or `classic/index.html` open the current interface.
 
 For the original layout, use the standalone Classic archive from [v0.4.12](https://github.com/gynet/keewebx/releases/tag/v0.4.12). Open an exported encrypted KDBX copy when moving between hosting locations.
 
@@ -17,6 +17,20 @@ Open `http://127.0.0.1:8080/`. HTTPS and local loopback addresses enable offline
 On `file://`, the app reads its assets directly from the extracted directory. It does not contact `keewebx.app` or its subdomains, register a service worker, or check for updates. Configured WebDAV synchronization and other external services remain available. Website icons are downloaded directly instead of through an app server. Serve KeeWebX on localhost when your WebDAV server needs a specific app origin. Download a newer archive separately to update. Enable “Allow access to file URLs” in Chromium's extension settings if you use extension autofill with local files. Keep all files in the archive together.
 
 Browser storage is not a backup. Keep an encrypted KDBX copy outside the browser before clearing site data or moving to a different origin. Remote storage and browser extensions require separate configuration.
+
+## Updating a deployment
+
+You choose which version to serve. On HTTPS, browsers with service worker support check your deployment at startup. For example, a copy at `https://example.org/vault/` checks `https://example.org/vault/service-worker.js`. No domain list is required. The check contacts only your deployment.
+
+1. Back up your encrypted KDBX files. Verify and extract the new archive in a separate directory.
+2. Publish the complete directory at the same address in one step. To roll back, restore the previous complete directory.
+3. Set `Cache-Control: no-cache` for `service-worker.js`, HTML and other files whose URLs stay the same between releases. This lets browsers and proxies revalidate cached files.
+
+KeeWebX can apply a ready update before unlock. It leaves open vaults and unsaved edits alone. If the server is offline or the new files fail verification, a previously cached copy remains available.
+
+**First upgrade from an older version.** The old app may still be running from cache. Save your work, open the site online to let the browser discover the new version, then close all tabs and installed app windows for this deployment and reopen it. Keep site data intact so you retain browser-stored vaults.
+
+Plain HTTP and local HTML retain manual updates. For local HTML, close the app and replace the whole extracted folder.
 
 ## KeeWebX Mesh on restricted networks
 

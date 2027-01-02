@@ -3,7 +3,8 @@ import { RuntimeInfo } from 'const/runtime-info';
 import { Logger } from 'util/logger';
 import { getStorageNamespace } from 'comp/settings/storage-namespace';
 import { isLocalHtml } from 'comp/browser/local-html';
-import { canUseAppUpdates } from 'comp/browser/app-update-policy';
+import { canRefreshAppShell, canUseAppUpdates } from 'comp/browser/app-update-policy';
+import { isShellPage } from './app-update-origin';
 
 const logger = new Logger('service-worker');
 
@@ -46,10 +47,12 @@ const ServiceWorkerClient = {
         if (!supported() || this.initialized) {
             return;
         }
-        this.initialized = true;
-        this.documentController = documentController ?? null;
         const scriptURL = new URL('service-worker.js', document.baseURI).href;
         const scope = new URL('.', scriptURL).href;
+        // Registration must stay within the same deployment as the startup check.
+        if (!isShellPage(location.href, scope)) return;
+        this.initialized = true;
+        this.documentController = documentController ?? null;
         const matches = (candidate?: ServiceWorkerRegistration | null) =>
             candidate?.scope === scope && [candidate.active, candidate.waiting, candidate.installing]
                 .some(worker => worker?.scriptURL === scriptURL) ? candidate : undefined;
@@ -62,7 +65,7 @@ const ServiceWorkerClient = {
                 void navigator.serviceWorker.ready.then((ready) => {
                     if (ready.scope === scope) ready.active?.postMessage({ type: 'cache-page', url: location.href });
                 }).catch(() => {});
-                if (!canUseAppUpdates()) return;
+                if (!canRefreshAppShell()) return;
                 const changed = () => this.updateReady();
                 navigator.serviceWorker.addEventListener('controllerchange', changed);
                 this.updateReady();
@@ -79,6 +82,7 @@ const ServiceWorkerClient = {
                 };
                 registration.addEventListener('updatefound', watchInstalling);
                 watchInstalling();
+                if (!canUseAppUpdates()) return;
                 // A suspended PWA may miss its hourly timer. Coalesce the burst of
                 // focus, visibility and network events when it comes back. Only
                 // fetch a candidate here. Activation belongs to startup or a click.
@@ -165,7 +169,7 @@ const ServiceWorkerClient = {
     },
 
     updateReady(): void {
-        if (!canUseAppUpdates()) { UpdateModel.set({ updateStatus: null }); return; }
+        if (!canRefreshAppShell()) { UpdateModel.set({ updateStatus: null }); return; }
         const waiting = this.registration?.waiting;
         const scriptURL = new URL('service-worker.js', document.baseURI).href;
         const ready = this.registration?.scope === new URL('.', scriptURL).href && waiting?.scriptURL === scriptURL &&
@@ -177,7 +181,7 @@ const ServiceWorkerClient = {
 
     // Consent is valid only while the caller remains safe and mounted.
     applyUpdate(canReload: () => boolean = () => true): () => void {
-        if (!canUseAppUpdates()) { cancelUpdate?.(); return () => {}; }
+        if (!canRefreshAppShell()) { cancelUpdate?.(); return () => {}; }
         if (cancelUpdate) return cancelUpdate;
         if (document.hidden || !canReload()) return () => {};
         const waiting = this.registration?.waiting;
@@ -204,7 +208,7 @@ const ServiceWorkerClient = {
             if (cancelUpdate === cancel) cancelUpdate = undefined;
         };
         const controlled = () => {
-            if (!canUseAppUpdates() || document.hidden || !canReload() || Date.now() >= deadline) { cancel(); return; }
+            if (!canRefreshAppShell() || document.hidden || !canReload() || Date.now() >= deadline) { cancel(); return; }
             if (container.controller !== waiting) return;
             cancel();
             location.reload();

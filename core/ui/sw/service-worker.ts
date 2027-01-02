@@ -1,5 +1,5 @@
 import { activate, cachePage, handleFetch, install, ShellDeps } from './shell-cache';
-import { isAppUpdateOrigin } from '../../vault/src/comp/browser/app-update-origin';
+import { isShellPage, isShellRefreshOrigin } from '../../vault/src/comp/browser/app-update-origin';
 
 declare const self: ServiceWorkerGlobalScope;
 declare const __KEEWEBX_BUILD_SHA_SHORT__: string;
@@ -16,7 +16,7 @@ function deps(): ShellDeps {
         caches: self.caches,
         fetch: (input, init) => self.fetch(input, init),
         scope: self.registration.scope,
-        integrity: isAppUpdateOrigin(self.location.origin) ? __KEEWEBX_SHELL_INTEGRITY__ : undefined
+        integrity: __KEEWEBX_SHELL_INTEGRITY__
     };
 }
 
@@ -41,8 +41,11 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('message', (event) => {
     const data = event.data as { type?: string; url?: unknown } | null;
-    if (data?.type === 'skip-waiting' && isAppUpdateOrigin(self.location.origin)) {
-        event.waitUntil(self.skipWaiting());
+    if (data?.type === 'skip-waiting' && isShellRefreshOrigin(self.location.origin)) {
+        const source = event.source;
+        if (source && 'type' in source && source.type === 'window' && isShellPage(source.url, self.registration.scope)) {
+            event.waitUntil(self.skipWaiting());
+        }
     } else if (data?.type === 'cache-page' && typeof data.url === 'string') {
         event.waitUntil(cachePage(deps(), VERSION, data.url));
     }

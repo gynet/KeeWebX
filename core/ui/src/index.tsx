@@ -9,7 +9,7 @@ import { Events } from 'framework/events';
 import type { AppModel } from 'models/app-model';
 import { saveAndLock, startVault } from 'boot';
 import { ServiceWorkerClient } from 'comp/browser/service-worker-client';
-import { canUseAppUpdates } from 'comp/browser/app-update-policy';
+import { canRefreshAppShell } from 'comp/browser/app-update-policy';
 import { useUnlockPasskeySetup } from './unlock-passkey-setup';
 import { Unlock } from './unlock';
 import { OpenVault, type ReceivedVault, type SyncVaultTarget } from './extension-host/sync-contribution';
@@ -354,7 +354,7 @@ function App({ model }: { model: AppModel }) {
 
 const root = document.getElementById('root')!;
 // A secondary tab can keep this document while the primary activates an update.
-const documentController = canUseAppUpdates() ? navigator.serviceWorker.controller : null;
+const documentController = canRefreshAppShell() ? navigator.serviceWorker.controller : null;
 let started: Promise<AppModel> | undefined;
 let checked: Promise<'continue' | 'reloading'> | undefined;
 const startup = new AbortController();
@@ -367,7 +367,7 @@ let autoCloseAttempted = false;
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
 const showApp = () => {
     if (!checked) {
-        if (canUseAppUpdates()) {
+        if (canRefreshAppShell()) {
             document.documentElement.dataset.appStartup = 'checking';
             render(<><PreferenceEffects /><AppInstanceNotice state="checking" message={t('Checking for updates…')}
                 onClose={() => {}} onReturn={() => {}} onRetry={() => {}} /></>, root);

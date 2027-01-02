@@ -47,7 +47,8 @@ function fixture() {
     for (const [key, value] of Object.entries({
         navigator: { serviceWorker: container }, window,
         document: Object.assign(new EventTarget(), { baseURI: 'https://keewebx.app/next.html' }),
-        location: { protocol: 'https:', origin: 'https://keewebx.app', reload: () => { reloads++; } },
+        location: { protocol: 'https:', origin: 'https://keewebx.app', href: 'https://keewebx.app/next.html',
+            reload: () => { reloads++; } },
         __KEEWEBX_HOSTED_APP_UPDATES__: true
     })) Object.defineProperty(globalThis, key, { configurable: true, value });
     ServiceWorkerClient.registration = registration as unknown as ServiceWorkerRegistration;
@@ -83,20 +84,47 @@ test('direct updater calls in local HTML never touch service-worker APIs or relo
     expect(f.waiting.posts).toEqual([]); expect(f.reloads()).toBe(0);
 });
 
-test('standalone caching reuses the offline worker without checking or applying updates', async () => {
+test('offline registration ignores a base outside the current deployment', async () => {
+    const f = fixture();
+    ServiceWorkerClient.registration = null;
+    for (const baseURI of ['https://other.test/', 'https://keewebx.app/sibling/']) {
+        Object.assign(document, { baseURI });
+        ServiceWorkerClient.init(); await settle();
+        expect(ServiceWorkerClient.initialized).toBe(false);
+        expect(f.registered()).toBe(0);
+        expect(f.old.posts).toEqual([]);
+    }
+});
+
+test('self-hosting observes a waiting shell without hosted permissions or background polling', async () => {
     const f = fixture();
     Object.defineProperty(globalThis, '__KEEWEBX_HOSTED_APP_UPDATES__', { configurable: true, value: false });
+    f.registration.waiting = null;
     ServiceWorkerClient.registration = null;
     ServiceWorkerClient.init(); await settle();
     expect(f.registered()).toBe(0);
     expect(f.old.posts).toHaveLength(1);
-    f.registration.dispatchEvent(new Event('updatefound'));
-    f.apply();
+    const { isHostedApp, canUseAppUpdates, canRefreshAppShell } = await import('comp/browser/app-update-policy');
+    expect(isHostedApp()).toBe(false);
+    expect(canUseAppUpdates()).toBe(false);
+    expect(canRefreshAppShell()).toBe(true);
     jest.advanceTimersByTime(7200000);
     document.dispatchEvent(new Event('visibilitychange'));
     f.window.dispatchEvent(new Event('online'));
     expect(f.updates()).toBe(0); expect(f.waiting.posts).toEqual([]);
-    expect(updateModel.updateStatus).toBeNull(); expect(f.reloads()).toBe(0);
+    expect(updateModel.updateStatus).toBeNull();
+    f.registration.installing = f.waiting;
+    f.registration.dispatchEvent(new Event('updatefound'));
+    f.registration.installing = null;
+    f.registration.waiting = f.waiting;
+    f.waiting.dispatchEvent(new Event('statechange'));
+    expect(updateModel.updateStatus).toBe('ready');
+    expect(f.reloads()).toBe(0);
+    f.apply();
+    expect(f.waiting.posts).toEqual([{ type: 'skip-waiting' }]);
+    f.deny();
+    f.activate();
+    expect(f.reloads()).toBe(0);
 });
 
 test('foreground, restored page and hourly checks share a budget and never activate a waiting worker', async () => {

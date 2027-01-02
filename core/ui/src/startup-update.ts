@@ -1,4 +1,5 @@
-import { canUseAppUpdates } from 'comp/browser/app-update-policy';
+import { canRefreshAppShell } from 'comp/browser/app-update-policy';
+import { isShellPage } from 'comp/browser/app-update-origin';
 
 export interface StartupUpdateOptions {
     container: ServiceWorkerContainer;
@@ -19,10 +20,13 @@ export function startupUpdateBudget(elapsedMs: number) {
 
 /** Check the web shell before constructing a vault. Offline startup stays bounded. */
 export function checkStartupUpdate(options: StartupUpdateOptions): Promise<'continue' | 'reloading'> {
-    if (!canUseAppUpdates()) return Promise.resolve('continue');
-    const { container, signal } = options;
-    const url = new URL(options.scriptURL);
+    if (!canRefreshAppShell()) return Promise.resolve('continue');
+    const url = new URL('service-worker.js', document.baseURI);
     const scope = new URL('.', url).href;
+    if (options.scriptURL !== url.href || !isShellPage(location.href, scope)) {
+        return Promise.resolve('continue');
+    }
+    const { container, signal } = options;
     const hadController = !!container.controller;
     const budget = options.timeoutMs ?? startupUpdateBudget(performance.now());
     const deadline = Date.now() + budget;
@@ -84,7 +88,7 @@ export function checkStartupUpdate(options: StartupUpdateOptions): Promise<'cont
                 .some(worker => worker?.scriptURL === url.href);
             registration = matches ? existing : await container.register(url.href, { scope, updateViaCache: 'none' });
             if (!live()) return;
-            if (!options.canReload()) { finish(); return; }
+            if (registration.scope !== scope || !options.canReload()) { finish(); return; }
             options.onRegistration?.(registration);
             // Another tab may have replaced our controller before this document
             // acquired the vault lock. There is no longer a waiting worker.

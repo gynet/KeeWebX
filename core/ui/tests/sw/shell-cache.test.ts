@@ -98,6 +98,21 @@ describe('install', () => {
         expect(fetched.every((f) => f.cache === 'reload')).toBe(true);
     });
 
+    it('restricts refreshes to the same origin and forbids redirects for pinned files', async () => {
+        const { deps } = setup();
+        deps.integrity = { 'js/next.js': 'sha256-example' };
+        const requests: Request[] = [];
+        deps.fetch = async input => {
+            requests.push(input as Request);
+            return new Response('asset');
+        };
+        await install(deps, 'v2');
+        expect(requests.every(request => request.mode === 'same-origin')).toBe(true);
+        const js = requests.find(request => request.url === SCOPE + 'js/next.js');
+        expect(js?.redirect).toBe('error');
+        expect(requests.find(request => request.url === SCOPE + 'index.html')?.redirect).toBe('follow');
+    });
+
     it('does not replay an old query variant over the verified app script', async () => {
         const { caches, deps, fetched } = setup();
         deps.integrity = { 'js/next.js': 'sha256-example' };

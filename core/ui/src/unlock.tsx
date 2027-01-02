@@ -28,7 +28,7 @@ import { classifyStartFiles } from './start-files';
 import { databaseFileAccept } from './database-file-accept';
 import { readStartLink } from './start-link';
 import { StartTools } from './start-tools';
-import { canUseAppUpdates } from 'comp/browser/app-update-policy';
+import { canRefreshAppShell } from 'comp/browser/app-update-policy';
 import { idleWorkspace, UpdateNotice } from './update-notice';
 import { pendingRecentRemovals, RecentRemovalChanged, removeRecent, type PendingRemoval } from './recent-removal';
 import { vaultSync, useWithdrawnCopies } from './extension-host/vault-sync';
@@ -502,7 +502,7 @@ export function Unlock({ model, showForm = true, extensionRequest = false, onCan
                             <strong>{t('Drop a KeePass file or click to browse')}</strong>
                             <span>{t('You can include its key file.')}</span>
                         </button>}
-                        {idleForUpdates && canUseAppUpdates() && <UpdateNotice model={model} />}
+                        {idleForUpdates && canRefreshAppShell() && <UpdateNotice model={model} />}
                     </div>
                 ) : (
                     <UnlockCard key={JSON.stringify(pane)} model={model} pane={pane} canOpen={canOpen} onBusyChange={setUnlocking} onOpened={onOpened} onUnlock={cancelFileRead}

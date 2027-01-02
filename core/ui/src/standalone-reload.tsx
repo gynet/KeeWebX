@@ -51,10 +51,10 @@ export function StandaloneReload({ model }: { model: AppModel }) {
             const button = event.currentTarget;
             requestStandaloneReload(read, () => button.isConnected && !button.closest('[inert], [hidden]'),
                 () => window.confirm(t('Reload the app now?')), stillAllowed => {
-                    if (hosted && UpdateModel.updateStatus === 'ready') {
+                    if (UpdateModel.updateStatus === 'ready') {
                         cancel.current = ServiceWorkerClient.applyUpdate(stillAllowed);
                     } else location.reload();
                 });
-        }}>{hosted && ready ? t('Reload to update') : t('Reload app')}</button>
+        }}>{ready ? t('Reload to update') : t('Reload app')}</button>
     </section>;
 }
